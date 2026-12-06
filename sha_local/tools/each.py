@@ -6,8 +6,9 @@ A request that reads ten orders in its own context holds ten orders' pages, and 
 before the last. Here each item is a sub-task: the same system prompt, tools and <context> block, then the
 instruction and that one item, none of the topic's turns and none of the other items' pages. The agent runs them
 one after another (`ToolContext.each`, agent.py), each with its own step limit, under the parent's rules (the
-same approvals, addresses shown, "always allow" and record), and gives back one short result per item. The tool
-only checks the call.
+same approvals, addresses shown, "always allow" and record), and gives back one short result per item: a longer
+one is stored whole under a handle (tools/results.py) and cut, the cut naming the handle. The tool only checks
+the call.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ NAME = "for_each"
 MAX_ITEMS = 20  # a call's items: each may take ITEM_STEPS model calls, one after another
 ITEM_STEPS = 8  # model calls one item may take; the last must answer
 ITEM_CHARS = 1_500  # of one item's result: twenty fit in less than two pages
+CUT = " …(cut by sha; whole in {handle})"  # ends a longer one: `result_read` reads the handle
 MAX_ITEM = 500  # characters of one item as given
 MAX_INSTRUCTION = 2_000
 

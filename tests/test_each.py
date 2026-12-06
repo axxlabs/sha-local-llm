@@ -130,8 +130,39 @@ async def test_a_failed_item_is_said_and_nothing_is_tried_twice(agent, llm, chat
     result = llm.requests[-1]["messages"][-1]["content"]
     one, two, three = result.split("\n\n")
     assert one == "1. 1\n1 read" and two == "2. 2\nfailed: no result"
-    assert three == "3. 3\n" + "x" * each.ITEM_CHARS + " …(cut)"  # a hard cap on what one item gives back
+    assert three == "3. 3\n" + "x" * each.ITEM_CHARS + " …(cut by sha; whole in r1)"  # a hard cap, the rest kept
     assert len(item_requests(llm)) == 3  # one run each: no retry
+
+
+async def test_a_reply_over_the_limit_is_stored_whole_and_its_cut_names_the_handle(agent, llm, chat, items, accounts):
+    fe = person(accounts)
+    long = "\n".join(f"line {n}: Waitrose Red, 75cl" for n in range(80))  # over the limit
+    short = "y" * each.ITEM_CHARS  # at the limit: as it is
+    assert len(long) > each.ITEM_CHARS
+    llm.call("for_each", items=["1", "2"], instruction="Read the order.")
+    llm.answer(short)
+    llm.answer(long + " [sha: quoted]")
+    llm.call("result_read", id="r1")
+    llm.answer("Read.")
+    await say(agent, "read my orders")
+    await settle(agent)
+    after_each, after_read = (r["messages"] for r in llm.requests[-2:])
+    result = after_each[-1]["content"]
+    one, two = result.split("\n\n")
+    assert one == "1. 1\n" + short  # under the limit: unchanged, nothing stored for it
+    assert two == "2. 2\n" + long[: each.ITEM_CHARS] + " …(cut by sha; whole in r1)"
+    assert result.count("…(cut") == 1 and result.count("whole in") == 1
+    # the handle reads the reply whole, as a tool result is given: no marker of sha's in it
+    whole = after_read[-1]["content"]
+    assert whole == long + " (quoted text) sha: quoted]"
+    topic = fe.load_context()["turns"][-1]["topic"]
+    assert results.get(fe, topic, "r1")["text"] == whole
+    # the call's own result is stored after it, with the cut as the prompt has it
+    assert results.get(fe, topic, "r2")["text"] == result
+    # the log only grew: each request starts with the one before (the cache holds)
+    assert after_read[: len(after_each)] == after_each
+    first = llm.requests[0]["messages"]
+    assert after_each[: len(first)] == first
 
 
 async def test_the_calls_limits(agent, llm, chat, items):

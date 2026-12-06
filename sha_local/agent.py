@@ -29,7 +29,7 @@ from .items import Image
 from .llm import ContextOverflow, Model, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
 from .tools import background, each, results, signins
-from .tools.registry import Registry, TaskState, ToolContext, ToolResult, redacted
+from .tools.registry import Registry, TaskState, ToolContext, ToolResult, redact, redacted
 
 log = logging.getLogger("sha.agent")
 
@@ -1133,7 +1133,8 @@ class Agent:
         nothing of the other items. Its own step limit (`each.ITEM_STEPS`), the last call answering with what it
         has. Its tools run under the parent's rules (`TaskState.sub`: the same approvals, shown addresses, opened
         sites, "always allow" and record); its page state starts empty. Its records carry `sub`, so Details nests
-        them under the call. The item's result (at most `each.ITEM_CHARS`) and whether it worked."""
+        them under the call. The item's result and whether it worked: a result over `each.ITEM_CHARS` is stored
+        whole under a handle and cut there, the cut naming the handle."""
         head = parent.prompt.opening[: context.HEAD]
         ask = ITEM.format(
             chars=each.ITEM_CHARS, instruction=markers.neutralise(instruction), item=markers.neutralise(item)
@@ -1174,8 +1175,13 @@ class Agent:
                     text = messages.split_replies(reply.content or "")[0].strip()
                     if not text:
                         return ("no result" if not last else OUT_OF_STEPS), False
-                    cut = len(text) > each.ITEM_CHARS
-                    return (text[: each.ITEM_CHARS] + " …(cut)" if cut else text), True
+                    if len(text) <= each.ITEM_CHARS:
+                        return text, True
+                    # Too long for the call's result: stored whole first, as the model may read it (what a tool
+                    # result is: `Registry.call`), and the cut names its handle (SPEC §4 "Results are stored whole")
+                    text = redact(markers.neutralise(text), ctx.task.secrets)
+                    handle = parent.store.put(each.NAME, item, text)
+                    return text[: each.ITEM_CHARS] + each.CUT.format(handle=handle), True
                 await self._tools(run, reply)
         except context.TooLong:
             return "too long for the model's window", False
