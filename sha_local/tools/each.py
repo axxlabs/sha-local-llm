@@ -12,6 +12,7 @@ only checks the call.
 
 from __future__ import annotations
 
+from ..policy import addresses
 from .registry import Registry, Tool, ToolContext, ToolResult, params, string
 
 NAME = "for_each"
@@ -46,6 +47,13 @@ async def for_each(args: dict, ctx: ToolContext) -> ToolResult:
             if not address and ctx.task.last_snapshot:  # with no page in view it's an id that looks like one
                 return ToolResult(f"No link {by_ref.group(1)} on the page in view. Give its address.", error=True)
             items[n] = address or item
+    # An address copied from the view, shortened, is the one the page had (as `open_address` reads it). One no page
+    # showed would be blocked at the item's first step (SPEC §5.2 "Made-up addresses"): the call is refused whole,
+    # before any item starts (seen: order addresses written without their query).
+    items = [ctx.task.short_urls.get(item, item) for item in items]
+    if unseen := [item for item in items if addresses.made_up(item, ctx.task.seen_urls)]:
+        listed = "\n".join(unseen)
+        return ToolResult(f"Not started. Addresses no page showed:\n{listed}\nGive their link refs (e12).", error=True)
     return await ctx.each(items, instruction)
 
 

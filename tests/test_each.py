@@ -13,6 +13,7 @@ import pytest
 from sha_local import context, messages, topics
 from sha_local.agent import LAST_STEP
 from sha_local.llm import ModelUnavailable
+from sha_local.policy import addresses
 from sha_local.tools import each, results
 from sha_local.tools.registry import TaskState, Tool, ToolContext, ToolResult, params
 
@@ -94,9 +95,28 @@ async def test_an_item_has_its_own_step_limit_and_its_last_step_must_answer(agen
     await settle(agent)
     sub = item_requests(llm)
     assert len(sub) == each.ITEM_STEPS
-    assert [r["tool_choice"] for r in sub] == ["auto"] * (each.ITEM_STEPS - 1) + ["none"]
+    assert [r["tool_choice"] for r in sub] == ["auto"] * each.ITEM_STEPS  # as every call: the cached prompt holds
     assert sub[-1]["messages"][-1] == {"role": "user", "content": LAST_STEP}
     assert llm.requests[-1]["messages"][-1]["content"] == "1. 7\n7: £7.50, as far as it got"
+
+
+@pytest.mark.parametrize("parsed", [True, False])
+async def test_a_last_step_that_calls_a_tool_is_no_answer(agent, llm, chat, items, parsed):
+    """Its last step still calling a tool, parsed or written out as text: the item ran out of steps."""
+    from sha_local.llm import Reply
+
+    llm.call("for_each", items=["7"], instruction="Read the order.")
+    for _ in range(each.ITEM_STEPS - 1):
+        llm.call("order", id="7")
+    if parsed:
+        llm.call("order", id="7")
+    else:
+        llm.script.append(Reply("", unparsed_call=True))
+    llm.answer("Done.")
+    await say(agent, "read order 7")
+    await settle(agent)
+    assert len(item_requests(llm)) == each.ITEM_STEPS
+    assert llm.requests[-1]["messages"][-1]["content"] == "1. 7\nfailed: ran out of steps"
 
 
 async def test_a_failed_item_is_said_and_nothing_is_tried_twice(agent, llm, chat, items):
@@ -134,6 +154,41 @@ async def test_the_calls_limits(agent, llm, chat, items):
     refs = await each.for_each({"items": ["e12", "https://shop.example/orders/9"], "instruction": "x"}, ctx)
     assert json.loads(refs.text) == ["https://shop.example/orders/12", "https://shop.example/orders/9"]
     assert "No link e13" in (await each.for_each({"items": ["e13"], "instruction": "x"}, ctx)).text
+
+
+def address_ctx():
+    """A for_each call's context on an order list whose links carry a query, as shop pages do."""
+    started: list[list[str]] = []
+
+    async def run(given, instruction):
+        started.append(given)
+        return ToolResult("ran")
+
+    ctx = ToolContext(None, None, None, TaskState(), each=run)
+    ctx.task.page_url = "https://shop.example/orders"
+    ctx.task.last_snapshot = '- link "Order 7" [ref=e5]:\n  - /url: /order/7?wrint=1-YLO-view'
+    addresses.remember(ctx.task.seen_urls, "https://shop.example/order/7?wrint=1-YLO-view")
+    return ctx, started
+
+
+@pytest.mark.made_up_rule
+async def test_an_address_no_page_showed_refuses_the_call_before_any_item():
+    ctx, started = address_ctx()
+    given = ["https://shop.example/order/7", "https://shop.example/order/7?wrint=1-YLO-view"]
+    refused = await each.for_each({"items": given, "instruction": "x"}, ctx)
+    assert refused.error and started == []
+    assert "https://shop.example/order/7\n" in refused.text and "wrint" not in refused.text
+    assert "link refs" in refused.text and "you" not in refused.text.lower()
+
+
+@pytest.mark.made_up_rule
+async def test_a_link_ref_item_keeps_its_query_and_shown_addresses_pass():
+    ctx, started = address_ctx()
+    ctx.task.short_urls["https://shop.example/order/7"] = "https://shop.example/order/7?wrint=1-YLO-view"
+    given = ["e5", "https://shop.example/order/7", "https://shop.example/", "order 12"]  # a home page, a name
+    assert not (await each.for_each({"items": given, "instruction": "x"}, ctx)).error
+    full = "https://shop.example/order/7?wrint=1-YLO-view"
+    assert started == [[full, full, "https://shop.example/", "order 12"]]
 
 
 async def test_an_item_cant_call_for_each(agent, llm, chat, items):
@@ -262,3 +317,45 @@ async def test_an_items_steps_are_nested_under_the_call_in_the_record(agent, llm
     await settle(agent)
     assert llm.requests[-1]["messages"][-1]["content"].endswith("2. 12\n12: nothing to read")
     assert context.NOT_KEPT not in str(llm.requests[-1]["messages"])
+
+
+async def test_the_calls_line_comes_first_with_progress_and_its_items_lines_go_under_it(agent, llm, chat, items):
+    """The chat's lines (SPEC §7.4 "Action lines"): the for_each line where it starts, its progress and its end on
+    that same line; each item's lines nested under it, said once."""
+    llm.call("for_each", items=["11", "12"], instruction="Read the order.")
+    llm.call("order", id="11")
+    llm.answer("11 read")
+    llm.call("peek")
+    llm.answer("12 read")
+    llm.answer("Done.")
+    agent.registry.add(Tool("peek", "", params(), lambda args, ctx: asyncio.sleep(0, ToolResult("ok"))))
+    await say(agent, "read my orders")
+    await settle(agent)
+    first = chat.lines[0]
+    line = first["id"]
+    assert first == {"text": "Working through 2 items, one at a time", "id": line}  # an app from before: these words
+    assert chat.lines[1:] == [
+        {"state": line, "text": "Working through 2 items: item 1 of 2"},
+        {"text": "Opened order 11", "under": line},
+        {"state": line, "text": "Working through 2 items: item 2 of 2"},
+        {"text": "Used peek", "under": line},
+        {"state": line, "text": "Worked through 2 items, one at a time"},
+    ]
+
+
+async def test_stop_says_where_the_calls_line_ended(agent, llm, chat, items, accounts):
+    release = asyncio.Event()
+
+    async def slow(args, ctx):
+        await release.wait()
+        return ToolResult("done")
+
+    agent.registry.add(Tool("slow", "", params(), slow))
+    llm.call("for_each", items=["1", "2", "3"], instruction="Read the order.")
+    llm.answer("1 read")
+    llm.call("slow")
+    await say(agent, "read my orders")
+    await asyncio.sleep(0.05)
+    await agent.stop(person(accounts))
+    await settle(agent)
+    assert chat.lines[-1] == {"state": chat.lines[0]["id"], "text": "Stopped after 1 of 3 items"}

@@ -67,6 +67,7 @@ class FakeLLM:
         self.topic_reply = "Test title"  # the reply to them: a title, and maybe a memory entry (SPEC §5.4)
         self.asked_notes: list[list[dict]] = []  # the harness's questions before a cut and at the step limit
         self.notes_reply = "NONE"  # the reply to them: the notes (SPEC §4 "Notes")
+        self.side_choices: list[str] = []  # the tool_choice of those questions (titles and notes)
 
     def answer(self, text: str) -> None:
         self.script.append(Reply(text))
@@ -90,12 +91,17 @@ class FakeLLM:
         pass
 
     async def chat(self, messages, tools=None, max_tokens=4096, who=None, tool_choice="auto", thinking=True) -> Reply:
-        if tool_choice == "none" and "TITLE:" in str(messages[-1].get("content")):  # a title: not part of the script
+        if "TITLE:" in str(messages[-1].get("content")) or str(messages[-1].get("content")) in (
+            context.BEFORE_CUT,
+            context.AT_LIMIT,
+        ):
+            self.side_choices.append(tool_choice)
+        if "TITLE:" in str(messages[-1].get("content")):  # a title: not part of the script
             self.titles.append(messages)
-            return Reply(self.topic_reply)
-        if tool_choice == "none" and str(messages[-1].get("content")) in (context.BEFORE_CUT, context.AT_LIMIT):
+            return self.topic_reply if isinstance(self.topic_reply, Reply) else Reply(self.topic_reply)
+        if str(messages[-1].get("content")) in (context.BEFORE_CUT, context.AT_LIMIT):
             self.asked_notes.append(messages)
-            return Reply(self.notes_reply)
+            return self.notes_reply if isinstance(self.notes_reply, Reply) else Reply(self.notes_reply)
         self.requests.append({"messages": messages, "tools": tools, "tool_choice": tool_choice})
         await asyncio.sleep(0)
         reply = self.script.pop(0) if self.script else Reply("(script ended)")
@@ -118,6 +124,7 @@ class Chat:
         self.typed: list[bool] = []  # typing on/off, in order
         self.states: list[tuple[str, str]] = []
         self.acts: list[str] = []  # what requests did, in the chat as it happened
+        self.lines: list[dict] = []  # those lines with their ids, and their updates (`act_state`), in order
         self.order: list[tuple[str, str]] = []  # messages, cards and actions, as they reached the chat
         self.tools: list[str] = []  # the tools' labels its Details line shows, as they happened (SPEC §7.4)
         self.events: list[dict] = []  # the records sent live, for the Details line
@@ -140,9 +147,13 @@ class Chat:
             )
         )
 
-    async def act(self, account, text) -> None:
+    async def act(self, account, text, line="", under="") -> None:
         self.acts.append(text)
         self.order.append(("act", text))
+        self.lines.append({"text": text, **({"id": line} if line else {}), **({"under": under} if under else {})})
+
+    async def act_state(self, account, line, text) -> None:
+        self.lines.append({"state": line, "text": text})
 
     async def note(self, account, text) -> None:
         self.order.append(("note", text))

@@ -593,3 +593,30 @@ def test_a_requests_steps_keep_the_newest_within_the_budget():
             "content": "Saved.\n\n[sha's record of what this request did:\n- memory_add: saved a fact]",
         }
     ]  # a turn from before
+
+
+async def test_notes_and_title_replies_that_call_a_tool_are_no_answer(agent, llm, chat, accounts):
+    """The harness's own questions are asked with tool_choice "auto", as every call: a reply that calls a tool,
+    parsed or written out as text, keeps no notes and names nothing."""
+    import dataclasses
+
+    from sha_local.llm import Reply, ToolCall
+
+    from .conftest import person as one
+
+    fe = one(accounts)
+    agent.config = dataclasses.replace(agent.config, max_model_calls=2)
+    llm.notes_reply = Reply("Orders read", unparsed_call=True)  # its text before the call, as llm.py leaves it
+    llm.topic_reply = Reply("TITLE: Searching the web", [ToolCall("c", "web_search", "{}")])
+    llm.call("conversation_search", query="a")
+    llm.call("conversation_search", query="b")
+    await say(agent, "gather it")
+    await settle(agent)
+    assert llm.asked_notes and llm.titles and set(llm.side_choices) == {"auto"}
+    assert not fe.load_context()["turns"][-1].get("notes")
+    n = max(e["n"] for e in topics.all_topics(fe))
+    assert topics.get(fe, n).get("title") != "Searching the web"
+    llm.answer("ok")
+    await say(agent, "continue")
+    await settle(agent)
+    assert "Orders read" not in str(llm.requests[-1]["messages"])

@@ -81,6 +81,23 @@ class Reply:
     reasoning: str = ""  # the model's thinking, when the server returns it separately
     ms: int = 0  # how long the call took, waiting for the GPU included
     timings: dict = field(default_factory=dict)  # llama.cpp's: prompt_ms, prompt_n, predicted_ms, predicted_n
+    unparsed_call: bool = False  # the content held a tool call the server didn't parse: cut from it (`split_call`)
+
+    @property
+    def calls(self) -> bool:
+        """The reply calls a tool, parsed or not: it isn't an answer."""
+        return bool(self.tool_calls) or self.unparsed_call
+
+
+# A tool call in the chat template's own markup, left in the content when the server's parser didn't take it
+# (seen: asked with tool_choice "none", the model wrote `<tool_call>...` as its notes).
+RAW_CALL = re.compile(r"<tool_call>", re.I)
+
+
+def split_call(content: str) -> tuple[str, bool]:
+    """The content up to a tool call written as text, and whether there was one."""
+    m = RAW_CALL.search(content)
+    return (content[: m.start()].strip(), True) if m else (content, False)
 
 
 class Slots:
@@ -288,14 +305,18 @@ class LLM:
         # The prompt tokens found in the slot's cache: llama.cpp gives them in `usage.prompt_tokens_details` and in
         # `timings.cache_n` (tools/server: server-task.cpp, server-common.cpp)
         cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+        content, unparsed = split_call((msg.get("content") or "").strip())
+        if unparsed:
+            log.warning("a tool call written as text, not parsed: cut from the reply")
         return Reply(
-            (msg.get("content") or "").strip(),
+            content,
             calls,
             usage.get("prompt_tokens", 0),
             cached if isinstance(cached, int) else int(timings.get("cache_n", 0)),
             (msg.get("reasoning_content") or "").strip(),
             ms,
             timings,
+            unparsed,
         )
 
     async def _failed(self) -> bool:

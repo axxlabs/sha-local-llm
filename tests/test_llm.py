@@ -67,3 +67,16 @@ async def test_the_client_raises_it_and_learns_the_window_and_turns_thinking_off
     await fresh.chat([{"role": "user", "content": "hi"}])
     assert await fresh.context_tokens(131_072) == 32_768  # a slot's own window, from /props
     assert isinstance(fresh.slots, Slots)
+
+
+async def test_a_tool_call_written_as_text_is_cut_from_the_reply_and_marks_it_a_call():
+    def server(request: httpx.Request) -> httpx.Response:
+        if request.url.path in ("/props", "/v1/models"):
+            return httpx.Response(404)
+        content = 'Found two.\n<tool_call>\n{"name": "browser_navigate", "arguments": {"url": "x"}}\n</tool_call>'
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    llm = LLM("http://llm/v1", "m")
+    llm.client = httpx.AsyncClient(transport=httpx.MockTransport(server))
+    reply = await llm.chat([{"role": "user", "content": "hi"}])
+    assert reply.content == "Found two." and reply.unparsed_call and reply.calls and not reply.tool_calls

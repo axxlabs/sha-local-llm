@@ -248,6 +248,15 @@
       "seq",
       "ts",
       "text",
+      "id?",
+      "under?",
+      "topic?"
+    ],
+    "act_state": [
+      "seq",
+      "ts",
+      "id",
+      "text",
       "topic?"
     ],
     "topic": [

@@ -69,7 +69,10 @@ class AgentOut(Protocol):
         replies: list[str] | None = None,
     ) -> None: ...
     async def steps(self, account: Account, check: bool = False) -> None: ...  # its Details line (SPEC §7.4)
-    async def act(self, account: Account, text: str) -> None: ...  # one thing a request did, as it happens
+    # One thing a request did, as it happens. `line`: an id for a line updated later (`act_state`); `under`: the
+    # line it's nested under (a `for_each` item's step, SPEC §7.4 "Action lines").
+    async def act(self, account: Account, text: str, line: str = "", under: str = "") -> None: ...
+    async def act_state(self, account: Account, line: str, text: str) -> None: ...  # a line's text, updated
     async def note(self, account: Account, text: str) -> None: ...  # the harness telling the person (SPEC §4.1)
     async def step(self, account: Account, event: dict) -> None: ...  # one of its records, as it happens
     async def context(self, account: Account, value: dict) -> None: ...  # a model call, for the context bar (§7.4)
@@ -224,6 +227,7 @@ class Run:
     calls: int = 0  # its model calls so far: its steps
     cuts: int = 0  # cuts of its prompt so far, its items' included
     bar: dict = field(default_factory=dict)  # its prompt at its latest call, for the context bar (SPEC §7.4)
+    line: str = ""  # its `for_each` call's line in the chat, while that call runs: its items' lines go under it
 
 
 class _Counted:
@@ -709,12 +713,12 @@ class Agent:
         request = after_task(prompt, answer, titles.ask(asked))
         try:
             reply = await self.llm.chat(
-                request, self.registry.specs(), max_tokens=500, who=account.address, tool_choice="none", thinking=False
+                request, self.registry.specs(), max_tokens=500, who=account.address, thinking=False
             )
         except (ModelUnavailable, ContextOverflow):
             return
         self.cache.add("title", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
-        found = titles.parse(reply.content or "")
+        found = titles.parse("" if reply.calls else reply.content or "")  # a reply that calls a tool is no title
         named = (topics.get(account, topic) or {}).get("named")  # the person named it: the model doesn't rename it
         entry = (
             topics.set_title(account, topic, found.title) if found.title and not named else topics.get(account, topic)
@@ -914,7 +918,7 @@ class Agent:
 
     # ---- the steps every run shares (SPEC §3.3, §4)
 
-    async def _model(self, run: Run, tool_choice: str = "auto") -> tuple[Reply, list[dict]]:
+    async def _model(self, run: Run) -> tuple[Reply, list[dict]]:
         """One model call of a run, and the request it was given. Before it, the prompt is cut if it's past its
         budget (`_cut`). A prompt the server refuses as too long (its estimate was low, the window smaller than
         thought) is cut and sent again; if nothing is left to cut, `context.TooLong`. Never "model down"."""
@@ -925,7 +929,7 @@ class Agent:
         for attempt in range(OVERFLOW_TRIES):
             msgs = prompt.messages()
             try:
-                reply = await self.llm.chat(msgs, run.tools, who=run.account.address, tool_choice=tool_choice)
+                reply = await self.llm.chat(msgs, run.tools, who=run.account.address)
                 break
             except ContextOverflow as e:
                 log.warning("the model server refused the prompt as too long: %s", e)
@@ -994,7 +998,6 @@ class Agent:
                 run.tools,
                 max_tokens=context.NOTES_TOKENS,
                 who=run.account.address,
-                tool_choice="none",
                 thinking=False,
             )
         except (ModelUnavailable, ContextOverflow) as e:
@@ -1002,7 +1005,8 @@ class Agent:
             return ""
         self.cache.add("notes", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
         await run.record({**model_record(self.llm.model, reply), "side": "notes"})
-        return context.notes_of(reply.content)
+        # A reply that calls a tool isn't notes (seen with tool_choice "none": the call kept as "sha's notes")
+        return "" if reply.calls else context.notes_of(reply.content)
 
     async def _cut(self, run: Run, ask: bool = True, hard: bool = False) -> dict:
         """Cut the run's prompt (`context.cut`): rare, deep, in the log itself. `ask`: first ask the model what
@@ -1054,6 +1058,7 @@ class Agent:
                 call.name, _short(call.arguments), text, self.registry.shows(call.name) and not result.error
             )
             did = action_lines(ctx.task.record[before:])
+            line, run.line = run.line, ""  # a for_each's own line, shown when its items started
             await run.record(
                 {
                     "kind": "tool",
@@ -1067,16 +1072,22 @@ class Agent:
                     **({"did": did} if did else {}),
                 }
             )
-            # Every call, in its topic, a wakeup's too (SPEC §4.1, §7.4 "What sha did")
-            for line in did or [messages.call_line(call.name, _args(call.arguments), result.error)]:
-                await self.out.act(account, line)
+            # Every call, in its topic, a wakeup's too (SPEC §4.1, §7.4 "What sha did"). A for_each's line is
+            # updated where it is: what its items did is under it already.
+            under = run.parent.line if run.parent else ""
+            if line:
+                ended = messages.call_line(call.name, _args(call.arguments), result.error)
+                await self.out.act_state(account, line, ended)
+            else:
+                for said in did or [messages.call_line(call.name, _args(call.arguments), result.error)]:
+                    await self.out.act(account, said, under=under)
             # A site's or a tool's skill, the first time the run reaches it (SPEC §3.5 "Skills"): after the
             # result, and kept when the result is cut (context.cut).
             due = skills.due(ctx.task, call.name)
             skill = "\n\n".join(skills.added(k) for k in due)
             if not run.quiet:  # shown like a skill the model read (SPEC §7.4 "What sha did")
                 for k in due:
-                    await self.out.act(account, messages.skill_line(k.name))
+                    await self.out.act(account, messages.skill_line(k.name), under=under)
             prompt.add(
                 {
                     "role": "tool",
@@ -1097,10 +1108,22 @@ class Agent:
         """Each item as a sub-task (`_item`), one after another in the parent's turn, then all their results at
         once: one short text per item, a failed one saying why. Nothing is tried twice."""
         out, failed = [], 0
-        for n, item in enumerate(items, 1):
-            text, ok = await self._item(parent, {"n": n, "of": len(items), "item": item[:120]}, item, instruction)
-            failed += not ok
-            out.append(f"{n}. {item}\n{text if ok else 'failed: ' + text}")
+        # Its line in the chat first, then each item's progress on it, its items' lines under it (SPEC §7.4 "Action
+        # lines"); `_tools` says how it ended, on the same line. An app from before shows the first words only.
+        parent.line = line = f"each-{secrets.token_hex(6)}"
+        of = len(items)
+        await self.out.act(parent.account, messages.each_start(of), line=line)
+        try:
+            for n, item in enumerate(items, 1):
+                await self.out.act_state(parent.account, line, messages.each_progress(n, of))
+                text, ok = await self._item(parent, {"n": n, "of": of, "item": item[:120]}, item, instruction)
+                failed += not ok
+                out.append(f"{n}. {item}\n{text if ok else 'failed: ' + text}")
+        except BaseException:  # Stop, or the model down: the line says where it ended
+            parent.line = ""
+            with contextlib.suppress(Exception):
+                await self.out.act_state(parent.account, line, messages.each_stopped(len(out), of))
+            raise
         await self._bar(parent)  # its items are done: the bar shows no item running
         return ToolResult("\n\n".join(out), error=failed == len(items))
 
@@ -1144,7 +1167,9 @@ class Agent:
                 last = step == each.ITEM_STEPS - 1
                 if last:  # no more tool calls: it answers with what it has
                     prompt.add({"role": "user", "content": LAST_STEP})
-                reply, _ = await self._model(run, tool_choice="none" if last else "auto")
+                reply, _ = await self._model(run)
+                if last and reply.calls:  # it still calls a tool: no answer (seen with "none": the call as text)
+                    return OUT_OF_STEPS, False
                 if not reply.tool_calls:
                     text = messages.split_replies(reply.content or "")[0].strip()
                     if not text:

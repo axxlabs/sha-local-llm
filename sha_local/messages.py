@@ -109,7 +109,7 @@ TOOL_LABELS = {
     "current_time": None,
     "message_user": None,
     "result_read": "earlier results",
-    "for_each": "items",
+    "for_each": "each item in turn",
 }
 TOOL_GROUPS = (
     ("browser_", "browser"),
@@ -176,6 +176,21 @@ CALL_WORDS = {
     "result_read": lambda a: f"Read result {str(a.get('id', '')).strip()} again",
     "for_each": lambda a: f"Worked through {len(a.get('items') or [])} items, one at a time",
 }
+
+
+def each_start(of: int) -> str:
+    """A `for_each` line as its items start: all an app from before shows of it."""
+    return f"Working through {of} items, one at a time"
+
+
+def each_progress(n: int, of: int) -> str:
+    """A `for_each` line while its items run (SPEC §7.4 "Action lines")."""
+    return f"Working through {of} items: item {n} of {of}"
+
+
+def each_stopped(done: int, of: int) -> str:
+    """A `for_each` line when the request ended before its items did."""
+    return f"Stopped after {done} of {of} items"
 
 
 # How a topic's check ended (check_result), as its line in the chat says it (2026-11-30: "Reported: waiting"
