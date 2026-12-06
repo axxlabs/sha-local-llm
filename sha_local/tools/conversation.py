@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""conversation_search over the account's own full transcript (SPEC §4.4) and current_time."""
+"""conversation_search over the account's own full transcript (SPEC §3.4.9) and current_time."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ MAX_READ = 12_000  # characters of a topic read back: its newest messages when i
 
 async def conversation_search(args: dict, ctx: ToolContext) -> ToolResult:
     """The memory entries of earlier topics (what was found and done, with its details), then what was said
-    (SPEC §4.4): the topics aren't in every request's context, so this is how the model finds them."""
+    (SPEC §3.4.9): the topics aren't in every request's context, so this is how the model finds them."""
     words = [w for w in str(args.get("query", "")).lower().split() if len(w) > 2]
     if not words:
         return ToolResult("Give some keywords to search for.", error=True)
@@ -52,7 +52,7 @@ async def conversation_search(args: dict, ctx: ToolContext) -> ToolResult:
 
 
 async def topic_read(args: dict, ctx: ToolContext) -> ToolResult:
-    """One topic, read back (SPEC §4.1, §7.4 "Topic numbers"): its messages, your memory of it, and whether it
+    """One topic, read back (SPEC §4.1, §4.1.1-5): its messages, your memory of it, and whether it
     checks on its own. Read only: the topic you're working in stays the one in view."""
     try:
         n = int(str(args.get("number", "")).strip().lstrip("#"))

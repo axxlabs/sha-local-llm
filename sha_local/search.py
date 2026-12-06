@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The app's topic filter (SPEC §7.4 "Filter"): which topics have a phrase, and how many of their items do,
+"""The app's topic filter (SPEC §7.4.51-53): which topics have a phrase, and how many of their items do,
 over the person's whole history on the computer (the device keeps only days of it). Never the model's: the
 person's own search, answered by code."""
 

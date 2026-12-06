@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Human pace in the browser (SPEC §3.4 "Looking like a person's browser").
+"""Human pace in the browser (SPEC §3.4.77-81).
 
 Before a click the mouse moves to the element in steps, with a bend and short pauses; approved typing goes one
 key at a time with uneven delays; a check card's taps are clicked the same way. This is fixed harness code run

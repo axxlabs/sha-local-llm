@@ -41,7 +41,7 @@ UNITS = [
 SERVICES = ["sha-agent", "sha-browser", "sha-llm"]
 BROWSER_IMAGE = "localhost/sha-browser:latest"
 LLM_IMAGE = "localhost/sha-llm:latest"  # the model server, from deploy/llm/Containerfile (SPEC §3.2)
-# The keys (SPEC §3.8.1): sealed by root in KEY_DIR, published unsealed for this account in KEY_RUN (memory).
+# The keys (SPEC §3.8.17-31): sealed by root in KEY_DIR, published unsealed for this account in KEY_RUN (memory).
 ACCOUNT = getpass.getuser()  # a release install's `sha`, or the developer's own login: both can share a computer
 KEY_DIR = Path(os.environ.get("SHA_KEY_DIR", "/etc/sha")) / ACCOUNT
 KEY_RUN = Path(os.environ.get("SHA_KEY_RUN", "/run/sha")) / ACCOUNT
@@ -110,7 +110,7 @@ def fetch_pin(url: str) -> str:
         return r.json()["gateway"]
 
 
-# ---- the data key (SPEC §3.8.1): sealed by root through the key helper, never stored in the clear
+# ---- the data key (SPEC §3.8.17-31): sealed by root through the key helper, never stored in the clear
 
 
 def seal_data_key(key: bytes, name: str = "data-key") -> str:
@@ -204,7 +204,7 @@ def profiles_password(data_key: bytes) -> str:
 
 
 def ensure_profiles(data_key: bytes | None = None, force: bool = False) -> None:
-    """The key of the encrypted folder for each person's browser profile (SPEC §3.4 "Browser profiles"): derived
+    """The key of the encrypted folder for each person's browser profile (SPEC §3.4.64-69): derived
     from the data key and sealed to this computer like it. The browser container makes and mounts the folder
     itself (gocryptfs), so the decrypted files never exist on the host."""
     if PROFILES_KEY_CRED.exists() and not force:
@@ -298,7 +298,7 @@ def coredump_storage() -> str:
 
 
 def exposure_warnings(data: Path) -> list[tuple[str, str]]:
-    """Where memory or data can reach a disk unencrypted (SPEC §3.8.1): label, what to do. Warnings, never
+    """Where memory or data can reach a disk unencrypted (SPEC §3.8.17-31): label, what to do. Warnings, never
     failures."""
     out: list[tuple[str, str]] = []
     for line in read_host("/proc/swaps").splitlines()[1:]:
@@ -375,7 +375,7 @@ def cmd_init(a) -> None:
     HOME_CONFIG.chmod(0o600)
     from .migrations import start
 
-    start(HOME_DATA)  # born at today's storage version (SPEC §3.8.3)
+    start(HOME_DATA)  # born at today's storage version (SPEC §3.8.32-37)
     HOME_DATA.chmod(0o700)
     print(f"Wrote {HOME_CONFIG} (model {model}).")
     if (label := fit(model, *machine(), a.device)) != "fits":
@@ -429,7 +429,7 @@ RAM_KEPT = 1  # GiB below the RAM (MemTotal, rounded down) where the model serve
 
 
 def memory_limits(ram: int) -> dict[str, str]:
-    """The model server's MemoryMax (SPEC §3.2 "Memory"), from the RAM (GiB): a last resort, never a throttle.
+    """The model server's MemoryMax (SPEC §3.2.34), from the RAM (GiB): a last resort, never a throttle.
     The cgroup counts the page cache of the mmapped weights; a cap under weights + server RSS would force constant
     reclaim and re-reads (a 16 GB computer runs ~13 GB of Q4 weights), so there's no MemoryHigh and MemoryMax is
     the RAM less 1 GB: the rest of the computer always holds more than that, so global reclaim comes first and the
@@ -479,7 +479,7 @@ PRESET_FILE = re.compile(r"^(?:model|mmproj)\s*=\s*(\S+)$")
 
 
 def cache_ram(text: str, config: Config) -> str:
-    """Each preset's `cache-ram` (SPEC §3.2 "The prompt cache in RAM"): from this machine's card and RAM and the
+    """Each preset's `cache-ram` (SPEC §3.2.39): from this machine's card and RAM and the
     preset's files (`models.cache_ram`), after the preset's last setting. A shipped model's size is its pinned
     files'; a local preset's, its files' on disk, and it's left alone when they aren't here or it sets its own."""
     from . import models
@@ -579,7 +579,7 @@ def install() -> None:
         check=True,
     )
     move_user_creds()
-    ensure_profiles()  # each person's browser profile, encrypted (SPEC §3.4 "Browser profiles")
+    ensure_profiles()  # each person's browser profile, encrypted (SPEC §3.4.64-69)
     for name, text in render_units(config).items():
         (QUADLET_DIR / name).write_text(text)
     BROWSER_CONFIG.write_text(render_browser_config(config))
@@ -749,7 +749,7 @@ def cmd_rename(a) -> None:
     admin({"cmd": "rename", "account": a.account, "name": a.name})
 
 
-# ---- mail (SPEC §3.4 "Email")
+# ---- mail (SPEC §3.4.29-37)
 
 
 # What a sign-in that didn't connect says (tools/google_connect.py); the app has its own words.

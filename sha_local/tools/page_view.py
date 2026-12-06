@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The page as the model reads it (SPEC §3.4 "The page the model reads"): Playwright's snapshot, its YAML as it is
+"""The page as the model reads it (SPEC §3.4.70-71): Playwright's snapshot, its YAML as it is
 less the lines that say nothing, in parts when it's long.
 
 The snapshot is the format models working through Playwright MCP were trained on: roles, names, references,

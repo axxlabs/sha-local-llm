@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Reading documents (SPEC §3.4 "Documents"): PDFs page by page, scans as images, text in parts."""
+"""Reading documents (SPEC §3.4.58): PDFs page by page, scans as images, text in parts."""
 
 from __future__ import annotations
 

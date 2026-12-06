@@ -36,7 +36,7 @@ FILES = "https://github.com/axxlabs/sha-local-llm/releases/download/release-{rel
 SIGNER = "release@axxlabs.ai"
 NAMESPACE = "sha-release"
 ARCHIVE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$")
-# What the root side of an install is (SPEC §3.8.1, §10.2): deploy/sha-key and its unit, installed by
+# What the root side of an install is (SPEC §3.8.17-31, §10.2): deploy/sha-key and its unit, installed by
 # deploy/setup-key.sh. A release says in its manifest which version it needs; the updater can't change root's
 # files, so it refuses to switch to a release that needs a newer one.
 ROOT_SETUP = 2
@@ -548,7 +548,7 @@ def run(
     root_installed=installed_root_setup,
 ) -> int | None:
     """Update to exactly `release`; returns the release now running, or None when nothing changed. It is only ever
-    a newer one: an older build refuses a data folder a newer one migrated (SPEC §3.8.3).
+    a newer one: an older build refuses a data folder a newer one migrated (SPEC §3.8.32-37).
     `healthy(seconds)`, `idle()`, `install_and_restart(release_dir)`, `stop()` and `root_installed()` come from the
     CLI (tests replace them)."""
     if RELEASE_NUMBER is None:

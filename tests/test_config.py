@@ -109,7 +109,7 @@ def run_helper(tmp_path: Path, *args: str, stdin: bytes = b"", tpm: bool = False
 
 
 def test_the_key_helper_seals_checks_and_publishes(tmp_path):
-    """SPEC §3.8.1: sealed by root in /etc/sha/<account>, published only in memory (/run/sha/<account>), 0400."""
+    """SPEC §3.8.17-31: sealed by root in /etc/sha/<account>, published only in memory (/run/sha/<account>), 0400."""
     key = bytes(range(32))  # binary, a NUL included
     r = run_helper(tmp_path, "seal", "alice", "data-key", stdin=key, tpm=True)
     assert r.returncode == 0, r.stderr

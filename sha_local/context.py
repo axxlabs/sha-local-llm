@@ -129,7 +129,7 @@ def context_block(account: Account, timezone: str, household: str, now: dt.datet
 
 
 def active_topics(account: Account) -> str:
-    """The topics that go on without the person in them, so the model knows they exist (SPEC §4.1 "Context")."""
+    """The topics that go on without the person in them, so the model knows they exist (SPEC §4.1.35-36)."""
     lines = topics.context_lines(account)
     return ("Topics going on in the background:\n" + "\n".join(lines) + "\n\n") if lines else ""
 
@@ -380,7 +380,7 @@ def _stub(task: list[dict], units: list[list[int]]) -> list[str]:
                 task[i] = {"role": "user", "content": SHOT_CUT, "_kind": "image", "_cut": True}
                 continue
             text = results.stub(m["_handle"], m.get("content") or "")
-            if m.get("_skill"):  # the skill added with it stays (SPEC §3.5 "Skills")
+            if m.get("_skill"):  # the skill added with it stays (SPEC §3.5.8-11)
                 text += "\n\n" + m["_skill"]
             task[i] = {**m, "content": text, "_cut": True}
             handles.append(m["_handle"])
@@ -388,7 +388,7 @@ def _stub(task: list[dict], units: list[list[int]]) -> list[str]:
 
 
 def cut(prompt: Prompt, hard: bool = False) -> dict:
-    """Cut the prompt to `CUT_TO` of what it may hold (SPEC §4 "Cuts"), in the log itself: every stored result
+    """Cut the prompt to `CUT_TO` of what it may hold (SPEC §4.2.7-10), in the log itself: every stored result
     and screenshot from before the model's latest step becomes a stub (its handle, its first lines); then, if
     that isn't enough, the topic's older turns are hidden (`Prompt.shrink`). `hard` (the server refused the
     prompt): the latest step's results go too. What was cut: {"results": handles, "turns": bool}; empty when
@@ -417,7 +417,7 @@ def cut(prompt: Prompt, hard: bool = False) -> dict:
 
 def notes_of(reply: str) -> str:
     """The model's answer to `BEFORE_CUT` or `AT_LIMIT` as notes: "" for none. Its words, from what it read:
-    untrusted like a page (neutralised here, and its addresses never count as shown, SPEC §5.2 rule 7)."""
+    untrusted like a page (neutralised here, and its addresses never count as shown, SPEC §5.2.24-32)."""
     text = markers.neutralise(str(reply or "").strip())
     if text.upper().strip(" .[]*") in ("", "NONE"):
         return ""
@@ -438,7 +438,7 @@ def _text(m: dict) -> str:
 
 
 def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:
-    """What the model was given at a request's start, for its Details (SPEC §7.4 "Details"), each part labelled so
+    """What the model was given at a request's start, for its Details (SPEC §7.4.37-39), each part labelled so
     the person sees what was in view, what was cut and what came from memory. The system prompt is the same on every
     request: its size only. The newest message is the task's first; anything before it after the topic's messages
     is the notes (`with_notes`)."""
@@ -478,7 +478,7 @@ def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:
 
 _ALONE = ("System prompt", "Context", "Cut here", "sha's notes on this topic", "This message")
 
-# The prompt bar's parts (SPEC §7.4 "The prompt bar"), in its order, from Details' sections.
+# The prompt bar's parts (SPEC §7.4.40-42), in its order, from Details' sections.
 PARTS = ("system", "tools", "context", "topic", "notes", "request")
 _PART_OF = (
     ("System prompt", "system"),
@@ -556,7 +556,7 @@ DETAILS_CHARS = 16_000  # one request's details, the newest steps kept
 
 
 def did_note(record: object) -> str:
-    """What an earlier request changed, after its answer (SPEC §4 "What a request did"): a turn kept before its
+    """What an earlier request changed, after its answer (SPEC §4.2.25-29): a turn kept before its
     steps were (2026-11-29). Without it, a fact saved in a request that then ran out of steps looked still to do,
     and was asked twice more (2026-11-26)."""
     if not isinstance(record, list) or not record:
@@ -587,7 +587,7 @@ NOT_KEPT = "[result not kept]"  # a result from before results were stored
 
 
 def _result(step: dict) -> str:
-    """A tool call's result as a later request sees it (SPEC §4 "Request details"): the stub of a stored one (its
+    """A tool call's result as a later request sees it (SPEC §4.2.25-29): the stub of a stored one (its
     handle, which `result_read` still reads, and its first lines), a short one whole; from before results were
     kept, or a call that never returned, "[result not kept]" and an error's words. Then what the call changed
     (a change's own short result isn't kept: it only says the same, with advice for that moment)."""
@@ -607,7 +607,7 @@ def _result(step: dict) -> str:
 
 
 def _calls(turn: dict, n: int) -> list[list[dict]]:
-    """An earlier request's tool-calling model calls as chat messages (SPEC §4 "Request details"): each an assistant
+    """An earlier request's tool-calling model calls as chat messages (SPEC §4.2.25-29): each an assistant
     message with its calls, its thinking as its text, then one tool message per call (`_result`). Model calls
     without tool calls (the answer, a draft sent back) aren't in it."""
     groups: list[list[dict]] = []
@@ -685,9 +685,9 @@ def record_turn(
     steps: list[dict] | None = None,
     notes: list[str] | None = None,
 ) -> dict:
-    """One exchange in topic `topic`. `record`: what the request changed (SPEC §4 "What a request did"); `steps`:
-    its model calls and tool calls (§4 "Request details"); `notes`: what its model kept at each cut and at the
-    step limit (§4 "Notes"), the newest TURN_NOTES_CHARS; all shown with the answer to later requests in the
+    """One exchange in topic `topic`. `record`: what the request changed (SPEC §4.2.25-29); `steps`:
+    its model calls and tool calls (§4.2.25-29); `notes`: what its model kept at each cut and at the
+    step limit (§4.2.15-19), the newest TURN_NOTES_CHARS; all shown with the answer to later requests in the
     topic."""
     conv = account.load_context()
     now = time.time()

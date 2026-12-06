@@ -37,10 +37,10 @@ class ToolResult:
     error: bool = False
     full: str = field(default="", repr=False)  # a page before it was cut to fit, for the harness's own checks
     # What it changed, in one line, when it did (sent, saved, clicked, typed): kept in the request's record
-    # (SPEC §4 "What a request did"). Empty: it only read.
+    # (SPEC §4.2.25-29). Empty: it only read.
     did: str = ""
     # The stored result this one is, when it's one read again (`result_read`): cut later, its stub names that
-    # handle and nothing is stored twice (SPEC §4 "Results are stored whole"). Empty: the agent stores it.
+    # handle and nothing is stored twice (SPEC §4.2.11-14). Empty: the agent stores it.
     handle: str = ""
     # The address it opened, when it isn't the one the call gave (a link's ref, a shortened address, a bare address
     # of a page shown with its query): in the request's record and its line, so the person sees the real one.
@@ -87,7 +87,7 @@ class Tool:
     parameters: dict
     handler: Handler
     # Its results show outside content (pages, search results, mail, documents, events): the addresses in them
-    # count as shown to the task (SPEC §5.2 rule 7). Others (errors, echoes, sha's own notes) never do.
+    # count as shown to the task (SPEC §5.2.24-32). Others (errors, echoes, sha's own notes) never do.
     shows: bool = False
 
     def spec(self) -> dict:
@@ -142,7 +142,7 @@ class Registry:
         except Exception as e:  # a failing tool must not end the task; the model can adjust
             logs.failed(log, "tool %s failed", name)
             return ToolResult(f"{name} failed: {type(e).__name__}: {str(e)[:300]}", error=True)
-        result.text = neutralise(result.text)  # no harness marker comes from outside (SPEC §9 "Markers")
+        result.text = neutralise(result.text)  # no harness marker comes from outside (SPEC §9.3)
         if ctx.task.secrets:
             result.text = redact(result.text, ctx.task.secrets)
         if not result.error:

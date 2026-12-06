@@ -144,7 +144,7 @@ def test_browser_results_flag_http_errors():
 
 
 def test_the_browser_looks_like_a_persons(tmp_path, monkeypatch):
-    """SPEC §3.4 "Looking like a person's browser", test 20: headed, its own User-Agent, the household's ways."""
+    """SPEC §3.4.77-81, test 20: headed, its own User-Agent, the household's ways."""
     from sha_local import cli
     from sha_local.config import Config
 
@@ -213,7 +213,7 @@ def test_units_render_with_sandboxing(tmp_path, monkeypatch):
     assert "/documents" not in agent
     assert "Volume=/run/user/1000/sha-gateway:/run/user/1000/sha-gateway" in agent
     assert "Internal=true" in units["sha-internal.network"]
-    # The data key: published in memory by the root helper at boot, mounted read-only (SPEC §3.8.1).
+    # The data key: published in memory by the root helper at boot, mounted read-only (SPEC §3.8.17-31).
     assert f"Volume={cli.KEY_RUN}/data-key:/run/sha/data-key:ro" in agent
     # The key never travels in the environment: the only variables are the build's stamp (SPEC §10.2) and the
     # machine's card and RAM, for which models it may download (§3.2).
@@ -227,7 +227,7 @@ def test_units_render_with_sandboxing(tmp_path, monkeypatch):
     for text in units.values():
         assert not re.search(r"@[A-Z_]+@", text)
     # Memory: the model goes first under pressure, is held to the RAM less 1 GB, and a killed model process
-    # leaves the server up, so the agent can go back to the model before (§3.2 "Trying a model").
+    # leaves the server up, so the agent can go back to the model before (§3.2.23-27).
     assert "PodmanArgs=--oom-score-adj=900" in llm and "OOMScoreAdjust=900" in llm and "OOMPolicy=continue" in llm
     assert "MemoryHigh=" not in llm  # the weights' page cache counts: a soft cap would throttle a model that fits
     assert "MemoryMax=124G" in llm and "MemorySwapMax=4G" in llm
@@ -314,7 +314,7 @@ def test_every_model_has_a_preset_and_files_and_the_server_gets_every_preset(tmp
 
 
 def test_the_prompt_cache_in_ram_is_as_large_as_the_machine_allows(tmp_path, monkeypatch):
-    """SPEC §3.2 "The prompt cache in RAM": what the RAM has left after the system (4 GB), the server (1 GB) and
+    """SPEC §3.2.39: what the RAM has left after the system (4 GB), the server (1 GB) and
     the weights that run from RAM; 2 GB at least (an entry that doesn't fit is skipped: seen, a 1 GB cache kept
     nothing), 16 GB at most; with the weights' page cache it stays under the unit's MemoryMax (RAM less 1 GB)."""
     from sha_local import cli, models
@@ -415,7 +415,7 @@ def test_every_image_is_pinned_by_digest():
 
 
 def test_the_model_server_is_built_from_a_pinned_llama_cpp(tmp_path, monkeypatch):
-    """SPEC §3.2 "The model server's build": Prism ML's release, named by its commit and held to its SHA-256 (a
+    """SPEC §3.2.13-16: Prism ML's release, named by its commit and held to its SHA-256 (a
     download with another hash fails the build), on a base pinned by digest; `sha install` builds it and the unit
     runs that image."""
     from sha_local import cli

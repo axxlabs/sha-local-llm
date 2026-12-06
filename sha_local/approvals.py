@@ -8,7 +8,7 @@ expiry, `stop` and errors never run the action (default deny), and what the pers
 is exactly what runs.
 
 Each card's state is a record on disk (cards.py): open, then closed once, before anything else happens. The app
-draws a topic's open card from that record, never from what it finds in its cache (SPEC §5.3 "A card's life").
+draws a topic's open card from that record, never from what it finds in its cache (SPEC §5.3.10-15).
 """
 
 from __future__ import annotations

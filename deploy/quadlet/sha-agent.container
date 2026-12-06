@@ -10,7 +10,7 @@ Image=@AGENT_IMAGE@
 Network=sha-internal.network
 Network=sha-egress.network
 SecurityLabelDisable=true
-# The GPU, only to read its load and temperature for the app's header (SPEC §7.4 "Live diagnostics"); the model
+# The GPU, only to read its load and temperature for the app's header (SPEC §7.4.43); the model
 # runs in sha-llm. Left out with [models] device = "cpu" (SPEC §3.2): the card is another install's then.
 @GPU@
 DropCapability=ALL
@@ -21,7 +21,7 @@ Volume=@DATA@:/data
 # Read-write: Settings → Model downloads a model here (SPEC §3.2, §3.6). The model server mounts it read-only.
 Volume=@MODELS@:/models
 Volume=@CONFIG@:/config/config.toml:ro
-# The data key (SPEC §3.8.1): unsealed at boot by sha-key.service into memory, readable only by this account.
+# The data key (SPEC §3.8.17-31): unsealed at boot by sha-key.service into memory, readable only by this account.
 Volume=@KEY_RUN@/data-key:/run/sha/data-key:ro
 @GATEWAY_VOLUME@
 PodmanArgs=--memory=2g --pids-limit=256

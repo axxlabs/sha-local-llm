@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Dates and times, in one place (SPEC §3.5 "Dates", §3.4).
+"""Dates and times, in one place (SPEC §3.5.12, §3.4).
 
 - The household's time zone (`tz`, `now`).
 - What tools take, and cards show for editing: `YYYY-MM-DD HH:MM`, or `YYYY-MM-DD` for a whole day (`parse_local`,

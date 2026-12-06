@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Signing in and human checks, done by the person on cards (SPEC §3.4 "Signing in", §5.8): the model never
+"""Signing in and human checks, done by the person on cards (SPEC §3.4.91-92, §5.8): the model never
 sees what they type."""
 
 from __future__ import annotations

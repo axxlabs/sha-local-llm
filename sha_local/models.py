@@ -129,7 +129,7 @@ CACHE_RAM_MIB = (2048, 16384)  # the prompt cache in RAM: at least an entry's wo
 
 def cache_ram(size: int, vram: int, ram: int, device: str) -> int | None:
     """The model server's prompt cache in RAM for a model of `size` bytes on this machine (`--cache-ram`, MiB; SPEC
-    §3.2 "The prompt cache in RAM"): what the RAM has left after the system's share (SYSTEM_GIB), the server's own
+    §3.2.39): what the RAM has left after the system's share (SYSTEM_GIB), the server's own
     (SERVER_GIB) and the weights that don't fit on the card and run from RAM. The cache is what a topic, a person or
     a `for_each`'s parent comes back to instead of reading its prompt again, so it's as large as the machine allows,
     up to 16 GB; never under 2 GB, because an entry is 1.5-6 GB (its slot's state and context checkpoints) and one
@@ -328,7 +328,7 @@ class ModelChoice:
         return model in self.models and model in await self.available() and self.files_here(model)
 
     async def trial(self, model: str) -> str:
-        """Load the model, and make it the household's only once it loaded (SPEC §3.2 "Trying a model"): `loaded`,
+        """Load the model, and make it the household's only once it loaded (SPEC §3.2.23-27): `loaded`,
         or `failed`/`timeout` (back on the model before), `cancelled`, or `busy` while another is tried."""
         if self._trial is not None:
             return "busy"

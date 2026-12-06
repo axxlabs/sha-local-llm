@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Email (SPEC §3.4 "Email", §5.5, test 15), against a fake Gmail with two mailboxes."""
+"""Email (SPEC §3.4.29-37, §5.5, test 15), against a fake Gmail with two mailboxes."""
 
 from __future__ import annotations
 
@@ -322,7 +322,7 @@ def test_the_documents_feature_is_gone(registry, tmp_path):
 
 
 async def test_several_accounts_are_all_searched_and_each_email_answers_from_its_own(google, two, config):
-    """SPEC §3.4 "Connections": a second Gmail account for the same person."""
+    """SPEC §3.4.46-48: a second Gmail account for the same person."""
     fe, _ = two
     gapi.add_connection(fe, "gmail", "fe.work@example.com", "rt-fe2", list(gapi.SCOPES))
     assert gapi.addresses(fe) == ["fe@example.com", "fe.work@example.com"]
@@ -379,7 +379,7 @@ async def test_a_new_email_needs_a_subject(google, two, config):
 
 
 async def test_a_search_is_googles_own_page_read_in_the_browser(two, config):
-    """SPEC §3.4 "Web search": Google's results page, its answer box first, as Playwright's YAML; not a list of
+    """SPEC §3.4.23-24: Google's results page, its answer box first, as Playwright's YAML; not a list of
     links (seen: a drive time took three cards, then a typed search on google.com, to reach Google's answer)."""
     import mcp.types as mt
 
@@ -484,7 +484,7 @@ def given(account, *scopes) -> None:
 
 
 async def test_each_tool_uses_only_the_permissions_given_and_says_which_is_missing(google, two, config):
-    """SPEC §3.4 "Connections" (2026-12-03: the person chooses what to give, and sha copes): a tool needing a
+    """SPEC §3.4.46-48 (2026-12-03: the person chooses what to give, and sha copes): a tool needing a
     permission that wasn't given says which one and how to add it, and calls nothing at Google."""
     fe, _ = two
     ctx = ctx_for(fe, config)

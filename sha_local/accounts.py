@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Axxlabs Limited
 """Accounts (people), their devices and their files (SPEC §3.8). Nothing here is ever uploaded.
 
-Every file is encrypted at rest through the data folder's vault (SPEC §3.8.1).
+Every file is encrypted at rest through the data folder's vault (SPEC §3.8.17-31).
 
 An account is a person on this computer: a random id, a display name, a random routing tag (the gateway counts
 tags for billing and learns nothing else), memories, the transcript and the context. Each device of the account
@@ -103,7 +103,7 @@ class Account:
     created: int = field(default_factory=lambda: int(time.time()))
     seq: int = 0
     devices: dict[str, Device] = field(default_factory=dict)
-    history_days: int | None = None  # how long the computer keeps this person's history; None: forever (§3.8.1)
+    history_days: int | None = None  # how long the computer keeps this person's history; None: forever (§3.8.10-15)
 
     @property
     def address(self) -> str:
@@ -177,7 +177,7 @@ class Account:
             out.append(item)
         return out[-limit:]
 
-    # ---- history length and clearing (SPEC §3.8.1)
+    # ---- history length and clearing (SPEC §3.8.10-15)
 
     def history_start(self) -> int:
         """The first sequence number still held: anything before it was deleted."""
@@ -216,7 +216,7 @@ class Account:
 
     def clear_history(self) -> None:
         """Delete the transcript, the audit, the conversation context, the stored results and every topic, with
-        whatever they were checking on (SPEC §3.8.1). Sequence and topic numbers carry on."""
+        whatever they were checking on (SPEC §3.8.17-31). Sequence and topic numbers carry on."""
         from . import cards, grants, topics
         from .tools import results
 

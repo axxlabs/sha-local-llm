@@ -130,7 +130,7 @@ def run_topic_now(account: Account, n: int, via: str) -> bool:
 
 
 class Browser:
-    """The person's own browser (SPEC §3.4 "Browser profiles"): it keeps everything in its own profile."""
+    """The person's own browser (SPEC §3.4.64-69): it keeps everything in its own profile."""
 
     def __init__(self, agent: Agent) -> None:
         self.agent = agent

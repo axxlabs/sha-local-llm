@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Skills, the model's own prompt file and the harness's markers (SPEC §3.5 "Skills", §9 "Markers", §5.2)."""
+"""Skills, the model's own prompt file and the harness's markers (SPEC §3.5.8-11, §9.3, §5.2)."""
 
 import datetime as dt
 

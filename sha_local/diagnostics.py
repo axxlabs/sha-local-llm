@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Live diagnostics for the app's header (SPEC §7.4 "Live diagnostics"): the computer's CPU load and
+"""Live diagnostics for the app's header (SPEC §7.4.43): the computer's CPU load and
 temperature, memory, and the GPU's load, temperature and memory, read every few seconds while someone has the app
 open. Read from the host's own counters: /proc and /sys (the container sees the host's), and NVIDIA's library
 (NVML) for an NVIDIA GPU (the agent has the GPU device for that, as the model server does). The GPU's load is the

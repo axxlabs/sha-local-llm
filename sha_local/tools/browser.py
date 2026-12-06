@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Axxlabs Limited
 """The browser: Playwright MCP behind the policy (SPEC §3.4, §5.2).
 
-One browser per person, each with its own profile folder in the encrypted mount (SPEC §3.4 "Browser profiles"),
+One browser per person, each with its own profile folder in the encrypted mount (SPEC §3.4.64-69),
 started by sha-browser's supervisor; one MCP connection to each: tabs, cookies, storage and logins never cross
 between people. The browser keeps everything itself, so nothing is exported or put back. A task only ever reaches
 its own account's browser, through `ctx.browser`; the model can't name another. A connection opens on the
@@ -246,7 +246,7 @@ async def ran(session, name: str, args: dict, action, ctx: ToolContext) -> ToolR
         return result
     if what:
         result.text = what + "\n\n" + result.text
-    if not result.error:  # the request's record (SPEC §4 "What a request did")
+    if not result.error:  # the request's record (SPEC §4.2.25-29)
         result.did = (what or name.removeprefix("browser_")) + (f" (on {action.site})" if action.site else "")
     return result
 

@@ -27,7 +27,7 @@ TimeoutStartSec=600
 # A model too big for this computer: its process is killed at MemoryMax (RAM less 1 GB, stamped by `sha install`),
 # a last resort only: the cgroup counts the weights' page cache, so a lower cap (or a MemoryHigh) would throttle a
 # model that fits. The model server stays up, marks that load failed, and the agent goes back to the model before
-# (SPEC §3.2 "Trying a model"). Swap: twice what a 16 GB computer was seen to use.
+# (SPEC §3.2.23-27). Swap: twice what a 16 GB computer was seen to use.
 OOMScoreAdjust=900
 OOMPolicy=continue
 MemoryMax=@MEMORY_MAX@

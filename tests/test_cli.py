@@ -39,7 +39,7 @@ def fake_host(root, swaps="", disk="[disabled]", cmdline="ro quiet", core="core"
 
 
 def test_exposure_warnings_name_what_reaches_a_disk_unencrypted(tmp_path, monkeypatch):
-    """SPEC §3.8.1: swap, hibernation, core dumps and the data folder on a plain disk are warnings."""
+    """SPEC §3.8.17-31: swap, hibernation, core dumps and the data folder on a plain disk are warnings."""
     from pathlib import Path
 
     from sha_local import cli

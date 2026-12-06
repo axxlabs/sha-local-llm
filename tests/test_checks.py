@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Checks on the final answer (SPEC §3.5.1): from the task's state, never from its words. The person audits the
+"""Checks on the final answer (SPEC §3.5.13-18): from the task's state, never from its words. The person audits the
 text; the harness doesn't second-guess it with patterns."""
 
 from sha_local import checks

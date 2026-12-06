@@ -27,7 +27,7 @@ WRONG_VERSION = (
 )
 TOO_MANY_STEPS = "I couldn't finish that within my step limit."
 
-# Quick replies (SPEC §7.4 "Quick replies"): the model ends an answer with the replies the person may want to tap,
+# Quick replies (SPEC §7.4.30-33): the model ends an answer with the replies the person may want to tap,
 # one per line in <replies>…</replies>; the app shows them as buttons and a tap sends that text.
 REPLIES = re.compile(r"<replies>(.*?)(?:</replies>|$)", re.I | re.S)
 MAX_REPLIES = 4
@@ -46,7 +46,7 @@ def split_replies(text: str) -> tuple[str, list[str]]:
     return REPLIES.sub("", text).rstrip(), replies[:MAX_REPLIES]
 
 
-# Said in a topic when more of it left the model's view (SPEC §4.1 "A long topic").
+# Said in a topic when more of it left the model's view (SPEC §4.1.29-34).
 CUT_NOTE = "Older messages here are out of sha's view now; it reads them again when it needs to."
 
 EDIT_UNCLEAR = "I couldn't use those values. Check the card and tap Approve or Decline again."
@@ -96,7 +96,7 @@ def signed(text: str, name: str = "", medium: str = "email", limit: int | None =
     return f"{text}{sep}{sig}".strip()
 
 
-# A tool the model starts using, as a grey line in the chat (SPEC §7.4 "Tools used"). None: not shown (the time,
+# A tool the model starts using, as a grey line in the chat (SPEC §7.4.37-39). None: not shown (the time,
 # a message it sends mid-task, which shows itself).
 TOOL_LABELS = {
     "web_search": "web search",
@@ -132,7 +132,7 @@ def tool_label(name: str) -> str | None:
     return next((label for prefix, label in TOOL_GROUPS if name.startswith(prefix)), name.replace("_", " "))
 
 
-# What every tool call did, as the person reads it in the chat (SPEC §7.4 "What sha did"): one line per call,
+# What every tool call did, as the person reads it in the chat (SPEC §7.4.34-36): one line per call,
 # from the call itself, never the model's words. A call that changed something says it in its own words (its
 # `did`); the others say what they looked at. Email and calendar reads never show what they found.
 def _host(url: str) -> str:
@@ -147,7 +147,7 @@ def _brief(text: str, limit: int = 80) -> str:
 
 
 def skill_line(name: str) -> str:
-    """A skill read, by the model or added by sha for a site or tool (SPEC §3.5 "Skills"): its file's name."""
+    """A skill read, by the model or added by sha for a site or tool (SPEC §3.5.8-11): its file's name."""
     return f"Read skill {name}.md"
 
 
@@ -196,7 +196,7 @@ def each_start(of: int) -> str:
 
 
 def each_progress(n: int, of: int) -> str:
-    """A `for_each` line while its items run (SPEC §7.4 "Action lines")."""
+    """A `for_each` line while its items run (SPEC §7.4.34-36)."""
     return f"Working through {of} items: item {n} of {of}"
 
 
@@ -234,7 +234,7 @@ def call_line(name: str, args: dict, failed: bool) -> str:
     return line + (" (didn't work)" if failed else "")
 
 
-# A wakeup that didn't finish (SPEC §4.1 "A check that fails"): said once in its topic, and once when it works again
+# A wakeup that didn't finish (SPEC §4.1.20-22): said once in its topic, and once when it works again
 CHECK_FAILED = "This topic's check didn't finish: {why}."
 CHECK_AGAIN = " It tries again at its next time."
 CHECK_WORKS = "This topic's checks work again."

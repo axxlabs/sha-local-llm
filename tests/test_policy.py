@@ -103,7 +103,7 @@ def test_the_gate(call, facts, outcome):
 
 
 def test_send_is_always_a_card():
-    """SPEC §5.2 rule 2: email, memories, changes in Drive; only Security's tick skips one (guard.check)."""
+    """SPEC §5.2.17-23: email, memories, changes in Drive; only Security's tick skips one (guard.check)."""
     assert decide(Action("send"), Facts()).outcome == "card"
     assert decide(classify(*nav("https://thefork.co.uk/")), Facts()).why == "open"
 
@@ -190,7 +190,7 @@ def test_the_model_never_hears_about_cards_or_trust():
 
 
 def test_typing_into_a_message_box_is_a_send_on_any_site():
-    """SPEC §5.2 rule 2: told by the field's own label on the page, not by a list of sites (seen: LinkedIn's
+    """SPEC §5.2.17-23: told by the field's own label on the page, not by a list of sites (seen: LinkedIn's
     messages went unsigned)."""
     from sha_local.policy.browser import sends_message
 
@@ -211,7 +211,7 @@ def test_typing_into_a_message_box_is_a_send_on_any_site():
 
 
 def test_chats_are_user_driven():
-    """SPEC §5.2 "Chats are user-driven": a message on any site, and anything typed on a chat site, is a card every
+    """SPEC §5.2.17-23: a message on any site, and anything typed on a chat site, is a card every
     time, with no "always" or trust unless the page named the chat; the open chat's name is cleaned to one short
     printable line."""
     from sha_local.policy import chats

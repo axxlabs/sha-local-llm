@@ -167,7 +167,7 @@ def set_level(account: Account, dest: str, new: str) -> bool:
 
 
 def link(account: Account, dest: str, to: str) -> bool:
-    """The person says this chat or address is the same person as another (SPEC §5.7 "Same person"): one row, one
+    """The person says this chat or address is the same person as another (SPEC §5.7.7): one row, one
     trust. Both must be people a card went to. What was linked to `dest` follows it. The trust is the lower of the
     two, so linking never trusts more than either did."""
     found = _load(account)

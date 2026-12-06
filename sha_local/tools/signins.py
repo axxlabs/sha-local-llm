@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Axxlabs Limited
 """What sha notes about each person's browser (SPEC §3.4).
 
-The browser itself remembers everything, in the person's own profile folder (SPEC §3.4 "Browser profiles"):
+The browser itself remembers everything, in the person's own profile folder (SPEC §3.4.64-69):
 nothing is exported or put back. This module keeps only sha's note about it, encrypted in the account's folder:
 the page that was open last (where a new, blank window picks up). Whether a site is signed in is the page's to
 say (a session can end), so it isn't noted. The sites the browser keeps data for are read from the browser, and a

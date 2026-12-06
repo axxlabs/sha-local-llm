@@ -69,7 +69,7 @@ as_sha sh -c "cd '$DEST' && uv sync --frozen --no-dev -q"
 ln -sfn "$RELEASE" "$HOME_SHA/releases/current"
 chown -h sha:sha "$HOME_SHA/releases/current"
 
-echo "3. The key helper (SPEC §3.8.1)"
+echo "3. The key helper (SPEC §3.8.17-31)"
 "$SRC/deploy/setup-key.sh" --owner sha
 
 echo "4. /usr/local/bin/sha"

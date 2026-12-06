@@ -101,7 +101,7 @@ def split_call(content: str) -> tuple[str, bool]:
 
 
 class Slots:
-    """Which of the model server's cache slots each person uses (SPEC §3.2 "Cache slots").
+    """Which of the model server's cache slots each person uses (SPEC §3.2.35-38).
 
     Every request starts with the same system prompt and tools, so the server's own choice (the slot whose cache
     matches best) put everyone in one slot, and each person's request threw out the other's conversation. Here each
@@ -163,7 +163,7 @@ class LLM:
         self.holder: str | None = None
         self.waiting: dict[str, int] = {}
         self.turn_owner: str | None = None  # whose task holds the model now (SPEC §3.3)
-        self.slots: Slots | None = None  # read from the server on the first call (SPEC §3.2 "Cache slots")
+        self.slots: Slots | None = None  # read from the server on the first call (SPEC §3.2.35-38)
         self.last_wrote: dict[str, float] = {}  # person → when they last wrote: who keeps a slot
         self.contexts: dict[str, int] = {}  # model → its context size, from its preset (SPEC §3.2)
         self.windows: dict[str, int] = {}  # model → what one request may hold, as the server itself says
@@ -277,7 +277,7 @@ class LLM:
             body["tool_choice"] = tool_choice
         if not thinking:
             # No thinking, by the sampler: a budget of 0 closes the thinking block at once, and the prompt is
-            # rendered as for any other call, so the cached prompt still matches (SPEC §3.2 "Cache slots"). The
+            # rendered as for any other call, so the cached prompt still matches (SPEC §3.2.35-38). The
             # template's own switch (`enable_thinking`) rewrites the start of the system prompt in some templates
             # (Qwen3.8's reasoning-effort line): seen, every title call read its whole prompt again (0% cached).
             body["reasoning_budget_tokens"] = 0

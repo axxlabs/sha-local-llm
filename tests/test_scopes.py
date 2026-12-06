@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The state model (SPEC §3.3 "State and its owners"): every field has an owner and says what each kind of run
+"""The state model (SPEC §3.3.21-25): every field has an owner and says what each kind of run
 gets of it."""
 
 from __future__ import annotations

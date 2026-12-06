@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""A person's Google connections (SPEC §3.4 "Connections"), for email, calendar and Drive.
+"""A person's Google connections (SPEC §3.4.46-48), for email, calendar and Drive.
 
 Each connection is a provider, an address and its refresh token, kept encrypted in the account's own folder and
 never shown to the model. The tools reach Google only through `request`, which picks the running account's
@@ -27,7 +27,7 @@ _G = "https://www.googleapis.com/auth/"
 READ, COMPOSE, MODIFY = _G + "gmail.readonly", _G + "gmail.compose", _G + "gmail.modify"
 EVENTS, CALENDARS = _G + "calendar.events", _G + "calendar.calendarlist.readonly"
 DRIVE = _G + "drive"
-# What the person chooses to give, by service (SPEC §3.4 "Connections", 2026-12-03: "the user will choose what
+# What the person chooses to give, by service (SPEC §3.4.46-48, 2026-12-03: "the user will choose what
 # permissions give, and the system can cope with that"). Each tool needs one scope, and uses only the connections
 # Google granted it to; a person can untick any box on Google's page too.
 SERVICES = {
@@ -85,7 +85,7 @@ _tokens: dict[tuple[str, str], tuple[str, float]] = {}  # (account id, address) 
 EMAIL = re.compile(r"[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+")  # one address, as a guest or a recipient (fullmatch)
 
 FILE = "mail.json"
-PROVIDERS = ("gmail",)  # SPEC §3.4 "Connections": each connection names its provider; only Gmail for now
+PROVIDERS = ("gmail",)  # SPEC §3.4.46-48: each connection names its provider; only Gmail for now
 
 
 class NotConnected(Exception):
@@ -96,7 +96,7 @@ def client_file(vault: Vault):
     return vault.root / "keys" / "google-oauth.json"
 
 
-# ---- a person's connections (SPEC §3.4 "Connections"): several, each a provider, an address and its token
+# ---- a person's connections (SPEC §3.4.46-48): several, each a provider, an address and its token
 
 
 def connections(account, scope: str | None = None) -> list[dict]:

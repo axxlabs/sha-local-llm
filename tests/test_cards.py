@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""SPEC §5.3 "A card's life", §6.6: a card's state is a record on the computer, open then closed once; a topic's
+"""SPEC §5.3.10-15, §6.6: a card's state is a record on the computer, open then closed once; a topic's
 `open_card` comes from it, and the app gets it whole at every sync."""
 
 from __future__ import annotations

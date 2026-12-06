@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Storage versions (SPEC §3.8.3): every folder starts at the baseline; numbered scripts after it, each run once."""
+"""Storage versions (SPEC §3.8.32-37): every folder starts at the baseline; numbered scripts after it, each run once."""
 
 from __future__ import annotations
 
@@ -178,7 +178,7 @@ def test_the_welcome_message_is_removed_and_the_history_starts_after_it(tmp_path
 
 
 def test_connections_from_before_the_choice_keep_every_permission_they_had(tmp_path):
-    """m0020 (SPEC §3.4 "Connections"): connecting used to need every box ticked, so an old connection has all six;
+    """m0020 (SPEC §3.4.46-48): connecting used to need every box ticked, so an old connection has all six;
     one that already says what it has is left alone."""
     from sha_local.accounts import Accounts
     from sha_local.tools import google
@@ -262,7 +262,7 @@ def test_a_topic_stored_as_scheduled_is_a_plain_one(tmp_path):
 
 
 def test_a_topics_allowed_and_its_schedules_links_become_its_grants(tmp_path):
-    """m0024 (SPEC §5.3 "A topic's grants"): they move to grants/<topic>.json, kept; topics.json no longer has them."""
+    """m0024 (SPEC §5.3.16-20): they move to grants/<topic>.json, kept; topics.json no longer has them."""
     from sha_local import grants, topics
     from sha_local.accounts import Accounts
     from sha_local.policy import addresses

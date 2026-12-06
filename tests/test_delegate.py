@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""`delegate` (SPEC §3.3 "Sub-tasks"): one instruction in a run of its own, under the parent's rules: a `for_each`
+"""`delegate` (SPEC §3.3.32-44): one instruction in a run of its own, under the parent's rules: a `for_each`
 item without the list."""
 
 from __future__ import annotations
@@ -130,7 +130,7 @@ async def test_a_last_step_that_calls_a_tool_and_an_empty_reply_are_failures(age
 
 
 async def test_the_tree_has_one_budget_and_a_delegate_draws_from_it(agent, llm, chat, tools, monkeypatch):
-    """SPEC §3.3 "Step limits": a sub-task's calls come off the request's total."""
+    """SPEC §3.3.26-31: a sub-task's calls come off the request's total."""
     assert each.tree_calls(40) == 40 + each.MAX_ITEMS * each.ITEM_STEPS  # unchanged: no allowance of its own
     monkeypatch.setattr(each, "tree_calls", lambda own: 4)
     llm.call("delegate", instruction="Read the orders.")  # 1
@@ -279,7 +279,7 @@ async def test_a_message_during_a_sub_task_ends_it_and_the_parent_reads_it_next(
 
 
 async def test_its_line_comes_first_its_steps_go_under_it_and_its_records_are_nested(agent, llm, chat, tools, accounts):
-    """The chat's lines (SPEC §7.4 "Action lines") and the request's Details: as a `for_each`'s."""
+    """The chat's lines (SPEC §7.4.34-36) and the request's Details: as a `for_each`'s."""
     fe = person(accounts)
     agent.registry.add(Tool("peek", "", params(), lambda args, ctx: asyncio.sleep(0, ToolResult("ok"))))
     instruction = "Read order 11 and say what it cost, with the delivery and every line of the receipt, in pounds."

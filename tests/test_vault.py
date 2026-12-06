@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Encryption at rest (SPEC §3.8.1, test 14)."""
+"""Encryption at rest (SPEC §3.8.17-31)."""
 
 from __future__ import annotations
 

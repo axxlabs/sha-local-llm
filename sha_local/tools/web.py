@@ -59,7 +59,7 @@ async def fetch_url(args: dict, ctx: ToolContext) -> ToolResult:
 
 
 async def web_search(args: dict, ctx: ToolContext) -> ToolResult:
-    """Google's own results page, read in the person's browser (SPEC §3.4 "Web search"): its answer box first
+    """Google's own results page, read in the person's browser (SPEC §3.4.23-24): its answer box first
     (directions, weather, opening hours, prices…), then the results. A list of links from a search proxy never
     had those (seen: a drive time took three cards and a typed search on google.com)."""
     query = " ".join(str(args.get("query", "")).split())
@@ -67,12 +67,12 @@ async def web_search(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult("Give a search query.", error=True)
     if ctx.browser is None:
         return ToolResult("Searching needs the browser, which isn't available right now.", error=True)
-    # Its own rule (SPEC §5.2 rule 6): one "Search Google for this?" card with the words; never google.com's site
+    # Its own rule (SPEC §5.2.7-16): one "Search Google for this?" card with the words; never google.com's site
     # cards, and trusting google.com doesn't skip it.
     verdict = guard.check(ctx, Action("search"), "web_search")
     if verdict.outcome == "block":
         return guard.blocked(verdict.why)
-    if verdict.outcome == "card":  # SPEC §5.2 rule 6: the words that would go out, shown first
+    if verdict.outcome == "card":  # SPEC §5.2.7-16: the words that would go out, shown first
         fields = [Field("Search", query)]
         why = explain(verdict.why)
         decision, refused = await guard.ask(ctx, "action", "Search Google for this?", fields, why=why, allow="search")

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Stored results (SPEC §4 "Results are stored whole"): a handle for each, read again without fetching."""
+"""Stored results (SPEC §4.2.11-14): a handle for each, read again without fetching."""
 
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ async def test_result_read_gives_it_whole_or_the_lines_with_a_word(accounts):
     assert "row 4:" not in found.text and "row 20" not in found.text and found.handle == ""
     assert (await results.result_read({"id": "r1", "find": "kettle"}, ctx)).text == "“kettle” isn't in r1."
     assert (await results.result_read({"id": "r9"}, ctx)).error and (await results.result_read({"id": "7"}, ctx)).error
-    # an address a page showed counts as shown again (SPEC §5.2 rule 7); one in the model's own words never does
+    # an address a page showed counts as shown again (SPEC §5.2.24-32); one in the model's own words never does
     assert ("shop.example", "/orders/1007", (), ()) in task.seen_urls
     await results.result_read({"id": "r2"}, ctx)
     assert not any(k[0] == "made-up.example" for k in task.seen_urls)

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""How the browser looks to a site (SPEC §3.4 "Looking like a person's browser", test 20).
+"""How the browser looks to a site (SPEC §3.4.77-81, test 20).
 
     uv run python scripts/browser_check.py http://127.0.0.1:18931/mcp [--online]
 

@@ -149,7 +149,7 @@ async def send(
     image: Image | None = None,
 ) -> tuple[Decision, ToolResult | None]:
     """Something that goes out in the person's name or changes what they keep (an email, an event, a memory, a
-    change in Drive): a `send` for the gate (SPEC §5.2 rule 2), a card unless the person trusts that kind to those
+    change in Drive): a `send` for the gate (SPEC §5.2.17-23), a card unless the person trusts that kind to those
     people in Security, or ticked "always" on one for the same kind and people in this task (`to`: the
     addresses; `what`: the kind when not the card's, as changing an event). Then it runs as it is."""
     action = Action("send", what=what or kind, to=None if to is None else tuple(to))
@@ -162,14 +162,14 @@ async def send(
 
 
 async def open_address(ctx: ToolContext, url: str, tool: str) -> tuple[str, Verdict, ToolResult | None]:
-    """Opening an address, in the browser or by fetch_url, through the gate (SPEC §5.2 rule 7): the gate's verdict,
+    """Opening an address, in the browser or by fetch_url, through the gate (SPEC §5.2.24-32): the gate's verdict,
     and the result to return instead when it doesn't open."""
     url = ctx.task.short_urls.get(url, url)  # copied from the view, shortened: the address the page had
     action = open_action(url)
     verdict = check(ctx, action, tool)
     if verdict.outcome == "block":
         return url, verdict, blocked(verdict.why)
-    if verdict.url:  # a bare address of a page shown with its query: the shown one opens (SPEC §5.2 rule 7)
+    if verdict.url:  # a bare address of a page shown with its query: the shown one opens (SPEC §5.2.24-32)
         return verdict.url, verdict, None
     if verdict.outcome == "refuse":
         return url, verdict, ToolResult(made_up(url) if verdict.why == "made_up" else SEARCH_INSTEAD, error=True)

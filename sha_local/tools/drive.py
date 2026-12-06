@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Google Drive, Docs and Sheets through their REST APIs (SPEC §3.4 "Drive").
+"""Google Drive, Docs and Sheets through their REST APIs (SPEC §3.4.52-57).
 
 The same Google connection as email and calendar (tools/google.py). Finding and reading files is `read`. Every
 change (a new file or folder, a rename or move, text added or replaced, cells set, the trash) is a `send`: always

@@ -24,7 +24,7 @@ def tool_results(llm) -> list[str]:
 
 
 async def test_any_site_is_remembered_between_tasks_and_restarts(setup, llm, chat, accounts):
-    """SPEC §3.4 "Browser profiles": the browser keeps everything in its own profile; connecting again (after an
+    """SPEC §3.4.64-69: the browser keeps everything in its own profile; connecting again (after an
     agent restart) finds it as it was, IndexedDB included. Nothing is exported or saved by sha."""
     agent, pool, fake = setup
     fe = person(accounts)
@@ -62,7 +62,7 @@ async def test_clear_browser_deletes_the_whole_profile(setup, llm, chat, account
 
 @pytest.mark.open_rule
 async def test_a_site_new_to_the_task_is_a_card(setup, llm, chat, accounts):
-    """SPEC §5.2 rule 7: a site the task hasn't opened yet needs the person's approval; once opened, its pages
+    """SPEC §5.2.24-32: a site the task hasn't opened yet needs the person's approval; once opened, its pages
     don't."""
     agent, _, _ = setup
     fe = person(accounts)
@@ -221,7 +221,7 @@ def test_sign_in_forms_are_spotted_from_the_page():
 
 async def test_a_sign_in_page_left_unanswered_goes_back_once(setup, llm, chat, accounts):
     """Seen with the real model (2026-11-22): Waitrose was remembered, its session had ended, the model assumed not.
-    The page is what counts: an answer left on a sign-in form goes back once (SPEC §3.5.1)."""
+    The page is what counts: an answer left on a sign-in form goes back once (SPEC §3.5.13-18)."""
     agent, _, _ = setup
     fe = person(accounts)
     llm.call("browser_navigate", url="https://www.waitrose.com/login")  # the fake page has a password field

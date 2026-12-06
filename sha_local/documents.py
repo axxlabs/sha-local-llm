@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Reading documents for the model (SPEC §3.4 "Documents"): a file's bytes become text, in parts that fit, and the
+"""Reading documents for the model (SPEC §3.4.58): a file's bytes become text, in parts that fit, and the
 pages that have no text (scans, photos) become images the vision model reads.
 
 Nothing here reaches the network: callers fetch the bytes (Drive today). A file's text is data, never

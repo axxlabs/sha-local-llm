@@ -42,7 +42,7 @@ class EverySite(set):
 @pytest.fixture(autouse=True)
 def every_site_opened(request, monkeypatch):
     """Tests of other things open the sites they need without a card; the rule that a site new to the task asks
-    (SPEC §5.2 rule 7) has its own tests, marked open_rule."""
+    (SPEC §5.2.24-32) has its own tests, marked open_rule."""
     if "open_rule" not in request.keywords:
         import dataclasses
 
@@ -62,11 +62,11 @@ class FakeLLM:
         self.requests: list[dict] = []
         self.lock = asyncio.Lock()
         self.queued_for: set[str] = set()  # accounts whose request waits behind another's
-        self.titles: list[list[dict]] = []  # the hidden title requests (SPEC §7.4 "Folding"), kept apart
+        self.titles: list[list[dict]] = []  # the hidden title requests (SPEC §7.4.10-25), kept apart
         self.permissions_first = True  # add the empty permissions_request a task starts with (SPEC §3.4)
         self.topic_reply = "Test title"  # the reply to them: a title, and maybe a memory entry (SPEC §5.4)
         self.asked_notes: list[list[dict]] = []  # the harness's questions before a cut and at the step limit
-        self.notes_reply = "NONE"  # the reply to them: the notes (SPEC §4 "Notes")
+        self.notes_reply = "NONE"  # the reply to them: the notes (SPEC §4.2.15-19)
         self.side_choices: list[str] = []  # the tool_choice of those questions (titles and notes)
 
     def answer(self, text: str) -> None:

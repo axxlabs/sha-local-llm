@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Cards' states are records now (`cards.json`, SPEC §5.3 "A card's life"). A card in the transcript that never got a
+"""Cards' states are records now (`cards.json`, SPEC §5.3.10-15). A card in the transcript that never got a
 state (its task was killed with it open) is closed as stopped: its `approval_state` goes in its topic, and it's
 recorded with every other card's state, for a tap on it later. The topic-less "That approval isn't open any more."
 messages a tap on such a card got go: they showed as an "Untitled" topic."""

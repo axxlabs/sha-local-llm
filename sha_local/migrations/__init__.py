@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The data folder's versions (SPEC §3.8.3 "Storage versions"), like a database's migrations.
+"""The data folder's versions (SPEC §3.8.32-37), like a database's migrations.
 
 Every folder starts at BASELINE. Every change to what's stored after it is one numbered script here,
 `mNNNN_<what>.py`, with:

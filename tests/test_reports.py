@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Problem reports (SPEC §7.7, §11.10): exactly the chosen messages, tools only when asked, sent only after
+"""Problem reports (SPEC §7.7): exactly the chosen messages, tools only when asked, sent only after
 the person saw the draft."""
 
 import asyncio

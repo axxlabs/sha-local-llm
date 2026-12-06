@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Email through the Gmail REST API (SPEC §3.4 "Email", §5.5).
+"""Email through the Gmail REST API (SPEC §3.4.29-37, §5.5).
 
 Each account connects its own mailbox; the token is looked up from the account running the task, never from
 the model's arguments. Reading is `read`; sending and drafts are `send`
@@ -120,7 +120,7 @@ async def email_search(args: dict, ctx: ToolContext) -> ToolResult:
             )
         conns = [one]
     lines, failed = [], []
-    for conn in conns:  # every mailbox, unless one was named (SPEC §3.4 "Connections")
+    for conn in conns:  # every mailbox, unless one was named (SPEC §3.4.46-48)
         try:
             found = await gmail(ctx, "GET", "/messages", conn, params={"q": query, "maxResults": count})
         except NotConnected:

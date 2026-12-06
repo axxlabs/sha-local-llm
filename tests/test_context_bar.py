@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The context bar, live (SPEC §7.4 "The prompt bar", §6.5 `context`): a value after each model call of a run in a
+"""The context bar, live (SPEC §7.4.40-42, §6.5 `context`): a value after each model call of a run in a
 topic, with the call's cache and speeds from llama.cpp's answer; at most one a second per topic, the latest never
 lost; only to that account's devices, and kept for the next `sync`."""
 

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-# The browser container's start (SPEC §3.4 "Browser profiles"). Root here only long enough to step down: the
+# The browser container's start (SPEC §3.4.64-69). Root here only long enough to step down: the
 # encrypted profiles are mounted by gocryptfs running as the person (the container's user is theirs, keep-id) with
 # one capability, the mount; then the supervisor and every browser run as the person with no capabilities at all
 # and Chromium's own sandbox on. Every file on disk stays the person's (backups, Clear browser).

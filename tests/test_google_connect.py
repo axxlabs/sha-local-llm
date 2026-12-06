@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Connecting Google (SPEC §3.4 "Connecting"): one sign-in for `sha mail connect` and the app's Connect, against
+"""Connecting Google (SPEC §3.4.42-45): one sign-in for `sha mail connect` and the app's Connect, against
 a fake Google. The app gets the link and the address, never a token."""
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""What a run knows, by who owns it (SPEC §3.3 "State and its owners").
+"""What a run knows, by who owns it (SPEC §3.3.21-25).
 
 A run is one model loop: a person's request, a topic's wakeup, the topic's own run after a wakeup, or a sub-task
 (one item of a `for_each`, or a `delegate`). Its tools read and write one object, `TaskState` (`ctx.task`), which is
@@ -18,7 +18,7 @@ field has a row). Share by default: one fact, one object. Copy only what never c
 working memory.
 
 A child starts from a `brief` and ends with a `ChildResult`: text from outside the harness is neutralised on the
-way in and on the way back, here, once (SPEC §9 "Markers").
+way in and on the way back, here, once (SPEC §9.3).
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ class Page:
     page_parts: list[str] = field(default_factory=list)  # the latest long page or text, part by part
     parts_url: str = ""  # whose parts they are: the page in view, or a page fetch_url read
     parts_fence: str = "yaml"  # a page's snapshot is YAML; fetch_url's text is text
-    sign_in_page: str = ""  # the site, when the latest page is a sign-in form (SPEC §3.4 "Signing in")
+    sign_in_page: str = ""  # the site, when the latest page is a sign-in form (SPEC §3.4.91-92)
     challenge_page: str = ""  # the site, when the latest page shows an "are you human?" check
     banners_tried: set[tuple[str, str]] = field(default_factory=set)  # cookie banners closed: (page, button)
 
@@ -67,7 +67,7 @@ class Grants:
     # topic. It never lapses.
     allowed: set[str] = field(default_factory=set)
     # Addresses shown in the topic (links on pages, search results, the person's messages): opening one of these
-    # exactly isn't the model writing an address (SPEC §5.2 rule 7).
+    # exactly isn't the model writing an address (SPEC §5.2.24-32).
     seen_urls: set[tuple] = field(default_factory=addresses.Seen)
     # Addresses the page view shortened, as the model read them → as the page had them (tools/page_view.shorten)
     short_urls: dict[str, str] = field(default_factory=dict)
@@ -78,7 +78,7 @@ class Grants:
 
 @dataclass
 class Budget:
-    """The model calls a tree has left (SPEC §3.3 "Step limits"): every call under it takes one."""
+    """The model calls a tree has left (SPEC §3.3.26-31): every call under it takes one."""
 
     left: int = 0
     spent: int = 0

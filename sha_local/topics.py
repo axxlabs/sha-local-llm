@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Topics (SPEC §4.1 "Topics that wait", §7.4): the numbered threads of a person's chat, kept in `topics.json`.
+"""Topics (SPEC §4.1, §7.4): the numbered threads of a person's chat, kept in `topics.json`.
 
 Every chat item belongs to one topic (its `topic`, a number from 1, per person, never reused). A topic is opened by
 the person (typing with it open in the app) or started by a message typed with every topic collapsed; sha can
@@ -91,14 +91,14 @@ def update(account, n: int, fn: Callable[[dict], dict], quiet: bool = False) -> 
 
 def route(account, wanted: object, first: int = 0) -> int:
     """The topic a message the person typed goes to: the one open in their app (`wanted`), or a new one when every
-    topic was collapsed (SPEC §4.1 "Routing")."""
+    topic was collapsed (SPEC §4.1.23-24)."""
     if isinstance(wanted, int) and not isinstance(wanted, bool) and get(account, wanted) is not None:
         return wanted
     return new(account, first)
 
 
 def see(account, n: int, seq: int) -> int | None:
-    """The person saw topic n up to item `seq` on one of their devices (SPEC §4.1 "Seen"): it only moves on. The new
+    """The person saw topic n up to item `seq` on one of their devices (SPEC §4.1.25-28): it only moves on. The new
     mark, or None if there's no such topic."""
     entry = update(account, n, lambda e: {**e, "seen": max(int(e.get("seen", 0)), seq)}, quiet=True)
     return None if entry is None else int(entry["seen"])
@@ -127,7 +127,7 @@ def item_shown(account, item: dict) -> None:
 
 
 def touch(account, n: int, ts: float | None = None) -> None:
-    """Something happened in topic n: it moves to the end of its day in the app (SPEC §4.1 "Order and groups")."""
+    """Something happened in topic n: it moves to the end of its day in the app (SPEC §7.4.10-25)."""
     stamp = int(time.time() if ts is None else ts)
     update(account, n, lambda e: {**e, "last": stamp}, quiet=True)
 
@@ -142,8 +142,8 @@ def set_title(account, n: int, title: str, named: bool = False) -> dict | None:
 
 
 def set_prompt(account, n: int, parts: list[list], window: int) -> dict | None:
-    """What the topic's latest request's last model call held, by part, and the window it fits in (SPEC §7.4 "The
-    prompt bar")."""
+    """What the topic's latest request's last model call held, by part, and the window it fits in (SPEC
+    §7.4.40-42)."""
     prompt = {"window": int(window), "parts": parts}
     return update(account, n, lambda e: {**{k: v for k, v in e.items() if k != "used"}, "prompt": prompt})
 
@@ -167,7 +167,7 @@ def answered(account, n: int) -> dict | None:
 
 
 def clear(account) -> None:
-    """Every topic goes, and whatever they were checking on (Clear history, SPEC §3.8.1); numbers carry on."""
+    """Every topic goes, and whatever they were checking on (Clear history, SPEC §3.8.10-15); numbers carry on."""
     save(account, {"next": load(account)["next"], "topics": {}})
 
 
@@ -224,7 +224,7 @@ def for_app(entry: dict) -> dict:
 
 
 def context_lines(account) -> list[str]:
-    """The active topics, for the model's <context> (SPEC §4.1 "Context")."""
+    """The active topics, for the model's <context> (SPEC §4.1.35-36)."""
     out = []
     for e in active(account):
         what = ", ".join(

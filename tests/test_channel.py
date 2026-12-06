@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The end-to-end channel with a device played in Python (SPEC §6.4–§6.6, §11.5, §11.7)."""
+"""The end-to-end channel with a device played in Python (SPEC §6.4–§6.6)."""
 
 import asyncio
 import base64
@@ -455,7 +455,7 @@ async def until_tried(choice) -> None:
 
 
 async def test_a_model_is_tried_and_saved_only_once_it_loads(tmp_path, monkeypatch):
-    """SPEC §3.2 "Trying a model": the household hears "Trying…" (`load` loading), the new model is the
+    """SPEC §3.2.23-27: the household hears "Trying…" (`load` loading), the new model is the
     household's only once the model server says it loaded; one that fails or never loads leaves the one before,
     loaded again, and the choice isn't saved; Cancel goes back too."""
     from sha_local import models
@@ -904,7 +904,7 @@ async def test_diagnostics_go_only_to_a_device_showing_the_app_and_only_when_cha
 
 
 async def test_clear_history_deletes_every_topic_and_what_it_checked_on(tmp_path):
-    """Clear history (SPEC §3.8.1): the topics go too, with their schedules; numbers carry on."""
+    """Clear history (SPEC §3.8.10-15): the topics go too, with their schedules; numbers carry on."""
     from sha_local import topics
 
     rig = Rig(tmp_path)
@@ -945,7 +945,7 @@ async def test_delete_topic_removes_its_messages_turns_and_memory_on_every_devic
 
 
 async def test_seen_only_moves_on_and_every_device_gets_it(tmp_path):
-    """SPEC §4.1 "Seen": a topic seen on one device has no dot on the others; it's kept with the topic."""
+    """SPEC §4.1.25-28: a topic seen on one device has no dot on the others; it's kept with the topic."""
     from sha_local import topics
 
     rig = Rig(tmp_path)

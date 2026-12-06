@@ -18,7 +18,7 @@ def earlier_answers(llm) -> list[str]:
 
 
 def earlier_tool_messages(llm) -> list[str]:
-    """What earlier requests' tool calls show later ones (SPEC §4 "Request details")."""
+    """What earlier requests' tool calls show later ones (SPEC §4.2.25-29)."""
     return [m["content"] for m in llm.requests[-1]["messages"] if m["role"] == "tool"]
 
 
@@ -73,7 +73,7 @@ async def test_what_was_declined_or_only_read_is_not_in_the_record(agent, llm, c
     await settle(agent)
     assert earlier_answers(llm)[-1] == "OK."
     tools = earlier_tool_messages(llm)
-    assert tools[0] == "a page"  # the read is there, its short result whole (SPEC §4 "Request details")
+    assert tools[0] == "a page"  # the read is there, its short result whole (SPEC §4.2.25-29)
     assert "did:" not in str(tools)  # nothing changed
 
 
@@ -143,7 +143,7 @@ def notes_in(llm) -> list[str]:
 
 
 async def test_a_request_that_ran_out_of_steps_leaves_notes_and_handles_for_the_next(agent, llm, accounts):
-    """SPEC §3.3, §4 "Notes": at the step limit the harness asks the model what it found and what's left, at the
+    """SPEC §3.3, §4.2.15-19: at the step limit the harness asks the model what it found and what's left, at the
     end of its own prompt; "continue" then starts from those notes and can read the stored results again. Seen:
     a request out of steps had every order opened again by the next one, and the answer looped."""
     import dataclasses

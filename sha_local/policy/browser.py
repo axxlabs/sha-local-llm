@@ -68,7 +68,7 @@ SAFE_KEYS = {
 }
 
 
-# A message box (SPEC §5.2 rule 2), on any site: typing into it sends a message to someone, so it's a `send`, a
+# A message box (SPEC §5.2.17-23), on any site: typing into it sends a message to someone, so it's a `send`, a
 # card every time, trusted or not. Told by the page's own label of the field, never by a list of sites (seen
 # 2026-11-26: LinkedIn wasn't on the list, and its messages went unsigned, as ordinary typing).
 MESSAGE_BOX = re.compile(
@@ -258,7 +258,7 @@ def classify(name: str, args: dict, page_site: str = "", labels: list[str] | Non
 
 
 def open_action(url: str) -> Action:
-    """Opening an address: blocked, or an open (the gate decides which opens run, SPEC §5.2 rule 7)."""
+    """Opening an address: blocked, or an open (the gate decides which opens run, SPEC §5.2.24-32)."""
     site, why = check_url(url)
     if why:
         return Action("block", reason=why)

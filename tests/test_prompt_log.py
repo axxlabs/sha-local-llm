@@ -201,7 +201,7 @@ def test_the_title_question_is_the_runs_request_and_two_messages():
 
 
 async def test_a_long_topic_is_cut_once_deep_and_stays_cut_until_it_outgrows_its_budget(agent, llm, chat, accounts):
-    """The topic's turns (SPEC §4.1 "A long topic"): past their budget the oldest go until half of it is left, and
+    """The topic's turns (SPEC §4.1.29-34): past their budget the oldest go until half of it is left, and
     where the shown ones start is kept on the topic, so the next requests each start with the one before. Cut by
     one exchange at every request, the prompt changed near its start each time and the topic was read again."""
     fe = person(accounts)

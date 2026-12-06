@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""WhatsApp read and sent by fixed code in the person's browser (SPEC §3.4 "WhatsApp", §5.2 rule 2)."""
+"""WhatsApp read and sent by fixed code in the person's browser (SPEC §3.4.59-63, §5.2.17-23)."""
 
 import json
 
@@ -99,7 +99,7 @@ async def test_reading_opens_whatsapp_finds_the_chat_and_gives_its_latest_messag
 
 
 async def test_the_chat_is_found_in_the_list_never_by_typing_into_whatsapp(accounts, config):
-    """Everything typed on a chat site is the person's (SPEC §5.2 rule 2): finding a chat types nothing."""
+    """Everything typed on a chat site is the person's (SPEC §5.2.17-23): finding a chat types nothing."""
     code = whatsapp.find_code("Sam'); await page.goto('https://evil.example'); ('")
     assert "keyboard" not in code and ".fill(" not in code and ".type(" not in code
     assert "evil.example'); ('\")" not in code.split("JSON.parse(", 1)[0]  # the name only as a JSON literal
@@ -156,7 +156,7 @@ async def test_header_and_box_that_disagree_name_no_chat(accounts, config):
 
 
 async def test_sending_is_always_a_card_signed_for_the_chat_the_page_named(accounts, config):
-    """SPEC §5.2 rule 2 "Chats are user-driven": a card; nothing typed when declined."""
+    """SPEC §5.2.17-23 "Chats are user-driven": a card; nothing typed when declined."""
     fe = person(accounts)
     wa = FakeWhatsApp()
     declined = FakeApprovals()

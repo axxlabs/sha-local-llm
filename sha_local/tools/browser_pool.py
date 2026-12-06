@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The browser connections (SPEC §3.4 "Browser profiles"): one Playwright MCP per person, started by
+"""The browser connections (SPEC §3.4.64-69): one Playwright MCP per person, started by
 sha-browser's supervisor, reached only through that person's own `AccountBrowser`."""
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ class BrowserSession:
         self._task = asyncio.create_task(self._run())
 
     async def stop(self, timeout: float = 5) -> None:
-        """Close the connection. The person's browser and its profile stay (SPEC §3.4 "Browser profiles")."""
+        """Close the connection. The person's browser and its profile stay (SPEC §3.4.64-69)."""
         if not self._task or self._task.done():
             return
         if self.ready.is_set():
@@ -79,7 +79,7 @@ class BrowserSession:
 
 
 class BrowserPool:
-    """One browser per person, each with a real profile of its own (SPEC §3.4 "Browser profiles"), started by the
+    """One browser per person, each with a real profile of its own (SPEC §3.4.64-69), started by the
     browser container's supervisor; one MCP connection to each. The profile is the browser's own folder, in the
     encrypted mount: nothing is exported or put back, so a site keeps everything it stores (seen: WhatsApp Web's
     keys lost by an exported copy, and its link with them)."""
@@ -89,7 +89,7 @@ class BrowserPool:
         self._session = session
         self._supervise = supervise or self._post
         self._sessions: dict[str, BrowserSession] = {}
-        # What the harness last read of each person's open page (SPEC §3.3 "State and its owners"): kept with the
+        # What the harness last read of each person's open page (SPEC §3.3.21-25): kept with the
         # connection, so every run that drives the browser labels clicks and cards from the page that's open
         self._pages: dict[str, Page] = {}
 

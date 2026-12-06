@@ -353,7 +353,7 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
     # the topic reaches them only through it). Its count and start carry on.
     old = schedule_of(ctx.account, n) or {}
     kept = {k: old[k] for k in ("created", "checks", "last_how", "last_at") if k in old}
-    # Its wakeups open only addresses the topic was shown (SPEC §5.2 "Made-up addresses"; the topic's grants are
+    # Its wakeups open only addresses the topic was shown (SPEC §5.2.24-32; the topic's grants are
     # theirs too): one written from memory would be opened by every wakeup (seen: a tracking address, a 404, the
     # task ended).
     made_up = [u for u in _urls(prompt) if addresses.made_up(u, ctx.task.seen_urls)]

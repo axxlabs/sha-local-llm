@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""`for_each` (SPEC §3.3 "Sub-tasks"): each item a run of its own, one after another, under the parent's rules."""
+"""`for_each` (SPEC §3.3.32-44): each item a run of its own, one after another, under the parent's rules."""
 
 from __future__ import annotations
 
@@ -214,7 +214,7 @@ async def test_an_address_no_page_showed_refuses_the_call_before_any_item():
 
 @pytest.mark.made_up_rule
 async def test_a_bare_item_of_a_page_shown_with_its_query_is_the_shown_address():
-    """As the gate opens it (SPEC §5.2 rule 7): the item's first step opens the shown address."""
+    """As the gate opens it (SPEC §5.2.24-32): the item's first step opens the shown address."""
     ctx, started = address_ctx()
     given = ["https://shop.example/order/7", "https://shop.example/order/7?wrint=1-YLO-view"]
     assert not (await each.for_each({"items": given, "instruction": "x"}, ctx)).error
@@ -276,7 +276,7 @@ async def test_an_items_card_shows_in_the_parents_topic_and_always_allow_carries
     card = await chat.next()
     n = max(e["n"] for e in topics.all_topics(fe))
     assert "Orders mugs in pairs" in card.text and agent.session(fe).topic == n  # the parent's topic
-    # the card's record says which run and which item raised it (SPEC §5.3 "A card's life")
+    # the card's record says which run and which item raised it (SPEC §5.3.10-15)
     kept = cards.get(fe, card.card["id"])
     assert kept["topic"] == n and kept["item"] == 1
     assert kept["run"] == next(e["task"] for e in reversed(fe.read_transcript()) if e.get("kind") == "model")
@@ -328,7 +328,7 @@ async def test_the_model_going_down_in_an_item_ends_the_request_as_model_down(ag
 
 
 async def test_an_items_steps_are_nested_under_the_call_in_the_record(agent, llm, chat, items, accounts):
-    """Request details (SPEC §7.4 "Details"): an item's model calls and tool calls carry `sub` (which item, of how
+    """Request details (SPEC §7.4.37-39): an item's model calls and tool calls carry `sub` (which item, of how
     many), in the transcript and live; later requests see the call and its result, not the items' steps."""
     fe = person(accounts)
     llm.call("for_each", items=["11", "12"], instruction="Read the order with this id.")
@@ -365,7 +365,7 @@ async def test_an_items_steps_are_nested_under_the_call_in_the_record(agent, llm
 
 
 async def test_the_calls_line_comes_first_with_progress_and_its_items_lines_go_under_it(agent, llm, chat, items):
-    """The chat's lines (SPEC §7.4 "Action lines"): the for_each line where it starts, its progress and its end on
+    """The chat's lines (SPEC §7.4.34-36): the for_each line where it starts, its progress and its end on
     that same line; each item's lines nested under it, said once."""
     llm.call("for_each", items=["11", "12"], instruction="Read the order.")
     llm.call("order", id="11")
@@ -458,7 +458,7 @@ async def test_a_message_that_cancels_an_items_card_ends_the_item_too(agent, llm
 
 
 async def test_one_budget_for_the_tree(agent, llm, chat, items, monkeypatch):
-    """SPEC §3.3 "Step limits": an item's calls come off the request's total, and a second for_each has what the
+    """SPEC §3.3.26-31: an item's calls come off the request's total, and a second for_each has what the
     first left."""
     monkeypatch.setattr(each, "tree_calls", lambda own: 7)
     llm.call("for_each", items=["1", "2"], instruction="Read the order.")  # 1
@@ -474,7 +474,7 @@ async def test_one_budget_for_the_tree(agent, llm, chat, items, monkeypatch):
 
 
 async def test_once_per_run_guards_and_end_checks_are_the_trees(agent, llm, chat, items, accounts):
-    """SPEC §3.5.1: an item that ends on an "are you human?" page is sent back like a request is; the next items,
+    """SPEC §3.5.13-18: an item that ends on an "are you human?" page is sent back like a request is; the next items,
     and the parent, aren't asked again."""
     fe = person(accounts)
 

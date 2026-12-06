@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""WhatsApp Web, read and sent by fixed code in the person's own browser (SPEC §3.4 "WhatsApp").
+"""WhatsApp Web, read and sent by fixed code in the person's own browser (SPEC §3.4.59-63).
 
 The model names a chat; this code opens WhatsApp Web if it isn't open, finds the chat in the chat list (scrolled a
 screen at a time, never typed into the search box: on a chat site everything typed is the person's, SPEC §5.2
@@ -243,7 +243,7 @@ async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str
         return ToolResult("Give the chat's name as WhatsApp shows it, e.g. 'Sam Smith'.", error=True)
     try:
         if await current_site(session) != SITE:
-            _, _, refused = await guard.open_address(ctx, HOME, tool)  # a home page (SPEC §5.2 rule 7)
+            _, _, refused = await guard.open_address(ctx, HOME, tool)  # a home page (SPEC §5.2.24-32)
             if refused:
                 return refused
             await session.call("browser_navigate", {"url": HOME})

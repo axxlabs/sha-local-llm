@@ -119,7 +119,7 @@ def fit(items: list[dict], budget: int = REPLY_BYTES) -> list[dict]:
     return out
 
 
-HISTORY_DAYS = (None, 365, 90, 30, 7, 1)  # how long the computer may keep a person's history (§3.8.1)
+HISTORY_DAYS = (None, 365, 90, 30, 7, 1)  # how long the computer may keep a person's history (§3.8.10-15)
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 SendFrame = Callable[[Any], Awaitable[None]]
@@ -152,7 +152,7 @@ def clean_text(value: object, limit: int) -> str | None:
 
 
 def load_or_create_identity(vault, path: Path) -> crypto.ComputerIdentity:
-    """The computer's end-to-end identity, encrypted at rest (SPEC §3.8.1)."""
+    """The computer's end-to-end identity, encrypted at rest (SPEC §3.8.17-31)."""
     raw = vault.read(path)
     if raw is not None:
         return crypto.ComputerIdentity.from_dict(json.loads(raw))
@@ -232,7 +232,7 @@ class Channel:
         replies: list[str] | None = None,
     ) -> None:
         item: dict = {"t": "msg", "role": "sha", "text": text}
-        if replies:  # quick replies: buttons under it while it's the topic's latest (§7.4 "Quick replies")
+        if replies:  # quick replies: buttons under it while it's the topic's latest (§7.4.30-33)
             item["replies"] = replies
         if run:  # the request it ends: its Details line comes after it (§7.4)
             item["run"] = run
@@ -241,7 +241,7 @@ class Channel:
         await self.publish(account, item, notify=True)
 
     async def act(self, account: Account, text: str, line: str = "", under: str = "", failed: bool = False) -> None:
-        """One thing a request did, as it happened (SPEC §7.4 "What sha did"): a chat item of its own, where it
+        """One thing a request did, as it happened (SPEC §7.4.34-36): a chat item of its own, where it
         happened among the messages and cards, written by the code from the tool call, never by the model. `line`:
         its id, for `act_state` to update it; `under`: the line it's nested under (a `for_each` item's step);
         `failed`: the call didn't work. Its text says so too (" (didn't work)"), for an app from before the flag."""
@@ -271,7 +271,7 @@ class Channel:
         self._spawn(self.publish(account, {"t": "topic", **topics.for_app(entry)}))
 
     async def steps(self, account: Account, check: bool = False) -> None:
-        """The request's Details line (SPEC §7.4 "Details"): a chat item, no push, once per task, where its work
+        """The request's Details line (SPEC §7.4.37-39): a chat item, no push, once per task, where its work
         starts. Its records come live (`step`); expanded later, the app asks for them (`trace_request`)."""
         await self.publish(account, {"t": "steps", "task": TASK.get() or "", **({"check": True} if check else {})})
 
@@ -282,7 +282,7 @@ class Channel:
         await self.to_devices(account, {"t": "step", "task": TASK.get() or "", "event": event})
 
     async def context(self, account: Account, value: dict) -> None:
-        """A model call in a topic, for its context bar (SPEC §7.4 "The prompt bar"): kept as the topic's latest and
+        """A model call in a topic, for its context bar (SPEC §7.4.40-42): kept as the topic's latest and
         sent to the account's connected devices, at most once a second per topic (`live.Live`)."""
         await self.live.put(account, value)
 
@@ -518,7 +518,7 @@ class Channel:
             return
         if not text.strip() and image is None:
             return
-        # The topic open in the app, or a new one when every topic was collapsed (SPEC §4.1 "Routing").
+        # The topic open in the app, or a new one when every topic was collapsed (SPEC §4.1.23-24).
         topic = topics.route(r.account, r.msg.get("topic"), first=r.account.seq + 1)
         echo = {"t": "msg", "role": "me", "text": text, "cid": cid, "topic": topic}
         if image is not None:
@@ -639,7 +639,7 @@ class Channel:
         await (self.to_household(listing) if t == "model_set" else r.reply(listing))
 
     async def try_model(self, account, model: str) -> str:
-        """Load the model on trial; the household hears how it went (SPEC §3.2 "Trying a model")."""
+        """Load the model on trial; the household hears how it went (SPEC §3.2.23-27)."""
         outcome = await self.models.trial(model)
         if outcome == "loaded":
             if account is not None:
@@ -691,7 +691,7 @@ class Channel:
         await r.reply({"t": "memories", "items": actions.memories(r.account), "topics": actions.topics(r.account)})
 
     async def _topic(self, r: Request) -> None:
-        """A topic's strip (SPEC §4.1 "No Tasks pane"): Run now, Edit its schedule, Stop; and Delete topic. The
+        """A topic's strip (SPEC §7.4.10-25): Run now, Edit its schedule, Stop; and Delete topic. The
         person's own actions, so no card; the topic's new `topic` item goes to every device. `topic_idle`: how long
         checks wait for no one using sha, for the strips' idle line."""
         n, t = r.msg.get("topic"), r.msg.get("t")
@@ -738,7 +738,7 @@ class Channel:
         await r.reply({"t": "browser", "sites": await browser.listing(r.account) if browser is not None else []})
 
     async def _search(self, r: Request) -> None:
-        """The topic filter (SPEC §7.4 "Filter"): the topics whose whole history has the phrase, with how many
+        """The topic filter (SPEC §7.4.51-53): the topics whose whole history has the phrase, with how many
         items match in each. `id` comes back so the app keeps only the answer to what's typed now."""
         q = clean_text(r.msg.get("q"), search.MAX_QUERY) or ""
         rid = r.msg.get("id") if isinstance(r.msg.get("id"), int) else 0
@@ -768,7 +768,7 @@ class Channel:
         await r.reply(security_list(r.account))
 
     async def _seen(self, r: Request) -> None:
-        """The person saw a topic up to an item on this device (SPEC §4.1 "Seen"): kept with the topic, and every
+        """The person saw a topic up to an item on this device (SPEC §4.1.25-28): kept with the topic, and every
         device of theirs gets it, so a topic read on the phone has no dot on the desktop."""
         n, seq = r.msg.get("topic"), r.msg.get("seq")
         if not all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in (n, seq)):
@@ -787,12 +787,12 @@ class Channel:
                 "t": "connections",
                 "email": google.address(r.account),
                 "emails": google.addresses(r.account),
-                "accounts": given,  # what each was given (SPEC §3.4 "Connections")
+                "accounts": given,  # what each was given (SPEC §3.4.46-48)
             }
         )
 
     async def _connect(self, r: Request) -> None:
-        """Settings → Connections → Add (SPEC §3.4 "Connecting"): a Google sign-in for this person's own
+        """Settings → Connections → Add (SPEC §3.4.42-45): a Google sign-in for this person's own
         account. The app gets the sign-in link, then the address; never a token. Errors: `{"t": "connect",
         "error": code}` (tools/google_connect.py)."""
         try:

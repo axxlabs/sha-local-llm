@@ -37,7 +37,7 @@ Bonsai (`bonsai-2.5-27b-ptq1`), 2026-12-06:
   16 GB RAM; 8 GB doesn't hold it.
 - Not checked: any card but the RTX 5080; the CPU.
 - Its file type (PTQ1_0) needs Prism ML's llama.cpp, which is the model server's build for every model
-  (`deploy/llm/Containerfile`, SPEC §3.2 "The model server's build").
+  (`deploy/llm/Containerfile`, SPEC §3.2.13-16).
 
 Measured on the reference host (RTX 5080 16 GB, 125 GB RAM, Ryzen 7 5700X3D), llama.cpp with `--fit on` and a
 128k context: ~65-80 tok/s generation, ~590 tok/s prompt processing. Qwen overthinks unless `reasoning-budget` is

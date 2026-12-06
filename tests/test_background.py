@@ -284,7 +284,7 @@ async def test_something_at_a_time_of_day_wakes_then_every_day(runner, agent, ll
 
 @pytest.mark.made_up_rule
 async def test_a_deferral_never_keeps_an_address_the_model_made_up(runner, agent, llm, chat, accounts):
-    """SPEC §5.2 "Made-up addresses": an address in a deferral's instructions must be one the request was shown or
+    """SPEC §5.2.24-32: an address in a deferral's instructions must be one the request was shown or
     the person sent; its wakeups may open only those (seen: a tracking address from memory, a 404, it ended)."""
     fe = person(accounts)
     guessed = "https://www.fedex.com/en-gb/tracking?track-numbers=385413566727"
@@ -355,7 +355,7 @@ async def test_an_answer_without_check_result_is_asked_again_and_never_closes_it
 
 
 async def test_a_wakeup_that_fails_tells_the_person_once_and_again_when_it_works(runner, agent, llm, chat, accounts):
-    """SPEC §4.1 "A check that fails": the model down, a prompt over the window, the step limit. The person hears
+    """SPEC §4.1.20-22: the model down, a prompt over the window, the step limit. The person hears
     of it in the topic, once for a run of failures; the schedule goes on; a quiet check that works again says so."""
     from sha_local.llm import ModelUnavailable
 
@@ -402,7 +402,7 @@ async def test_a_wakeup_out_of_steps_is_a_failure_too(runner, agent, llm, chat, 
 
 
 async def test_what_crosses_a_wakeups_boundaries_is_neutralised(runner, agent, llm, chat, accounts):
-    """SPEC §9 "Markers": the schedule's own words under the wakeup's header, the wakeup's message on its way to
+    """SPEC §9.3: the schedule's own words under the wakeup's header, the wakeup's message on its way to
     the person and to the topic's run after it. None of them can pass as sha's or the person's."""
     fe = person(accounts)
     waiting_topic(
@@ -585,7 +585,7 @@ def test_a_paused_or_stopped_schedule_isnt_scheduled(accounts):
 
 
 async def test_the_run_after_a_wakeup_has_the_steps_the_wakeup_left(runner, agent, llm, chat, accounts, monkeypatch):
-    """SPEC §3.3 "Step limits": a wakeup and the topic's run after it are one tree, with one budget."""
+    """SPEC §3.3.26-31: a wakeup and the topic's run after it are one tree, with one budget."""
     from sha_local.tools import each
 
     monkeypatch.setattr(each, "tree_calls", lambda own: 3)

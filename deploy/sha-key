@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
 #
-# The only thing that touches sha's sealed keys (SPEC §3.8.1). Installed root-owned at
+# The only thing that touches sha's sealed keys (SPEC §3.8.17-31). Installed root-owned at
 # /usr/local/libexec/sha-key by deploy/setup-key.sh.
 #
 #   sha-key seal <account> <data-key|profiles-key>   key on stdin: seal it, check it, publish it; prints host+tpm2 or host

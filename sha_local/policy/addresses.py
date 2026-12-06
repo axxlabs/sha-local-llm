@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Addresses for the gate (SPEC §5.2 rule 7): which were shown to the task, and what one carries.
+"""Addresses for the gate (SPEC §5.2.24-32): which were shown to the task, and what one carries.
 
 Opening an address sends it: `https://x.example/?d=<anything>` hands the text to that site without any typing.
 An address shown to the task (a link on a page, a search result, a link the person sent) is the page's or the

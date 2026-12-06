@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Seen (SPEC §4.1 "Seen"): each topic keeps how far the person saw it. A topic from before has everything up to
+"""Seen (SPEC §4.1.25-28): each topic keeps how far the person saw it. A topic from before has everything up to
 now marked seen, so no old topic shows a dot the day this comes in."""
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Live in the app (SPEC §7.4 "Details", "Live diagnostics"): a request's records as they happen, under one
+"""Live in the app (SPEC §7.4.37-39, "Live diagnostics"): a request's records as they happen, under one
 Details line; the computer's load and temperatures in the header."""
 
 import asyncio
@@ -31,7 +31,7 @@ async def test_a_requests_records_go_live_under_one_details_line(agent, llm, cha
 
 
 async def test_each_thing_done_is_in_the_chat_where_it_happened(agent, llm, chat, accounts):
-    """SPEC §7.4 "What sha did": every tool call is a chat item of its own, as it happens, between the cards and
+    """SPEC §7.4.34-36: every tool call is a chat item of its own, as it happens, between the cards and
     messages around it, never moved to the end: a change in its own words, anything else as what it looked at."""
 
     async def act(args, ctx):

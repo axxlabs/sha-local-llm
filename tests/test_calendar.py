@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Google Calendar (SPEC §3.4 "Calendar"), against a fake Calendar API with two people's calendars."""
+"""Google Calendar (SPEC §3.4.49-51), against a fake Calendar API with two people's calendars."""
 
 from __future__ import annotations
 
@@ -193,7 +193,7 @@ async def test_a_connection_from_before_the_calendar_says_to_connect_again(monke
 
 
 def test_calendar_changes_are_sends():
-    """SPEC §5.2 rule 2: a card, unless trusted in Security."""
+    """SPEC §5.2.17-23: a card, unless trusted in Security."""
     assert decide(Action("send"), Facts()).outcome == "card"
     assert "https://www.googleapis.com/auth/calendar.events" in gapi.SCOPES
 
@@ -258,7 +258,7 @@ async def test_an_event_in_another_calendar_is_found_and_moved_not_copied(cal, t
 
 
 def test_the_context_gives_today_with_its_weekday_and_no_list_of_days(tmp_path):
-    """The model works out other days itself (SPEC §3.5 "Dates", 2026-11-29)."""
+    """The model works out other days itself (SPEC §3.5.12, 2026-11-29)."""
     import datetime as dt
     from zoneinfo import ZoneInfo
 

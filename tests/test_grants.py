@@ -79,7 +79,7 @@ async def test_a_wakeup_has_what_its_topic_was_shown_opened_and_allowed_after_a_
     llm.call("open", url=HOME)
     llm.answer("Watching it.")
     await say(agent, f"tell me when {SHOWN} says delivered")
-    card = await chat.next()  # a site new to the topic asks once (SPEC §5.2 rule 7)
+    card = await chat.next()  # a site new to the topic asks once (SPEC §5.2.24-32)
     assert card.text.startswith("✋ Open parcel.example?")
     await agent.approval_reply(fe, card.card["id"], "approve", always=True)
     await settle(agent)

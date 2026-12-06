@@ -80,7 +80,7 @@ def decide(a: Action, f: Facts) -> Verdict:
 
 
 def opening(a: Action, f: Facts) -> Verdict:
-    """Opening an address (SPEC §5.2 rule 7), one rule: a search engine's results page is a search, done with
+    """Opening an address (SPEC §5.2.24-32), one rule: a search engine's results page is a search, done with
     web_search; an address the task was shown opens; one the model put together past a home page is refused, no
     card (2026-12-04, the owner: "if full url isn't seen in pages, block it": its guesses were wrong, and its path
     and query would carry what sha put there), but for a bare address (no query, no fragment) of a page shown with

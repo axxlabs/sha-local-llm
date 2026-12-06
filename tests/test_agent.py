@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The agent: memory approvals, context layers, commands, queueing (SPEC §3.3, §4, §5.4, §11.3–11.4)."""
+"""The agent: memory approvals, context layers, commands, queueing (SPEC §3.3, §4, §5.4)."""
 
 import asyncio
 from types import SimpleNamespace
@@ -454,7 +454,7 @@ async def test_stop_says_stopped_in_the_stopped_runs_topic_never_outside_one(age
 
 
 async def test_a_topic_keeps_what_its_latest_request_held_by_part(agent, llm, chat, accounts):
-    """SPEC §7.4 "The prompt bar": the last model call's prompt tokens split into its parts, which add up to them,
+    """SPEC §7.4.40-42: the last model call's prompt tokens split into its parts, which add up to them,
     with the window, on the topic and in its `topic` item; no percentage any more."""
     from sha_local.llm import Reply
 
@@ -486,7 +486,7 @@ async def test_the_topic_memory_is_asked_at_the_end_of_the_persons_cached_prompt
 
 
 async def test_tool_use_is_said_as_it_happens_once_per_run(agent, llm, chat):
-    """SPEC §7.4 "Tools used": from the task's own calls, before each runs; the time isn't shown."""
+    """SPEC §7.4.37-39: from the task's own calls, before each runs; the time isn't shown."""
     llm.call("conversation_search", query="parcel")
     llm.call("conversation_search", query="evri")
     llm.call("current_time")
@@ -498,7 +498,7 @@ async def test_tool_use_is_said_as_it_happens_once_per_run(agent, llm, chat):
 
 
 async def test_cache_hits_are_counted_by_kind_of_call(agent, llm, chat):
-    """SPEC §3.2 "Cache slots": every model call's cached share is logged and counted, by kind: a run's first call,
+    """SPEC §3.2.35-38: every model call's cached share is logged and counted, by kind: a run's first call,
     its later steps, and the title question (wakeups likewise, as wake first / wake step)."""
     llm.call("current_time")
     llm.answer("It's noon.")
@@ -534,7 +534,7 @@ async def test_a_message_in_another_topic_leaves_the_open_card_and_the_run(agent
 
 
 async def test_a_later_request_sees_an_earlier_ones_thinking_and_tool_calls(agent, llm, chat, accounts):
-    """Request details (SPEC §4 "Request details", 2026-11-29): an answer keeps its request's thinking and tool
+    """Request details (SPEC §4.2.25-29, 2026-11-29): an answer keeps its request's thinking and tool
     calls, their short results whole and the long ones as stubs, so a later request knows where the answer came
     from. Seen: asked "how did you find that out?", the model said it had made up a date it had found in an email.
     They come as the chat's own tool calls, before the answer and never in its message: a record block after the

@@ -22,7 +22,7 @@ log = logging.getLogger("sha.browser")
 
 HTTP_STATUS = re.compile(r"^- HTTP status: (\d{3})", re.M)
 PAGE_URL = re.compile(r"^- Page URL: (\S+)", re.M)
-# A sign-in form on the page, from the page's own snapshot (SPEC §3.4 "Signing in"): a password field, or an email
+# A sign-in form on the page, from the page's own snapshot (SPEC §3.4.91-92): a password field, or an email
 # or username field with a "Sign in" / "Log in" button or heading, or on a sign-in address.
 PASSWORD_FIELD = re.compile(
     r'^\s*- textbox "[^"]*(?:password|passcode|passwort|mot de passe|senha|contrase)', re.I | re.M
@@ -30,14 +30,14 @@ PASSWORD_FIELD = re.compile(
 USER_FIELD = re.compile(r'^\s*- textbox "[^"]*(?:e-?mail|username|user name|user id|login)', re.I | re.M)
 SIGN_IN_CONTROL = re.compile(r'^\s*- (?:button|heading)\b[^\n]*"[^"]*\b(?:sign ?in|log ?in|login)\b', re.I | re.M)
 SIGN_IN_ADDRESS = re.compile(r"/(?:log-?in|sign-?in|signin|sign_in|auth(?:enticate)?)(?:[/?#.]|$)", re.I)
-# An "are you human?" check on the page (SPEC §3.4 "When a site still checks"), from the page's own snapshot.
+# An "are you human?" check on the page (SPEC §3.4.82-85), from the page's own snapshot.
 CHALLENGE = re.compile(
     r"i['’]?m not a robot|verify (?:that )?(?:you are|you['’]re) (?:a )?human|are you (?:a )?(?:robot|human)|"
     r"press (?:&|and) hold|captcha|unusual traffic|security challenge|checking your browser|"
     r"checking if the site connection is secure|confirm you are (?:a )?human",
     re.I,
 )
-# A cookie banner (SPEC §3.4 "Cookie banners"): a short button that turns the optional cookies down, near the
+# A cookie banner (SPEC §3.4.72-73): a short button that turns the optional cookies down, near the
 # word "cookie" in the page's own snapshot. The harness clicks it before the model or a card sees the page.
 REJECT_BUTTON = re.compile(r'^\s*- button "([^"]{1,40})"[^\n]*\[ref=((?:f\d+)?e\d+)\]', re.M)
 REJECT_NAME = re.compile(
@@ -101,7 +101,7 @@ REF_TARGET = re.compile(r"^[\[(]?\s*(?:ref\s*[=:]\s*)?((?:f\d+)?e\d+)\s*[\])]?$"
 # A whole line of the page view, or of a snapshot, given as the target: its reference, in brackets after the name
 # (seen: `textbox "Type a message to Meta AI" (f146e910)` sent three times, refused each time).
 REF_AT_END = re.compile(r"[\[(]\s*(?:ref\s*[=:]\s*)?((?:f\d+)?e\d+)\s*[\])]")
-# A field only the sign-in card may fill: its page label says password or code (SPEC §3.4 "Signing in").
+# A field only the sign-in card may fill: its page label says password or code (SPEC §3.4.91-92).
 SECRET_FIELD = re.compile(r"pass ?word|passcode|\bpin\b|one[- ]time|verification code|security code|\botp\b|2fa", re.I)
 YAML_BLOCK = re.compile(r"```yaml\n(.*?)(?:```|\Z)", re.S)  # tolerant of a snapshot cut to fit
 
@@ -200,7 +200,7 @@ def cookie_banner(snapshot: str) -> tuple[str, str] | None:
 
 
 async def close_cookie_banner(session, ctx: ToolContext, result: ToolResult) -> None:
-    """Close a cookie banner in code, turning the optional cookies down (SPEC §3.4 "Cookie banners").
+    """Close a cookie banner in code, turning the optional cookies down (SPEC §3.4.72-73).
 
     Left to the model, a banner could stay over the page, and a sign-in card's typing then lands on it. Tried once
     per page and button; the page the model gets is the one after. Looked for in the whole page: a banner is often
@@ -289,7 +289,7 @@ def blank_window(ctx: ToolContext, result: ToolResult) -> str:
 
 
 def note_challenge(ctx: ToolContext, result: ToolResult, snapshot: str) -> None:
-    """An "are you human?" check on the page: noted for the end-of-request check (SPEC §3.5.1)."""
+    """An "are you human?" check on the page: noted for the end-of-request check (SPEC §3.5.13-18)."""
     m = PAGE_URL.search(result.text)
     host = urlsplit(m.group(1)).hostname or "" if m else ""
     if not host or not CHALLENGE.search(snapshot):
@@ -310,7 +310,7 @@ def is_sign_in_form(snapshot: str, url: str) -> bool:
 
 
 def note_sign_in_form(ctx: ToolContext, result: ToolResult, snapshot: str) -> None:
-    """A sign-in form on the page: noted for the end-of-request check (SPEC §3.5.1). The page is what counts,
+    """A sign-in form on the page: noted for the end-of-request check (SPEC §3.5.13-18). The page is what counts,
     not an earlier sign-in: a session the browser remembered can have ended."""
     m = PAGE_URL.search(result.text)
     url = m.group(1) if m else ""

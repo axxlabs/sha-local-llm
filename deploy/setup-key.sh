@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
 #
-# Install the key helper and its boot unit (SPEC §3.8.1). Run with sudo from the release (or checkout) folder:
+# Install the key helper and its boot unit (SPEC §3.8.17-31). Run with sudo from the release (or checkout) folder:
 #
 #   sudo deploy/setup-key.sh [--owner ACCOUNT]
 #
@@ -36,7 +36,7 @@ install -d -m 0755 /etc/sha/owners
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 cat > "$tmp" <<SUDO
-# sha: $OWNER seals its own data key and browser profiles' key (SPEC §3.8.1). Made by setup-key.sh.
+# sha: $OWNER seals its own data key and browser profiles' key (SPEC §3.8.17-31). Made by setup-key.sh.
 $OWNER ALL=(root) NOPASSWD: /usr/local/libexec/sha-key seal $OWNER data-key, /usr/local/libexec/sha-key seal $OWNER profiles-key
 SUDO
 if command -v visudo >/dev/null; then visudo -cf "$tmp" >/dev/null || die "the sudoers entry doesn't parse"; fi

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The tunnel client against a small fake gateway (SPEC §6.2, §11.6)."""
+"""The tunnel client against a small fake gateway (SPEC §6.2)."""
 
 import asyncio
 import os

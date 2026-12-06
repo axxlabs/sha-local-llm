@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Which addresses open (SPEC §5.2 rule 7)."""
+"""Which addresses open (SPEC §5.2.24-32)."""
 
 from __future__ import annotations
 
@@ -132,7 +132,7 @@ class Session:
 @pytest.mark.made_up_rule
 @pytest.mark.open_rule
 async def test_an_address_the_model_wrote_is_refused_with_no_card_and_nothing_opens(accounts, config):
-    """SPEC §5.2 "Made-up addresses", 2026-12-04: "if full url isn't seen in pages, block it" (its guesses were
+    """SPEC §5.2.24-32, 2026-12-04: "if full url isn't seen in pages, block it" (its guesses were
     wrong, six topics running, each a card for the person). Refused before any card, nothing goes to the site, and
     the model is told how to navigate instead."""
     fe = person(accounts)

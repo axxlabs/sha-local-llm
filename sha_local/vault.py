@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Encryption at rest for the data folder (SPEC §3.8.1).
+"""Encryption at rest for the data folder (SPEC §3.8.17-31).
 
 One 256-bit data key per computer, unsealed by root from a TPM-bound credential and handed to the agent as a
 read-only file. Each file has its own key, HKDF(data key, its path in the data folder), so files can't be
@@ -33,7 +33,7 @@ LOG = b"SHAL1"
 NONCE = 24
 KEY_BYTES = 32
 FORMAT_FILE = "format.json"
-# Not encrypted (SPEC §3.8.1): the format marker, the socket, exports (the person's own plaintext copy),
+# Not encrypted (SPEC §3.8.17-31): the format marker, the socket, exports (the person's own plaintext copy),
 # temporary files.
 PLAIN = {FORMAT_FILE, "agent.sock"}
 PLAIN_DIRS = ("exports/",)
@@ -75,7 +75,7 @@ class Vault:
 
     @classmethod
     def open(cls, root: Path, key_file: Path) -> Vault:
-        """The vault for the data folder, brought to today's storage version first (SPEC §3.8.3): the migrations
+        """The vault for the data folder, brought to today's storage version first (SPEC §3.8.32-37): the migrations
         run before anything reads it."""
         if not key_file.exists():
             raise RestError(
@@ -203,7 +203,7 @@ class Vault:
         return out
 
     def rewrite(self, path: Path, records: list[bytes]) -> None:
-        """Replace a log with these records, sealed again at their new positions (SPEC §3.8.2)."""
+        """Replace a log with these records, sealed again at their new positions (SPEC §3.8.16)."""
         if not records:
             path.unlink(missing_ok=True)
             self._logs.pop(path, None)

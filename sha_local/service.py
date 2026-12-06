@@ -107,7 +107,7 @@ class Service:
         return self.channel.version_changed()
 
     async def _prune_history(self) -> None:
-        """At start and every hour: each person's history is kept only as long as they chose (SPEC §3.8.1)."""
+        """At start and every hour: each person's history is kept only as long as they chose (SPEC §3.8.10-15)."""
         while True:
             for account in self.accounts.all():
                 try:
@@ -145,7 +145,7 @@ class Service:
         self.background.start()
         pruning = asyncio.create_task(self._prune_history())
         warming = asyncio.create_task(self._warm())
-        live = asyncio.create_task(self.channel.diagnostics())  # the app's header (SPEC §7.4 "Live diagnostics")
+        live = asyncio.create_task(self.channel.diagnostics())  # the app's header (SPEC §7.4.43)
         log.info("sha %s: %d tools (%d browser)", __version__, len(self.registry.names()), count)
         sock = self.config.data_dir / "agent.sock"
         sock.unlink(missing_ok=True)

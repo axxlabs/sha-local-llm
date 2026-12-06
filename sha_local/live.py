@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The context bar, live (SPEC §7.4 "The prompt bar", §6.5 `context`): after each model call of a run in a topic,
+"""The context bar, live (SPEC §7.4.40-42, §6.5 `context`): after each model call of a run in a topic,
 what its prompt held and how the call went, to that account's connected devices.
 
 The computer owns the current value: each topic's latest is kept here, per account, and goes with every `sync`, so

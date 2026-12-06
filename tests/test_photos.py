@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Photos from the person (SPEC §6.5 `say.image`, §3.5.1 "Photos")."""
+"""Photos from the person (SPEC §6.5 `say.image`)."""
 
 from __future__ import annotations
 

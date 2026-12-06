@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Checks on the model's final answer (SPEC §3.5.1): from the task's own state, never from its words.
+"""Checks on the model's final answer (SPEC §3.5.13-18): from the task's own state, never from its words.
 
 The person audits what the model writes (every send shows its card, every answer is theirs to read); the harness
 doesn't second-guess the text with patterns. What it checks is what it knows for a fact: the page the browser

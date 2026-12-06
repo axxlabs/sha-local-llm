@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Signing in to websites and showing screenshots (SPEC §3.4 "Signing in", tests 17 and 18).
+"""Signing in to websites and showing screenshots (SPEC §3.4.91-92, tests 17 and 18).
 
 A fake Playwright MCP stands in for sha-browser: each connection its own context with an address, sign-in
 fields that echo what was typed (as real snapshots and "Ran Playwright code" results do), and cookies.
@@ -228,7 +228,7 @@ class FakeContext:
 
 class FakeBrowser:
     """The browser container: a supervisor that starts one browser per person, each with a profile that lasts
-    (SPEC §3.4 "Browser profiles"): connecting again finds the same cookies and storage."""
+    (SPEC §3.4.64-69): connecting again finds the same cookies and storage."""
 
     def __init__(self) -> None:
         self.contexts: list[FakeContext] = []  # every connection's view, in order (the latest last)
@@ -435,7 +435,7 @@ WAITROSE_REFUSAL = (
 
 
 async def test_a_cookie_banner_is_closed_with_reject_before_the_sign_in_card(setup, llm, chat, accounts):
-    """SPEC §3.4 "Cookie banners": left over the page, the card's typing landed on the banner."""
+    """SPEC §3.4.72-73: left over the page, the card's typing landed on the banner."""
     agent, _, fake = setup
     fe = person(accounts)
     card = await start_sign_in(agent, llm, chat, fe, url="https://www.waitrose.com/login/cookies-ask")

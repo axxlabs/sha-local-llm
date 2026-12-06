@@ -76,7 +76,7 @@ async def test_a_task_that_stopped_stays_open_and_isnt_titled(agent, llm, chat, 
 
 
 async def test_each_topic_sees_only_its_own_turns(agent, llm, chat, accounts):
-    """A request sees its own topic only (SPEC §4.1 "Context"): another topic's messages aren't in view."""
+    """A request sees its own topic only (SPEC §4.1.35-36): another topic's messages aren't in view."""
     fe = person(accounts)
     llm.answer("The parcel is at the depot.")
     await agent.inbound(fe, "where is my evri parcel")

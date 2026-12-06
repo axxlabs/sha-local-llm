@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Google Calendar through its REST API (SPEC §3.4 "Calendar").
+"""Google Calendar through its REST API (SPEC §3.4.49-51).
 
 The same Google connection as email (tools/google.py): one OAuth client per computer, one token per person, looked
 up from the account running the task. Reading is `read`; adding,
@@ -88,7 +88,7 @@ def own(ctx: ToolContext, conn: dict | None = None) -> Cal:
 
 
 async def calendars(ctx: ToolContext) -> list[Cal] | ToolResult:
-    """Every calendar of every connected account with the calendar (SPEC §3.4 "Connections"); the own ones named by
+    """Every calendar of every connected account with the calendar (SPEC §3.4.46-48); the own ones named by
     their address. An account given the events but not the list of calendars has its own calendar only."""
     conns = google.connections(ctx.account, google.EVENTS)
     if not conns:

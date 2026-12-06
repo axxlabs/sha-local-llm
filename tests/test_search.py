@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The app's topic filter (SPEC §7.4 "Filter"): over the whole history, by topic, with counts."""
+"""The app's topic filter (SPEC §7.4.51-53): over the whole history, by topic, with counts."""
 
 from __future__ import annotations
 

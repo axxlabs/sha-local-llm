@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The harness's own markers, kept out of what pages, emails and messages say (SPEC §9 "Markers").
+"""The harness's own markers, kept out of what pages, emails and messages say (SPEC §9.3).
 
 The model is told that a few shapes come from sha itself or the person: "[New message from the user while you
 were working]", the <context> block, a background check's header, a request's record and notes, an added skill,

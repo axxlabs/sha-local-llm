@@ -163,7 +163,7 @@ async def test_deleting_an_account_discards_its_browser_context(pool, fake_brows
 
 
 def test_each_person_has_a_browser_and_profile_of_their_own():
-    """SPEC §3.4 "Browser profiles": one Playwright MCP per person, its own profile folder in the encrypted mount;
+    """SPEC §3.4.64-69: one Playwright MCP per person, its own profile folder in the encrypted mount;
     the probe for the tool definitions has none."""
     deploy = Path(__file__).parents[1] / "deploy"
     supervisor = (deploy / "browser" / "supervisor.mjs").read_text()

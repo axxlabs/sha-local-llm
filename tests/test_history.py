@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""History length and Clear history (SPEC §3.8.1, §3.8.2)."""
+"""History length and Clear history (SPEC §3.8.10-15, §3.8.16)."""
 
 from __future__ import annotations
 
@@ -264,7 +264,7 @@ async def test_a_new_device_fills_its_days_in_pages(tmp_path, monkeypatch):
 
 
 async def test_the_person_is_told_once_when_more_of_a_topic_leaves_the_models_view(agent, accounts, chat):
-    """SPEC §4.1 "A long topic": a note in the topic when the cut grows; nothing for the same cut, nothing when
+    """SPEC §4.1.29-34: a note in the topic when the cut grows; nothing for the same cut, nothing when
     nothing is cut."""
     from sha_local import messages, topics
 
@@ -329,7 +329,7 @@ def test_a_cut_topic_shows_its_notes_last_so_the_cached_part_stays_the_same(acco
 
 
 def test_the_prompt_in_details_says_what_was_in_view_cut_and_remembered(accounts):
-    """SPEC §7.4 "Details": the prompt at a request's start, each part labelled; the system prompt by size only."""
+    """SPEC §7.4.37-39: the prompt at a request's start, each part labelled; the system prompt by size only."""
     from .conftest import person
 
     acct = person(accounts)

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Stored tool results (SPEC §4 "Results are stored whole"): each result of a task, whole, under a handle (`r7`).
+"""Stored tool results (SPEC §4.2.11-14): each result of a task, whole, under a handle (`r7`).
 
 The prompt holds a result until a cut (context.cut) leaves a stub in its place: its handle and its first lines.
 `result_read` gives a stored result back, whole or the lines that hold a word, without fetching anything again.
@@ -111,7 +111,7 @@ def sweep(account: Account, live: set[int]) -> None:
 
 
 def older(account: Account, cutoff: float) -> bool:
-    """Delete the results stored before `cutoff` (the person's history length, SPEC §3.8.1). True if any went."""
+    """Delete the results stored before `cutoff` (the person's history length, SPEC §3.8.10-15). True if any went."""
     folder = account.dir / "results"
     changed = False
     for file in folder.glob("*.jsonl") if folder.is_dir() else []:

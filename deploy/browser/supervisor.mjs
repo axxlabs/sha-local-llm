@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Axxlabs Limited
-// One browser per person, each with a real profile of its own (SPEC §3.4 "Browser profiles").
+// One browser per person, each with a real profile of its own (SPEC §3.4.64-69).
 //
 // A browser keeps everything a site stores (cookies, IndexedDB with its WebCrypto keys, service workers, caches)
 // only in its profile folder: an exported copy loses what can't be exported (seen: WhatsApp Web unlinked after
