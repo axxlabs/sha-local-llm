@@ -123,6 +123,7 @@ class Chat:
         self.events: list[dict] = []  # the records sent live, for the Details line
         self.details = 0  # Details lines
         self.checks = 0  # of them, a background check's
+        self.bars: list[dict] = []  # the context bar's values, one per model call in a topic (SPEC §7.4)
 
     async def message(self, account, text, image=None, run="", replies=None) -> None:
         self.order.append(("msg", text))
@@ -154,6 +155,9 @@ class Chat:
         self.events.append(event)
         if event.get("kind") == "tool" and event.get("label") and (not self.tools or self.tools[-1] != event["label"]):
             self.tools.append(event["label"])  # what the Details line says it used, in order
+
+    async def context(self, account, value) -> None:
+        self.bars.append(value)
 
     async def text(self, account, text) -> None:
         await self.message(account, text)

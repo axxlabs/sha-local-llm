@@ -284,14 +284,18 @@ class LLM:
             for i, c in enumerate(msg.get("tool_calls") or [])
         ]
         usage = data.get("usage", {})
+        timings = {k: v for k, v in (data.get("timings") or {}).items() if k in TIMINGS and isinstance(v, (int, float))}
+        # The prompt tokens found in the slot's cache: llama.cpp gives them in `usage.prompt_tokens_details` and in
+        # `timings.cache_n` (tools/server: server-task.cpp, server-common.cpp)
+        cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
         return Reply(
             (msg.get("content") or "").strip(),
             calls,
             usage.get("prompt_tokens", 0),
-            (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0),
+            cached if isinstance(cached, int) else int(timings.get("cache_n", 0)),
             (msg.get("reasoning_content") or "").strip(),
             ms,
-            {k: v for k, v in (data.get("timings") or {}).items() if k in TIMINGS and isinstance(v, (int, float))},
+            timings,
         )
 
     async def _failed(self) -> bool:

@@ -54,6 +54,7 @@ class Store:
     def __init__(self, account: Account, topic: int) -> None:
         self.account, self.topic = account, topic
         self._next: int | None = None  # read from the topic's log on the first result
+        self.count = 0  # results this run stored (its items' included): the context bar's "kept" (SPEC §7.4)
 
     def put(self, name: str, args: str, text: str, shows: bool = False) -> str:
         """Store a result; its handle, or "" when it's too short to need one."""
@@ -64,6 +65,7 @@ class Store:
             self._next = last + 1
         handle = f"r{self._next}"
         self._next += 1
+        self.count += 1
         record = {"h": handle, "t": int(time.time()), "name": name, "args": args[:2000], "text": text, "shows": shows}
         self.account.vault.append(path(self.account, self.topic), json.dumps(record, ensure_ascii=False).encode())
         return handle

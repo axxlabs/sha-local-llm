@@ -175,6 +175,7 @@
       "working",
       "topics?",
       "waiting?",
+      "context?",
       "more?",
       "release?"
     ],
@@ -294,6 +295,22 @@
       "id",
       "kind",
       "ts"
+    ],
+    "context": [
+      "topic",
+      "tokens",
+      "window",
+      "parts?",
+      "cached?",
+      "new?",
+      "read?",
+      "write?",
+      "step?",
+      "steps?",
+      "cuts?",
+      "kept?",
+      "sub?",
+      "model?"
     ]
   },
   "pairing": {

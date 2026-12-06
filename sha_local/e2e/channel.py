@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .. import RELEASE_NUMBER, __version__, actions, diagnostics, logs, reports, search, titles, topics
+from .. import RELEASE_NUMBER, __version__, actions, diagnostics, live, logs, reports, search, titles, topics
 from ..accounts import TASK, Account, Accounts, Device
 from ..certs import needs_renewal
 from ..items import Image
@@ -203,6 +203,7 @@ class Channel:
         self.drafts: dict[str, reports.Draft] = {}  # by account id: the report the person is looking at (§7.7)
         self._report_waiters: dict[str, asyncio.Future] = {}
         self.signins = google_connect.Pending()  # Connect in the app, waiting for the pasted address (§3.4)
+        self.live = live.Live(self.to_devices)  # each topic's latest model call, for the context bar (§7.4)
 
     # ---- output for the agent (agent.AgentOut, approvals.Out)
 
@@ -253,6 +254,11 @@ class Channel:
         the transcript keeps it already."""
         event = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **{k: _cut(v, STEP_CHARS) for k, v in event.items()}}
         await self.to_devices(account, {"t": "step", "task": TASK.get() or "", "event": event})
+
+    async def context(self, account: Account, value: dict) -> None:
+        """A model call in a topic, for its context bar (SPEC §7.4 "The prompt bar"): kept as the topic's latest and
+        sent to the account's connected devices, at most once a second per topic (`live.Live`)."""
+        await self.live.put(account, value)
 
     async def diagnostics(self, reader=None, every: float = diagnostics.EVERY) -> None:
         """Live diagnostics in the app's header (SPEC §7.4): a reading every few seconds, only to the devices
@@ -520,6 +526,8 @@ class Channel:
                 "working": working,
                 "topics": known,
                 "waiting": waits,
+                # Each topic's latest model call: the context bar of a task running now (SPEC §7.4)
+                "context": self.live.of(r.account, {t["topic"] for t in known}),
                 **({"more": True} if more else {}),
                 **({"release": RELEASE_NUMBER} if RELEASE_NUMBER is not None else {}),  # SPEC §10.2
             }
@@ -552,6 +560,7 @@ class Channel:
         if self.agent is not None:
             await self.agent.stop(r.account, quiet=True)
         r.account.clear_history()
+        self.live.forget(r.account)
         log.info("history cleared for an account")
         await self.history_changed(r.account)
 
@@ -649,6 +658,7 @@ class Channel:
             if self.agent is not None and self.agent.runs_in(r.account, n):
                 await self.agent.stop(r.account, quiet=True)
             if actions.delete_topic(r.account, n, via="topic"):
+                self.live.forget(r.account, n)
                 await self.publish(r.account, {"t": "topic", "topic": n, "title": "", "state": "deleted", "last": 0})
                 return
         if t == "topic_edit":

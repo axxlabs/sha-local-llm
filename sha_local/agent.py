@@ -21,7 +21,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from . import actions, checks, context, logs, markers, messages, skills, titles, topics
+from . import actions, checks, context, live, logs, markers, messages, skills, titles, topics
 from .accounts import TASK, Account, Accounts
 from .approvals import Approvals
 from .config import Config
@@ -72,6 +72,7 @@ class AgentOut(Protocol):
     async def act(self, account: Account, text: str) -> None: ...  # one thing a request did, as it happens
     async def note(self, account: Account, text: str) -> None: ...  # the harness telling the person (SPEC §4.1)
     async def step(self, account: Account, event: dict) -> None: ...  # one of its records, as it happens
+    async def context(self, account: Account, value: dict) -> None: ...  # a model call, for the context bar (§7.4)
     async def typing(self, account: Account, on: bool, queued: bool = False, wake: bool = False) -> None: ...
     async def waiting(self, account: Account, waits: list[dict]) -> None: ...  # topics waiting behind another
     async def card(self, account: Account, card: dict) -> None: ...
@@ -218,6 +219,11 @@ class Run:
     kind: str = "request"  # for the cache's hit rates: request | wake | item
     quiet: bool = False  # a wakeup, or an item of one: no skill lines in the chat
     called: bool = False  # its first model call was made
+    parent: Run | None = None  # an item of a `for_each`: the run it's part of
+    sub: dict | None = None  # an item's place among the others ({"n", "of", "item"})
+    calls: int = 0  # its model calls so far: its steps
+    cuts: int = 0  # cuts of its prompt so far, its items' included
+    bar: dict = field(default_factory=dict)  # its prompt at its latest call, for the context bar (SPEC §7.4)
 
 
 class _Counted:
@@ -936,9 +942,46 @@ class Agent:
         self.scale = prompt.scale
         kind = f"{run.kind} {'step' if run.called else 'first'}"
         run.called = True
+        run.calls += 1
         self.cache.add(kind, reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
         await run.record(model_record(self.llm.model, reply))
+        await self._bar(run, reply, msgs)
         return reply, msgs
+
+    async def _bar(self, run: Run, reply: Reply | None = None, msgs: list[dict] | None = None) -> None:
+        """The topic's context bar, live (SPEC §7.4 "The prompt bar", §6.5 `context`): after each model call of a run
+        in a topic, what its prompt holds by part, and the call's cache and speeds. An item of a `for_each` shows its
+        parent's prompt, with the item's place and its own call's numbers. No reply: the parent's again, after its
+        items. The harness's own questions (notes, the title) don't count: they're asked at the prompt's end."""
+        main = run.parent or run
+        topic = main.ctx.task.topic
+        if not topic:
+            return
+        if run.parent is None and reply is not None and msgs is not None:
+            task_len = len(msgs) - len(run.prompt.opening) + 1
+            main.bar = {
+                "tokens": reply.prompt_tokens,
+                "window": run.prompt.window,
+                "parts": context.prompt_parts(msgs, task_len, run.tools, reply.prompt_tokens),
+                **live.call_numbers(reply),
+            }
+        if not main.bar:
+            return
+        value = {
+            "topic": topic,
+            **main.bar,
+            **(live.call_numbers(reply) if reply is not None else {}),
+            "step": main.calls,
+            "steps": self.config.max_model_calls,
+            "cuts": main.cuts,
+            "kept": main.store.count,
+            "model": self.llm.model,
+            **({"sub": {"n": run.sub["n"], "of": run.sub["of"]}} if run.sub and reply is not None else {}),
+        }
+        try:
+            await self.out.context(run.account, value)
+        except Exception:  # the bar is never a reason for a task to fail
+            logs.failed(log, "context bar not sent")
 
     async def _notes(self, run: Run, question: str) -> str:
         """Ask the model what to keep (before a cut: `context.BEFORE_CUT`; at the step limit: `AT_LIMIT`), at the
@@ -974,6 +1017,7 @@ class Agent:
             prompt.add({"role": "user", "content": context.TASK_NOTES.format(text=kept), "_kind": "notes"})
         if not done:
             return {}
+        (run.parent or run).cuts += 1
         log.info(
             "prompt cut: %d results, turns %s, %d → %d tokens",
             len(done["results"]),
@@ -1057,6 +1101,7 @@ class Agent:
             text, ok = await self._item(parent, {"n": n, "of": len(items), "item": item[:120]}, item, instruction)
             failed += not ok
             out.append(f"{n}. {item}\n{text if ok else 'failed: ' + text}")
+        await self._bar(parent)  # its items are done: the bar shows no item running
         return ToolResult("\n\n".join(out), error=failed == len(items))
 
     async def _item(self, parent: Run, sub: dict, item: str, instruction: str) -> tuple[str, bool]:
@@ -1082,7 +1127,18 @@ class Agent:
         async def record(entry: dict) -> None:
             await parent.record(entry, sub)
 
-        run = Run(parent.account, ctx, prompt, parent.tools, parent.store, record, kind="item", quiet=parent.quiet)
+        run = Run(
+            parent.account,
+            ctx,
+            prompt,
+            parent.tools,
+            parent.store,
+            record,
+            kind="item",
+            quiet=parent.quiet,
+            parent=parent,
+            sub=sub,
+        )
         try:
             for step in range(each.ITEM_STEPS):
                 last = step == each.ITEM_STEPS - 1
