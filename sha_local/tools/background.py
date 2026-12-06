@@ -343,7 +343,7 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
     n = ctx.task.topic
     if not n or topics.get(ctx.account, n) is None:
         return ToolResult("There's no topic to defer here.", error=True)
-    if ctx.task.wake:
+    if ctx.task.root == "wake":
         return ToolResult("This topic already wakes up on its own: report with check_result.", error=True)
     tz, now = dates.tz(ctx), time.time()
     when = _schedule(args.get("every_minutes"), args.get("repeat"), args.get("at"), tz, now)

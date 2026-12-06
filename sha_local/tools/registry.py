@@ -16,12 +16,15 @@ from typing import Any
 
 from .. import logs
 from ..accounts import Account
-from ..approvals import MASK, Approvals
+from ..approvals import Approvals
 from ..config import Config
 from ..items import Image
 from ..llm import ModelUnavailable
 from ..markers import neutralise
 from ..policy import addresses
+from .scopes import TaskState, redact
+
+__all__ = ["Registry", "TaskState", "Tool", "ToolContext", "ToolResult", "params", "redact", "redacted", "string"]
 
 log = logging.getLogger("sha.tools")
 
@@ -45,14 +48,6 @@ class ToolResult:
 
 
 MAX_DID = 300  # characters of one line of a request's record
-MIN_SECRET = 3  # shorter values aren't masked in results: they'd blank out ordinary text
-
-
-def redact(text: str, secrets: list[str]) -> str:
-    """Hide what the person typed on a sign-in card, wherever it shows up again (SPEC §5.8)."""
-    for s in sorted({s for s in secrets if len(s) >= MIN_SECRET}, key=len, reverse=True):
-        text = text.replace(s, MASK)
-    return text
 
 
 def redacted(value: Any, secrets: list[str]) -> Any:
@@ -66,67 +61,6 @@ def redacted(value: Any, secrets: list[str]) -> Any:
     if isinstance(value, dict):
         return {k: redacted(v, secrets) for k, v in value.items()}
     return value
-
-
-@dataclass
-class TaskState:
-    """What tools may remember during one run: a request the person made, or a topic's wakeup (`ctx.task` in the
-    tools). "Task" alone, elsewhere, means one of those runs."""
-
-    # hosts opened in the task, "www." left off (SPEC §5.2): per host, so one opened page on a shared host
-    # (a.github.io) or one of Google's doesn't vouch for every other one there
-    opened_hosts: set[str] = field(default_factory=set)
-    last_snapshot: str = ""  # the latest page snapshot, to label approvals from the page itself
-    page_url: str = ""  # the current page's address, from the browser
-    ref_lines: dict[str, str] = field(default_factory=dict)  # elements seen on the current page: ref → its line
-    page_parts: list[str] = field(default_factory=list)  # the latest long page or text, part by part
-    parts_url: str = ""  # whose parts they are: the page in view, or a page fetch_url read
-    parts_fence: str = "yaml"  # a page's snapshot is YAML; fetch_url's text is text
-    # Addresses the page view shortened, as the model read them → as the page had them (tools/page_view.shorten)
-    short_urls: dict[str, str] = field(default_factory=dict)
-    ran: set[str] = field(default_factory=set)  # tools that ran without error in this task (set by the registry)
-    # Values the person typed on a sign-in card: never shown again. The registry hides them in every tool result,
-    # and the agent in every transcript record of the task (SPEC §5.8): tools add them, nothing else reads them.
-    secrets: list[str] = field(default_factory=list)
-    sign_in_page: str = ""  # the site, when the latest page is a sign-in form (SPEC §3.4 "Signing in")
-    login_tried: bool = False  # browser_login ran in this task (whatever happened)
-    challenge_page: str = ""  # the site, when the latest page shows an "are you human?" check
-    human_check_offered: bool = False  # a check card was shown in this task
-    human_check_asked: bool = False  # browser_human_check was refused once with no check found (it asks again)
-    # Addresses shown to the task (links on pages, search results, the person's messages): opening one of these
-    # exactly isn't the model writing an address (SPEC §5.2 rule 7).
-    seen_urls: set[tuple] = field(default_factory=addresses.Seen)
-    banners_tried: set[tuple[str, str]] = field(default_factory=set)  # cookie banners closed: (page, button)
-    # What the person ticked "Always allow for this topic" on (tools/guard.allow_key): no card for it again in its
-    # topic, this run or any later one, until the topic is done (SPEC §4.1, §5.3).
-    allowed: set[str] = field(default_factory=set)
-    topic: int = 0  # the topic this run works in (SPEC §4.1)
-    wake: bool = False  # a wakeup: the topic woke up on its own
-    # What the task changed, one line per action that worked, set by the registry from each result's `did`: kept
-    # with the request's answer, so a later request knows, even when this one stopped before saying so (SPEC §4).
-    record: list[str] = field(default_factory=list)
-    # A wakeup (SPEC §4.1): where its check_result call puts {"outcome", "message"}. None: this isn't one, and
-    # check_result refuses.
-    report: dict | None = None
-    skills: set[str] = field(default_factory=set)  # skills read or added in this run (sha_local/skills.py)
-    photos: list[Image] = field(default_factory=list)  # photos the person sent in this run, in order ("photo 1")
-
-    def sub(self) -> TaskState:
-        """The state of one item of a `for_each` (SPEC §3.3 "Sub-tasks"): its own page, as if nothing was open,
-        and the parent's own objects for what the rules read, so an address shown to the parent (as the page had
-        it or as the view shortened it), a site it opened, an "always allow" and a sign-in value hold in the item
-        too, and what the item changes lands in the parent's record."""
-        return TaskState(
-            opened_hosts=self.opened_hosts,
-            secrets=self.secrets,
-            seen_urls=self.seen_urls,
-            short_urls=self.short_urls,
-            allowed=self.allowed,
-            record=self.record,
-            topic=self.topic,
-            wake=self.wake,
-            photos=self.photos,
-        )
 
 
 @dataclass
@@ -210,7 +144,6 @@ class Registry:
         if ctx.task.secrets:
             result.text = redact(result.text, ctx.task.secrets)
         if not result.error:
-            ctx.task.ran.add(name)
             if tool.shows:
                 addresses.remember(ctx.task.seen_urls, result.full or result.text)
             if line := " ".join(result.did.split()):

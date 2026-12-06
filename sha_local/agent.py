@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import dataclasses
 import json
 import logging
 import secrets
@@ -28,8 +27,8 @@ from .config import Config
 from .items import Image
 from .llm import ContextOverflow, Model, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
-from .tools import background, each, results, signins
-from .tools.registry import Registry, TaskState, ToolContext, ToolResult, redact, redacted
+from .tools import background, each, results, scopes, signins
+from .tools.registry import Registry, ToolContext, ToolResult, redact, redacted
 
 log = logging.getLogger("sha.agent")
 
@@ -737,7 +736,7 @@ class Agent:
         quiet: bool = False,
         job: Job | None = None,
         links: list[str] | None = None,
-        record: list[str] | None = None,
+        kept: list[str] | None = None,
         report: dict | None = None,
         topic: int = 0,
         steps: list[dict] | None = None,
@@ -745,7 +744,7 @@ class Agent:
     ) -> tuple[str, str]:
         """Returns the answer and everything the person said during the task.
         `quiet` (a wakeup): no Details line, and the person's messages wait for a run of their own. `job`: the
-        wakeup's topic schedule. `record`: filled with what it changes, one line each (SPEC §4 "What a request
+        wakeup's topic schedule. `kept`: filled with what it changes, one line each (SPEC §4 "What a request
         did"), kept by the caller even if it stops. `report`: a wakeup's, filled by its check_result call. `topic`:
         the topic it works in: its turns are in view, and what its cards were allowed "always" carries over
         (SPEC §4.1, §5.3). `steps`: filled with its model calls and tool calls, as later requests in the topic see
@@ -767,22 +766,6 @@ class Agent:
 
         take_photos(first)
 
-        async def send(message: str, image: Image | None = None) -> None:
-            await self.send(account, message, image)
-
-        # The browser is reached only through this account's own context (SPEC §3.4).
-        browser = self.browser.for_account(account.id) if self.browser else None
-        approvals = _Pausing(self.approvals, self.llm, account.address)  # a card frees the model meanwhile
-        state = TaskState(
-            allowed=set((topics.get(account, topic) or {}).get("allowed", [])),
-            topic=topic,
-            wake=job is not None,
-            record=record if record is not None else [],
-            report=report,
-            photos=photos_sent,
-        )
-        ctx = ToolContext(account, approvals, self.config, state, browser, send)
-
         steps_shown = False
 
         async def record(entry: dict, sub: dict | None = None) -> None:
@@ -792,7 +775,7 @@ class Agent:
             ({"n", "of", "item"}): nested under that call in Details, and not among the steps later requests see
             (the item's result is)."""
             nonlocal steps_shown
-            entry = redacted({**entry, **({"sub": sub} if sub else {})}, ctx.task.secrets)
+            entry = redacted({**entry, **({"sub": sub} if sub else {})}, run.ctx.task.secrets)
             account.transcript(entry)
             if steps is not None and not sub and (step := turn_step(entry)):
                 steps.append(step)
@@ -803,7 +786,6 @@ class Agent:
 
         # A link the person sent is theirs, not the model's. A check's text is its task's instructions, which the
         # model wrote: only the links its task kept count (SPEC §5.2 "Made-up addresses").
-        addresses.remember(ctx.task.seen_urls, " ".join(links or []) if quiet else text)
         tools = self.registry.specs()
         window = await self.llm.context_tokens(self.config.context_tokens)
         if job is None and topic:
@@ -835,22 +817,21 @@ class Agent:
             shrink=shrink if topic and job is None else None,
             notes=notes if notes is not None else [],
         )
-        run = Run(
+        kind = "wake" if job else "request"
+        run = self._spawn(
+            kind,
             account,
-            ctx,
             prompt,
-            tools,
-            results.Store(account, topic),
             record,
-            kind="wake" if job else "request",
             quiet=quiet,
+            topic=topic,
+            root=kind,
+            record=kept if kept is not None else [],
+            report=report,
+            photos=photos_sent,
         )
-
-        async def items(given: list[str], instruction: str) -> ToolResult:
-            """`for_each` (tools/each.py): each item a sub-task, one after another, then one result for all."""
-            return await self._each(run, given, instruction)
-
-        ctx.each = items
+        ctx = run.ctx
+        addresses.remember(ctx.task.seen_urls, " ".join(links or []) if quiet else text)
 
         retried: set[str] = set()  # the page-state checks that already sent a draft back (SPEC §3.5.1): once each
         asked_report = False  # a background check was asked once to call check_result (SPEC §3.4)
@@ -916,6 +897,50 @@ class Agent:
         if not quiet and (kept := await self._notes(run, context.AT_LIMIT)):
             prompt.notes.append(kept)
         return out_of_steps(ctx.task.record), text
+
+    def _spawn(
+        self,
+        kind: str,
+        account: Account,
+        prompt: context.Prompt,
+        write: Callable[..., Awaitable[None]],
+        *,
+        parent: Run | None = None,
+        sub: dict | None = None,
+        quiet: bool = False,
+        **given,
+    ) -> Run:
+        """Start a run (SPEC §3.3 "State and its owners"): the one place a run's state, its tools' context and
+        the run itself are made. Its state comes from the table (`scopes.spawn`): a request or a wakeup gets the
+        owners' objects; an item (`parent`: the run it's under) what the table says of its parent's. `given`:
+        what it starts with."""
+        if parent is None:
+            # The browser is reached only through this account's own context (SPEC §3.4).
+            browser = self.browser.for_account(account.id) if self.browser else None
+            approvals = _Pausing(self.approvals, self.llm, account.address)  # a card frees the model meanwhile
+            topic = given.get("topic", 0)
+            grants = scopes.Grants(allowed=set((topics.get(account, topic) or {}).get("allowed", [])))
+            state = scopes.spawn(kind, grants=grants, **given)
+            tools, store = self.registry.specs(), results.Store(account, topic)
+
+            async def send(message: str, image: Image | None = None) -> None:
+                await self.send(account, message, image)
+
+        else:
+            browser, approvals, send = parent.ctx.browser, parent.ctx.approvals, parent.ctx.send
+            state = scopes.spawn(kind, parent.ctx.task, **given)
+            tools, store = parent.tools, parent.store
+            quiet = parent.quiet
+        ctx = ToolContext(account, approvals, self.config, state, browser, send)
+        run = Run(account, ctx, prompt, tools, store, write, kind=kind, quiet=quiet, parent=parent, sub=sub)
+        if kind != "item":  # items don't nest (tools/each.py)
+
+            async def items(given: list[str], instruction: str) -> ToolResult:
+                """`for_each`: each item a sub-task, one after another, then one result for all."""
+                return await self._each(run, given, instruction)
+
+            ctx.each = items
+        return run
 
     # ---- the steps every run shares (SPEC §3.3, §4)
 
@@ -1138,7 +1163,7 @@ class Agent:
         """One item of a `for_each`: a run of its own whose prompt is the parent's head (the system prompt, the
         tools, the <context> block, all cached), then the instruction and the item; none of the topic's turns,
         nothing of the other items. Its own step limit (`each.ITEM_STEPS`), the last call answering with what it
-        has. Its tools run under the parent's rules (`TaskState.sub`: the same approvals, shown addresses, opened
+        has. Its tools run under the parent's rules (`scopes.TABLE`: the same approvals, shown addresses, opened
         sites, "always allow" and record); its page state starts empty. Its records carry `sub`, so Details nests
         them under the call. The item's result and whether it worked: a result over `each.ITEM_CHARS` is stored
         whole under a handle and cut there, the cut naming the handle."""
@@ -1153,23 +1178,12 @@ class Agent:
             tool_tokens=parent.prompt.tool_tokens,
             scale=self.scale,
         )
-        ctx = dataclasses.replace(parent.ctx, task=parent.ctx.task.sub(), each=None)
 
         async def record(entry: dict) -> None:
             await parent.record(entry, sub)
 
-        run = Run(
-            parent.account,
-            ctx,
-            prompt,
-            parent.tools,
-            parent.store,
-            record,
-            kind="item",
-            quiet=parent.quiet,
-            parent=parent,
-            sub=sub,
-        )
+        run = self._spawn("item", parent.account, prompt, record, parent=parent, sub=sub, item=sub["n"])
+        ctx = run.ctx
         try:
             for step in range(each.ITEM_STEPS):
                 last = step == each.ITEM_STEPS - 1
