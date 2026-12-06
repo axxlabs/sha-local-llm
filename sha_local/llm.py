@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import re
 import time
@@ -17,7 +18,7 @@ import httpx
 log = logging.getLogger("sha.llm")
 
 
-REPLY_TOKENS = 4096  # a reply's tokens, its thinking included: room the prompt leaves in the window (context.pace)
+REPLY_TOKENS = 4096  # a reply's tokens, its thinking included: room every prompt leaves in the window (SPEC §4)
 TIMINGS = ("prompt_n", "prompt_ms", "predicted_n", "predicted_ms", "cache_n")
 
 
@@ -28,6 +29,40 @@ class ModelUnavailable(Exception):
 class ModelFailed(ModelUnavailable):
     """The model server answers, but the model couldn't load (its process ended): retrying the request won't help,
     and the next request tries the load again (SPEC §3.3)."""
+
+
+class ContextOverflow(Exception):
+    """The model server refused a prompt longer than its window (llama.cpp's `exceed_context_size_error`, HTTP
+    400; it never truncates). Not the model being down: the agent cuts the prompt and asks again (SPEC §4)."""
+
+    def __init__(self, message: str, prompt_tokens: int = 0, window: int = 0) -> None:
+        super().__init__(message)
+        self.prompt_tokens = prompt_tokens  # what the server counted, 0 if it didn't say
+        self.window = window  # the window it has for one request, 0 if it didn't say
+
+
+OVERFLOW = re.compile(r"exceed(s|ed)? .{0,40}context|context (size|length|window).{0,40}exceed", re.I | re.S)
+
+
+def overflow(status: int, text: str) -> ContextOverflow | None:
+    """The server's answer, if it says the prompt is too long for the window."""
+    if status != 400:
+        return None
+    try:
+        error = json.loads(text).get("error") or {}
+    except (ValueError, AttributeError):
+        error = {}
+    if not isinstance(error, dict):
+        error = {"message": str(error)}
+    message = str(error.get("message") or text)
+    if error.get("type") != "exceed_context_size_error" and not OVERFLOW.search(message):
+        return None
+
+    def number(key: str) -> int:
+        value = error.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+    return ContextOverflow(message[:300], number("n_prompt_tokens"), number("n_ctx"))
 
 
 @dataclass
@@ -114,6 +149,7 @@ class LLM:
         self.slots: Slots | None = None  # read from the server on the first call (SPEC §3.2 "Cache slots")
         self.last_wrote: dict[str, float] = {}  # person → when they last wrote: who keeps a slot
         self.contexts: dict[str, int] = {}  # model → its context size, from its preset (SPEC §3.2)
+        self.windows: dict[str, int] = {}  # model → what one request may hold, as the server itself says
 
     async def _slots(self) -> Slots:
         """The server's slots, asked once; until it answers (the model still loading), the server chooses."""
@@ -121,8 +157,14 @@ class LLM:
             return self.slots
         try:
             r = await self.client.get(self.url.removesuffix("/v1") + "/props", params={"model": self.model})
-            count = int(r.json().get("total_slots", 0)) if r.status_code == 200 else None
-        except (httpx.HTTPError, ValueError):
+            props = r.json() if r.status_code == 200 else None
+            count = int(props.get("total_slots", 0)) if props is not None else None
+            # One slot's own window: smaller than the preset's when the server splits its context between slots
+            # (seen 2026-12-02: 34,655 tokens refused by a 32,768 slot of a 131,072 context)
+            n_ctx = ((props or {}).get("default_generation_settings") or {}).get("n_ctx")
+            if isinstance(n_ctx, int) and not isinstance(n_ctx, bool) and n_ctx > 0:
+                self.windows[self.model] = n_ctx
+        except (httpx.HTTPError, ValueError, AttributeError):
             count = None
         if count is None:
             return Slots(0, self.last_wrote)  # ask again next time
@@ -137,7 +179,8 @@ class LLM:
     async def context_tokens(self, cap: int) -> int:
         """How many tokens the current model's context holds, at most `cap`: each preset of models.ini sets its own
         (a model that only fits on the card with a shorter one). Read from the server's preset list, which names
-        every preset loaded or not; until it answers, `cap`."""
+        every preset loaded or not; until it answers, `cap`. Never more than what the server says one request may
+        hold (its slot's window from `/props`, or the size it gave when it refused a prompt)."""
         if self.model not in self.contexts:
             try:
                 r = await self.client.get(f"{self.url}/models", timeout=10)
@@ -148,11 +191,12 @@ class LLM:
                             self.contexts[self.model] = int(found.group(1))
             except (httpx.HTTPError, ValueError, AttributeError):
                 pass
-        return min(cap, self.contexts.get(self.model, cap))
+        return min(cap, self.contexts.get(self.model, cap), self.windows.get(self.model, cap))
 
     def forget_slots(self) -> None:
         """Another model is loaded: its slots start empty, and may be a different number."""
         self.slots = None
+        self.windows.clear()
 
     async def _acquire(self, who: str) -> None:
         if who:
@@ -214,8 +258,12 @@ class LLM:
         if tools:
             body["tools"] = tools
             body["tool_choice"] = tool_choice
-        if not thinking:  # only the end of the prompt changes, so the cached prefix still matches (SPEC §4.2)
-            body["chat_template_kwargs"] = {"enable_thinking": False}
+        if not thinking:
+            # No thinking, by the sampler: a budget of 0 closes the thinking block at once, and the prompt is
+            # rendered as for any other call, so the cached prompt still matches (SPEC §3.2 "Cache slots"). The
+            # template's own switch (`enable_thinking`) rewrites the start of the system prompt in some templates
+            # (Qwen3.8's reasoning-effort line): seen, every title call read its whole prompt again (0% cached).
+            body["reasoning_budget_tokens"] = 0
         slots = await self._slots()
         slot = slots.of(who) if who else None
         if slot is not None:
@@ -273,6 +321,10 @@ class LLM:
             if r.status_code == 503 and attempt < 5:
                 await asyncio.sleep(5)
                 continue
+            if too_long := overflow(r.status_code, r.text):
+                if too_long.window:
+                    self.windows[self.model] = too_long.window
+                raise too_long
             if r.status_code >= 400:
                 raise ModelUnavailable(f"HTTP {r.status_code}: {r.text[:300]}")
             return r.json()
