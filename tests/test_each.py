@@ -1,0 +1,264 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Axxlabs Limited
+"""`for_each` (SPEC §3.3 "Sub-tasks"): each item a run of its own, one after another, under the parent's rules."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+
+import pytest
+
+from sha_local import context, messages, topics
+from sha_local.agent import LAST_STEP
+from sha_local.llm import ModelUnavailable
+from sha_local.tools import each, results
+from sha_local.tools.registry import TaskState, Tool, ToolContext, ToolResult, params
+
+from .conftest import person, say, settle
+
+
+@pytest.fixture
+def items(agent, registry):
+    """`for_each`, and an `order` tool that reads one made-up order."""
+    seen: list[tuple[str, TaskState]] = []
+
+    async def order(args, ctx):
+        seen.append((args["id"], ctx.task))
+        ctx.task.page_url = f"https://shop.example/orders/{args['id']}"
+        return ToolResult(f"Order {args['id']}: 2 mugs, £{args['id']}.50", did=f"Opened order {args['id']}")
+
+    registry.add(Tool("order", "an order", params(), order))
+    each.register(registry)
+    results.register(registry)
+    return seen
+
+
+def item_requests(llm) -> list[dict]:
+    return [r for r in llm.requests if "one item of a for_each" in str(r["messages"][3].get("content"))]
+
+
+async def test_each_item_runs_alone_one_after_another_and_the_parent_gets_one_result(agent, llm, chat, items, accounts):
+    fe = person(accounts)
+    llm.answer("Hi.")
+    await say(agent, "hello")  # an earlier exchange in the topic: no item sees it
+    await settle(agent)
+    llm.call("for_each", items=["11", "12"], instruction="Read the order with this id. Reply: id, total.")
+    llm.call("order", id="11")
+    llm.answer("11: £11.50")
+    llm.call("order", id="12")
+    llm.answer("12: £12.50")
+    llm.answer("Both read: £11.50 and £12.50.")
+    await say(agent, "what did orders 11 and 12 cost?")
+    await settle(agent)
+    assert chat.texts()[-1] == "Both read: £11.50 and £12.50."
+    parent_first, a1, a2, b1, b2, parent_last = (r["messages"] for r in llm.requests[1:])
+    # an item's prompt: the parent's cached head (system prompt, <context>, "Understood."), then the instruction
+    # and its one item; none of the topic's turns, nothing of the other item
+    for one, order in ((a1, "11"), (b1, "12")):
+        assert one[:3] == parent_first[:3] and len(one) == 4 and one[3]["role"] == "user"
+        assert one[3]["content"].endswith(f"Read the order with this id. Reply: id, total.\n\nItem: {order}")
+        assert "hello" not in str(one[3:]) and "what did orders" not in str(one)
+    assert a2[:4] == a1 and "Order 12" not in str(a2) and "Order 11" not in str(b2)  # each its own log
+    # back to the parent once, with one result for all: its log goes on where it was
+    assert parent_last[: len(parent_first)] == parent_first
+    result = parent_last[-1]
+    assert result["role"] == "tool" and result["content"] == "1. 11\n11: £11.50\n\n2. 12\n12: £12.50"
+    assert [i for i, _ in items] == ["11", "12"]  # in order, one at a time
+    # the parent's record has what the items changed; its page state was never theirs
+    turn = fe.load_context()["turns"][-1]
+    assert turn["record"] == ["order: Opened order 11", "order: Opened order 12"]
+    assert items[0][1] is not items[1][1] and items[0][1].record is items[1][1].record
+
+
+async def test_for_each_counts_as_one_of_the_parents_calls(agent, llm, chat, items):
+    agent.config = dataclasses.replace(agent.config, max_model_calls=2)
+    llm.call("for_each", items=["1", "2", "3"], instruction="Read the order.")
+    for n in ("1", "2", "3"):
+        llm.call("order", id=n)
+        llm.answer(f"{n} read")
+    llm.answer("All three read.")
+    await say(agent, "read my three orders")
+    await settle(agent)
+    assert chat.texts()[-1] == "All three read." and len(llm.requests) == 8
+
+
+async def test_an_item_has_its_own_step_limit_and_its_last_step_must_answer(agent, llm, chat, items):
+    llm.call("for_each", items=["7"], instruction="Read the order.")
+    for _ in range(each.ITEM_STEPS - 1):
+        llm.call("order", id="7")
+    llm.answer("7: £7.50, as far as it got")
+    llm.answer("Done.")
+    await say(agent, "read order 7")
+    await settle(agent)
+    sub = item_requests(llm)
+    assert len(sub) == each.ITEM_STEPS
+    assert [r["tool_choice"] for r in sub] == ["auto"] * (each.ITEM_STEPS - 1) + ["none"]
+    assert sub[-1]["messages"][-1] == {"role": "user", "content": LAST_STEP}
+    assert llm.requests[-1]["messages"][-1]["content"] == "1. 7\n7: £7.50, as far as it got"
+
+
+async def test_a_failed_item_is_said_and_nothing_is_tried_twice(agent, llm, chat, items):
+    llm.call("for_each", items=["1", "2", "3"], instruction="Read the order.")
+    llm.answer("1 read")
+    llm.answer("")  # the second item says nothing
+    llm.answer("x" * 4_000)  # the third says too much
+    llm.answer("Two of three.")
+    await say(agent, "read my orders")
+    await settle(agent)
+    result = llm.requests[-1]["messages"][-1]["content"]
+    one, two, three = result.split("\n\n")
+    assert one == "1. 1\n1 read" and two == "2. 2\nfailed: no result"
+    assert three == "3. 3\n" + "x" * each.ITEM_CHARS + " …(cut)"  # a hard cap on what one item gives back
+    assert len(item_requests(llm)) == 3  # one run each: no retry
+
+
+async def test_the_calls_limits(agent, llm, chat, items):
+    ctx = ToolContext(None, None, None, TaskState())
+    assert (await each.for_each({"items": ["a"], "instruction": "x"}, ctx)).text.startswith("for_each can't be used")
+
+    async def run(given, instruction):
+        return ToolResult(json.dumps(given))
+
+    ctx.each = run
+    too_many = await each.for_each({"items": [str(i) for i in range(21)], "instruction": "x"}, ctx)
+    assert too_many.error and "20 at most" in too_many.text
+    assert (await each.for_each({"items": [], "instruction": "x"}, ctx)).error
+    assert (await each.for_each({"items": ["a"], "instruction": " "}, ctx)).error
+    lines = await each.for_each({"items": "a\n\n b  c \n", "instruction": "x"}, ctx)  # a list written as lines
+    assert json.loads(lines.text) == ["a", "b c"]
+    # a link's reference on the page in view becomes its address, as the page has it
+    ctx.task.page_url = "https://shop.example/account"
+    ctx.task.last_snapshot = '- link "Order 12" [ref=e12]:\n  - /url: /orders/12\n- button "Next" [ref=e13]'
+    refs = await each.for_each({"items": ["e12", "https://shop.example/orders/9"], "instruction": "x"}, ctx)
+    assert json.loads(refs.text) == ["https://shop.example/orders/12", "https://shop.example/orders/9"]
+    assert "No link e13" in (await each.for_each({"items": ["e13"], "instruction": "x"}, ctx)).text
+
+
+async def test_an_item_cant_call_for_each(agent, llm, chat, items):
+    llm.call("for_each", items=["1"], instruction="Read the order.")
+    llm.call("for_each", items=["a", "b"], instruction="nested")
+    llm.answer("1 read")
+    llm.answer("Done.")
+    await say(agent, "read my order")
+    await settle(agent)
+    refused = item_requests(llm)[-1]["messages"][-1]["content"]
+    assert refused.startswith("for_each can't be used inside an item")
+
+
+async def test_an_items_card_shows_in_the_parents_topic_and_always_allow_carries_over(
+    agent, llm, chat, items, accounts
+):
+    """The same approvals, account and topic (SPEC §5.3): what an item asks, the person answers in the topic; what
+    it's allowed, shown or has opened is the parent's own."""
+    fe = person(accounts)
+    states: list[TaskState] = []
+
+    async def allow(args, ctx):
+        states.append(ctx.task)
+        ctx.task.allowed.add("email:sam@example.com")
+        ctx.task.seen_urls.add(("shop.example", "/orders/1", (), ()))
+        ctx.task.opened_hosts.add("shop.example")
+        ctx.task.secrets.append("hunter22")
+        return ToolResult("ok")
+
+    async def peek(args, ctx):
+        states.append(ctx.task)
+        return ToolResult("typed hunter22")
+
+    agent.registry.add(Tool("allow", "", params(), allow))
+    agent.registry.add(Tool("peek", "", params(), peek))
+    llm.call("for_each", items=["1", "2"], instruction="Do it.")
+    llm.call("allow")
+    llm.call("memory_add", text="Orders mugs in pairs")
+    llm.answer("1 done")
+    llm.call("peek")
+    llm.answer("2 done")
+    llm.call("peek")
+    llm.answer("Done.")
+    await say(agent, "go through my orders")
+    card = await chat.next()
+    n = max(e["n"] for e in topics.all_topics(fe))
+    assert "Orders mugs in pairs" in card.text and agent.session(fe).topic == n  # the parent's topic
+    await say(agent, "ok", button=card.buttons[0].id)
+    await settle(agent)
+    assert chat.texts()[-1] == "Done." and [m["text"] for m in fe.load_memory()] == ["Orders mugs in pairs"]
+    one, two, parent = states[0], states[1], states[2]
+    assert one is not two and one is not parent
+    for state in (two, parent):  # item 1's are item 2's and the parent's: the same objects
+        assert state.allowed is one.allowed and "email:sam@example.com" in state.allowed
+        assert state.seen_urls is one.seen_urls and state.opened_hosts is one.opened_hosts
+        assert state.secrets is one.secrets
+    assert one.page_url == "" and two.ref_lines == {} and two.skills == set()  # its own page, as if nothing was open
+    sub = item_requests(llm)[-1]["messages"]
+    assert "hunter22" not in str(sub) and "hunter22" not in str(llm.requests[-1]["messages"])  # hidden in both
+
+
+async def test_stop_ends_the_item_and_the_parent_and_keeps_what_finished(agent, llm, chat, items, accounts):
+    fe = person(accounts)
+    release = asyncio.Event()
+
+    async def slow(args, ctx):
+        await release.wait()
+        return ToolResult("done")
+
+    agent.registry.add(Tool("slow", "", params(), slow))
+    llm.call("for_each", items=["1", "2", "3"], instruction="Read the order.")
+    llm.call("order", id="1")
+    llm.answer("1 read")
+    llm.call("slow")
+    await say(agent, "read my orders")
+    await asyncio.sleep(0.05)
+    await agent.stop(fe)
+    await settle(agent)
+    assert messages.STOPPED in chat.texts() and len(item_requests(llm)) == 3  # the third item never started
+    turn = fe.load_context()["turns"][-1]
+    assert turn["content"] == messages.STOPPED and turn["record"] == ["order: Opened order 1"]
+    done = [e for e in fe.read_transcript() if e.get("kind") == "tool" and e.get("sub")]
+    assert [(e["name"], e["sub"]["n"]) for e in done] == [("order", 1)]  # the finished item's records stay
+
+
+async def test_the_model_going_down_in_an_item_ends_the_request_as_model_down(agent, llm, chat, items):
+    llm.call("for_each", items=["1", "2"], instruction="Read the order.")
+    llm.script.append(ModelUnavailable("connection refused"))
+    await say(agent, "read my orders")
+    await settle(agent)
+    assert chat.texts()[-1] == messages.MODEL_DOWN
+
+
+async def test_an_items_steps_are_nested_under_the_call_in_the_record(agent, llm, chat, items, accounts):
+    """Request details (SPEC §7.4 "Details"): an item's model calls and tool calls carry `sub` (which item, of how
+    many), in the transcript and live; later requests see the call and its result, not the items' steps."""
+    fe = person(accounts)
+    llm.call("for_each", items=["11", "12"], instruction="Read the order with this id.")
+    llm.call("order", id="11")
+    llm.answer("11: £11.50 " + "." * 400)
+    llm.answer("12: nothing to read")
+    llm.answer("Read.")
+    await say(agent, "read my orders")
+    await settle(agent)
+    records = [e for e in fe.read_transcript() if e.get("kind") in ("model", "tool")]
+    shape = [(e["kind"], (e.get("sub") or {}).get("n"), e.get("name", "")) for e in records]
+    assert shape == [
+        ("model", None, ""),  # the parent calls for_each
+        ("model", 1, ""),
+        ("tool", 1, "order"),
+        ("model", 1, ""),
+        ("model", 2, ""),
+        ("tool", None, "for_each"),  # its one result, after the items
+        ("model", None, ""),
+    ]
+    assert records[1]["sub"] == {"n": 1, "of": 2, "item": "11"}
+    assert all(e["task"] == records[0]["task"] for e in records)  # one request, one Details line
+    live = [(e["kind"], (e.get("sub") or {}).get("n")) for e in chat.events if e["kind"] in ("model", "tool")]
+    assert live == [(kind, n) for kind, n, _ in shape]
+    steps = fe.load_context()["turns"][-1]["steps"]
+    assert [s["kind"] for s in steps] == ["model", "tool", "model"] and steps[1]["name"] == "for_each"
+    assert steps[1]["handle"] == "r1" and steps[1]["gist"].startswith("1. 11 11: £11.50")  # stored whole, by handle
+    llm.call("result_read", id="r1", find="12:")
+    llm.answer("Order 12 had nothing.")
+    await say(agent, "and order 12?")
+    await settle(agent)
+    assert llm.requests[-1]["messages"][-1]["content"].endswith("2. 12\n12: nothing to read")
+    assert context.NOT_KEPT not in str(llm.requests[-1]["messages"])

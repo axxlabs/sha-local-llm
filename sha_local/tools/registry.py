@@ -19,6 +19,7 @@ from ..accounts import Account
 from ..approvals import MASK, Approvals
 from ..config import Config
 from ..items import Image
+from ..llm import ModelUnavailable
 from ..markers import neutralise
 from ..policy import addresses
 
@@ -107,6 +108,23 @@ class TaskState:
     skills: set[str] = field(default_factory=set)  # skills read or added in this run (sha_local/skills.py)
     photos: list[Image] = field(default_factory=list)  # photos the person sent in this run, in order ("photo 1")
 
+    def sub(self) -> TaskState:
+        """The state of one item of a `for_each` (SPEC §3.3 "Sub-tasks"): its own page, as if nothing was open,
+        and the parent's own objects for what the rules read, so an address shown to the parent (as the page had
+        it or as the view shortened it), a site it opened, an "always allow" and a sign-in value hold in the item
+        too, and what the item changes lands in the parent's record."""
+        return TaskState(
+            opened_hosts=self.opened_hosts,
+            secrets=self.secrets,
+            seen_urls=self.seen_urls,
+            short_urls=self.short_urls,
+            allowed=self.allowed,
+            record=self.record,
+            topic=self.topic,
+            wake=self.wake,
+            photos=self.photos,
+        )
+
 
 @dataclass
 class ToolContext:
@@ -116,6 +134,8 @@ class ToolContext:
     task: TaskState
     browser: Any = None  # tools.browser.AccountBrowser: this account's own browser context, if available
     send: Callable[..., Awaitable[None]] | None = None  # message the person now (text, image=None), mid-task
+    # Run each item as a sub-task of this run (tools/each.py `for_each`); None inside a sub-task: they don't nest
+    each: Callable[[list[str], str], Awaitable[ToolResult]] | None = None
 
 
 Handler = Callable[[dict, ToolContext], Awaitable[ToolResult]]
@@ -178,6 +198,8 @@ class Registry:
             return ToolResult(f"The arguments for {name} weren't valid JSON ({e}).", error=True)
         try:
             result = await tool.handler(args, ctx)
+        except ModelUnavailable:  # the model went down inside a for_each item: the request's end, not a tool's
+            raise
         except Exception as e:  # a failing tool must not end the task; the model can adjust
             logs.failed(log, "tool %s failed", name)
             return ToolResult(f"{name} failed: {type(e).__name__}: {str(e)[:300]}", error=True)

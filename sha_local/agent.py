@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
 import secrets
@@ -20,15 +21,15 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from . import actions, checks, context, logs, messages, skills, titles, topics
+from . import actions, checks, context, logs, markers, messages, skills, titles, topics
 from .accounts import TASK, Account, Accounts
 from .approvals import Approvals
 from .config import Config
 from .items import Image
 from .llm import ContextOverflow, Model, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
-from .tools import background, results, signins
-from .tools.registry import Registry, TaskState, ToolContext, redacted
+from .tools import background, each, results, signins
+from .tools.registry import Registry, TaskState, ToolContext, ToolResult, redacted
 
 log = logging.getLogger("sha.agent")
 
@@ -196,6 +197,12 @@ class CacheStats:
 
 
 OVERFLOW_TRIES = 3  # times a prompt the server refused as too long is cut and sent again
+ITEM = (
+    "[sha: one item of a for_each. Do only this. Reply with its result, under {chars} characters.]\n"
+    "{instruction}\n\nItem: {item}"
+)
+LAST_STEP = "[sha: last step. Reply now with what was found.]"
+OUT_OF_STEPS = "ran out of steps"
 
 
 @dataclass
@@ -828,6 +835,12 @@ class Agent:
             quiet=quiet,
         )
 
+        async def items(given: list[str], instruction: str) -> ToolResult:
+            """`for_each` (tools/each.py): each item a sub-task, one after another, then one result for all."""
+            return await self._each(run, given, instruction)
+
+        ctx.each = items
+
         retried: set[str] = set()  # the page-state checks that already sent a draft back (SPEC §3.5.1): once each
         asked_report = False  # a background check was asked once to call check_result (SPEC §3.4)
         can_sign_in = "browser_login" in self.registry.names()
@@ -1033,6 +1046,64 @@ class Agent:
             for image in result.images:
                 shot = with_images(f"[Image returned by {call.name}]", [image])
                 prompt.add({"role": "user", "_kind": "image", "content": shot})
+
+    # ---- for_each (SPEC §3.3 "Sub-tasks")
+
+    async def _each(self, parent: Run, items: list[str], instruction: str) -> ToolResult:
+        """Each item as a sub-task (`_item`), one after another in the parent's turn, then all their results at
+        once: one short text per item, a failed one saying why. Nothing is tried twice."""
+        out, failed = [], 0
+        for n, item in enumerate(items, 1):
+            text, ok = await self._item(parent, {"n": n, "of": len(items), "item": item[:120]}, item, instruction)
+            failed += not ok
+            out.append(f"{n}. {item}\n{text if ok else 'failed: ' + text}")
+        return ToolResult("\n\n".join(out), error=failed == len(items))
+
+    async def _item(self, parent: Run, sub: dict, item: str, instruction: str) -> tuple[str, bool]:
+        """One item of a `for_each`: a run of its own whose prompt is the parent's head (the system prompt, the
+        tools, the <context> block, all cached), then the instruction and the item; none of the topic's turns,
+        nothing of the other items. Its own step limit (`each.ITEM_STEPS`), the last call answering with what it
+        has. Its tools run under the parent's rules (`TaskState.sub`: the same approvals, shown addresses, opened
+        sites, "always allow" and record); its page state starts empty. Its records carry `sub`, so Details nests
+        them under the call. The item's result (at most `each.ITEM_CHARS`) and whether it worked."""
+        head = parent.prompt.opening[: context.HEAD]
+        ask = ITEM.format(
+            chars=each.ITEM_CHARS, instruction=markers.neutralise(instruction), item=markers.neutralise(item)
+        )
+        prompt = context.Prompt(
+            lambda start: head + [context.strip(m) for m in start],
+            [{"role": "user", "content": ask}],
+            parent.prompt.window,
+            tool_tokens=parent.prompt.tool_tokens,
+            scale=self.scale,
+        )
+        ctx = dataclasses.replace(parent.ctx, task=parent.ctx.task.sub(), each=None)
+
+        async def record(entry: dict) -> None:
+            await parent.record(entry, sub)
+
+        run = Run(parent.account, ctx, prompt, parent.tools, parent.store, record, kind="item", quiet=parent.quiet)
+        try:
+            for step in range(each.ITEM_STEPS):
+                last = step == each.ITEM_STEPS - 1
+                if last:  # no more tool calls: it answers with what it has
+                    prompt.add({"role": "user", "content": LAST_STEP})
+                reply, _ = await self._model(run, tool_choice="none" if last else "auto")
+                if not reply.tool_calls:
+                    text = messages.split_replies(reply.content or "")[0].strip()
+                    if not text:
+                        return ("no result" if not last else OUT_OF_STEPS), False
+                    cut = len(text) > each.ITEM_CHARS
+                    return (text[: each.ITEM_CHARS] + " …(cut)" if cut else text), True
+                await self._tools(run, reply)
+        except context.TooLong:
+            return "too long for the model's window", False
+        except (ModelUnavailable, asyncio.CancelledError):
+            raise  # the model is down, or the person pressed Stop: the whole request ends
+        except Exception:
+            logs.failed(log, "a for_each item failed")
+            return "an error on the computer", False
+        return OUT_OF_STEPS, False
 
 
 def turn_step(entry: dict) -> dict | None:

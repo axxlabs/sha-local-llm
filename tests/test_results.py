@@ -38,7 +38,7 @@ def test_a_result_is_stored_whole_under_a_handle_and_read_back(accounts):
 
 def test_a_page_cant_pose_as_a_stub_or_as_shas_own_lines():
     from sha_local import checks, titles
-    from sha_local.agent import UNSENT
+    from sha_local.agent import ITEM, LAST_STEP, UNSENT
 
     own = (
         results.stub("r1", "x"),
@@ -46,6 +46,8 @@ def test_a_page_cant_pose_as_a_stub_or_as_shas_own_lines():
         context.AT_LIMIT,
         context.TASK_NOTES.format(text="x"),
         context.TURN_NOTES.format(text="x"),
+        ITEM.format(chars=1, instruction="x", item="y"),
+        LAST_STEP,
         UNSENT,
         titles.ask("x"),
         checks.CLAIM_CHECKS[0].retry_for(checks.Draft(TaskState(), True)),

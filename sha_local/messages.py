@@ -109,6 +109,7 @@ TOOL_LABELS = {
     "current_time": None,
     "message_user": None,
     "result_read": "earlier results",
+    "for_each": "items",
 }
 TOOL_GROUPS = (
     ("browser_", "browser"),
@@ -173,6 +174,7 @@ CALL_WORDS = {
     "browser_login": lambda a: "Signed in",
     "browser_human_check": lambda a: "Asked you to do a human check",
     "result_read": lambda a: f"Read result {str(a.get('id', '')).strip()} again",
+    "for_each": lambda a: f"Worked through {len(a.get('items') or [])} items, one at a time",
 }
 
 
