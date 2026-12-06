@@ -678,15 +678,7 @@ class Agent:
             how = scopes.ERROR if ended else scopes.OK
             if kind == "after_wake":  # only what it changed shows, as its ✓ lines; kept, so later runs know
                 await self._stop_typing(account, typing, quiet)
-                account.transcript(
-                    {
-                        "kind": "answer",
-                        "text": answer,
-                        "job": "review",
-                        "quiet": True,
-                        **({"ended": ended} if ended else {}),
-                    }
-                )
+                account.transcript({"kind": "answer", "text": answer, "job": "review", "quiet": True, **why})
                 if changed := record[mark:]:
                     said = messages.split_replies(answer)[0]
                     context.record_turn(account, topic, AFTER_CHECK, said, changed, steps, notes)
@@ -708,15 +700,7 @@ class Agent:
                 shown = background.finish(account, topic, done)
                 if not shown:
                     # Nothing to tell yet: only its ✓ lines show, and the topic's turns don't grow (SPEC §4.1).
-                    account.transcript(
-                        {
-                            "kind": "answer",
-                            "text": "",
-                            "job": "wake",
-                            "quiet": True,
-                            **({"ended": ended} if ended else {}),
-                        }
-                    )
+                    account.transcript({"kind": "answer", "text": "", "job": "wake", "quiet": True, **why})
                     return done, state
                 goes_on = background.schedule_of(account, topic) is not None
                 answer = (

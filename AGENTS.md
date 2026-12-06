@@ -27,6 +27,13 @@ Rules:
   of the harness's own (the title, the notes before a cut) goes at the end of the run's last request, with
   thinking off by `reasoning_budget_tokens`, never by a template switch. `tests/test_prompt_log.py` renders the
   requests with the shipped models' templates to check all of this.
+- What a run's tools remember (`ctx.task`) has owners (`sha_local/tools/scopes.py`): the browser's page, the
+  topic's grants (kept on disk by `sha_local/grants.py`), the tree (a request or wakeup and everything under it)
+  and the run itself. A new field goes in one of them, with a row in `scopes.TABLE` saying what each kind of run
+  (request, wakeup, the run after a wakeup, a `for_each` item) gets: shared, copied or fresh. Share by default;
+  copy only what never changes; fresh only for one loop's working memory. Runs are started only by
+  `Agent._spawn`; a child's first words go through `scopes.brief` and its result through `scopes.result`, which
+  neutralise them. Sign-in values are never written to disk. `tests/test_scopes.py` guards this.
 - Tool results are stored whole under a handle (`tools/results.py`) before they can be cut; a stub names the
   handle. Don't shorten a result in the prompt any other way.
 - Keep the base prompt short. The how-to for a kind of work is a skill (`sha_local/skills/*.md`, a `name`,
