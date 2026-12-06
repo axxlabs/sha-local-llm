@@ -23,7 +23,7 @@ import re
 import time
 from zoneinfo import ZoneInfo
 
-from .. import dates, logs, topics
+from .. import dates, grants, logs, topics
 from ..accounts import Account
 from ..policy import addresses
 from .registry import Registry, Tool, ToolContext, ToolResult, params, string
@@ -114,12 +114,6 @@ def resume(account: Account, n: int) -> None:
 
 def _urls(text: str) -> list[str]:
     return list(dict.fromkeys(u.rstrip(".,;:!?") for u in addresses.URL_IN_TEXT.findall(text or "")))
-
-
-def links_of(account: Account, n: int) -> list[str]:
-    """The addresses a topic's wakeups may open as given (SPEC §5.2 "Made-up addresses"): what the request that
-    deferred it was shown, or the person wrote in it."""
-    return [u for u in (schedule_of(account, n) or {}).get("links", []) if isinstance(u, str)]
 
 
 def every_words(minutes: int) -> str:
@@ -356,16 +350,16 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult(f"Not deferred: {MAX_SCHEDULED} topics already wake up on their own.", error=True)
     title, prompt, schedule, ends = got
     # Called again in a topic that checks: a rewrite (2026-12-01: wakeups start fresh, so what the person says in
-    # the topic reaches them only through it). Its count and start carry on, and its addresses stay.
+    # the topic reaches them only through it). Its count and start carry on.
     old = schedule_of(ctx.account, n) or {}
     kept = {k: old[k] for k in ("created", "checks", "last_how", "last_at") if k in old}
-    # Its wakeups open only addresses this request was shown (SPEC §5.2 "Made-up addresses"): one written from
-    # memory would be trusted by every wakeup (seen: a tracking address, a 404, the task ended).
-    model_urls = _urls(prompt)
-    made_up = [u for u in model_urls if u not in old.get("links", []) and addresses.made_up(u, ctx.task.seen_urls)]
+    # Its wakeups open only addresses the topic was shown (SPEC §5.2 "Made-up addresses"; the topic's grants are
+    # theirs too): one written from memory would be opened by every wakeup (seen: a tracking address, a 404, the
+    # task ended).
+    made_up = [u for u in _urls(prompt) if addresses.made_up(u, ctx.task.seen_urls)]
     if made_up:
         return ToolResult(
-            f"Not deferred: {', '.join(made_up)} isn't in anything you read in this request or the user sent, so you "
+            f"Not deferred: {', '.join(made_up)} isn't in anything you read in this topic or the user sent, so you "
             "put it together yourself, and such addresses are usually wrong. Write the site's name instead (like "
             "fedex.com) and how to find the page there (its tracking box, with the number), then call "
             "create_scheduled_topic again.",
@@ -380,8 +374,6 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
         **({"tz": ctx.config.timezone} if schedule.get("at") else {}),
         "created": int(now),
         "checks": 0,
-        # What its wakeups may open: the prompt's addresses, all ones this request was shown.
-        **({"links": model_urls} if model_urls else {}),
         **kept,
     }
     s["next"] = next_check(s, now)
@@ -460,7 +452,7 @@ def register(reg: Registry) -> None:
             "its name, like fedex.com, and how to find the page there; names, tracking codes) and how. In a topic "
             "that already checks, call it again to rewrite it when the user changes or answers something. Put an "
             "address in it only if you "
-            "opened it or the user sent it in this request: never one you put together. Wakeups run only while "
+            "opened it or the user sent it in this topic: never one you put together. Wakeups run only while "
             "nobody is using sha, so timing isn't exact.",
             params(
                 ["waiting_for", "prompt", "done_when"],
@@ -605,7 +597,7 @@ def edit(account: Account, n: int, changes: dict) -> str:
         new["prompt"] = _prompt(changes["prompt"])
         if not new["prompt"]:
             return "how it checks can't be empty"
-        new["links"] = _urls(new["prompt"])  # the person's own words: its addresses are theirs
+        grants.show(account, n, _urls(new["prompt"]))  # the person's own words: its addresses are theirs
     if "done_when" in changes:
         new["done_when"] = _done_when(changes["done_when"])
         if not new["done_when"]:

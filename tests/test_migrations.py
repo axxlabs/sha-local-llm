@@ -259,3 +259,28 @@ def test_a_topic_stored_as_scheduled_is_a_plain_one(tmp_path):
     assert [e["state"] for e in topics.all_topics(acct)] == ["", "waiting", "done"]
     assert topics.get(acct, a)["schedule"] == sched and topics.scheduled(topics.get(acct, a))
     assert upgrade(v) == []
+
+
+def test_a_topics_allowed_and_its_schedules_links_become_its_grants(tmp_path):
+    """m0024 (SPEC §5.3 "A topic's grants"): they move to grants/<topic>.json, kept; topics.json no longer has them."""
+    from sha_local import grants, topics
+    from sha_local.accounts import Accounts
+    from sha_local.policy import addresses
+
+    v = vault(tmp_path)
+    acct = Accounts(v).create("Ana")
+    a, b, c = topics.new(acct), topics.new(acct), topics.new(acct)
+    link = "https://parcel.example/t/AB123?ref=mail"
+    sched = {"title": "x", "every": 30, "next": 1, "links": [link]}
+    topics.update(acct, a, lambda e: {**e, "schedule": sched, "allowed": ["search", "open:evri.com"]})
+    topics.update(acct, b, lambda e: {**e, "state": "done", "allowed": ["message:whatsapp.com:Sam"]})
+    v.write_json(grants.path(acct, b), {"allowed": ["search"], "shown": [], "short": {}, "opened": ["evri.com"]})
+    (tmp_path / "format.json").write_text(json.dumps({"rest": 1, "version": 23}))
+    assert upgrade(v) == ["topic_grants"]
+    assert "allowed" not in topics.get(acct, a) and "links" not in topics.get(acct, a)["schedule"]
+    assert topics.get(acct, a)["schedule"]["title"] == "x" and "allowed" not in topics.get(acct, b)
+    one, two = grants.load(acct, a), grants.load(acct, b)
+    assert one.allowed == {"search", "open:evri.com"} and addresses.key(link) in one.seen_urls
+    assert two.allowed == {"search", "message:whatsapp.com:Sam"} and two.opened_hosts == {"evri.com"}  # a done topic's
+    assert not grants.path(acct, c).exists()
+    assert upgrade(v) == [] and version(tmp_path) == LATEST

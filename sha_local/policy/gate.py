@@ -43,8 +43,8 @@ class Action:
 class Facts:
     """What the harness itself knows about the task, never the model's words."""
 
-    shown: set[tuple] = field(default_factory=set)  # addresses shown to the task (addresses.key)
-    opened: set[str] = field(default_factory=set)  # hosts opened in the task, "www." left off
+    shown: set[tuple] = field(default_factory=set)  # addresses shown in the topic (addresses.key)
+    opened: set[str] = field(default_factory=set)  # hosts opened in the topic, "www." left off
 
 
 @dataclass(frozen=True)
@@ -109,8 +109,8 @@ WHY = {
     "site, what sha types is yours to decide.",
     "type": "Whatever sha types into {site} (a search, a form, an answer) is shown to you first." + TRUST_HINT,
     "search": "A web search sends its words to the search engine, so each search is shown to you first." + TRUST_HINT,
-    "open": "sha wants to open a site it hasn't opened in this task, so it's shown to you first. Links on pages it "
-    "read, and sites already opened in this task, don't ask." + TRUST_HINT,
+    "open": "sha wants to open a site it hasn't opened in this topic, so it's shown to you first. Links on pages it "
+    "read, and sites already opened in this topic, don't ask." + TRUST_HINT,
     "commit": "This button pays, books, sends, deletes or grants something in your name on {site}, so it's shown "
     "to you first." + TRUST_HINT,
     "other": "sha doesn't know yet whether this action sends anything out, so it asks first.",

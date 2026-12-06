@@ -20,7 +20,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from . import actions, checks, context, live, logs, messages, skills, titles, topics
+from . import actions, checks, context, grants, live, logs, messages, skills, titles, topics
 from .accounts import TASK, Account, Accounts
 from .approvals import Approvals
 from .config import Config
@@ -746,6 +746,8 @@ class Agent:
         finally:
             if topic:
                 results.prune(account, topic)  # a wakeup that told nothing keeps no turn, but stored results
+                if runs:  # what the topic was shown, opened and allowed, for its next run (stopped or not)
+                    grants.save(account, topic, runs[0].ctx.task.grants)
             await turn.__aexit__(None, None, None)
 
     async def _topic(
@@ -885,12 +887,11 @@ class Agent:
         ctx = run.ctx
         if out is not None:
             out.append(run)
-        # A link the person sent is theirs, not the model's. A check's text is its task's instructions, which the
-        # model wrote: only the links its task kept count (SPEC §5.2 "Made-up addresses").
+        # A link the person sent is theirs, not the model's. A wakeup's text is its schedule, which the model
+        # wrote, and the run after it starts from the wakeup's words: neither shows an address (SPEC §5.2
+        # "Made-up addresses"); both have what the topic was shown.
         if not quiet:
             addresses.remember(ctx.task.seen_urls, text)
-        elif wake:
-            addresses.remember(ctx.task.seen_urls, " ".join(background.links_of(account, topic)))
 
         asked_report = False  # a background check was asked once to call check_result (SPEC §3.4)
         unsent = False  # the model's last reply wasn't sent: the person wrote again (SPEC §3.3)
@@ -984,8 +985,8 @@ class Agent:
             state = scopes.spawn(kind, parent.ctx.task if parent is not None else after, **given)
         else:
             page = getattr(browser, "page", None)  # the browser's own (SPEC §3.3): the same in every run
-            grants = scopes.Grants(allowed=set((topics.get(account, topic) or {}).get("allowed", [])))
-            state = scopes.spawn(kind, page=page, grants=grants, **given)
+            # The topic's own, kept from run to run (grants.py): a wakeup has what the topic was shown and allowed
+            state = scopes.spawn(kind, page=page, grants=grants.load(account, topic), **given)
         ctx = ToolContext(account, approvals, self.config, state, browser, send)
         run = Run(account, ctx, prompt, tools, store, write, parent=parent, sub=sub)
         if kind != "item":  # items don't nest (tools/each.py)

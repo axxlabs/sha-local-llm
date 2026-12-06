@@ -12,7 +12,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from sha_local import actions, context, messages, topics
+from sha_local import actions, context, grants, messages, topics
+from sha_local.policy import addresses
 from sha_local.tools import background, guard, scopes
 from sha_local.tools.background import Runner
 from sha_local.tools.registry import TaskState, ToolContext
@@ -302,7 +303,9 @@ async def test_a_deferral_never_keeps_an_address_the_model_made_up(runner, agent
     refused = [m["content"] for m in llm.requests[-1]["messages"] if m.get("role") == "tool"][-2]
     assert refused.startswith(f"Not deferred: {guessed} isn't in anything you read")
     [entry] = [e for e in topics.all_topics(fe) if e.get("schedule")]
-    assert entry["schedule"]["links"] == [sent] and background.links_of(fe, entry["n"]) == [sent]
+    # no list of its own: the wakeups have what the topic was shown (grants.py), the person's link among it
+    assert sent in entry["schedule"]["prompt"] and "links" not in entry["schedule"]
+    assert addresses.key(sent) in grants.load(fe, entry["n"]).seen_urls
 
 
 async def test_always_allow_in_a_topic_is_kept_for_its_later_runs(runner, agent, llm, chat, accounts):
@@ -310,7 +313,7 @@ async def test_always_allow_in_a_topic_is_kept_for_its_later_runs(runner, agent,
     fe = person(accounts)
     n = waiting_topic(fe)
     guard.remember(SimpleNamespace(account=fe, task=TaskState(topic=n)), "email:sam@example.com")
-    assert topics.get(fe, n)["allowed"] == ["email:sam@example.com"]
+    assert "allowed" not in topics.get(fe, n) and grants.load(fe, n).allowed == {"email:sam@example.com"}
     seen: dict = {}
     real = agent.solve
 
@@ -324,7 +327,7 @@ async def test_always_allow_in_a_topic_is_kept_for_its_later_runs(runner, agent,
     await runner.tick()
     await settle(agent)
     agent.solve = real
-    assert seen["topic"] == n and topics.get(fe, n)["allowed"] == ["email:sam@example.com"]
+    assert seen["topic"] == n and grants.load(fe, n).allowed == {"email:sam@example.com"}
 
 
 async def test_check_result_is_only_for_a_wakeup(agent, llm, chat):

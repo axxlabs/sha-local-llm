@@ -1,0 +1,212 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Axxlabs Limited
+"""A topic's grants (SPEC §5.2, §5.3): what it was shown, opened and allowed is the topic's, the same in its
+requests, its wakeups and their items, and kept from run to run."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from sha_local import context, grants, topics
+from sha_local.policy import addresses
+from sha_local.tools import background, each, guard, scopes
+from sha_local.tools.background import Runner
+from sha_local.tools.registry import Tool, ToolContext, ToolResult, params
+
+from .conftest import person, say, settle
+
+SHOWN = "https://parcel.example/t/AB123?ref=mail"
+OTHER = "https://parcel.example/t/ZZ999"
+HOME = "https://parcel.example/"
+
+
+@pytest.fixture
+def rig(agent, registry):
+    """A topic that checks on its own, and tools that open an address through the gate, show one, and keep the
+    state they ran with."""
+    background.register(registry)
+    each.register(registry)
+    states: list = []
+
+    async def open_(args, ctx):
+        states.append(ctx.task)
+        url, verdict, refused = await guard.open_address(ctx, args["url"], "open")
+        if refused:
+            return refused
+        guard.opened(ctx, url)
+        return ToolResult(f"opened {url} ({verdict.outcome})")
+
+    async def show(args, ctx):
+        states.append(ctx.task)
+        return ToolResult(f"Track it at {args['url']}")
+
+    registry.add(Tool("open", "", params(), open_))
+    registry.add(Tool("show", "", params(), show, shows=True))
+    return Runner(agent.accounts, agent, "Europe/London"), states
+
+
+def scheduled(account, n: int) -> None:
+    s = {"title": "Parcel", "prompt": "Read the status.", "done_when": "delivered", "every": 15, "checks": 0}
+    topics.update(account, n, lambda e: {**e, "schedule": {**s, "next": time.time() - 1, "created": 1}})
+
+
+def restart() -> None:
+    """Nothing of a run is left in memory: what a later run has, it read from disk."""
+    grants._LIVE.clear()
+
+
+async def wake(agent, runner) -> None:
+    agent.last_input = time.time() - background.IDLE_AFTER - 1
+    await runner.tick()
+    await settle(agent)
+
+
+def tool_results(llm, at: int) -> list[str]:
+    return [m["content"] for m in llm.requests[at]["messages"] if m.get("role") == "tool"]
+
+
+@pytest.mark.made_up_rule
+@pytest.mark.open_rule
+async def test_a_wakeup_has_what_its_topic_was_shown_opened_and_allowed_after_a_restart(
+    rig, agent, llm, chat, accounts
+):
+    """The request that set the schedule up was sent a link, opened its site and got an "always" tick. The agent
+    restarts; the wakeup, later, opens the same address with no card and no refusal, and so does its item."""
+    runner, states = rig
+    fe = person(accounts)
+    llm.call("open", url=HOME)
+    llm.answer("Watching it.")
+    await say(agent, f"tell me when {SHOWN} says delivered")
+    card = await chat.next()  # a site new to the topic asks once (SPEC §5.2 rule 7)
+    assert card.text.startswith("✋ Open parcel.example?")
+    await agent.approval_reply(fe, card.card["id"], "approve", always=True)
+    await settle(agent)
+    n = max(e["n"] for e in topics.all_topics(fe))
+    kept = fe.vault.read_json(grants.path(fe, n))
+    assert kept["allowed"] == ["open:parcel.example"] and kept["opened"] == ["parcel.example"]
+    assert kept["shown"] == [SHOWN, HOME]
+
+    restart()
+    scheduled(fe, n)
+    cards_before = len([m for m in chat.sent if m.card])
+    llm.call("open", url=HOME)
+    llm.call("for_each", items=[SHOWN], instruction="Open it.")
+    llm.call("open", url=SHOWN)
+    llm.answer("opened")
+    llm.call("open", url=OTHER)  # never shown: the model put it together
+    llm.call("check_result", outcome="waiting", message="in transit")
+    llm.answer("OK")
+    await wake(agent, runner)
+    assert len([m for m in chat.sent if m.card]) == cards_before  # nobody was asked
+    first, wakeup, item, made_up = states[0], states[1], states[2], states[3]
+    assert wakeup.grants is not first.grants and wakeup.kind == "wake"  # read from disk, not handed over
+    assert wakeup.allowed == {"open:parcel.example"} and "parcel.example" in wakeup.opened_hosts
+    assert addresses.key(SHOWN) in wakeup.seen_urls
+    assert item.grants is wakeup.grants and item.kind == "item" and made_up.grants is wakeup.grants
+    opened = [e["result"] for e in fe.read_transcript() if e.get("kind") == "tool" and e.get("name") == "open"]
+    assert opened[1] == f"opened {HOME} (run)" and opened[2] == f"opened {SHOWN} (run)"
+    assert opened[3].startswith(f"URL blocked: {OTHER} wasn't seen previously")
+
+
+@pytest.mark.made_up_rule
+async def test_the_run_after_a_wakeup_can_put_what_the_wakeup_found_in_the_schedule(rig, agent, llm, chat, accounts):
+    """The wakeup is shown the tracking page's address; the topic's run after it rewrites the schedule with it. The
+    address is the topic's, so it isn't refused as made up, and the next wakeup may open it."""
+    runner, _ = rig
+    fe = person(accounts)
+    n = topics.new(fe, title="Parcel")
+    scheduled(fe, n)
+    context.record_turn(fe, n, "Tell me when my parcel arrives", "I'll watch for it.")
+    llm.call("show", url=SHOWN)
+    llm.call("check_result", outcome="waiting", message="found its tracking page")
+    llm.call(
+        "create_scheduled_topic",
+        waiting_for="Parcel",
+        prompt=f"Open {SHOWN} and read the status.",
+        done_when="delivered",
+        every_minutes=60,
+    )
+    llm.answer("OK")
+    await wake(agent, runner)
+    assert SHOWN in topics.get(fe, n)["schedule"]["prompt"]
+    restart()
+    assert addresses.key(SHOWN) in grants.load(fe, n).seen_urls
+
+
+async def test_always_allow_never_lapses(rig, agent, llm, chat, accounts):
+    """SPEC §5.3: the person's tick is for the topic. It holds when the schedule ended, when the topic is done,
+    after a restart and when the person writes in it again; in its wakeups and their items too."""
+    runner, states = rig
+    fe = person(accounts)
+    n = topics.new(fe, title="Saturday with Sam")
+    scheduled(fe, n)
+    task = scopes.spawn("request", grants=grants.load(fe, n), topic=n)
+    guard.remember(ToolContext(fe, None, None, task), "email:sam@example.com")  # the tick, on a card of the topic
+    del task
+    restart()
+
+    llm.call("for_each", items=["1"], instruction="Do it.")
+    llm.call("show", url=SHOWN)
+    llm.answer("done")
+    llm.call("check_result", outcome="done", message="Sam replied.")
+    await wake(agent, runner)
+    entry = topics.get(fe, n)
+    assert entry["state"] == "done" and "schedule" not in entry  # the topic is done
+    assert states[0].kind == "item" and states[0].allowed == {"email:sam@example.com"}  # a wakeup's item
+    restart()
+    assert grants.load(fe, n).allowed == {"email:sam@example.com"}
+
+    restart()
+    llm.call("show", url=SHOWN)
+    llm.answer("Still there.")
+    await agent.inbound(fe, "and next Saturday?", topic=n)  # written in again: it isn't asked again
+    await settle(agent)
+    assert states[-1].kind == "request" and states[-1].allowed == {"email:sam@example.com"}
+    assert topics.get(fe, n)["state"] == ""
+
+
+async def test_grants_go_with_their_topic(agent, accounts):
+    fe = person(accounts)
+    a, b = topics.new(fe), topics.new(fe)
+    for n in (a, b):
+        grants.show(fe, n, [SHOWN])
+        assert grants.path(fe, n).exists()
+    fe.forget_topic(a)
+    assert not grants.path(fe, a).exists() and grants.load(fe, a).seen_urls == set()
+    fe.clear_history()
+    assert not grants.path(fe, b).exists() and grants.load(fe, b).seen_urls == set()
+
+
+def test_a_run_in_no_topic_keeps_nothing(accounts):
+    fe = person(accounts)
+    held = grants.load(fe, 0)
+    held.allowed.add("search")
+    grants.save(fe, 0, held)
+    assert grants.load(fe, 0).allowed == set() and not (fe.dir / grants.DIR).exists()
+
+
+def test_the_persons_own_edit_of_a_schedule_shows_its_addresses(accounts):
+    """What they write in the strip's Edit is theirs: its addresses open in the wakeups, with a run going or not."""
+    fe = person(accounts)
+    n = topics.new(fe)
+    scheduled(fe, n)
+    held = grants.load(fe, n)  # a run holds the topic's grants
+    assert background.edit(fe, n, {"prompt": f"Open {SHOWN} and read it."}) == ""
+    assert addresses.key(SHOWN) in held.seen_urls  # the same object: the run's save doesn't lose it
+    restart()
+    assert addresses.key(SHOWN) in grants.load(fe, n).seen_urls
+
+
+@pytest.mark.made_up_rule
+def test_shown_addresses_keep_the_newest(accounts, monkeypatch):
+    monkeypatch.setattr(addresses, "MAX_SEEN", 3)
+    seen = addresses.Seen()
+    for i in range(5):
+        seen.note(f"https://a.example/p/{i}")
+    seen.note("https://a.example/p/2")  # shown again: the newest
+    assert [u[-1] for u in seen.urls.values()] == ["3", "4", "2"] and len(seen) == 3
+    assert addresses.made_up("https://a.example/p/0", seen) and not addresses.made_up("https://a.example/p/4", seen)
+    addresses.remember(seen, "see https://a.example/p/9")  # never full: the oldest goes
+    assert addresses.key("https://a.example/p/9") in seen and addresses.key("https://a.example/p/3") not in seen

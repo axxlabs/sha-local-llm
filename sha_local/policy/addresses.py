@@ -18,7 +18,7 @@ from .urls import site_of
 URL_IN_TEXT = re.compile(r"https?://[^\s<>\"'`)\]|]+", re.I)
 PAGE_URL = re.compile(r"^- Page URL: (\S+)", re.M)
 SNAPSHOT_LINK = re.compile(r'/url: "?([^"\s]+)"?')
-MAX_SEEN = 20_000  # addresses remembered per task
+MAX_SEEN = 20_000  # addresses remembered at once; the oldest go first
 GOOGLE = re.compile(r"^google\.(?:com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$")  # Google's own, not google.xyz
 SEARCH_SITES = {"bing.com", "duckduckgo.com", "brave.com", "startpage.com", "ecosia.org", "qwant.com", "yahoo.com"}
 
@@ -61,18 +61,25 @@ def key(url: str) -> tuple | None:
 
 
 class Seen(set):
-    """The addresses shown to a task, as `key`s, and the latest shown address with a query or fragment for each
-    scheme, host and path (`full`): what a bare address of that page opens instead (`shown_for`)."""
+    """The addresses shown in a topic, as `key`s; each as it was written, in the order shown (`urls`: what's kept
+    from one run to the next, grants.py); and the latest shown address with a query or fragment for each scheme,
+    host and path (`full`): what a bare address of that page opens instead (`shown_for`)."""
 
     def __init__(self, *args) -> None:
         super().__init__(*args)
         self.full: dict[tuple, str] = {}
+        self.urls: dict[tuple, str] = {}
 
     def note(self, url: str) -> None:
-        """An address shown to the task, as written."""
+        """An address shown, as written. Past MAX_SEEN the oldest is forgotten."""
         if (k := key(url)) is None:
             return
         self.add(k)
+        self.urls.pop(k, None)  # the latest shown last
+        self.urls[k] = url.strip()
+        while len(self.urls) > MAX_SEEN:
+            self.discard(next(iter(self.urls)))
+            del self.urls[next(iter(self.urls))]
         if carries_data(url) and (page := _page(url)):
             self.full.pop(page, None)  # the latest shown last
             self.full[page] = url.strip()
@@ -99,7 +106,7 @@ def seen_in(text: str) -> set[tuple]:
 
 
 def remember(seen: set[tuple], text: str) -> None:
-    if len(seen) >= MAX_SEEN:
+    if not isinstance(seen, Seen) and len(seen) >= MAX_SEEN:
         return
     for url in shown_in(text):
         if isinstance(seen, Seen):

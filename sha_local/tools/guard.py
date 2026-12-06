@@ -11,7 +11,7 @@ audited and declined the same way (tests check no tool calls `approvals.ask` its
 
 "Always allow for this topic" (SPEC §4.1, §5.3): every action card has the tick. Ticked and approved, the same
 action (searching, typing on that site, an email to those people…, its `allow_key`) runs without a card in that
-topic from then on, its wakeups included, kept on the topic until it's done.
+topic from then on, its wakeups included. It's one of the topic's grants (grants.py) and never lapses.
 """
 
 from __future__ import annotations
@@ -85,13 +85,13 @@ def check(ctx: ToolContext, action: Action, tool: str) -> Verdict:
 
 
 def remember(ctx: ToolContext, key: str) -> None:
-    """The person ticked "always" on a card: its topic allows it, in this run and every later one, until the
-    topic is done (SPEC §4.1, §5.3)."""
+    """The person ticked "always" on a card: its topic allows it, in this run and every later one, its wakeups and
+    their items included. It never lapses (SPEC §4.1, §5.3). Written now, with the topic's other grants."""
     ctx.task.allowed.add(key)
     if ctx.task.topic and ctx.account is not None:
-        from .. import topics
+        from .. import grants
 
-        topics.update(ctx.account, ctx.task.topic, lambda e: {**e, "allowed": sorted({*e.get("allowed", []), key})})
+        grants.save(ctx.account, ctx.task.topic, ctx.task.grants)
 
 
 def blocked(why: str) -> ToolResult:
@@ -195,7 +195,7 @@ def made_up(url: str) -> str:
 
 
 def opened(ctx: ToolContext, url: str) -> None:
-    """An address that was opened (it ran, or the person approved it): its site counts as opened in the task and
+    """An address that was opened (it ran, or the person approved it): its site counts as opened in the topic and
     the address as shown, so neither asks again (SPEC §5.2)."""
     site, _ = check_url(url)
     if site:

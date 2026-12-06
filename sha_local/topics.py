@@ -8,7 +8,7 @@ send it to the background (a schedule: it wakes up on its own, inside the topic)
 topic's title, state and schedule live:
 
     {"next": N, "topics": {"<n>": {"n", "title", "first", "created", "last", "state", "seen", "news"?,
-                                    "open_card"?, "question"?, "allowed"?, "schedule"?, "shown_from"?, "cut"?}}}
+                                    "open_card"?, "question"?, "schedule"?, "shown_from"?, "cut"?}}}
 
 `state`: "" (a plain topic), "waiting" (it waits on the person: a question or a card), "done" or "failed" (its
 schedule ended). Scheduled isn't a state: a topic with a `schedule` not paused wakes on its own, whatever its state,
