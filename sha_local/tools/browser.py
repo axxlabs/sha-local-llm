@@ -154,11 +154,14 @@ def make_handler(name: str):
         if refused := check_targets(name, args, ctx):  # before any card: a call that would fail never asks
             return refused
         if opens(name, args):  # the same rules as fetch_url (SPEC §5.2 rules 5–7)
-            url, _, refused = await guard.open_address(ctx, str(args.get("url", "")), name)
+            asked = str(args.get("url", ""))
+            url, _, refused = await guard.open_address(ctx, asked, name)
             if refused:
                 return refused
             action = open_action(url)
-            return await ran(session, name, {**args, "url": url}, action, ctx)
+            result = await ran(session, name, {**args, "url": url}, action, ctx)
+            result.url = url if url != asked.strip() else ""
+            return result
         site = host = ""
         if classify(name, args, "", labels_of(name, args, ctx)).kind in ("type", "other", "send"):
             try:

@@ -53,6 +53,7 @@ async def for_each(args: dict, ctx: ToolContext) -> ToolResult:
     # showed would be blocked at the item's first step (SPEC §5.2 "Made-up addresses"): the call is refused whole,
     # before any item starts (seen: order addresses written without their query).
     items = [ctx.task.short_urls.get(item, item) for item in items]
+    items = [addresses.shown_for(item, ctx.task.seen_urls) or item for item in items]  # as the gate opens it
     if unseen := [item for item in items if addresses.made_up(item, ctx.task.seen_urls)]:
         listed = "\n".join(unseen)
         return ToolResult(f"Not started. Addresses no page showed:\n{listed}\nGive their link refs (e12).", error=True)

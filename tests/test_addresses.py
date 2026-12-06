@@ -51,6 +51,66 @@ def test_an_address_the_model_wrote_is_refused():
     assert verdict(form) == ("refuse", "made_up")
 
 
+ORDER = "https://www.waitrose.com/ecom/myaccount/my-orders/order/1072720130"
+
+
+def shown(*texts: str) -> addresses.Seen:
+    seen = addresses.Seen()
+    for text in texts:
+        addresses.remember(seen, text)
+    return seen
+
+
+def opens(url: str, seen: addresses.Seen):
+    v = decide(open_action(url), Facts(shown=seen))
+    return v.outcome, v.why, v.url
+
+
+@pytest.mark.made_up_rule
+def test_a_bare_address_of_a_page_shown_with_its_query_opens_the_shown_one():
+    """Seen: an order page asked without the `?wrint=1-YLO-view` its link had was blocked. Opening the shown
+    address is a click on its link: nothing the model wrote goes out."""
+    one = shown(f"Orders: {ORDER}?wrint=1-YLO-view")
+    assert opens(ORDER, one) == ("run", "", f"{ORDER}?wrint=1-YLO-view")
+    assert opens(ORDER + "/", one) == ("run", "", f"{ORDER}?wrint=1-YLO-view")  # however written
+    assert addresses.shown_for(ORDER, one) == f"{ORDER}?wrint=1-YLO-view"
+    # Several shown: the latest
+    several = shown(f"{ORDER}?wrint=1-YLO-view", f"{ORDER}?wrint=2-YLO-edit", f"{ORDER}#items")
+    assert opens(ORDER, several)[2] == f"{ORDER}#items"
+    again = shown(f"{ORDER}?a=1 {ORDER}?b=2", f"{ORDER}?a=1")  # shown again: the latest again
+    assert opens(ORDER, again)[2] == f"{ORDER}?a=1"
+    # A fragment-only difference
+    assert opens(ORDER, shown(f"{ORDER}#details")) == ("run", "", f"{ORDER}#details")
+
+
+@pytest.mark.made_up_rule
+def test_an_address_with_its_own_query_or_another_place_still_must_match():
+    seen = shown(f"{ORDER}?wrint=1-YLO-view")
+    assert opens(f"{ORDER}?wrint=felipe", seen) == ("refuse", "made_up", "")  # its own query: exactly, or not
+    assert opens(f"{ORDER}#felipe", seen) == ("refuse", "made_up", "")
+    assert opens(ORDER.replace("1072720130", "999"), seen) == ("refuse", "made_up", "")  # no page matches
+    assert opens(ORDER.replace("www.waitrose.com", "evil.example"), seen) == ("refuse", "made_up", "")
+    assert opens(ORDER.replace("www.waitrose", "shop.waitrose"), seen) == ("refuse", "made_up", "")
+    assert opens(ORDER.replace("https:", "http:"), seen) == ("refuse", "made_up", "")
+    assert opens(f"{ORDER}?wrint=1-YLO-view", seen) == ("run", "", "")  # shown exactly: as it is
+    search = shown("https://www.google.com/search?q=felipe")  # a search engine's results page is a search
+    assert opens("https://www.google.com/search", search) == ("refuse", "made_up", "")
+
+
+@pytest.mark.made_up_rule
+@pytest.mark.open_rule
+async def test_the_shown_address_is_the_one_opened_and_recorded(accounts, config):
+    ctx = ctx_for(person(accounts), config, FakeApprovals())
+    ctx.browser = Session()
+    addresses.remember(ctx.task.seen_urls, f"Orders: {ORDER}?wrint=1-YLO-view")
+    result = await make_handler("browser_navigate")({"url": ORDER}, ctx)
+    assert not result.error and result.url == f"{ORDER}?wrint=1-YLO-view"
+    assert ctx.browser.calls[-1] == ("browser_navigate", {"url": f"{ORDER}?wrint=1-YLO-view"})
+    assert ctx.approvals.asked == []
+    exact = await make_handler("browser_navigate")({"url": f"{ORDER}?wrint=1-YLO-view"}, ctx)
+    assert not exact.error and exact.url == ""  # the one asked for: nothing to say
+
+
 class Session:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict]] = []

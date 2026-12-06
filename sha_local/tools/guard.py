@@ -169,6 +169,8 @@ async def open_address(ctx: ToolContext, url: str, tool: str) -> tuple[str, Verd
     verdict = check(ctx, action, tool)
     if verdict.outcome == "block":
         return url, verdict, blocked(verdict.why)
+    if verdict.url:  # a bare address of a page shown with its query: the shown one opens (SPEC §5.2 rule 7)
+        return verdict.url, verdict, None
     if verdict.outcome == "refuse":
         return url, verdict, ToolResult(made_up(url) if verdict.why == "made_up" else SEARCH_INSTEAD, error=True)
     if verdict.outcome == "card":
@@ -198,5 +200,7 @@ def opened(ctx: ToolContext, url: str) -> None:
     site, _ = check_url(url)
     if site:
         ctx.task.opened_hosts.add(host_of(url))
-    if k := addresses.key(url):
+    if isinstance(ctx.task.seen_urls, addresses.Seen):
+        ctx.task.seen_urls.note(url)
+    elif k := addresses.key(url):
         ctx.task.seen_urls.add(k)

@@ -39,6 +39,9 @@ class ToolResult:
     # The stored result this one is, when it's one read again (`result_read`): cut later, its stub names that
     # handle and nothing is stored twice (SPEC §4 "Results are stored whole"). Empty: the agent stores it.
     handle: str = ""
+    # The address it opened, when it isn't the one the call gave (a link's ref, a shortened address, a bare address
+    # of a page shown with its query): in the request's record and its line, so the person sees the real one.
+    url: str = ""
 
 
 MAX_DID = 300  # characters of one line of a request's record
@@ -92,7 +95,7 @@ class TaskState:
     human_check_asked: bool = False  # browser_human_check was refused once with no check found (it asks again)
     # Addresses shown to the task (links on pages, search results, the person's messages): opening one of these
     # exactly isn't the model writing an address (SPEC §5.2 rule 7).
-    seen_urls: set[tuple] = field(default_factory=set)
+    seen_urls: set[tuple] = field(default_factory=addresses.Seen)
     banners_tried: set[tuple[str, str]] = field(default_factory=set)  # cookie banners closed: (page, button)
     # What the person ticked "Always allow for this topic" on (tools/guard.allow_key): no card for it again in its
     # topic, this run or any later one, until the topic is done (SPEC §4.1, §5.3).

@@ -205,11 +205,20 @@ def address_ctx():
 @pytest.mark.made_up_rule
 async def test_an_address_no_page_showed_refuses_the_call_before_any_item():
     ctx, started = address_ctx()
-    given = ["https://shop.example/order/7", "https://shop.example/order/7?wrint=1-YLO-view"]
+    given = ["https://shop.example/order/8", "https://shop.example/order/7?wrint=felipe"]
     refused = await each.for_each({"items": given, "instruction": "x"}, ctx)
     assert refused.error and started == []
-    assert "https://shop.example/order/7\n" in refused.text and "wrint" not in refused.text
+    assert "https://shop.example/order/8\n" in refused.text and "wrint=felipe" in refused.text
     assert "link refs" in refused.text and "you" not in refused.text.lower()
+
+
+@pytest.mark.made_up_rule
+async def test_a_bare_item_of_a_page_shown_with_its_query_is_the_shown_address():
+    """As the gate opens it (SPEC §5.2 rule 7): the item's first step opens the shown address."""
+    ctx, started = address_ctx()
+    given = ["https://shop.example/order/7", "https://shop.example/order/7?wrint=1-YLO-view"]
+    assert not (await each.for_each({"items": given, "instruction": "x"}, ctx)).error
+    assert started == [["https://shop.example/order/7?wrint=1-YLO-view"] * 2]
 
 
 @pytest.mark.made_up_rule

@@ -54,6 +54,7 @@ async def fetch_url(args: dict, ctx: ToolContext) -> ToolResult:
     result = await read(url, ctx)
     if not result.error and not by_ref:  # a link followed opens its page's site, not the redirect's (google.com)
         guard.opened(ctx, url)
+    result.url = url if url != str(args.get("url", "")).strip() else ""
     return result
 
 

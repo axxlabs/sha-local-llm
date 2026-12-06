@@ -60,20 +60,63 @@ def key(url: str) -> tuple | None:
     )
 
 
-def seen_in(text: str) -> set[tuple]:
-    """The addresses a tool result or message shows: plain ones, and a snapshot's links resolved on its page."""
-    found = {k for u in URL_IN_TEXT.findall(text) if (k := key(u.rstrip(".,;:")))}
+class Seen(set):
+    """The addresses shown to a task, as `key`s, and the latest shown address with a query or fragment for each
+    scheme, host and path (`full`): what a bare address of that page opens instead (`shown_for`)."""
+
+    def __init__(self, *args) -> None:
+        super().__init__(*args)
+        self.full: dict[tuple, str] = {}
+
+    def note(self, url: str) -> None:
+        """An address shown to the task, as written."""
+        if (k := key(url)) is None:
+            return
+        self.add(k)
+        if carries_data(url) and (page := _page(url)):
+            self.full.pop(page, None)  # the latest shown last
+            self.full[page] = url.strip()
+
+
+def _page(url: str) -> tuple | None:
+    """An address's scheme, host and path: the page, whatever its query or fragment."""
+    k = key(url)
+    return (urlsplit(url.strip()).scheme.lower(), k[0], k[1]) if k else None
+
+
+def shown_in(text: str) -> list[str]:
+    """The addresses a tool result or message shows, in order: plain ones, and a snapshot's links resolved on its
+    page."""
+    found = [u.rstrip(".,;:") for u in URL_IN_TEXT.findall(text)]
     page = PAGE_URL.search(text)
     if page:
-        for link in SNAPSHOT_LINK.findall(text):
-            if k := key(urljoin(page.group(1), link)):
-                found.add(k)
-    return found
+        found += [urljoin(page.group(1), link) for link in SNAPSHOT_LINK.findall(text)]
+    return [u for u in found if key(u)]
+
+
+def seen_in(text: str) -> set[tuple]:
+    return {k for u in shown_in(text) if (k := key(u))}
 
 
 def remember(seen: set[tuple], text: str) -> None:
-    if len(seen) < MAX_SEEN:
-        seen |= seen_in(text)
+    if len(seen) >= MAX_SEEN:
+        return
+    for url in shown_in(text):
+        if isinstance(seen, Seen):
+            seen.note(url)
+        elif k := key(url):
+            seen.add(k)
+
+
+def shown_for(url: str, seen: set[tuple]) -> str:
+    """The shown address to open for an address the task wasn't shown: one with no query and no fragment opens the
+    latest shown address of the same scheme, host and path that has them, as a click on its link would (seen: an
+    order page written without the `?wrint=…` its link had). Several shown: the latest. "": none, or the address
+    isn't bare. Nothing the model wrote goes out: a search engine's results page isn't one."""
+    if carries_data(url) or key(url) in seen or is_home(url) or not isinstance(seen, Seen):
+        return ""
+    shown = seen.full.get(_page(url) or ())
+    return "" if not shown or is_search(shown) else shown
 
 
 def is_home(url: str) -> bool:

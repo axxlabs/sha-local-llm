@@ -71,8 +71,9 @@ class AgentOut(Protocol):
     async def steps(self, account: Account, check: bool = False) -> None: ...  # its Details line (SPEC §7.4)
     # One thing a request did, as it happens. `line`: an id for a line updated later (`act_state`); `under`: the
     # line it's nested under (a `for_each` item's step, SPEC §7.4 "Action lines").
-    async def act(self, account: Account, text: str, line: str = "", under: str = "") -> None: ...
-    async def act_state(self, account: Account, line: str, text: str) -> None: ...  # a line's text, updated
+    # `failed`: the call didn't work (the line says so in its words too, for apps from before)
+    async def act(self, account: Account, text: str, line: str = "", under: str = "", failed: bool = False) -> None: ...
+    async def act_state(self, account: Account, line: str, text: str, failed: bool = False) -> None: ...
     async def note(self, account: Account, text: str) -> None: ...  # the harness telling the person (SPEC §4.1)
     async def step(self, account: Account, event: dict) -> None: ...  # one of its records, as it happens
     async def context(self, account: Account, value: dict) -> None: ...  # a model call, for the context bar (§7.4)
@@ -1067,6 +1068,7 @@ class Agent:
                     "args": _short(call.arguments),
                     "result": result.text[:4000],
                     "error": result.error,
+                    **({"opened": result.url} if result.url else {}),
                     **({"handle": handle, "gist": results.gist(text)} if handle else {}),
                     # What it changed, as the record has it (SPEC §4 "What a request did")
                     **({"did": did} if did else {}),
@@ -1075,12 +1077,17 @@ class Agent:
             # Every call, in its topic, a wakeup's too (SPEC §4.1, §7.4 "What sha did"). A for_each's line is
             # updated where it is: what its items did is under it already.
             under = run.parent.line if run.parent else ""
+            called = {**_args(call.arguments), **({"url": result.url} if result.url else {})}  # the address opened
             if line:
-                ended = messages.call_line(call.name, _args(call.arguments), result.error)
-                await self.out.act_state(account, line, ended)
-            else:
-                for said in did or [messages.call_line(call.name, _args(call.arguments), result.error)]:
+                ended = messages.call_line(call.name, called, result.error)
+                await self.out.act_state(account, line, ended, failed=result.error)
+            elif did:
+                for said in did:
                     await self.out.act(account, said, under=under)
+            else:
+                await self.out.act(
+                    account, messages.call_line(call.name, called, result.error), under=under, failed=result.error
+                )
             # A site's or a tool's skill, the first time the run reaches it (SPEC §3.5 "Skills"): after the
             # result, and kept when the result is cut (context.cut).
             due = skills.due(ctx.task, call.name)

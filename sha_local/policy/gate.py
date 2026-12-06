@@ -53,6 +53,7 @@ class Verdict:
     # run: "trusted" or "allowed" (audited, guard.check); card: which rule asked (WHY, shown on the card's (i));
     # block: the reason; refuse: an address it may not open, said to the model ("search", "made_up")
     why: str = ""
+    url: str = ""  # run: the shown address to open instead of the one asked for (addresses.shown_for)
 
 
 def decide(a: Action, f: Facts) -> Verdict:
@@ -82,14 +83,16 @@ def opening(a: Action, f: Facts) -> Verdict:
     """Opening an address (SPEC §5.2 rule 7), one rule: a search engine's results page is a search, done with
     web_search; an address the task was shown opens; one the model put together past a home page is refused, no
     card (2026-12-04, the owner: "if full url isn't seen in pages, block it": its guesses were wrong, and its path
-    and query would carry what sha put there); a home page opens on a host already opened in the task, and
-    otherwise asks once."""
+    and query would carry what sha put there), but for a bare address (no query, no fragment) of a page shown with
+    one: the latest shown address of that page opens instead, as a click on its link would; a home page opens on a
+    host already opened in the task, and otherwise asks once."""
     if addresses.is_search(a.url):
         return Verdict("refuse", "search")
     if addresses.key(a.url) in f.shown:
         return Verdict("run")
     if addresses.made_up(a.url, f.shown):
-        return Verdict("refuse", "made_up")
+        shown = addresses.shown_for(a.url, f.shown)
+        return Verdict("run", url=shown) if shown else Verdict("refuse", "made_up")
     if a.host and a.host in f.opened:
         return Verdict("run")
     return Verdict("card", "open")

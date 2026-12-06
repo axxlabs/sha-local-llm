@@ -224,19 +224,20 @@ class Channel:
             item["image"] = image.to_dict()
         await self.publish(account, item, notify=True)
 
-    async def act(self, account: Account, text: str, line: str = "", under: str = "") -> None:
+    async def act(self, account: Account, text: str, line: str = "", under: str = "", failed: bool = False) -> None:
         """One thing a request did, as it happened (SPEC §7.4 "What sha did"): a chat item of its own, where it
         happened among the messages and cards, written by the code from the tool call, never by the model. `line`:
-        its id, for `act_state` to update it; `under`: the line it's nested under (a `for_each` item's step)."""
-        await self.publish(
-            account, {"t": "act", "text": text, **({"id": line} if line else {}), **({"under": under} if under else {})}
-        )
+        its id, for `act_state` to update it; `under`: the line it's nested under (a `for_each` item's step);
+        `failed`: the call didn't work. Its text says so too (" (didn't work)"), for an app from before the flag."""
+        item = {"t": "act", "text": text, **({"id": line} if line else {}), **({"under": under} if under else {})}
+        await self.publish(account, {**item, **({"failed": True} if failed else {})})
 
-    async def act_state(self, account: Account, line: str, text: str) -> None:
+    async def act_state(self, account: Account, line: str, text: str, failed: bool = False) -> None:
         """A line's text, updated where it is (a `for_each`'s progress, then how it ended; SPEC §6.5 `act_state`):
         an item of its own, as a card's `approval_state`, that an app from before neither draws nor needs."""
         topic = topics.TOPIC.get()
-        await self.publish(account, {"t": "act_state", "id": line, "text": text, **({"topic": topic} if topic else {})})
+        item = {"t": "act_state", "id": line, "text": text, **({"topic": topic} if topic else {})}
+        await self.publish(account, {**item, **({"failed": True} if failed else {})})
 
     async def note(self, account: Account, text: str) -> None:
         """The harness telling the person something about the topic (SPEC §4.1, §6.5 `note`), in the topic it's

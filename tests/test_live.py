@@ -58,6 +58,31 @@ async def test_each_thing_done_is_in_the_chat_where_it_happened(agent, llm, chat
     assert chat.order[-1] == ("msg", "Sent.")
 
 
+async def test_a_failed_call_is_flagged_and_an_opened_address_is_the_real_one(agent, llm, chat):
+    """The line's glyph is the app's, from `failed`; its words keep " (didn't work)" for apps from before."""
+
+    async def broken(args, ctx):
+        return ToolResult("no", error=True)
+
+    async def fetch(args, ctx):
+        return ToolResult("a page", url="https://shop.example/order/7?wrint=1")
+
+    agent.registry.add(Tool("broken", "", params(), broken))
+    agent.registry.add(Tool("fetch_url", "", params(), fetch))
+    llm.call("broken")
+    llm.call("fetch_url", url="https://shop.example/order/7")
+    llm.answer("Done.")
+    await say(agent, "go")
+    await settle(agent)
+    assert chat.lines == [
+        {"text": "Used broken (didn't work)", "failed": True},
+        {"text": "Read shop.example/order/7?wrint=1"},  # the address opened
+    ]
+    tool = [e for e in chat.events if e["kind"] == "tool"]
+    assert tool[0]["error"] and "opened" not in tool[0]
+    assert tool[1]["opened"] == "https://shop.example/order/7?wrint=1"
+
+
 async def test_a_plain_answer_has_its_details_too(agent, llm, chat):
     llm.answer("Hello.")
     await say(agent, "hi")
