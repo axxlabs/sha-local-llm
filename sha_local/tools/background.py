@@ -27,6 +27,7 @@ from .. import dates, logs, topics
 from ..accounts import Account
 from ..policy import addresses
 from .registry import Registry, Tool, ToolContext, ToolResult, params, string
+from .scopes import ChildResult, brief
 
 log = logging.getLogger("sha.background")
 
@@ -395,7 +396,7 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
     return ToolResult(
         f"Deferred: {describe(n, s, tz)} Wakeups run when the household is idle, so timing isn't exact. Tell the "
         "person briefly what you'll watch for.",
-        did=f"{'Rewrote how topic {n} checks' if old else f'Set topic {n} to check on its own'}: "
+        did=f"{f'Rewrote how topic {n} checks' if old else f'Set topic {n} to check on its own'}: "
         f"{schedule_words(s)}, waiting for {title}",
     )
 
@@ -527,12 +528,14 @@ def register(reg: Registry) -> None:
 # ---- after a wakeup
 
 
-def finish(account: Account, n: int, outcome: str, message: str, stopped: bool) -> str:
-    """After a wakeup: what to do with its message. "" when there's nothing to show (waiting, or it ended early);
-    else the outcome (notify, needs_you, done, failed), and the topic's state is set for it. Nothing of it goes
-    to the next wakeup (SPEC §4.1; 2026-12-01: a dated note made the next one date itself a day later)."""
-    text = message.strip()
-    kind = outcome if outcome in OUTCOMES and not stopped else "ended_early"
+def finish(account: Account, n: int, done: ChildResult) -> str:
+    """After a wakeup: what to do with its result (SPEC §4.1). "" when there's nothing to show (waiting); else what
+    to show: its outcome (notify, needs_you, done, failed), with the topic's state set for it; "error" when it
+    didn't finish (the model down, the window, the step limit, no report), said once for a run of failures, its
+    schedule going on; "recovered" when a quiet check worked again after that. Nothing of it goes to the next
+    wakeup (2026-12-01: a dated note made the next one date itself a day later)."""
+    text = done.text.strip()
+    kind = done.outcome if done.outcome in OUTCOMES else "error"
     s = schedule_of(account, n)
     if s is None:
         return ""  # stopped while it ran
@@ -545,15 +548,18 @@ def finish(account: Account, n: int, outcome: str, message: str, stopped: bool) 
     now = time.time()
     # A next still ahead stays: Run now's wakeup is an extra one, and topic_next_check moved it.
     later = s["next"] if s["next"] > now else next_check(s, now)
+    failing = int(s.get("failing", 0))  # wakeups in a row that didn't finish
     if later is None and kind != "needs_you":  # a once, checked: it's over, unless it was moved
         account.audit({"topic_schedule_closed": n, "outcome": "once"})
         state = "done" if kind == "notify" else ""
         topics.update(account, n, lambda e: {**{k: v for k, v in e.items() if k != "schedule"}, "state": state})
-        return "notify" if kind == "notify" else ""
+        return kind if kind in ("notify", "error") else ""
 
     def checked(s: dict) -> dict:
         return {
-            **{k: v for k, v in s.items() if k not in ("now", "last")},  # no note kept for the next (2026-12-01)
+            # no note kept for the next (2026-12-01)
+            **{k: v for k, v in s.items() if k not in ("now", "last", "failing")},
+            **({"failing": failing + 1} if kind == "error" else {}),
             "last_how": kind,
             "last_at": now,
             "next": later or s["next"],  # a once waiting on the person: their answer ends it (resume)
@@ -565,7 +571,11 @@ def finish(account: Account, n: int, outcome: str, message: str, stopped: bool) 
     change(account, n, checked)
     if kind == "needs_you":
         topics.wait_on_person(account, n, text)
-    return kind if kind in ("notify", "needs_you") else ""
+    if kind == "error":
+        return "" if failing else "error"  # said once; the next ones in a row are in the transcript only
+    if kind == "waiting":
+        return "recovered" if failing else ""
+    return kind
 
 
 def interrupted(account: Account, n: int) -> None:
@@ -637,7 +647,10 @@ def wake_prompt(s: dict, now: float, tz: ZoneInfo) -> str:
         else "Last check: call topic_next_check to check again."
     )
     done_when = s["done_when"]
-    return WAKE.format(
+    # What the model or the person wrote (the title, the prompt, what ends it) goes under sha's own header:
+    # neutralised like any brief (scopes.brief)
+    return brief(
+        WAKE,
         done_when=done_when,
         never=NEVER_DONE if done_when == NEVER else "",
         late=", later than planned: sha was busy" if late else "",

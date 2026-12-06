@@ -212,3 +212,21 @@ def call_line(name: str, args: dict, failed: bool) -> str:
     except Exception:
         line = f"Used {tool_label(name) or name.replace('_', ' ')}"
     return line + (" (didn't work)" if failed else "")
+
+
+# A wakeup that didn't finish (SPEC §4.1 "A check that fails"): said once in its topic, and once when it works again
+CHECK_FAILED = "This topic's check didn't finish: {why}."
+CHECK_AGAIN = " It tries again at its next time."
+CHECK_WORKS = "This topic's checks work again."
+CHECK_WHY = {
+    "model_down": "the model wasn't running",
+    "model_failed": "the model didn't load",
+    "too_long": "it didn't fit the model's window",
+    "step_limit": "it ran out of steps",
+    "no_report": "it didn't say what it found",
+}
+
+
+def check_failed(reason: str, again: bool) -> str:
+    why = CHECK_WHY.get(reason, "something went wrong on this computer")
+    return CHECK_FAILED.format(why=why) + (CHECK_AGAIN if again else "")

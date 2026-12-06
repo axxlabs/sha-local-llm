@@ -20,7 +20,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from . import actions, checks, context, live, logs, markers, messages, skills, titles, topics
+from . import actions, checks, context, live, logs, messages, skills, titles, topics
 from .accounts import TASK, Account, Accounts
 from .approvals import Approvals
 from .config import Config
@@ -28,7 +28,7 @@ from .items import Image
 from .llm import ContextOverflow, Model, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
 from .tools import background, each, results, scopes, signins
-from .tools.registry import Registry, ToolContext, ToolResult, redact, redacted
+from .tools.registry import Registry, ToolContext, ToolResult, redacted
 
 log = logging.getLogger("sha.agent")
 
@@ -135,33 +135,22 @@ PHOTO_ONLY = "(sent a photo)"
 
 WOKE = "[This topic woke up on its own, check {n}]"  # a wakeup's turn, as later runs in the topic see it
 # After a wakeup, its result goes to the topic's own run, with the topic's history (2026-12-01, the person's call):
-# wakeups start fresh, so this is where the schedule is fixed. Nothing of it shows but what it changes.
+# wakeups start fresh, so this is where the schedule is fixed. Nothing of it shows but what it changes, which is
+# kept as a turn of its own (AFTER_CHECK).
 REVIEW = (
     "[sha: this topic's check just reported {outcome}: {message}]\n"
     "If its schedule needs changing, rewrite it with create_scheduled_topic. Otherwise reply only: OK"
 )
+AFTER_CHECK = "[sha: after this topic's check]"
 
 
 @dataclass(frozen=True)
 class Job:
     """A run the person didn't start (SPEC §4.1): a topic's wakeup. It shows no "working…", only what it does (its
-    ✓ lines and cards, in the topic); its schedule decides what of its answer reaches the chat."""
+    ✓ lines and cards, in the topic); its schedule decides what of its result reaches the chat
+    (`background.finish`)."""
 
     topic: int
-    result: dict = field(default_factory=dict, compare=False)  # what it reported, for the review after it
-
-    def finish(self, account: Account, outcome: str, message: str, stopped: bool) -> str:
-        """What to show of its answer: "" for nothing, else its outcome (background.finish)."""
-        return background.finish(account, self.topic, outcome, message, stopped)
-
-    def links(self, account: Account) -> list[str]:
-        """The addresses its instructions may open: what the request that deferred it was shown, or the person
-        wrote in it (SPEC §5.2 "Made-up addresses")."""
-        return background.links_of(account, self.topic)
-
-    def interrupted(self, account: Account) -> None:
-        """Stopped before it finished (someone's input, Stop): the next wakeup is told."""
-        background.interrupted(account, self.topic)
 
 
 @dataclass
@@ -207,11 +196,19 @@ ITEM = (
 )
 LAST_STEP = "[sha: last step. Reply now with what was found.]"
 OUT_OF_STEPS = "ran out of steps"
+# Why an item didn't finish, as its parent reads it (`ChildResult.reason`)
+ITEM_FAILED = {
+    "step_limit": OUT_OF_STEPS,
+    "no_result": "no result",
+    "too_long": "too long for the model's window",
+    "error": "an error on the computer",
+}
 
 
 @dataclass
 class Run:
-    """One model loop (SPEC §3.3): a person's request, a topic's wakeup, or one item of a `for_each`."""
+    """One model loop (SPEC §3.3): a person's request, a topic's wakeup, the topic's run after one, or one item of
+    a `for_each`. What kind it is and whether the person is there are its state's (`ctx.task.kind`, `attended`)."""
 
     account: Account
     ctx: ToolContext
@@ -219,8 +216,6 @@ class Run:
     tools: list[dict]
     store: results.Store  # where its results are kept whole (an item's: its parent's)
     record: Callable[[dict], Awaitable[None]]  # a record of the run: to the transcript and its Details, live
-    kind: str = "request"  # for the cache's hit rates: request | wake | item
-    quiet: bool = False  # a wakeup, or an item of one: no skill lines in the chat
     called: bool = False  # its first model call was made
     parent: Run | None = None  # an item of a `for_each`: the run it's part of
     sub: dict | None = None  # an item's place among the others ({"n", "of", "item"})
@@ -228,6 +223,15 @@ class Run:
     cuts: int = 0  # cuts of its prompt so far, its items' included
     bar: dict = field(default_factory=dict)  # its prompt at its latest call, for the context bar (SPEC §7.4)
     line: str = ""  # its `for_each` call's line in the chat, while that call runs: its items' lines go under it
+
+    @property
+    def kind(self) -> str:
+        return self.ctx.task.kind
+
+    @property
+    def quiet(self) -> bool:
+        """Nobody is there (a wakeup, the run after it, their items): no "working…", no skill lines in the chat."""
+        return not self.ctx.task.attended
 
 
 class _Counted:
@@ -525,9 +529,12 @@ class Agent:
         while True:
             token = topics.TOPIC.set(topic or None)
             try:
-                await self._request(account, text, topic, job)
-                if job and job.result and background.schedule_of(account, topic):
-                    await self._request(account, REVIEW.format(**job.result), topic, review=True)
+                done, state = await self._request(account, text, topic, "wake" if job else "request")
+                # A wakeup that reported, in a topic that still checks: the topic's own run goes on from it, with
+                # the wakeup's record, sign-in values and what's left of its steps (scopes.TABLE, `after_wake`).
+                if job and done.ok and state is not None and background.schedule_of(account, topic):
+                    ask = scopes.brief(REVIEW, outcome=done.outcome, message=done.text or "(none)")
+                    await self._request(account, ask, topic, "after_wake", state)
             finally:
                 topics.TOPIC.reset(token)
             job, live.wake = None, False  # a follow-up is the person's own message
@@ -585,25 +592,31 @@ class Agent:
             log.warning("couldn't send a typing message")
 
     async def _request(
-        self, account: Account, text: str, topic: int, job: Job | None = None, review: bool = False
-    ) -> None:
+        self, account: Account, text: str, topic: int, kind: str = "request", after: scopes.TaskState | None = None
+    ) -> tuple[scopes.ChildResult, scopes.TaskState | None]:
         # The task's records in the transcript carry its id, so a message's details can be found (SPEC §3.8).
         token = TASK.set(secrets.token_hex(6))
         try:
-            await self._request_body(account, text, topic, job, review)
+            return await self._request_body(account, text, topic, kind, after)
         finally:
             TASK.reset(token)
 
     async def _request_body(
-        self, account: Account, text: str, topic: int, job: Job | None = None, review: bool = False
-    ) -> None:
-        """`review`: the topic's own run after a wakeup (REVIEW): quiet, its answer neither shown nor kept."""
+        self, account: Account, text: str, topic: int, kind: str = "request", after: scopes.TaskState | None = None
+    ) -> tuple[scopes.ChildResult, scopes.TaskState | None]:
+        """One request, wakeup or run after a wakeup (`kind`), from its first model call to what's kept of it. Its
+        result, the same shape for each (`scopes.ChildResult`), and its state, for a run that goes on from it.
+        `after`: the wakeup's state, for the run after it: quiet, its answer not shown, what it changed kept."""
         sent_before = self.session(account).sent
-        quiet = job is not None or review  # no "working…"; its ✓ lines, cards and Check details still show
-        record: list[str] = []  # what it changed, kept with its answer (SPEC §4 "What a request did")
+        wake, quiet = kind == "wake", kind != "request"  # quiet: no "working…"; its ✓ lines and cards still show
+        # What it changed, kept with its answer (SPEC §4 "What a request did"); the run after a wakeup adds to the
+        # wakeup's.
+        record: list[str] = after.record if after is not None else []
+        mark = len(record)
         steps: list[dict] = []  # its thinking and tool calls, kept with its answer too (SPEC §4 "Request details")
         notes: list[str] = []  # what its model kept at each cut and at the step limit (SPEC §4 "Notes")
         report: dict = {}  # a background check's check_result: {"outcome", "message"} (SPEC §3.4)
+        runs: list[Run] = []  # the run, once it started
         typing = asyncio.create_task(self._typing_frame(account, True, wake=True) if quiet else self._typing(account))
         # The model is this person's for the whole task, its title and summary included: its cache stays theirs
         # (SPEC §3.3 "One task at a time"). Waiting for the turn shows as "finishing someone else's request".
@@ -612,25 +625,18 @@ class Agent:
         try:
             try:
                 answer, text = await self.solve(
-                    account,
-                    text,
-                    quiet,
-                    job,
-                    job.links(account) if job else None,
-                    record,
-                    report if job else None,
-                    topic,
-                    steps,
-                    notes,
+                    account, text, kind, topic, record, report if wake else None, steps, notes, after, runs
                 )
             except asyncio.CancelledError:
                 account.transcript({"kind": "stopped"})
-                if job:
-                    job.interrupted(account)
-                else:  # what it did before it stopped stays known (seen: a saved fact saved twice more)
+                if wake:
+                    background.interrupted(account, topic)
+                elif kind == "request":  # what it did before it stopped stays known (seen: a fact saved twice more)
                     context.record_turn(account, topic, text, messages.STOPPED, record, steps, notes)
+                elif record[mark:]:
+                    context.record_turn(account, topic, AFTER_CHECK, messages.STOPPED, record[mark:], steps, notes)
                 await self._stop_typing(account, typing, quiet)
-                if record and not job:  # its Details line comes after "Stopped."
+                if record and kind == "request":  # its Details line comes after "Stopped."
                     with contextlib.suppress(Exception):
                         await self.send(account, "", run=TASK.get() or "")
                 raise
@@ -648,33 +654,67 @@ class Agent:
                 answer, ended = messages.FAILED, "failed"
             else:
                 ended = "step_limit" if answer.startswith(messages.TOO_MANY_STEPS) else ""
-            stopped = bool(ended)  # it didn't finish: the reason is `ended` (Stop raises CancelledError above)
-            if review:  # only what it changed shows, as its ✓ lines
+            # It didn't finish: the reason is `ended` (Stop raises CancelledError above)
+            why = {"ended": ended} if ended else {}
+            state = runs[0].ctx.task if runs else None
+            typed = state.secrets if state is not None else []
+            how = scopes.ERROR if ended else scopes.OK
+            if kind == "after_wake":  # only what it changed shows, as its ✓ lines; kept, so later runs know
                 await self._stop_typing(account, typing, quiet)
-                account.transcript({"kind": "answer", "text": answer, "job": "review", "quiet": True})
-                return
-            if not answer.strip() and not job:
+                account.transcript(
+                    {
+                        "kind": "answer",
+                        "text": answer,
+                        "job": "review",
+                        "quiet": True,
+                        **({"ended": ended} if ended else {}),
+                    }
+                )
+                if changed := record[mark:]:
+                    said = messages.split_replies(answer)[0]
+                    context.record_turn(account, topic, AFTER_CHECK, said, changed, steps, notes)
+                return scopes.result(how, answer, ended, changed, typed), state
+            if not answer.strip() and not wake:
                 # After "✅ Save" there may be nothing to add; if they've heard nothing at all, say something
                 # (its ✓ lines are something).
                 answer = "" if self.session(account).sent > sent_before or record else "…"
             await self._stop_typing(account, typing, quiet)  # before the answer, so no refresh can land after it
             asked = text
-            if job:
+            done = scopes.result(how, answer, ended, record, typed)
+            if wake:
+                # What the wakeup gives back, whatever happened: its report, or that it didn't finish and why
+                if not ended and report.get("outcome"):
+                    done = scopes.result(report["outcome"], report.get("message", ""), changed=record, secrets=typed)
+                else:
+                    done = scopes.result(scopes.ERROR, "", ended or "no_report", record, typed)
                 checks_before = (background.schedule_of(account, topic) or {}).get("checks", 0)
-                kind = job.finish(account, report.get("outcome", ""), report.get("message", answer), stopped)
-                if not stopped and report.get("outcome"):
-                    job.result.update(outcome=report["outcome"], message=report.get("message") or "(none)")
-                if not kind:
+                shown = background.finish(account, topic, done)
+                if not shown:
                     # Nothing to tell yet: only its ✓ lines show, and the topic's turns don't grow (SPEC §4.1).
-                    account.transcript({"kind": "answer", "text": "", "job": "wake", "quiet": True})
-                    return
-                answer = report.get("message", answer)
+                    account.transcript(
+                        {
+                            "kind": "answer",
+                            "text": "",
+                            "job": "wake",
+                            "quiet": True,
+                            **({"ended": ended} if ended else {}),
+                        }
+                    )
+                    return done, state
+                goes_on = background.schedule_of(account, topic) is not None
+                answer = (
+                    messages.CHECK_WORKS
+                    if shown == "recovered"
+                    else done.text
+                    if done.ok
+                    else messages.check_failed(done.reason, goes_on)
+                )
                 asked = WOKE.format(n=checks_before + 1)
             if answer or record:
                 run = "" if quiet else TASK.get() or ""
                 await self.send(account, answer, run=run)
             answer = messages.split_replies(answer)[0]  # the buttons aren't part of what was said
-            account.transcript({"kind": "answer", "text": answer, **({"ended": ended} if ended else {})})
+            account.transcript({"kind": "answer", "text": answer, **why})
             context.record_turn(account, topic, asked, answer, record, steps, notes)
             session = self.session(account)
             if topic and session.last_tokens and session.last_prompt:
@@ -685,8 +725,10 @@ class Agent:
             # The task's last request, still cached in the person's slot: the topic's title and memory entry are
             # asked at its end, so they cost only their own words (SPEC §3.2 "Cache slots", §5.4, §7.4).
             prompt, self.session(account).last_prompt = self.session(account).last_prompt, None
-            if answer and topic:
-                await self._topic(account, topic, answer, prompt, text, waits=not stopped and not job)
+            told = not wake or (done.ok and shown != "recovered")  # sha's own words about a check name no topic
+            if answer and topic and told:
+                await self._topic(account, topic, answer, prompt, text, waits=not ended and not wake)
+            return done, state
         finally:
             if topic:
                 results.prune(account, topic)  # a wakeup that told nothing keeps no turn, but stored results
@@ -733,23 +775,24 @@ class Agent:
         self,
         account: Account,
         text: str,
-        quiet: bool = False,
-        job: Job | None = None,
-        links: list[str] | None = None,
+        kind: str = "request",
+        topic: int = 0,
         kept: list[str] | None = None,
         report: dict | None = None,
-        topic: int = 0,
         steps: list[dict] | None = None,
         notes: list[str] | None = None,
+        after: scopes.TaskState | None = None,
+        out: list[Run] | None = None,
     ) -> tuple[str, str]:
         """Returns the answer and everything the person said during the task.
-        `quiet` (a wakeup): no Details line, and the person's messages wait for a run of their own. `job`: the
-        wakeup's topic schedule. `kept`: filled with what it changes, one line each (SPEC §4 "What a request
+        `kind`: request, wake or after_wake; the last two are quiet: no Details line, and the person's messages
+        wait for a run of their own. `kept`: filled with what it changes, one line each (SPEC §4 "What a request
         did"), kept by the caller even if it stops. `report`: a wakeup's, filled by its check_result call. `topic`:
-        the topic it works in: its turns are in view, and what its cards were allowed "always" carries over
-        (SPEC §4.1, §5.3). `steps`: filled with its model calls and tool calls, as later requests in the topic see
-        them (SPEC §4 "Request details"). `notes`: filled with what its model kept at each cut and at the step
-        limit (SPEC §4 "Notes")."""
+        the topic it works in: its turns are in view (but for a wakeup), and its grants hold (SPEC §4.1, §5.3).
+        `steps`: filled with its model calls and tool calls, as later requests in the topic see them (SPEC §4
+        "Request details"). `notes`: filled with what its model kept at each cut and at the step limit (SPEC §4
+        "Notes"). `after`: the wakeup's state, for the run after it. `out`: given the run once it started."""
+        wake, quiet = kind == "wake", kind != "request"
 
         first: dict = {"role": "user", "content": text}
         photos_sent: list[Image] = []  # the task's photos, in order: a tool can save one (drive_create)
@@ -784,11 +827,9 @@ class Agent:
                 await self.out.steps(account, check=quiet)
             await self.out.step(account, entry)
 
-        # A link the person sent is theirs, not the model's. A check's text is its task's instructions, which the
-        # model wrote: only the links its task kept count (SPEC §5.2 "Made-up addresses").
         tools = self.registry.specs()
         window = await self.llm.context_tokens(self.config.context_tokens)
-        if job is None and topic:
+        if not wake and topic:
             await self.announce_cut(account, topic, window)
 
         def opening(start: list[dict]) -> list[dict]:
@@ -800,7 +841,7 @@ class Agent:
                 self.config.household_name,
                 topic=topic,
                 model=self.llm.model,
-                fresh=job is not None,
+                fresh=wake,
                 window=window,
             )
 
@@ -814,24 +855,24 @@ class Agent:
             window,
             tool_tokens=int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN),
             scale=self.scale,
-            shrink=shrink if topic and job is None else None,
+            shrink=shrink if topic and not wake else None,
             notes=notes if notes is not None else [],
         )
-        kind = "wake" if job else "request"
-        run = self._spawn(
-            kind,
-            account,
-            prompt,
-            record,
-            quiet=quiet,
-            topic=topic,
-            root=kind,
-            record=kept if kept is not None else [],
-            report=report,
-            photos=photos_sent,
+        given = (
+            {"topic": topic, "root": kind, "record": kept if kept is not None else [], "photos": photos_sent}
+            if after is None
+            else {"root": kind}
         )
+        run = self._spawn(kind, account, prompt, record, after=after, report=report, **given)
         ctx = run.ctx
-        addresses.remember(ctx.task.seen_urls, " ".join(links or []) if quiet else text)
+        if out is not None:
+            out.append(run)
+        # A link the person sent is theirs, not the model's. A check's text is its task's instructions, which the
+        # model wrote: only the links its task kept count (SPEC §5.2 "Made-up addresses").
+        if not quiet:
+            addresses.remember(ctx.task.seen_urls, text)
+        elif wake:
+            addresses.remember(ctx.task.seen_urls, " ".join(background.links_of(account, topic)))
 
         retried: set[str] = set()  # the page-state checks that already sent a draft back (SPEC §3.5.1): once each
         asked_report = False  # a background check was asked once to call check_result (SPEC §3.4)
@@ -906,22 +947,20 @@ class Agent:
         write: Callable[..., Awaitable[None]],
         *,
         parent: Run | None = None,
+        after: scopes.TaskState | None = None,
         sub: dict | None = None,
-        quiet: bool = False,
         **given,
     ) -> Run:
         """Start a run (SPEC §3.3 "State and its owners"): the one place a run's state, its tools' context and
         the run itself are made. Its state comes from the table (`scopes.spawn`): a request or a wakeup gets the
-        owners' objects; an item (`parent`: the run it's under) what the table says of its parent's. `given`:
-        what it starts with."""
+        owners' objects (the browser's page, the topic's grants); an item what the table says of the run it's
+        under (`parent`); the run after a wakeup what it says of the wakeup's (`after`). `given`: what it starts
+        with."""
         if parent is None:
             # The browser is reached only through this account's own context (SPEC §3.4).
             browser = self.browser.for_account(account.id) if self.browser else None
             approvals = _Pausing(self.approvals, self.llm, account.address)  # a card frees the model meanwhile
-            topic = given.get("topic", 0)
-            grants = scopes.Grants(allowed=set((topics.get(account, topic) or {}).get("allowed", [])))
-            page = getattr(browser, "page", None)  # the browser's own (SPEC §3.3): the same in every run
-            state = scopes.spawn(kind, page=page, grants=grants, **given)
+            topic = after.topic if after is not None else given.get("topic", 0)
             tools, store = self.registry.specs(), results.Store(account, topic)
 
             async def send(message: str, image: Image | None = None) -> None:
@@ -929,11 +968,15 @@ class Agent:
 
         else:
             browser, approvals, send = parent.ctx.browser, parent.ctx.approvals, parent.ctx.send
-            state = scopes.spawn(kind, parent.ctx.task, **given)
             tools, store = parent.tools, parent.store
-            quiet = parent.quiet
+        if parent is not None or after is not None:
+            state = scopes.spawn(kind, parent.ctx.task if parent is not None else after, **given)
+        else:
+            page = getattr(browser, "page", None)  # the browser's own (SPEC §3.3): the same in every run
+            grants = scopes.Grants(allowed=set((topics.get(account, topic) or {}).get("allowed", [])))
+            state = scopes.spawn(kind, page=page, grants=grants, **given)
         ctx = ToolContext(account, approvals, self.config, state, browser, send)
-        run = Run(account, ctx, prompt, tools, store, write, kind=kind, quiet=quiet, parent=parent, sub=sub)
+        run = Run(account, ctx, prompt, tools, store, write, parent=parent, sub=sub)
         if kind != "item":  # items don't nest (tools/each.py)
 
             async def items(given: list[str], instruction: str) -> ToolResult:
@@ -1139,7 +1182,7 @@ class Agent:
 
     async def _each(self, parent: Run, items: list[str], instruction: str) -> ToolResult:
         """Each item as a sub-task (`_item`), one after another in the parent's turn, then all their results at
-        once: one short text per item, a failed one saying why. Nothing is tried twice."""
+        once: one short text per item, one that didn't finish saying why. Nothing is tried twice."""
         out, failed = [], 0
         # Its line in the chat first, then each item's progress on it, its items' lines under it (SPEC §7.4 "Action
         # lines"); `_tools` says how it ended, on the same line. An app from before shows the first words only.
@@ -1149,9 +1192,10 @@ class Agent:
         try:
             for n, item in enumerate(items, 1):
                 await self.out.act_state(parent.account, line, messages.each_progress(n, of))
-                text, ok = await self._item(parent, {"n": n, "of": of, "item": item[:120]}, item, instruction)
-                failed += not ok
-                out.append(f"{n}. {item}\n{text if ok else 'failed: ' + text}")
+                done = await self._item(parent, {"n": n, "of": of, "item": item[:120]}, item, instruction)
+                failed += not done.ok
+                why = ITEM_FAILED.get(done.reason, done.reason)
+                out.append(f"{n}. {item}\n{done.text if done.ok else 'failed: ' + why}")
         except BaseException:  # Stop, or the model down: the line says where it ended
             parent.line = ""
             with contextlib.suppress(Exception):
@@ -1160,18 +1204,16 @@ class Agent:
         await self._bar(parent)  # its items are done: the bar shows no item running
         return ToolResult("\n\n".join(out), error=failed == len(items))
 
-    async def _item(self, parent: Run, sub: dict, item: str, instruction: str) -> tuple[str, bool]:
+    async def _item(self, parent: Run, sub: dict, item: str, instruction: str) -> scopes.ChildResult:
         """One item of a `for_each`: a run of its own whose prompt is the parent's head (the system prompt, the
         tools, the <context> block, all cached), then the instruction and the item; none of the topic's turns,
         nothing of the other items. Its own step limit (`each.ITEM_STEPS`), the last call answering with what it
-        has. Its tools run under the parent's rules (`scopes.TABLE`: the same approvals, shown addresses, opened
-        sites, "always allow" and record); its page state starts empty. Its records carry `sub`, so Details nests
-        them under the call. The item's result and whether it worked: a result over `each.ITEM_CHARS` is stored
-        whole under a handle and cut there, the cut naming the handle."""
+        has. Its tools run under the parent's rules and on the parent's page (`scopes.TABLE`: the same approvals,
+        shown addresses, opened sites, "always allow", record and page). Its records carry `sub`, so Details nests
+        them under the call. Its result (`scopes.ChildResult`): a text over `each.ITEM_CHARS` is stored whole under
+        a handle and cut there, the cut naming the handle."""
         head = parent.prompt.opening[: context.HEAD]
-        ask = ITEM.format(
-            chars=each.ITEM_CHARS, instruction=markers.neutralise(instruction), item=markers.neutralise(item)
-        )
+        ask = scopes.brief(ITEM, chars=each.ITEM_CHARS, instruction=instruction, item=item)
         prompt = context.Prompt(
             lambda start: head + [context.strip(m) for m in start],
             [{"role": "user", "content": ask}],
@@ -1184,7 +1226,12 @@ class Agent:
             await parent.record(entry, sub)
 
         run = self._spawn("item", parent.account, prompt, record, parent=parent, sub=sub, item=sub["n"])
-        ctx = run.ctx
+        task = run.ctx.task
+        before = len(task.record)
+
+        def done(outcome: str, text: str = "", reason: str = "") -> scopes.ChildResult:
+            return scopes.result(outcome, text, reason, task.record[before:], task.secrets)
+
         try:
             for step in range(each.ITEM_STEPS):
                 last = step == each.ITEM_STEPS - 1
@@ -1192,27 +1239,28 @@ class Agent:
                     prompt.add({"role": "user", "content": LAST_STEP})
                 reply, _ = await self._model(run)
                 if last and reply.calls:  # it still calls a tool: no answer (seen with "none": the call as text)
-                    return OUT_OF_STEPS, False
+                    return done(scopes.ERROR, reason="step_limit")
                 if not reply.tool_calls:
                     text = messages.split_replies(reply.content or "")[0].strip()
                     if not text:
-                        return ("no result" if not last else OUT_OF_STEPS), False
-                    if len(text) <= each.ITEM_CHARS:
-                        return text, True
+                        return done(scopes.ERROR, reason="step_limit" if last else "no_result")
+                    whole = done(scopes.OK, text)
+                    if len(whole.text) <= each.ITEM_CHARS:
+                        return whole
                     # Too long for the call's result: stored whole first, as the model may read it (what a tool
-                    # result is: `Registry.call`), and the cut names its handle (SPEC §4 "Results are stored whole")
-                    text = redact(markers.neutralise(text), ctx.task.secrets)
-                    handle = parent.store.put(each.NAME, item, text)
-                    return text[: each.ITEM_CHARS] + each.CUT.format(handle=handle), True
+                    # result is: neutralised, sign-in values hidden), and the cut names its handle (SPEC §4
+                    # "Results are stored whole")
+                    handle = parent.store.put(each.NAME, item, whole.text)
+                    return done(scopes.OK, whole.text[: each.ITEM_CHARS] + each.CUT.format(handle=handle))
                 await self._tools(run, reply)
         except context.TooLong:
-            return "too long for the model's window", False
+            return done(scopes.ERROR, reason="too_long")
         except (ModelUnavailable, asyncio.CancelledError):
             raise  # the model is down, or the person pressed Stop: the whole request ends
         except Exception:
             logs.failed(log, "a for_each item failed")
-            return "an error on the computer", False
-        return OUT_OF_STEPS, False
+            return done(scopes.ERROR, reason="error")
+        return done(scopes.ERROR, reason="step_limit")
 
 
 def turn_step(entry: dict) -> dict | None:

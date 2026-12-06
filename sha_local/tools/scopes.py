@@ -143,6 +143,7 @@ def _row(request: str, wake: str, after_wake: str, item: str) -> dict[str, str]:
 
 _ALL = _row(SHARED, SHARED, SHARED, SHARED)  # the owner's one object, whoever runs
 _TREE = _row(FRESH, FRESH, FRESH, SHARED)  # one per request or wakeup; its items join it
+_AFTER = _row(FRESH, FRESH, SHARED, SHARED)  # the run after a wakeup goes on with the wakeup's
 _OWN = _row(FRESH, FRESH, FRESH, FRESH)
 
 # Field → what each kind of run gets. A request and a wakeup have no parent: SHARED is the owner's object (the
@@ -165,10 +166,10 @@ TABLE: dict[str, dict[str, str]] = {
     "opened_hosts": _ALL,
     # Tree
     "root": _row(FRESH, FRESH, FRESH, COPIED),
-    "record": _TREE,
-    "secrets": _TREE,
+    "record": _AFTER,  # what a wakeup and the run after it changed is one record
+    "secrets": _AFTER,
+    "budget": _AFTER,  # the run after a wakeup has what the wakeup left
     "photos": _TREE,
-    "budget": _TREE,
     "message": _OWN,
     "login_tried": _OWN,
     "human_check_offered": _OWN,
