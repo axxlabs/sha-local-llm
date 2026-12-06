@@ -285,7 +285,31 @@ def test_every_model_has_a_preset_and_files_and_the_server_gets_every_preset(tmp
         for model in models.MODEL_FILES:  # the prompt cache in RAM: each preset's, for this machine
             want = models.cache_ram(models.model_size(model), vram, ram, device)
             assert made[model]["cache-ram"] == str(want) and 2048 <= want <= 16384
-    assert set(models.MODEL_NEEDS) == set(MODELS) and tuple(MODELS) == models.TIERS  # best first, as the app lists
+    # Best first, as the app lists; then Bonsai, offered but never picked by preflight or init.
+    assert set(models.MODEL_NEEDS) == set(MODELS) and tuple(MODELS) == (*models.TIERS, "bonsai-2.5-27b-ptq1")
+    assert models.TIERS == ("qwen3.8-27b", "qwen3.6-35b", "qwen3.6-35b-8gb")
+    for vram, ram in ((16303, 125), (12282, 15), (8188, 15), (4096, 8)):
+        assert cli.pick_model(vram, ram) != "bonsai-2.5-27b-ptq1"
+    bonsai = dict(made["bonsai-2.5-27b-ptq1"])  # the settings it was seen to run with; cache-ram is the machine's
+    assert bonsai.pop("cache-ram") and bonsai == {
+        "model": "/models/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
+        "mmproj": "/models/Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf",
+        "c": "65536",
+        "cache-type-k": "q8_0",
+        "cache-type-v": "q8_0",
+        "fit-target": "3072",
+        "reasoning-budget": "1024",
+    }
+    assert models.MODEL_NEEDS["bonsai-2.5-27b-ptq1"] == models.Needs(12, 16, 8)
+    pinned = (
+        "https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/28a7093cc25bc151cc2b284c5570f12ce343fdcf/"
+    )
+    assert all(u == pinned + n for n, u in models.MODEL_FILES["bonsai-2.5-27b-ptq1"].items())
+    assert [models.FILE_SHA256[n] for n in models.MODEL_FILES["bonsai-2.5-27b-ptq1"]] == [  # what a download is held to
+        "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
+        "e287342d92332fa3577ed1d42e921dac9370c08da58ba9337fa450f6cc76cfd7",
+    ]
+    assert "fit-target" not in "".join(str(dict(made[m])) for m in models.TIERS)  # the others: as they were
     assert cli.MODEL_FILES is models.MODEL_FILES and cli.file_ok is models.file_ok  # one copy, shared
 
 
@@ -380,12 +404,34 @@ def test_every_image_is_pinned_by_digest():
 
     deploy = Path(__file__).resolve().parents[1] / "deploy"
     refs = []
-    for f in [*(deploy / "quadlet").glob("*.container"), deploy / "Containerfile", deploy / "browser/Containerfile"]:
+    files = [deploy / "Containerfile", deploy / "browser/Containerfile", deploy / "llm/Containerfile"]
+    for f in [*(deploy / "quadlet").glob("*.container"), *files]:
         refs += re.findall(r"^(?:Image=|FROM |COPY --from=)(\S+)", f.read_text(), re.M)
-    refs = [r for r in refs if r not in ("@AGENT_IMAGE@", "@BROWSER_IMAGE@")]  # built locally from pinned bases
-    assert len(refs) >= 4  # the model server, the agent's and the browser's bases
+    built = ("@AGENT_IMAGE@", "@BROWSER_IMAGE@", "@LLM_IMAGE@")  # built locally from pinned bases
+    refs = [r for r in refs if r not in built]
+    assert len(refs) >= 4  # the model server's, the agent's and the browser's bases
     for r in refs:
         assert re.search(r"@sha256:[0-9a-f]{64}$", r), r
+
+
+def test_the_model_server_is_built_from_a_pinned_llama_cpp(tmp_path, monkeypatch):
+    """SPEC §3.2 "The model server's build": Prism ML's release, named by its commit and held to its SHA-256 (a
+    download with another hash fails the build), on a base pinned by digest; `sha install` builds it and the unit
+    runs that image."""
+    from sha_local import cli
+    from sha_local.config import Config
+
+    text = (cli.DEPLOY / "llm" / "Containerfile").read_text()
+    add = re.search(r"^ADD --checksum=sha256:([0-9a-f]{64}) \\\n\s+(\S+) \\\n\s+(\S+)$", text, re.M)
+    assert add and add.group(2).startswith("https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b")
+    assert "ba8becb" in add.group(2) and "ba8becbe83fc7026ead9775f9f9696b576f64417" in text
+    assert len(re.findall(r"^(?:ADD|FROM|COPY) ", text, re.M)) == 2  # nothing else is fetched into it by name
+    assert 'ENTRYPOINT ["/app/llama-server"]' in text
+    monkeypatch.setattr(cli, "machine", lambda: (16303, 125))
+    config = Config(gateway_url="wss://g.example/v1/tunnel", gateway_pin="x", models_dir=tmp_path)
+    unit = cli.render_units(config)["sha-llm.container"]
+    assert f"Image={cli.LLM_IMAGE}\n" in unit and cli.LLM_IMAGE == "localhost/sha-llm:latest"
+    assert "--models-preset /config/models.ini --models-max 1" in unit and "Network=sha-internal.network" in unit
 
 
 def test_the_model_runs_on_the_gpu_or_the_cpu(tmp_path, monkeypatch):

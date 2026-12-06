@@ -40,6 +40,7 @@ UNITS = [
 ]
 SERVICES = ["sha-agent", "sha-browser", "sha-llm"]
 BROWSER_IMAGE = "localhost/sha-browser:latest"
+LLM_IMAGE = "localhost/sha-llm:latest"  # the model server, from deploy/llm/Containerfile (SPEC §3.2)
 # The keys (SPEC §3.8.1): sealed by root in KEY_DIR, published unsealed for this account in KEY_RUN (memory).
 ACCOUNT = getpass.getuser()  # a release install's `sha`, or the developer's own login: both can share a computer
 KEY_DIR = Path(os.environ.get("SHA_KEY_DIR", "/etc/sha")) / ACCOUNT
@@ -403,6 +404,7 @@ def render_units(config: Config) -> dict[str, str]:
         "@BROWSER_CONFIG@": str(BROWSER_CONFIG),
         "@MODELS_INI@": str(MODELS_INI),
         "@BROWSER_IMAGE@": BROWSER_IMAGE,
+        "@LLM_IMAGE@": LLM_IMAGE,
         "@PROFILES_ENC@": str(PROFILES_ENC),
         "@TIMEZONE@": config.timezone,
         "@LANG@": config.language.replace("-", "_") + ".UTF-8",
@@ -450,8 +452,26 @@ def render_models_ini(config: Config) -> str:
     from . import RELEASE_NUMBER
 
     if RELEASE_NUMBER is None and LOCAL_PRESETS.exists():
-        lines += ["", *LOCAL_PRESETS.read_text().splitlines()]
+        lines += ["", *local_presets(LOCAL_PRESETS.read_text())]
     return cache_ram("\n".join(lines).rstrip("\n") + "\n", config)
+
+
+def local_presets(text: str) -> list[str]:
+    """models.local.ini's lines, without the presets a release ships under the same name (the shipped one stays,
+    never two of a name) and their comments."""
+    out: list[str] = []
+    notes: list[str] = []  # comments and blank lines: they go with the line after them
+    skip = False
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith((";", "#")):
+            notes.append(line)
+            continue
+        if name := PRESET.match(line.strip()):
+            skip = name.group(1) in MODEL_FILES
+        if not skip:
+            out += [*notes, line]
+        notes = []
+    return out if skip else out + notes
 
 
 PRESET = re.compile(r"^\[([^*\]]+)\]$")
@@ -551,6 +571,11 @@ def install() -> None:
     print("Building the browser image…")
     subprocess.run(
         ["podman", "build", "-q", "-t", BROWSER_IMAGE, "-f", str(DEPLOY / "browser" / "Containerfile"), str(DEPLOY)],
+        check=True,
+    )
+    print("Building the model server image…")
+    subprocess.run(
+        ["podman", "build", "-q", "-t", LLM_IMAGE, "-f", str(DEPLOY / "llm" / "Containerfile"), str(DEPLOY / "llm")],
         check=True,
     )
     move_user_creds()

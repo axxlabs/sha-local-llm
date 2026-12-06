@@ -7,6 +7,7 @@ sha offers these models in the app's **Settings → Model** (SPEC §3.2):
 | **Qwen3.8-27B-UD-IQ3_S** (`qwen3.8-27b`) | 12.0 GB + vision `mmproj-F16` (0.9 GB) | 16 GB, 16 GB | Dense, all 27B per token: most capable (first in our browsing tests), fast only all on the card. 64k context, 8-bit KV cache (2.3 GB); ~25 tok/s |
 | **Qwen3.6-35B-A3B-UD-Q4_K_XL** (`qwen3.6-35b`) | 22.4 GB + vision (0.9 GB) | 12 GB, 16 GB | Mixture of experts, 3B active. 128k context, f16 KV cache (2.7 GB). `--fit` keeps what fits on the card; on 12 GB ~16 GB of experts run from RAM, mapped from the file |
 | **Qwen3.6-35B-A3B-UD-IQ3_XXS** (`qwen3.6-35b-8gb`) | 13.2 GB + the same vision file | 8 GB, 16 GB | The same model at 3 bits. 64k context, 8-bit KV cache (0.7 GB); on 8 GB `--fit` keeps ~2.5 GB of experts on the card, ~8-9 GB in RAM; a 12 GB card keeps ~6.5 GB. Less careful than 4 bits in our browsing tests |
+| **Ternary-Bonsai-2.5-27B-PTQ1_0** (`bonsai-2.5-27b-ptq1`) | 6.0 GB + vision `mmproj-BF16` (0.9 GB) | 12 GB, 16 GB | Prism ML's Qwen3.8 27B retrained to ternary weights. 64k context, 8-bit KV cache, 3 GB of the card left free (`fit-target`). Offered in the app; `sha init` never picks it |
 
 The app names each model after its file. `sha preflight` and `sha init` pick the first of these (best first) the
 card and RAM allow (`TIERS`, `MODEL_NEEDS` in `sha_local/models.py`). A bigger card needs no other preset: `--fit`
@@ -25,6 +26,18 @@ Sizing (from the GGUF files): the 35B's experts are 19.7 GB at 4 bits, 11.1 GB a
 shared expert, embeddings) 2.7 and 2.1 GB. Only 10 of its 40 layers have a KV cache (2 KV heads of 256): ~20 KB
 per token in f16, ~10.6 KB in q8_0. Guessed: compute buffers ~1 GB on the card, ~4 GB of RAM for the desktop, the
 browser and the agent.
+
+Bonsai (`bonsai-2.5-27b-ptq1`), 2026-12-06:
+
+- Measured on the reference host (RTX 5080 16 GB): 9.95 GB of the card once loaded, 12.3 GB at most while
+  decoding; the files are 5,716 MiB and 888 MiB.
+- Seen: at 128k with the server's own 1 GB margin it crashed while decoding (CUDA out of memory in
+  `ggml_cuda_mmq_pq2_j128_launch`); with `c = 65536`, the 8-bit KV cache and `fit-target = 3072` it runs.
+- Worked out, not measured: the least is a 12 GB card (a 32k context with the vision file, 64k without) and
+  16 GB RAM; 8 GB doesn't hold it.
+- Not checked: any card but the RTX 5080; the CPU.
+- Its file type (PTQ1_0) needs Prism ML's llama.cpp, which is the model server's build for every model
+  (`deploy/llm/Containerfile`, SPEC §3.2 "The model server's build").
 
 Measured on the reference host (RTX 5080 16 GB, 125 GB RAM, Ryzen 7 5700X3D), llama.cpp with `--fit on` and a
 128k context: ~65-80 tok/s generation, ~590 tok/s prompt processing. Qwen overthinks unless `reasoning-budget` is
@@ -58,7 +71,7 @@ What was learnt, for choosing the models for other cards:
 
 Add a section to `deploy/models.ini` (llama.cpp's router presets; a smaller card may need a shorter context
 `c`, or an 8-bit KV cache), an entry with the same name in `MODELS` in `sha_local/models.py` (named after its file; its note says which
-card it needs) and in `MODEL_NEEDS` in `sha_local/cli.py` (card, RAM, disk), its files (model, then vision file) under the same name in `MODEL_FILES` in `sha_local/cli.py`, at a fixed revision (`resolve/<commit>/`, never `main`) with each file's SHA-256 in `FILE_SHA256` (downloads and `sha doctor` check it)
+card it needs) and in `MODEL_NEEDS` in `sha_local/models.py` (card, RAM, disk; in `TIERS` too if `sha init` may pick it), its files (model, then vision file) under the same name in `MODEL_FILES` in `sha_local/models.py`, at a fixed revision (`resolve/<commit>/`, never `main`) with each file's SHA-256 in `FILE_SHA256` (downloads and `sha doctor` check it)
 (a test checks that the three agree), and, if it needs one, a prompt file
 `sha_local/prompts/models/<name>.md`. Then `sha install && sha restart`. Keep a vision projector (`mmproj`):
 approvals and pages are read from screenshots.

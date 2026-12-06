@@ -416,6 +416,15 @@ async def test_settings_show_the_households_model(tmp_path):
             "fits": True,
             "fit": "fits",
         },
+        {
+            "id": "bonsai-2.5-27b-ptq1",
+            "name": "Ternary-Bonsai-2.5-27B-PTQ1_0",
+            "note": "Qwen3.8 27B retrained to ternary weights: 6 GB. Needs 12 GB VRAM + 16 GB RAM.",
+            "ready": False,
+            "size": 6_924_980_704,
+            "fits": True,
+            "fit": "fits",
+        },
     ]
     await phone.send({"t": "model_set", "model": "qwen3.6-35b-8gb"})
     assert phone.inbox() == [{"t": "error", "code": "bad_model"}]
@@ -587,7 +596,12 @@ async def test_a_download_from_settings_reaches_the_household_and_switches_nobod
 
     await ana.send({"t": "model_request"})
     ready = {c["id"]: c["ready"] for c in ana.inbox()[0]["choices"]}
-    assert ready == {"qwen3.8-27b": False, "qwen3.6-35b": True, "qwen3.6-35b-8gb": False}  # listed, no files
+    assert ready == {  # listed, no files
+        "qwen3.8-27b": False,
+        "qwen3.6-35b": True,
+        "qwen3.6-35b-8gb": False,
+        "bonsai-2.5-27b-ptq1": False,
+    }
     await ana.send({"t": "model_set", "model": "qwen3.8-27b"})
     assert ana.inbox() == [{"t": "error", "code": "bad_model"}]
 
@@ -1097,3 +1111,28 @@ async def test_hot_staging_offers_its_local_presets_and_a_release_ignores_them(t
     released = ModelChoice(vault, tmp_path / "data", llm, "qwen3.6-35b")
     assert released.current == "qwen3.6-35b" and not await released.choosable("trial")
     assert "trial" not in [c["id"] for c in (await released.listing())["choices"]]
+
+
+def test_a_local_preset_named_like_a_shipped_one_is_left_out(tmp_path, monkeypatch):
+    """models.local.ini (hot-staging) may still hold a preset a release now ships: the shipped one stays, once, with
+    its own settings; the file's other presets are added as before."""
+    import configparser
+
+    import sha_local
+    from sha_local import cli, models
+    from sha_local.config import Config
+
+    for module in (sha_local, models):
+        monkeypatch.setattr(module, "RELEASE_NUMBER", None)
+    monkeypatch.setattr(cli, "LOCAL_PRESETS", tmp_path / "models.local.ini")
+    cli.LOCAL_PRESETS.write_text(
+        "; Hot-staging only\n; (two lines)\n[bonsai-2.5-27b-ptq1]\nmodel = /models/Other.gguf\nc = 4096\n\n"
+        "; a trial\n[trial]\nmodel = /models/Trial-Q1.gguf\n"
+    )
+    config = Config(gateway_url="wss://g.example/v1/tunnel", gateway_pin="x", models_dir=tmp_path)
+    text = cli.render_models_ini(config)
+    assert text.count("[bonsai-2.5-27b-ptq1]") == 1 and "Other.gguf" not in text and "Hot-staging only" not in text
+    assert text.endswith("\n; a trial\n[trial]\nmodel = /models/Trial-Q1.gguf\n")
+    ini = configparser.ConfigParser(interpolation=None)  # strict: a preset named twice wouldn't parse
+    ini.read_string(text.split("\n", 1)[1])
+    assert ini["bonsai-2.5-27b-ptq1"]["c"] == "65536" and ini["trial"]["model"] == "/models/Trial-Q1.gguf"

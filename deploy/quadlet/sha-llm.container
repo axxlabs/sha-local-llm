@@ -1,12 +1,12 @@
 # The model server: on the internal network only, so it can't reach the internet or the LAN (SPEC §3.6).
 # The graphics card goes to it unless [models] device = "cpu" (SPEC §3.2): then every layer stays in RAM.
 [Unit]
-Description=sha model server (llama.cpp)
+Description=sha model server (llama.cpp, Prism ML's)
 
 [Container]
 ContainerName=sha-llm
-# Pinned by multi-arch digest (SPEC §9.2); was the server-cuda tag. Update deliberately.
-Image=ghcr.io/ggml-org/llama.cpp@sha256:ae96e52f8b2106ea82bad786ee2d08bb9b0a8c93403df9c27ae1bf065a118089
+# Built by `sha install` from deploy/llm/Containerfile: Prism ML's llama.cpp at a pinned release (SPEC §3.2).
+Image=@LLM_IMAGE@
 Network=sha-internal.network
 @GPU@
 SecurityLabelDisable=true

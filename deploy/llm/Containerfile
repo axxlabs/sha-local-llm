@@ -1,0 +1,14 @@
+# sha-llm: the model server (SPEC §3.1, §3.2). Prism ML's llama.cpp (github.com/PrismML-Eng/llama.cpp, MIT), which
+# reads Bonsai's ternary file type (PTQ1_0) besides everything else: one server runs every preset.
+# Pinned (SPEC §9.2): NVIDIA's CUDA 12.8.1 runtime by multi-arch digest, and Prism ML's own release build
+# prism-b12303-ba8becb (commit ba8becbe83fc7026ead9775f9f9696b576f64417, CUDA 12.8, x86-64) by its SHA-256: a build
+# with another hash fails. Its CUDA architectures, read from the build itself: PTX for 50, 61, 70, 80 and 90, device
+# code for 75 (RTX 20), 86 (RTX 30), 89 (RTX 40) and 120 (RTX 50); the CPU variants are in it too. Update deliberately.
+FROM docker.io/nvidia/cuda@sha256:ebef3c171eeef0298e4eb2e4be843105edf3b8b0ac45e0b43acee358e8046867
+ADD --checksum=sha256:e370475b3d017e529582770bb544831b967a3e3298816835cea847e2f2a48e67 \
+    https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12303-ba8becb/llama-prism-b12303-ba8becb-bin-linux-cuda-12.8-x64.tar.gz \
+    /tmp/llama.tar.gz
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/* \
+    && mkdir /app && tar -xzf /tmp/llama.tar.gz -C /app --strip-components=1 && rm /tmp/llama.tar.gz
+WORKDIR /app
+ENTRYPOINT ["/app/llama-server"]
