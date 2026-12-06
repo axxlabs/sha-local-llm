@@ -677,7 +677,7 @@ class Channel:
         await r.reply({"t": "browser", "sites": await browser.listing(r.account) if browser is not None else []})
 
     async def _search(self, r: Request) -> None:
-        """The topic filter (SPEC §7.4 "Filter"): the topics whose whole history matches the words, with how many
+        """The topic filter (SPEC §7.4 "Filter"): the topics whose whole history has the phrase, with how many
         items match in each. `id` comes back so the app keeps only the answer to what's typed now."""
         q = clean_text(r.msg.get("q"), search.MAX_QUERY) or ""
         rid = r.msg.get("id") if isinstance(r.msg.get("id"), int) else 0

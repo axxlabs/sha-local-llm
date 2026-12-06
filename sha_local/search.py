@@ -1,26 +1,39 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The app's topic filter (SPEC §7.4 "Filter"): which topics match some words, and how many of their items do,
+"""The app's topic filter (SPEC §7.4 "Filter"): which topics have a phrase, and how many of their items do,
 over the person's whole history on the computer (the device keeps only days of it). Never the model's: the
 person's own search, answered by code."""
 
 from __future__ import annotations
 
+import re
 import unicodedata
 
 from . import topics
 
-MAX_QUERY = 100
+MAX_QUERY = 1000
+
+# JavaScript's \s (what the app's phrase splits and matches on), not Python's: the same characters both sides.
+_WS = "\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+_RUNS = re.compile(f"[{_WS}]+")
 
 
 def fold(text: str) -> str:
-    """Lower case, accents off: "Café" finds "cafe"."""
+    """Lower case, accents off: "Café" finds "cafe" (as the app's view.ts fold: NFKD, marks out, lower)."""
     decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
+    return "".join(ch for ch in decomposed if not unicodedata.category(ch).startswith("M")).lower()
 
 
-def words_of(query: str) -> list[str]:
-    return [w for w in fold(" ".join(str(query or "").split())[:MAX_QUERY]).split() if w]
+def phrase_of(query: str) -> str:
+    """The filter's phrase, as the app's find.ts phraseOf: folded, ends trimmed, each run of spaces one space."""
+    return " ".join(w for w in _RUNS.split(fold(str(query or ""))) if w)
+
+
+def phrase_re(phrase: str) -> re.Pattern[str] | None:
+    """The phrase as a pattern over folded text: each space in it matches any run of spaces (find.ts phraseRe)."""
+    if not phrase:
+        return None
+    return re.compile(f"[{_WS}]+".join(re.escape(w) for w in phrase.split(" ")))
 
 
 def item_text(item: dict) -> str:
@@ -36,11 +49,12 @@ def item_text(item: dict) -> str:
 
 
 def matches(account, query: str) -> list[dict]:
-    """[{"topic", "count"}]: each topic whose title or items have every word; `count`, its items that do."""
-    words = words_of(query)
-    if not words:
+    """[{"topic", "count"}]: each topic whose title or items have the phrase, literally; `count`, its items that do.
+    The app's own rule (view.ts localMatches): its answer replaces the app's, so both must agree."""
+    pattern = phrase_re(phrase_of(query))
+    if pattern is None:
         return []
-    has = lambda text: all(w in fold(text) for w in words)  # noqa: E731
+    has = lambda text: pattern.search(fold(text)) is not None  # noqa: E731
     counts: dict[int, int] = {}
     for item in account.items():
         n = item.get("topic")
