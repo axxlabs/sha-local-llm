@@ -20,6 +20,15 @@ Rules:
   requests and accounts on one model (that's what keeps the model's prompt cache warm): no dates, names or
   variables in them. Per-request data goes in the `<context>` message (`context.context_block`).
   `tests/test_agent.py::test_prefix_is_identical_across_accounts_and_days` and `tests/test_skills.py` guard this.
+- A run's prompt is a log (`context.Prompt`): built once when the run starts, then only added to at its end, so
+  each request starts with the one before and the model server's cache holds. Don't rebuild it per step, and
+  don't change a message already sent: the one place that does is a cut (`context.cut`), which is rare, deep and
+  kept. One budget covers the whole prompt and the reply, counted from the server's `prompt_tokens`. A question
+  of the harness's own (the title, the notes before a cut) goes at the end of the run's last request, with
+  thinking off by `reasoning_budget_tokens`, never by a template switch. `tests/test_prompt_log.py` renders the
+  requests with the shipped models' templates to check all of this.
+- Tool results are stored whole under a handle (`tools/results.py`) before they can be cut; a stub names the
+  handle. Don't shorten a result in the prompt any other way.
 - Keep the base prompt short. The how-to for a kind of work is a skill (`sha_local/skills/*.md`, a `name`,
   `description`, optional `sites`/`tools` header); what only one model needs goes in that model's file. Skills
   are shipped and reviewed like code: the model never writes one.
