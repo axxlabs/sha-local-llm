@@ -10,13 +10,14 @@ topic's title, state and schedule live:
     {"next": N, "topics": {"<n>": {"n", "title", "first", "created", "last", "state", "seen", "news"?,
                                     "open_card"?, "question"?, "allowed"?, "schedule"?, "shown_from"?, "cut"?}}}
 
-`state`: "" (a plain topic), "scheduled" (it wakes on its own), "waiting" (it waits on the person: a question or
-a card), "done" or "failed" (its schedule ended). `last`: when its last message was; `news`: the number of its
-latest item new to the person (sha's message or card); `open_card`: the card waiting on the person, written only by
-cards.py; `shown_from`: where the turns the model is shown start, after the first exchange, once the topic was
-cut (context.fit_topic), and `cut`: how many hidden turns the person was told of. The app is told every change
-with a `topic` item, and gets every topic at each sync: what the screen
-shows now comes from here, never from the app's cache (SPEC §6.6).
+`state`: "" (a plain topic), "waiting" (it waits on the person: a question or a card), "done" or "failed" (its
+schedule ended). Scheduled isn't a state: a topic with a `schedule` not paused wakes on its own, whatever its state,
+so one can wait on the person and keep checking (`scheduled()`).
+`last`: when its last message was; `news`: the number of its latest item new to the person (sha's message or card);
+`open_card`: the card waiting on the person, written only by cards.py; `shown_from`: where the turns the model is
+shown start, after the first exchange, once the topic was cut (context.fit_topic), and `cut`: how many hidden turns
+the person was told of. The app is told every change with a `topic` item, and gets every topic at each sync: what
+the screen shows now comes from here, never from the app's cache (SPEC §6.6).
 """
 
 from __future__ import annotations
@@ -26,10 +27,9 @@ from collections.abc import Callable
 from contextvars import ContextVar
 
 FILE = "topics.json"
-STATES = ("", "scheduled", "waiting", "done", "failed")
+STATES = ("", "waiting", "done", "failed")
 MAX_TITLE = 60
 MAX_QUESTION = 200
-ACTIVE = ("scheduled", "waiting")
 
 # The topic a run works in: every chat item published meanwhile belongs to it (SPEC §4.1).
 TOPIC: ContextVar[int | None] = ContextVar("sha_topic", default=None)
@@ -155,12 +155,12 @@ def wait_on_person(account, n: int, question: str) -> dict | None:
 
 
 def answered(account, n: int) -> dict | None:
-    """The person wrote in it: it no longer waits on them (scheduled again, if it has a schedule)."""
+    """The person wrote in it: it no longer waits on them, and a schedule's end is old news."""
 
     def fn(e: dict) -> dict:
         e = {k: v for k, v in e.items() if k != "question"}
         if e.get("state") in ("waiting", "done", "failed"):
-            e["state"] = "scheduled" if e.get("schedule") else ""
+            e["state"] = ""
         return e
 
     return update(account, n, fn)
@@ -180,9 +180,15 @@ def remove(account, n: int) -> dict | None:
     return gone
 
 
+def scheduled(entry: dict) -> bool:
+    """It wakes on its own: a schedule, not paused (whatever its state)."""
+    s = entry.get("schedule")
+    return bool(s) and not s.get("paused")
+
+
 def active(account) -> list[dict]:
     """The topics that go on without the person in them: scheduled, or waiting on them."""
-    return [e for e in all_topics(account) if e.get("state") in ACTIVE]
+    return [e for e in all_topics(account) if scheduled(e) or e.get("state") == "waiting"]
 
 
 def for_app(entry: dict) -> dict:
@@ -221,6 +227,10 @@ def context_lines(account) -> list[str]:
     """The active topics, for the model's <context> (SPEC §4.1 "Context")."""
     out = []
     for e in active(account):
-        what = "waiting on the user" if e["state"] == "waiting" else "checking on its own"
+        what = ", ".join(
+            w
+            for w, on in (("waiting on the user", e.get("state") == "waiting"), ("checking on its own", scheduled(e)))
+            if on
+        )
         out.append(f"- topic {e['n']}: {e.get('title') or '(untitled)'} ({what})")
     return out

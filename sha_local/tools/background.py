@@ -78,10 +78,7 @@ def change(account: Account, n: int, fn) -> dict | None:
             return e
         s = fn(dict(e["schedule"]))
         if s is None:
-            e = {k: v for k, v in e.items() if k != "schedule"}
-            if e.get("state") == "scheduled":
-                e["state"] = ""
-            return e
+            return {k: v for k, v in e.items() if k != "schedule"}
         return {**e, "schedule": s}
 
     return topics.update(account, n, edit)
@@ -389,7 +386,12 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
     s["next"] = next_check(s, now)
     if s["next"] is None:
         return ToolResult("Not deferred: its time has passed. Ask the person.", error=True)
-    topics.update(ctx.account, n, lambda e: {**e, "schedule": s, "state": "scheduled"})
+    # A new schedule: an ended one's done or failed is old news; a wait on the person stays.
+    topics.update(
+        ctx.account,
+        n,
+        lambda e: {**e, "schedule": s, "state": "" if e.get("state") in ("done", "failed") else e["state"]},
+    )
     return ToolResult(
         f"Deferred: {describe(n, s, tz)} Wakeups run when the household is idle, so timing isn't exact. Tell the "
         "person briefly what you'll watch for.",

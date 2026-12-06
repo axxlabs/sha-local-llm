@@ -894,7 +894,7 @@ async def test_clear_history_deletes_every_topic_and_what_it_checked_on(tmp_path
     _, phone = await rig.pair()
     acct = rig.accounts.find("Ana")
     n = topics.new(acct, title="Parcel")
-    topics.update(acct, n, lambda e: {**e, "schedule": {"title": "x", "every": 30, "next": 0}, "state": "scheduled"})
+    topics.update(acct, n, lambda e: {**e, "schedule": {"title": "x", "every": 30, "next": 0}})
     await phone.send({"t": "history_clear"})
     assert topics.all_topics(acct) == [] and topics.new(acct) == n + 1
 

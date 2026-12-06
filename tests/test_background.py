@@ -46,7 +46,7 @@ def schedule(**over) -> dict:
 def waiting_topic(account, name: str = "Saturday with Sam", **over) -> int:
     """A topic already checking on its own, with the person's request as its first turn."""
     n = topics.new(account, title=name)
-    topics.update(account, n, lambda e: {**e, "schedule": schedule(**over), "state": "scheduled"})
+    topics.update(account, n, lambda e: {**e, "schedule": schedule(**over)})
     context.record_turn(account, n, "Tell me when Sam answers about Saturday", "I'll watch for Sam's reply.")
     return n
 
@@ -70,7 +70,7 @@ async def test_deferring_schedules_this_topic_without_a_card(runner, agent, llm,
     assert all(m.card is None for m in chat.sent)
     n = chat.sent[-1].topic
     entry = topics.get(fe, n)
-    assert entry["state"] == "scheduled" and entry["schedule"]["every"] == 15
+    assert topics.scheduled(entry) and entry["state"] == "" and entry["schedule"]["every"] == 15
     assert entry["schedule"]["next"] > time.time() + 14 * 60
     assert [e["n"] for e in topics.all_topics(fe)] == [n]  # no second topic: this one waits
 
@@ -129,7 +129,7 @@ async def test_news_goes_into_the_topic_and_it_goes_on(runner, agent, llm, chat,
     await runner.tick()
     await settle(agent)
     assert chat.sent[-1].text == "Sam wrote: maybe Sunday instead." and chat.sent[-1].topic == n
-    assert topics.get(fe, n)["state"] == "scheduled" and topics.get(fe, n)["schedule"]["checks"] == 1
+    assert topics.scheduled(topics.get(fe, n)) and topics.get(fe, n)["schedule"]["checks"] == 1
     assert fe.load_context()["turns"][-1]["content"] == "Sam wrote: maybe Sunday instead."
 
 
@@ -163,7 +163,7 @@ async def test_a_question_waits_for_the_person_and_their_answer_reaches_the_next
     await agent.inbound(fe, "17:00 is fine, and any time Sunday works", topic=n)
     await settle(agent)
     entry = topics.get(fe, n)
-    assert entry["state"] == "scheduled" and not entry["schedule"].get("paused") and "question" not in entry
+    assert entry["state"] == "" and topics.scheduled(entry) and "question" not in entry
     assert entry["schedule"]["checks"] == 1 and entry["schedule"]["last_how"] == "needs_you"  # a rewrite carries on
 
     topics.update(fe, n, lambda e: {**e, "schedule": {**e["schedule"], "next": time.time() - 1}})
@@ -194,7 +194,7 @@ async def test_a_never_ending_topic_isnt_closed(runner, agent, llm, chat, accoun
     llm.call("check_result", outcome="done", message="A new email from Sam.")
     await runner.tick()
     await settle(agent)
-    assert topics.get(fe, n)["state"] == "scheduled" and topics.get(fe, n)["schedule"]["checks"] == 1
+    assert topics.scheduled(topics.get(fe, n)) and topics.get(fe, n)["schedule"]["checks"] == 1
     assert background.NEVER_DONE in llm.requests[0]["messages"][-1]["content"]
 
 
@@ -344,7 +344,7 @@ async def test_an_answer_without_check_result_is_asked_again_and_never_closes_it
     await settle(agent)
     assert background.REPORT_RETRY in str(llm.requests[-1]["messages"])
     entry = topics.get(fe, n)
-    assert entry["state"] == "scheduled" and entry["schedule"]["last_how"] == "ended_early"
+    assert topics.scheduled(entry) and entry["schedule"]["last_how"] == "ended_early"
     assert not chat.sent
 
 
@@ -451,3 +451,31 @@ async def test_run_now_waits_visibly_and_starts_once_the_model_is_free(runner, a
     assert "starting" not in topics.for_app(topics.get(fe, n))["schedule"] and not runner.asked()  # it started
     await settle(agent)
     assert topics.get(fe, n)["schedule"]["checks"] == 1
+
+
+def test_waiting_on_the_person_keeps_a_running_schedule_and_the_app_gets_its_next(accounts):
+    """Scheduled isn't a state (SPEC §4.1): a question at the end of an answer doesn't stop the checks, and the app
+    still gets when the next one is."""
+    fe = person(accounts)
+    n = waiting_topic(fe)
+    nxt = topics.get(fe, n)["schedule"]["next"]
+    entry = topics.wait_on_person(fe, n, "Which day?\nMore")
+    assert entry["state"] == "waiting" and entry["question"] == "Which day?"
+    assert topics.scheduled(entry) and entry["schedule"] == topics.get(fe, n)["schedule"]
+    app = topics.for_app(entry)
+    assert app["state"] == "waiting" and app["schedule"]["next"] == nxt and app["schedule"]["paused"] is False
+    assert [e["n"] for e in topics.active(fe)] == [n]
+    assert topics.context_lines(fe) == [f"- topic {n}: Saturday with Sam (waiting on the user, checking on its own)"]
+    topics.answered(fe, n)
+    assert topics.get(fe, n)["state"] == "" and topics.scheduled(topics.get(fe, n))
+
+
+def test_a_paused_or_stopped_schedule_isnt_scheduled(accounts):
+    fe = person(accounts)
+    n = waiting_topic(fe, paused=True)
+    assert not topics.scheduled(topics.get(fe, n)) and topics.active(fe) == []
+    background.change(fe, n, lambda s: {**s, "paused": False})
+    assert topics.scheduled(topics.get(fe, n))
+    background.stop(fe, n)
+    entry = topics.get(fe, n)
+    assert not topics.scheduled(entry) and entry["state"] == "" and "schedule" not in topics.for_app(entry)

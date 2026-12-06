@@ -240,3 +240,22 @@ def test_cards_left_without_a_state_are_closed_and_the_topicless_stale_texts_go(
     assert cards.get(acct, "a1")["state"] == "approved" and cards.get(acct, "a2")["state"] == "stopped"
     assert cards.open_cards(acct) == []
     assert upgrade(v) == []
+
+
+def test_a_topic_stored_as_scheduled_is_a_plain_one(tmp_path):
+    """m0023 (SPEC §4.1): scheduled isn't a state; a topic wakes on its own by its schedule."""
+    from sha_local import topics
+    from sha_local.accounts import Accounts
+
+    v = vault(tmp_path)
+    acct = Accounts(v).create("Ana")
+    a, b, c = topics.new(acct), topics.new(acct), topics.new(acct)
+    sched = {"title": "x", "every": 30, "next": 1}
+    topics.update(acct, a, lambda e: {**e, "schedule": sched, "state": "scheduled"})
+    topics.update(acct, b, lambda e: {**e, "schedule": sched, "state": "waiting", "question": "Which?"})
+    topics.update(acct, c, lambda e: {**e, "state": "done"})
+    (tmp_path / "format.json").write_text(json.dumps({"rest": 1, "version": 22}))
+    assert upgrade(v) == ["scheduled_not_a_state"]
+    assert [e["state"] for e in topics.all_topics(acct)] == ["", "waiting", "done"]
+    assert topics.get(acct, a)["schedule"] == sched and topics.scheduled(topics.get(acct, a))
+    assert upgrade(v) == []
