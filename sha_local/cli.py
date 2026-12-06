@@ -635,8 +635,9 @@ def install_update_units() -> None:
 
     if RELEASE_NUMBER is None:
         return
-    from .update import REQUEST_FILE
+    from .update import REQUEST_FILE, move_state
 
+    move_state()  # update.json is in the data folder now, where the agent reads it
     USER_UNITS.mkdir(parents=True, exist_ok=True)
     (USER_UNITS / "sha-update.service").write_text(UPDATE_SERVICE)
     UPDATE_PATH.write_text(UPDATE_PATH_UNIT.replace("@DATA@", str(HOME_DATA)).replace("@FILE@", REQUEST_FILE))
@@ -687,8 +688,10 @@ def cmd_status(a) -> None:
             got = [(k, v) for k in order if (v := cache.get(k))]
             parts = [f"{k} {v['rate']}% {v.get('read_ms', 0) / 1000:.1f}s ({v['calls']})" for k, v in got]
             print("cache    " + " · ".join(parts) + "  (cached share, average prompt reading time, calls; since start)")
-    from .update import status_line
+    from .update import mode_line, status_line
 
+    if line := mode_line((st or {}).get("mode")):
+        print(line)
     config = Config.load(HOME_CONFIG) if HOME_CONFIG.exists() else None
     if line := status_line((st or {}).get("gateway_version"), config is None or config.update_auto):
         print(line)
@@ -1190,6 +1193,17 @@ def cmd_doctor(a) -> None:
             st["tunnel"].startswith("connected"),
             "check the gateway address in the config and `sha logs agent`",
         )
+        if mode := st.get("mode"):  # wrong-version mode (SPEC §3.9)
+            behind = mode["gateway"] > mode["computer"]
+            check(
+                f"computer on release {mode['computer']}, gateway on release {mode['gateway']}: "
+                "wrong-version mode, sha serves nothing until they match",
+                False,
+                "sha update  (installs the gateway's release; `sha status` says how the automatic update stands)"
+                if behind
+                else "the gateway needs updating: the official one updates itself within minutes, a self-hosted"
+                " one is updated by its operator",
+            )
     raise SystemExit(0 if all(checks) else 1)
 
 

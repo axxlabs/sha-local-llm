@@ -257,17 +257,31 @@ def sha_in(release_dir: Path) -> str:
 # ---- what `sha status` shows
 
 
+STATE_FILE = "update.json"  # in the data folder, so the agent (in its container) reads how an update stands
+
+
 def state_file() -> Path:
+    from .config import HOME_DATA
+
+    return HOME_DATA / STATE_FILE
+
+
+def move_state() -> None:
+    """The file was beside the config until the agent needed to read it (`sha install` moves it once)."""
     from .config import HOME_CONFIG
 
-    return HOME_CONFIG.parent / "update.json"
+    old = HOME_CONFIG.parent / STATE_FILE
+    if old.is_file() and not state_file().exists():
+        state_file().parent.mkdir(parents=True, exist_ok=True)
+        old.replace(state_file())
 
 
-def read_state() -> dict:
+def read_state(file: Path | None = None) -> dict:
     try:
-        return json.loads(state_file().read_text())
+        state = json.loads((file or state_file()).read_text())
     except (OSError, ValueError):
         return {}
+    return state if isinstance(state, dict) else {}
 
 
 def write_state(**values) -> None:
@@ -316,6 +330,51 @@ def status_line(gateway: str | None, auto: bool) -> str | None:
     return f"update   release {theirs} (the gateway's) installs when sha is idle"
 
 
+def mismatch(mine: int | None, gateway: str | None) -> tuple[int, int] | None:
+    """Wrong-version mode (SPEC §3.9): this computer's release and its gateway's, when both are numbered and
+    differ. None otherwise: the same release, or either side without a number (hot-staging, a fork's naming, a
+    gateway that hasn't said), which is never locked out."""
+    theirs = release_number(gateway)
+    if mine is None or theirs is None or theirs == mine:
+        return None
+    return mine, theirs
+
+
+def progress(state: dict, release: int, auto: bool, now: float) -> dict:
+    """How the update to the gateway's `release` stands, for the app's wrong-version screen: `update` is `off`
+    (no automatic updates), `failed` (left alone: `sha update` tries again), `retrying` (not published yet; `next`
+    is the next try's time), `fetching`, `waiting` (for an idle household), `installing`, or `asked` (it starts
+    within minutes)."""
+    if not auto:
+        return {"update": "off"}
+    follow = state.get("follow") or {}
+    ours = follow.get("release") == release
+    if state.get("error") or (ours and follow.get("stopped")):
+        return {"update": "failed"}
+    step = state.get("step") or {}
+    if step.get("release") == release and step.get("what") in ("fetching", "waiting", "installing"):
+        return {"update": step["what"]}
+    if ours and follow.get("tries") and follow.get("next", 0) > now:
+        return {"update": "retrying", "next": int(follow["next"])}
+    return {"update": "asked"}
+
+
+def mode_line(mode: dict | None) -> str | None:
+    """`sha status`: wrong-version mode and why (the `update` line says how the update stands)."""
+    if not mode:
+        return None
+    mine, theirs = mode["computer"], mode["gateway"]
+    why = (
+        "`sha update` installs the gateway's release"
+        if theirs > mine
+        else "the gateway needs updating (the official one updates itself within minutes)"
+    )
+    return (
+        f"mode     wrong version: computer on release {mine}, gateway on release {theirs}."
+        f" sha serves nothing until they match: {why}"
+    )
+
+
 REQUEST_FILE = "update-requested"  # in the data folder; `sha-update.path` on the host watches it (`sha install`)
 REQUEST_DELAY = 600  # a request waits a random time up to this, so a gateway's computers don't all fetch at once
 REQUEST_EVERY = 600  # and at most one is made in this long
@@ -342,6 +401,7 @@ class Follower:
     ) -> None:
         self.clock = clock
         self.file = data / REQUEST_FILE
+        self.state = data / STATE_FILE  # the host's record of the update (`write_state`)
         self.auto = auto
         self.release = release
         self.delay = delay
@@ -354,6 +414,8 @@ class Follower:
     def said(self, version: str) -> bool:
         """The gateway said its version (called in the agent's loop). Whether an update was asked for."""
         self.gateway = version
+        if not version:  # a gateway that doesn't say (`Tunnel`): what an earlier one said is forgotten
+            return False
         theirs = release_number(version)
         if theirs is None:
             log.info("gateway on %s: no numbered release to match", version)
@@ -377,6 +439,19 @@ class Follower:
         self._want = theirs
         self._task = asyncio.create_task(self._later(random.uniform(0, self.delay)))
         return True
+
+    def mismatch(self) -> tuple[int, int] | None:
+        return mismatch(self.release, self.gateway)
+
+    def wrong_version(self) -> dict | None:
+        """Wrong-version mode as the app and `sha status` are told it (SPEC §3.9, §6.5): both releases and, when
+        this computer is the one behind, how its update stands. None: not in the mode."""
+        found = self.mismatch()
+        if found is None:
+            return None
+        mine, theirs = found
+        state = progress(read_state(self.state), theirs, self.auto, time.time()) if theirs > mine else {}
+        return {"computer": mine, "gateway": theirs, **state}
 
     async def _later(self, wait: float) -> None:
         log.info(
@@ -490,6 +565,15 @@ def run(
     if blocked.get("release") == release and root_installed() < blocked.get("root", 0):
         check_root_setup(release, blocked["root"], root_installed(), target)  # asked already: don't fetch again
     log(f"Updating from release {RELEASE_NUMBER} to {release}…")
+    try:
+        return _run(release, target, healthy, idle, install_and_restart, stop, data, log, root_installed)
+    finally:
+        write_state(step=None)
+
+
+def _run(release: int, target: Path, healthy, idle, install_and_restart, stop, data: Path, log, root_installed):
+    """`run` from the download on. `step` in update.json says where it is, for the app (`progress`)."""
+    write_state(step={"release": release, "what": "fetching"})
     with tempfile.TemporaryDirectory() as tmp:
         manifest, archive = fetch_release(release, Path(tmp), signers_file(), file_url)
         unpack(archive, target)
@@ -498,8 +582,10 @@ def run(
     prepare(target)
     previous = current().resolve()
     log("Waiting until the household is idle…")
+    write_state(step={"release": release, "what": "waiting"})
     while not idle():
         time.sleep(15)
+    write_state(step={"release": release, "what": "installing"})
     saved = backup(data, release) if needs_backup(manifest, data) else None
     switch(str(release))
     try:

@@ -20,7 +20,9 @@ HANDSHAKE_CONTEXT = "sha-tunnel-v1"
 DEVICE_CONTEXT = "sha-device-v1"
 GATEWAY_PROOF_CONTEXT = "sha-gateway-v1"  # the gateway signs a device's nonce (SPEC §6.3)
 # What each side supports (SPEC §6.5). Optional frames are only sent to a side that lists them.
-GATEWAY_FEATURES = ("report", "cert_code", "ready_sig")
+# `gateway_release` in the gateway's list: it says its version after `ready` (SPEC §3.9); one that doesn't list it
+# never says, so a computer forgets what an earlier gateway said.
+GATEWAY_FEATURES = ("report", "cert_code", "ready_sig", "gateway_release")
 COMPUTER_FEATURES: tuple[str, ...] = ("gateway_release",)
 MAX_BOX_B64 = 2_800_000  # a 2 MB ratchet message in base64
 MAX_FRAME_BYTES = 3_000_000

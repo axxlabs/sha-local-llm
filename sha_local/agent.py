@@ -468,8 +468,23 @@ class Agent:
         live.queue = [(n, t) for n, t in live.queue if n != topic]
         await self.send(account, messages.NOTHING_TO_STOP)
 
-    async def stop(self, account: Account, quiet: bool = False, topic: int = 0) -> None:
+    async def halt_all(self, why: str) -> None:
+        """Stop everything that runs, for everyone (wrong-version mode, SPEC §3.9): a person's request says `why`
+        in its topic, a topic's own wakeup stops quietly. What waited behind them goes too."""
+        for account in self.accounts.all():
+            if not self.is_running(account):
+                continue
+            try:
+                if self.session(account).wake:
+                    await self.stop(account, quiet=True)
+                else:
+                    await self.stop(account, said=why)
+            except Exception:
+                logs.failed(log, "stopping a task failed")
+
+    async def stop(self, account: Account, quiet: bool = False, topic: int = 0, said: str = "") -> None:
         """Cancel the running task. `quiet`: say nothing, and wait for it to wind down (Clear history, §3.8.1).
+        `said`: the words instead of "Stopped.".
         `topic`: the one the app's Stop was pressed in. What's said goes in the stopped run's topic, else that one,
         never outside a topic (seen 2026-11-29: Stop's "Stopped." made an "Untitled" topic)."""
         live = self.session(account)
@@ -488,7 +503,7 @@ class Agent:
             return
         token = topics.TOPIC.set(where)
         try:
-            await self.send(account, messages.STOPPED if task is not None else messages.NOTHING_TO_STOP)
+            await self.send(account, said or (messages.STOPPED if task is not None else messages.NOTHING_TO_STOP))
         finally:
             topics.TOPIC.reset(token)
 

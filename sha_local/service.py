@@ -88,15 +88,23 @@ class Service:
             self.accounts,
             config.household_name,
             self.channel,
-            on_gateway_release=self.follower.said,
+            on_gateway_release=self._gateway_said,
         )
+        self.channel.wrong_version = self.follower.wrong_version
         self.agent = Agent(config, self.accounts, self.llm, self.registry, self.channel, self.browser)
         self.channel.agent = self.agent
         self.background = background.Runner(self.accounts, self.agent, config.timezone)
+        self.background.paused = lambda: self.follower.mismatch() is not None  # wrong-version mode (SPEC §3.9)
         topics.WATCHERS.append(self.channel.topic_changed)
         trust.WATCHERS.append(self.channel.security_changed)
         self.channel.background = self.background  # Run now starts a check at once
         self.started = time.time()
+
+    def _gateway_said(self, version: str):
+        """The gateway's version, "" when it doesn't say: the updater first (SPEC §3.9), then what the mode it may
+        have entered or left asks of the channel, beside the tunnel's read loop."""
+        self.follower.said(version)
+        return self.channel.version_changed()
 
     async def _prune_history(self) -> None:
         """At start and every hour: each person's history is kept only as long as they chose (SPEC §3.8.1)."""
@@ -189,6 +197,7 @@ class Service:
                 "fingerprint": crypto.short_fingerprint(self.channel.identity.fingerprint()),
                 "gateway": self.config.gateway_url,
                 "gateway_version": self.follower.gateway,  # "" until the gateway says (an older one never does)
+                "mode": self.follower.wrong_version(),  # wrong-version mode (SPEC §3.9), else None
                 "tunnel": self.tunnel.status,
                 "accounts": len(self.accounts.all()),
                 "devices": sum(len(a.devices) for a in self.accounts.all()),

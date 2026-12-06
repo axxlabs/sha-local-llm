@@ -601,3 +601,21 @@ async def test_the_run_after_a_wakeup_has_the_steps_the_wakeup_left(runner, agen
     assert len(llm.requests) == 3
     after = [e for e in fe.read_transcript() if e.get("job") == "review"]
     assert [e.get("ended") for e in after] == ["step_limit"]
+
+
+async def test_nothing_wakes_while_paused_and_what_was_due_wakes_after(runner, agent, llm, chat, accounts):
+    """Wrong-version mode (SPEC §3.9): schedules pause; a check that came due runs once the releases match."""
+    fe = person(accounts)
+    n = waiting_topic(fe)
+    idle(agent)
+    paused = True
+    runner.paused = lambda: paused
+    await runner.tick()
+    assert not agent.is_running(fe) and not llm.requests
+    assert topics.get(fe, n)["schedule"]["next"] <= time.time()  # still due
+    paused = False
+    llm.call("check_result", outcome="waiting", message="no reply from Sam yet")
+    llm.answer("OK")
+    await runner.tick()
+    await settle(agent)
+    assert llm.requests and topics.get(fe, n)["schedule"]["checks"] == 1

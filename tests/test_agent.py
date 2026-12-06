@@ -620,3 +620,26 @@ async def test_notes_and_title_replies_that_call_a_tool_are_no_answer(agent, llm
     await say(agent, "continue")
     await settle(agent)
     assert "Orders read" not in str(llm.requests[-1]["messages"])
+
+
+async def test_everything_running_stops_with_the_reason_in_its_topic(agent, llm, chat, accounts):
+    """Wrong-version mode (SPEC §3.9): a person's request stops and says why where it ran."""
+    fe = person(accounts)
+    release = asyncio.Event()
+
+    async def slow(args, ctx):
+        await release.wait()
+        return ToolResult("done")
+
+    agent.registry.add(Tool("slow", "", params(), slow))
+    llm.call("slow")
+    await agent.inbound(fe, "do the slow thing", topic=7)
+    await agent.inbound(fe, "and this, in another topic", topic=8)  # waits behind it
+    await asyncio.sleep(0.05)
+    await agent.halt_all(messages.WRONG_VERSION)
+    await settle(agent)
+    assert [(m.text, m.topic) for m in chat.sent if m.text == messages.WRONG_VERSION] == [(messages.WRONG_VERSION, 7)]
+    assert not agent.is_running(fe) and not agent.session(fe).queue
+    assert not [m for m in chat.sent if m.text == messages.STOPPED]
+    await agent.halt_all(messages.WRONG_VERSION)  # nothing runs: nothing said
+    assert len([m for m in chat.sent if m.text == messages.WRONG_VERSION]) == 1

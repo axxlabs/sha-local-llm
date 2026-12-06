@@ -28,7 +28,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .. import RELEASE_NUMBER, __version__, actions, diagnostics, live, logs, reports, search, titles, topics
+from .. import (
+    RELEASE_NUMBER,
+    __version__,
+    actions,
+    diagnostics,
+    live,
+    logs,
+    messages,
+    reports,
+    search,
+    titles,
+    topics,
+)
 from ..accounts import TASK, Account, Accounts, Device
 from ..certs import needs_renewal
 from ..items import Image
@@ -204,6 +216,10 @@ class Channel:
         self._report_waiters: dict[str, asyncio.Future] = {}
         self.signins = google_connect.Pending()  # Connect in the app, waiting for the pasted address (§3.4)
         self.live = live.Live(self.to_devices)  # each topic's latest model call, for the context bar (§7.4)
+        # Wrong-version mode (SPEC §3.9): the two releases and how the update stands while this computer and its
+        # gateway are on different numbered releases, else None. Set by the service (`update.Follower`).
+        self.wrong_version: Callable[[], dict | None] = lambda: None
+        self._wrong: tuple | None = None  # the releases of the mode last entered
 
     # ---- output for the agent (agent.AgentOut, approvals.Out)
 
@@ -451,9 +467,34 @@ class Channel:
 
     # ---- what devices ask for
 
+    async def version_changed(self) -> None:
+        """The gateway said its version (SPEC §3.9). Entering wrong-version mode stops what runs and tells the
+        devices connected now; leaving it needs nothing: the next message is served, and the app asks again."""
+        mode = self.wrong_version()
+        now = (mode["computer"], mode["gateway"]) if mode else None
+        before, self._wrong = self._wrong, now
+        if now == before:
+            return
+        if mode is None:
+            log.info("this computer and its gateway are on the same release again: serving")
+            return
+        log.warning(
+            "wrong-version mode: computer on release %d, gateway on release %d; serving nothing until they match",
+            *now,
+        )
+        self.watching.clear()
+        self._last_stats.clear()
+        if self.agent is not None:
+            await self.agent.halt_all(messages.WRONG_VERSION)
+        for account in self.accounts.all():
+            await self.to_devices(account, {"t": "error", "code": "wrong_version", **mode})
+
     async def _dispatch(self, account: Account, device: Device, msg: dict) -> None:
         handler = HANDLERS.get(msg.get("t"))  # type: ignore[arg-type]
         req = Request(account, device, msg, lambda m: self._send(account, device, m))
+        if msg.get("t") not in SERVED_IN_WRONG_VERSION and (mode := self.wrong_version()) is not None:
+            await req.reply({"t": "error", "code": "wrong_version", **mode})
+            return
         if handler is None:
             await req.reply({"t": "error", "code": "unknown_type"})
             return
@@ -955,6 +996,11 @@ class Channel:
         account.save_device(device)
         await self._send(account, device, {"t": "cert", "cert": cert.model_dump()})
 
+
+# All a device is served in wrong-version mode (SPEC §3.9): its name and push address, and its account's devices,
+# so one can still be revoked. Anything else, a sync too, is answered `error` `wrong_version`. Pairing and
+# certificates aren't device messages: they go on.
+SERVED_IN_WRONG_VERSION = frozenset({"hello", "devices_request", "revoke_device"})
 
 # What each device message does (SPEC §6.5): one handler per type, the only place the types are listed here.
 HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {

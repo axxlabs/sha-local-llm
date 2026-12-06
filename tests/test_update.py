@@ -722,3 +722,116 @@ def test_status_shows_the_gateways_release_beside_the_computers(tmp_path, monkey
     cli.main(["status"])
     out = capsys.readouterr().out
     assert "· gateway: not said\n" in out and "update " not in out  # a gateway from before it; hot-staging
+
+
+# ---- wrong-version mode (SPEC §3.9)
+
+
+@pytest.mark.parametrize(
+    "mine, gateway, mode",
+    [
+        (8, "release 9 (abc1234)", (8, 9)),  # behind
+        (9, "release 8 (abc1234)", (9, 8)),  # ahead: never goes back, still the mode
+        (8, "release 8 (abc1234)", None),
+        (8, "release 9", (8, 9)),  # the release a gateway is about to restart onto
+        (None, "release 9 (abc1234)", None),  # a hot-staging computer is never locked out
+        (8, "hot-staging (abc1234)", None),  # nor the computer of a hot-staging gateway
+        (8, "v2.1 of a fork", None),
+        (8, "", None),  # a gateway that hasn't said
+        (8, None, None),
+    ],
+)
+def test_the_mode_is_two_numbered_releases_that_differ(mine, gateway, mode):
+    assert update.mismatch(mine, gateway) == mode
+
+
+def test_how_the_update_stands_for_the_app():
+    progress = update.progress
+    assert progress({}, 9, False, 100) == {"update": "off"}
+    assert progress({}, 9, True, 100) == {"update": "asked"}
+    for what in ("fetching", "waiting", "installing"):
+        assert progress({"step": {"release": 9, "what": what}}, 9, True, 100) == {"update": what}
+    assert progress({"step": {"release": 8, "what": "waiting"}}, 9, True, 100) == {"update": "asked"}  # an older one
+    waits = {"follow": {"release": 9, "tries": 2, "next": 500, "stopped": False}}
+    assert progress(waits, 9, True, 100) == {"update": "retrying", "next": 500}
+    assert progress(waits, 9, True, 600) == {"update": "asked"}  # the wait is over: the next try starts
+    assert progress(waits, 10, True, 100) == {"update": "asked"}  # the gateway moved on: afresh
+    assert progress({"follow": {"release": 9, "tries": 7, "stopped": True}}, 9, True, 100) == {"update": "failed"}
+    assert progress({"error": "release 9 didn't start; release 8 is back"}, 9, True, 100) == {"update": "failed"}
+    assert progress({"error": "x"}, 9, False, 100) == {"update": "off"}  # off: nothing was tried
+
+
+async def test_the_agent_enters_and_leaves_the_mode_as_the_gateway_says_its_version(tmp_path):
+    f = follower(tmp_path, release=8)
+    assert f.wrong_version() is None  # nothing said yet
+    f.said("release 9 (abc1234)")
+    assert f.wrong_version() == {"computer": 8, "gateway": 9, "update": "asked"}
+    (tmp_path / update.STATE_FILE).write_text(json.dumps({"step": {"release": 9, "what": "waiting"}}))
+    assert f.wrong_version() == {"computer": 8, "gateway": 9, "update": "waiting"}  # the host's record, read live
+    f.said("")  # a gateway that doesn't say its version
+    assert f.wrong_version() is None and f.gateway == ""
+    f.said("release 7 (abc1234)")
+    assert f.wrong_version() == {"computer": 8, "gateway": 7}  # ahead: nothing to update here
+    f.said("release 8 (abc1234)")
+    assert f.wrong_version() is None
+    off = follower(tmp_path, release=8, auto=False)
+    off.said("release 9 (abc1234)")
+    assert off.wrong_version() == {"computer": 8, "gateway": 9, "update": "off"}
+    hot = follower(tmp_path, release=None)
+    hot.said("release 9 (abc1234)")
+    assert hot.wrong_version() is None
+    await settle(f)
+
+
+def test_after_the_update_the_new_release_isnt_in_the_mode(tmp_path):
+    """Leaving the mode needs no step: the release that starts after the update hears the same gateway."""
+    before, after = follower(tmp_path, release=8), follower(tmp_path, release=9)
+    assert update.mismatch(before.release, "release 9 (abc1234)") == (8, 9)
+    assert update.mismatch(after.release, "release 9 (abc1234)") is None
+
+
+def test_an_update_says_which_step_it_is_at_and_clears_it(tmp_path, monkeypatch):
+    *_, run = rig(tmp_path, monkeypatch, healthy=True, storage=17)
+    seen: list = []
+    write = update.write_state
+
+    def spy(**values):
+        if "step" in values:
+            seen.append(values["step"] and values["step"]["what"])
+        write(**values)
+
+    monkeypatch.setattr(update, "write_state", spy)
+    assert run() == 2
+    assert seen == ["fetching", "waiting", "installing", None]
+    assert update.read_state().get("step") is None
+
+
+def test_the_updates_record_moves_to_the_data_folder_once(tmp_path, monkeypatch):
+    from sha_local import config
+
+    old, new = tmp_path / "config" / "update.json", tmp_path / "data" / "update.json"
+    old.parent.mkdir()
+    old.write_text('{"installed": 8}')
+    monkeypatch.setattr(config, "HOME_CONFIG", old.parent / "config.toml")
+    monkeypatch.setattr(config, "HOME_DATA", new.parent)
+    update.move_state()
+    assert not old.exists() and update.read_state() == {"installed": 8}
+    old.write_text('{"installed": 1}')
+    update.move_state()  # the one in the data folder stays
+    assert update.read_state() == {"installed": 8}
+
+
+def test_status_says_the_mode_and_why(tmp_path, monkeypatch, capsys):
+    behind = {"computer": 8, "gateway": 9, "update": "waiting"}
+    cli, _ = cli_rig(tmp_path, monkeypatch, status={**STATUS, "mode": behind})
+    cli.main(["status"])
+    out = capsys.readouterr().out
+    assert "mode     wrong version: computer on release 8, gateway on release 9." in out
+    assert "sha serves nothing until they match: `sha update` installs the gateway's release\n" in out
+    assert "update   release 9 (the gateway's) installs when sha is idle\n" in out
+    ahead = update.mode_line({"computer": 9, "gateway": 8})
+    assert "computer on release 9, gateway on release 8" in ahead and "the gateway needs updating" in ahead
+    assert update.mode_line(None) is None
+    cli, _ = cli_rig(tmp_path, monkeypatch, status={**STATUS, "mode": None})
+    cli.main(["status"])
+    assert "mode " not in capsys.readouterr().out

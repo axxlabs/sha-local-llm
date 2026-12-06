@@ -662,6 +662,7 @@ class Runner:
         self.accounts = accounts
         self.agent = agent
         self.tz = dates.tz(timezone)
+        self.paused = lambda: False  # wrong-version mode (SPEC §3.9): nothing wakes; what's due waits
         self._task: asyncio.Task | None = None
 
     def start(self) -> None:
@@ -685,6 +686,8 @@ class Runner:
         return any((e.get("schedule") or {}).get("now") for a in self.accounts.all() for e in topics.all_topics(a))
 
     async def tick(self, now: float | None = None) -> None:
+        if self.paused():
+            return
         now = time.time() if now is None else now
         due: list[tuple[float, Account, int, dict]] = []
         for account in self.accounts.all():

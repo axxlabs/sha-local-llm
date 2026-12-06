@@ -182,6 +182,47 @@ def test_doctor_says_stopped_and_finishes(stopped, monkeypatch, capsys):
     assert out.strip().endswith(cli.STOPPED)
 
 
+@pytest.mark.parametrize(
+    "mode, label, hint",
+    [
+        ({"computer": 8, "gateway": 9, "update": "asked"}, "computer on release 8, gateway on release 9", "sha update"),
+        ({"computer": 9, "gateway": 8}, "computer on release 9, gateway on release 8", "the gateway needs updating"),
+    ],
+)
+def test_doctor_fails_in_wrong_version_mode_and_says_why(tmp_path, monkeypatch, capsys, mode, label, hint):
+    import base64
+
+    from sha_local import cli
+    from sha_local.config import DEFAULT_TOML
+
+    config = tmp_path / "config.toml"
+    config.write_text(
+        DEFAULT_TOML.format(
+            gateway_url="wss://gateway.example/v1/tunnel",
+            pin=base64.b64encode(bytes(32)).decode(),
+            app_url="https://app.example",
+            name="Home",
+            timezone="Europe/London",
+            language="en-GB",
+            models_dir=tmp_path / "models",
+            device="cpu",
+            model=next(iter(cli.MODEL_FILES)),
+            settings="",
+        )
+    )
+    monkeypatch.setattr(cli, "HOME_CONFIG", config)
+    monkeypatch.setattr(cli, "HOME_DATA", tmp_path)
+    monkeypatch.setattr(cli, "unseal_data_key", lambda: None)
+    monkeypatch.setattr(cli, "exposure_warnings", lambda data: [])
+    monkeypatch.setattr(cli.subprocess, "run", lambda *a, **k: cli.subprocess.CompletedProcess(a, 3, "inactive"))
+    monkeypatch.setattr(cli, "admin", lambda request, timeout=30: {"tunnel": "connected", "mode": mode})
+    with pytest.raises(SystemExit) as e:
+        cli.main(["doctor"])
+    out = capsys.readouterr().out
+    assert e.value.code == 1
+    assert f"FAIL {label}: wrong-version mode, sha serves nothing until they match\n     {hint}" in out
+
+
 def test_uninstall_disables_and_removes_the_update_timer(tmp_path, monkeypatch):
     from sha_local import cli
 

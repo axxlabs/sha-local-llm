@@ -73,7 +73,9 @@ class Tunnel:
         on_gateway_release=None,
     ) -> None:
         self.url, self.pin, self.key = url, pin, key
-        self.on_gateway_release = on_gateway_release  # told the version the gateway runs (SPEC §3.9)
+        # Told the version the gateway runs, "" for a gateway that doesn't say (SPEC §3.9). It may return a
+        # coroutine: what follows from it (wrong-version mode) runs beside the read loop.
+        self.on_gateway_release = on_gateway_release
         self.instance = public_b64(key)
         self.accounts = accounts
         self.name = name
@@ -133,6 +135,8 @@ class Tunnel:
             self.ws = ws
             self.channel.gateway_pin = self.pin
             self.channel.gateway_features = frozenset(hello.features)
+            if "gateway_release" not in hello.features:  # it won't say: what another gateway said doesn't hold
+                self._gateway_said("")
             self.connected.set()
             self.status = "connected"  # device counts are reported live by `sha status`
             log.info("tunnel up")
@@ -163,12 +167,18 @@ class Tunnel:
             case Notice():
                 log.info("gateway notice: %s", frame.code)
             case GatewayRelease():
-                if self.on_gateway_release is not None:
-                    self.on_gateway_release(frame.version)
+                self._gateway_said(frame.version)
             case Ping():
                 await self.send(Pong())
             case Pong() | None:  # None: a frame type this version doesn't know (SPEC §6.5)
                 pass
+
+    def _gateway_said(self, version: str) -> None:
+        if self.on_gateway_release is None:
+            return
+        after = self.on_gateway_release(version)
+        if asyncio.iscoroutine(after):
+            self._spawn(after)
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)

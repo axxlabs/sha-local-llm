@@ -226,7 +226,11 @@
       "code?"
     ],
     "error": [
-      "code"
+      "code",
+      "computer?",
+      "gateway?",
+      "update?",
+      "next?"
     ],
     "steps": [
       "seq",

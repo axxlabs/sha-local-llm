@@ -32,11 +32,12 @@ class FakeGateway:
         self.received: asyncio.Queue = asyncio.Queue()
         self.ws = None
         self.auth = None
+        self.features = ["report"]
 
     async def handler(self, ws):
         self.ws = ws
         nonce = b64(os.urandom(32))
-        await ws.send(Hello(gateway=self.pin, nonce=nonce, features=["report"]).model_dump_json())
+        await ws.send(Hello(gateway=self.pin, nonce=nonce, features=self.features).model_dump_json())
         self.auth = FROM_COMPUTER.validate_json(await ws.recv())
         assert verify(self.auth.instance, handshake_message(nonce, self.auth.instance), self.auth.sig)
         routes = [c.device for c in self.auth.certs]
@@ -202,6 +203,7 @@ async def test_the_gateways_version_is_passed_on_at_every_connection(fake, tmp_p
     """SPEC §3.9, §6.5: `gateway_release` reaches the updater; the computer says it understands it. A computer
     that was offline hears it again when it reconnects."""
     said = []
+    fake.features = ["report", "gateway_release"]
     tunnel = Tunnel(
         fake.url,
         fake.pin,
@@ -254,3 +256,29 @@ def test_a_computer_from_before_it_ignores_the_frame_and_an_older_gateways_hint_
     older = Frames(Annotated[Hello | Ready | Ping | Pong, Field(discriminator="t")])
     assert older.validate_json('{"t":"gateway_release","version":"release 9"}') is None and older.unknown == 1
     assert TO_COMPUTER.validate_json('{"t":"release"}') is None
+
+
+async def test_a_gateway_that_doesnt_say_its_version_clears_what_another_said(fake, tmp_path):
+    """SPEC §3.9: a gateway whose `hello` doesn't list `gateway_release` never says; the computer is told "" at
+    once, so a release an earlier gateway said keeps nobody in wrong-version mode. What follows from a version
+    (a coroutine) runs beside the read loop."""
+    said, after = [], []
+
+    async def follow(version):
+        after.append(version)
+
+    def on_release(version):
+        said.append(version)
+        return follow(version)
+
+    tunnel = Tunnel(
+        fake.url, fake.pin, new_key(), accounts_in(tmp_path / "d"), "Home", StubChannel(), on_gateway_release=on_release
+    )
+    task = asyncio.create_task(tunnel.run())
+    await asyncio.wait_for(tunnel.connected.wait(), 5)
+    for _ in range(100):
+        if after:
+            break
+        await asyncio.sleep(0.01)
+    assert said == [""] and after == [""]
+    task.cancel()

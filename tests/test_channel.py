@@ -53,6 +53,9 @@ class FakeAgent:
     async def approval_reply(self, account, approval_id, decision, values=None, note="", always=False):
         self.replies.append((approval_id, decision, values, note))
 
+    async def halt_all(self, why):
+        self.halted = [*getattr(self, "halted", []), why]
+
     async def stop(self, account, quiet=False, topic=0):
         self.stopped += 1
         self.stopped_in = topic
@@ -1136,3 +1139,119 @@ def test_a_local_preset_named_like_a_shipped_one_is_left_out(tmp_path, monkeypat
     ini = configparser.ConfigParser(interpolation=None)  # strict: a preset named twice wouldn't parse
     ini.read_string(text.split("\n", 1)[1])
     assert ini["bonsai-2.5-27b-ptq1"]["c"] == "65536" and ini["trial"]["model"] == "/models/Trial-Q1.gguf"
+
+
+# ---- wrong-version mode (SPEC §3.9)
+
+
+def in_mode(rig, tmp_path, mine=8, **k):
+    """The channel with the real updater: what the gateway says decides the mode."""
+    from sha_local import update
+
+    follower = update.Follower(tmp_path, k.pop("auto", True), release=mine, delay=3600)
+    rig.channel.wrong_version = follower.wrong_version
+    rig.followers = [*getattr(rig, "followers", []), follower]  # their waiting requests end with the test's loop
+    return follower
+
+
+REFUSED = (
+    {"t": "sync_request", "after": 0},
+    {"t": "say", "text": "hello", "cid": "c1"},
+    {"t": "approval_reply", "id": "a1", "decision": "approve"},
+    {"t": "stop"},
+    {"t": "history_request", "before": 5, "limit": 5},
+    {"t": "history_clear"},
+    {"t": "memories_request"},
+    {"t": "model_set", "model": "x"},
+    {"t": "topic_run", "topic": 1},
+    {"t": "browser_clear"},
+    {"t": "security_request"},
+    {"t": "connect_start"},
+    {"t": "stats_watch", "on": True},
+    {"t": "report_preview", "count": 1, "note": "", "details": False, "app": ""},
+    {"t": "from_a_newer_app"},
+)
+
+
+@pytest.mark.parametrize("gateway, state", [("release 9 (abc1234)", {"update": "asked"}), ("release 7 (abc1234)", {})])
+async def test_in_wrong_version_mode_a_device_gets_only_the_error(tmp_path, gateway, state):
+    """Behind or ahead of the gateway: no chat, no task, no settings; every message is answered with both
+    releases (and, behind, how the update stands)."""
+    rig = Rig(tmp_path)
+    _, phone = await rig.pair()
+    follower = in_mode(rig, tmp_path)
+    follower.said(gateway)
+    error = {"t": "error", "code": "wrong_version", "computer": 8, "gateway": int(gateway.split()[1]), **state}
+    for message in REFUSED:
+        await phone.send(message)
+        assert phone.inbox() == [error], message
+    agent = rig.agent
+    assert agent.said == [] and agent.replies == [] and agent.stopped == 0 and not rig.channel.watching
+    assert rig.accounts.find("Ana").seq == 0  # nothing reached the chat
+
+
+@pytest.mark.parametrize(
+    "mine, gateway", [(8, "release 8 (abc1234)"), (None, "release 9 (abc1234)"), (8, "hot-staging (abc1234)"), (8, "")]
+)
+async def test_the_same_release_or_one_without_a_number_serves_as_ever(tmp_path, mine, gateway):
+    rig = Rig(tmp_path)
+    _, phone = await rig.pair()
+    follower = in_mode(rig, tmp_path, mine)
+    follower.said(gateway)
+    await rig.channel.version_changed()
+    await phone.send({"t": "say", "text": "hello", "cid": "c1"})
+    await phone.send({"t": "sync_request", "after": 0})
+    assert rig.agent.said == ["hello"] and [m["t"] for m in phone.inbox()] == ["msg", "sync"]
+    assert not getattr(rig.agent, "halted", [])
+
+
+async def test_pairing_and_device_management_go_on_in_wrong_version_mode(tmp_path):
+    """A device pairs and authenticates as ever, so the app can show the message; a person's devices are listed
+    and one can be revoked."""
+    from sha_local.protocol import Revoke
+
+    rig = Rig(tmp_path)
+    follower = in_mode(rig, tmp_path)
+    follower.said("release 9 (abc1234)")
+    reply, phone = await rig.pair()
+    assert reply["t"] == "ok" and phone is not None
+    push = {"endpoint": "https://push.example/x", "keys": {"p256dh": "B" * 87, "auth": "A" * 22}}
+    await phone.send({"t": "hello", "name": "Phone", "push": push})
+    assert phone.inbox() == [] and rig.accounts.find("Ana").devices[phone.dev].name == "Phone"
+    await phone.send({"t": "sync_request", "after": 0})
+    assert phone.inbox()[0]["code"] == "wrong_version"
+    _, laptop = await rig.pair()
+    rig.take(E2E)
+    await phone.send({"t": "devices_request"})
+    assert [d["this"] for d in phone.inbox()[0]["items"]] == [True, False]
+    await phone.send({"t": "revoke_device", "device": laptop.dev})
+    assert list(rig.accounts.find("Ana").devices) == [phone.dev] and rig.take(Revoke) == [Revoke(dev=laptop.dev)]
+
+
+async def test_entering_the_mode_stops_what_runs_and_tells_connected_devices_and_leaving_serves_again(tmp_path):
+    from sha_local import messages
+
+    rig = Rig(tmp_path)
+    _, phone = await rig.pair()
+    await phone.send({"t": "hello", "name": "Phone"})
+    await phone.send({"t": "stats_watch", "on": True})
+    follower = in_mode(rig, tmp_path)
+    follower.said("release 8 (abc1234)")
+    await rig.channel.version_changed()
+    assert phone.inbox() == [] and rig.channel.watching
+
+    follower.said("release 9")  # the gateway is about to restart onto release 9
+    await rig.channel.version_changed()
+    assert rig.agent.halted == [messages.WRONG_VERSION] and not rig.channel.watching
+    assert phone.inbox() == [{"t": "error", "code": "wrong_version", "computer": 8, "gateway": 9, "update": "asked"}]
+    follower.said("release 9 (abc1234)")  # said again when it reconnects: the same mode, entered once
+    await rig.channel.version_changed()
+    assert rig.agent.halted == [messages.WRONG_VERSION] and phone.inbox() == []
+
+    updated = in_mode(rig, tmp_path, mine=9)  # after the update: release 9 hears the same gateway
+    updated.said("release 9 (abc1234)")
+    await rig.channel.version_changed()
+    await phone.send({"t": "say", "text": "back?", "cid": "c2"})
+    await phone.send({"t": "sync_request", "after": 0})
+    got = phone.inbox()
+    assert rig.agent.said == ["back?"] and [m["t"] for m in got] == ["msg", "sync"]

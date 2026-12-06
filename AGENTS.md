@@ -133,6 +133,11 @@ Updates then come by themselves (SPEC §3.9): sha matches its gateway's release.
 it runs each time sha connects; when that is newer, sha fetches that release from GitHub, checks its signature
 with the keys of the release it runs, and installs it when nobody is using it. It never goes back to an older
 release. `sha status` shows both releases, and `sha update` matches the gateway now (`sha update <N>`: that one).
+While the two releases differ (both numbered), sha is in **wrong-version mode**: it stays connected and serves
+nothing (no chat, no tasks, no scheduled checks); the app shows both releases, how the update stands and
+`sha update`. Pairing still works, and devices can be listed and revoked. `sha status` (`mode` line) and
+`sha doctor` say so. It ends by itself when the releases match: after the update, or, when sha is the newer
+one, once the gateway is updated. A hot-staging computer or gateway is never in it.
 
 **Development (hot-staging)** is different: a source checkout (`git clone`), run with `uv run sha …` under the
 developer's own login, updated by pulling and `sha install --when-idle`; `loginctl enable-linger $USER` keeps

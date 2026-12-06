@@ -21,6 +21,10 @@ FAILED = "Something went wrong while working on that, sorry. I've noted the erro
 RESTARTING = (
     "sha is restarting on your computer, so anything I was working on has stopped. Give it a minute, then ask again."
 )
+# Wrong-version mode stopped a request (SPEC §3.9): kept in its topic, read once the releases match again.
+WRONG_VERSION = (
+    "sha on the computer and its gateway were on different releases, so this stopped. Ask again once they match."
+)
 TOO_MANY_STEPS = "I couldn't finish that within my step limit."
 
 # Quick replies (SPEC §7.4 "Quick replies"): the model ends an answer with the replies the person may want to tap,
