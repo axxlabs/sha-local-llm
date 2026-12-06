@@ -11,7 +11,7 @@ import logging
 import os
 import time
 
-from . import __version__, actions, logs, messages, skills, topics
+from . import __version__, actions, logs, messages, skills, topics, update
 from .accounts import Accounts
 from .agent import Agent
 from .certs import public_b64
@@ -81,7 +81,13 @@ class Service:
         )
         self.models.downloads = Downloads(self.vault, data, config.models_dir, self.channel.download_progress)
         self.tunnel = Tunnel(
-            config.gateway_url, config.gateway_pin, self.key, self.accounts, config.household_name, self.channel
+            config.gateway_url,
+            config.gateway_pin,
+            self.key,
+            self.accounts,
+            config.household_name,
+            self.channel,
+            on_release=update.Hints(data).hint,
         )
         self.agent = Agent(config, self.accounts, self.llm, self.registry, self.channel, self.browser)
         self.channel.agent = self.agent

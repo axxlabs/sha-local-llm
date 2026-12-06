@@ -186,7 +186,7 @@ def test_uninstall_disables_and_removes_the_update_timer(tmp_path, monkeypatch):
     from sha_local import cli
 
     units, quadlets = tmp_path / "units", tmp_path / "quadlets"
-    for name in ("sha-update.timer", "sha-update.service", "sha-update.timer.d/interval.conf"):
+    for name in ("sha-update.timer", "sha-update.path", "sha-update.service", "sha-update.timer.d/interval.conf"):
         (units / name).parent.mkdir(parents=True, exist_ok=True)
         (units / name).write_text("x")
     quadlets.mkdir()
@@ -197,7 +197,15 @@ def test_uninstall_disables_and_removes_the_update_timer(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "QUADLET_DIR", quadlets)
     monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **k: calls.append(cmd))
     cli.main(["uninstall"])
-    assert ["systemctl", "--user", "disable", "--now", "sha-update.timer", "sha-update.service"] in calls
+    assert [
+        "systemctl",
+        "--user",
+        "disable",
+        "--now",
+        "sha-update.timer",
+        "sha-update.path",
+        "sha-update.service",
+    ] in calls
     assert calls[-1] == ["systemctl", "--user", "daemon-reload"]
     assert not list(units.iterdir()) and not list(quadlets.iterdir())
 

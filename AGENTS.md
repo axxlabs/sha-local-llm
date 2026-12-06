@@ -129,7 +129,8 @@ Steps:
 7. **Optional: email.** Ask whether anyone wants sha to use their Gmail. If so, follow "Connecting email"
    below; if not, skip it.
 
-Updates then come by themselves (SPEC §3.9): `sha status` shows the last check, and `sha update` updates now.
+Updates then come by themselves (SPEC §3.9): an hourly check, and sooner when the gateway says a release may be
+out (it only starts the same check). `sha status` shows the last check, and `sha update` updates now.
 
 **Development (hot-staging)** is different: a source checkout (`git clone`), run with `uv run sha …` under the
 developer's own login, updated by pulling and `sha install --when-idle`; `loginctl enable-linger $USER` keeps

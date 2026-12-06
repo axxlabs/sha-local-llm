@@ -340,7 +340,7 @@ def print_warnings(warnings: list[tuple[str, str]]) -> None:
 # ---- commands
 
 
-UPDATES = {  # `sha init --updates` (SPEC §3.9): what the daily timer does on a release install
+UPDATES = {  # `sha init --updates` (SPEC §3.9): what the hourly timer does on a release install
     "auto": {"update.auto": True, "update.check": True},
     "notify": {"update.auto": False, "update.check": True},
     "off": {"update.auto": False, "update.check": False},
@@ -565,7 +565,7 @@ def install() -> None:
     print(f"Installed {len(UNITS)} units in {QUADLET_DIR}. Start with `sha start`.")
     print("To keep sha running when you're logged out: loginctl enable-linger $USER")
     if UPDATE_TIMER.exists():
-        subprocess.run(["systemctl", "--user", "enable", "--now", "sha-update.timer"], check=False)
+        subprocess.run(["systemctl", "--user", "enable", "--now", "sha-update.timer", "sha-update.path"], check=False)
 
 
 USER_UNITS = Path.home() / ".config" / "systemd" / "user"
@@ -592,6 +592,19 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 """
+# The agent (in a container) writes the file when the gateway says a release may be out (`update.Hints`); this
+# starts the same check the timer does. A check already running is left alone.
+UPDATE_PATH_UNIT = """\
+[Unit]
+Description=sha: look for a new release when the gateway says one may be out
+
+[Path]
+PathChanged=@DATA@/@FILE@
+Unit=sha-update.service
+
+[Install]
+WantedBy=default.target
+"""
 
 
 def install_update_timer() -> None:
@@ -603,11 +616,15 @@ def install_update_timer() -> None:
     USER_UNITS.mkdir(parents=True, exist_ok=True)
     (USER_UNITS / "sha-update.service").write_text(UPDATE_SERVICE)
     UPDATE_TIMER.write_text(UPDATE_TIMER_UNIT)
+    from .update import HINT_FILE
+
+    path_unit = UPDATE_PATH_UNIT.replace("@DATA@", str(HOME_DATA)).replace("@FILE@", HINT_FILE)
+    (USER_UNITS / "sha-update.path").write_text(path_unit)
 
 
 def cmd_uninstall(a) -> None:
     subprocess.run(["systemctl", "--user", "stop", *[f"{s}.service" for s in SERVICES]], check=False)
-    update_units = ["sha-update.timer", "sha-update.service"]
+    update_units = ["sha-update.timer", "sha-update.path", "sha-update.service"]
     subprocess.run(["systemctl", "--user", "disable", "--now", *update_units], check=False)
     for unit in UNITS:
         (QUADLET_DIR / unit).unlink(missing_ok=True)

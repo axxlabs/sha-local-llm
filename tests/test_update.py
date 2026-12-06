@@ -5,6 +5,7 @@ that doesn't start is put back, data included."""
 
 from __future__ import annotations
 
+import asyncio
 import email.message
 import io
 import json
@@ -344,3 +345,74 @@ def test_putting_data_back_never_puts_a_ratchet_back(tmp_path):
     assert (data / "accounts" / "a1" / "memory.json").read_text() == "before"
     assert sorted(p.name for p in dev.iterdir()) == ["new-tablet.json", "phone.json"]
     assert (dev / "phone.json").read_text() == "ratchet at 9"
+
+
+# ---- the gateway's hint (SPEC §3.9): it makes this computer's own check run now, and nothing more
+
+
+async def settle(hints: update.Hints) -> None:
+    while hints._task is not None:
+        await asyncio.sleep(0.01)
+
+
+async def test_a_hint_asks_the_host_for_a_check_after_a_random_wait(tmp_path, monkeypatch):
+    waits = []
+    monkeypatch.setattr(update.random, "uniform", lambda a, b: waits.append((a, b)) or 0.05)
+    hints = update.Hints(tmp_path, release=8)
+    assert hints.hint()
+    assert not (tmp_path / update.HINT_FILE).exists()  # not at once
+    await settle(hints)
+    assert waits == [(0, update.HINT_DELAY)] and update.HINT_DELAY == 600
+    assert (tmp_path / update.HINT_FILE).read_text().strip().isdigit()
+
+
+async def test_hints_are_followed_at_most_once_in_ten_minutes(tmp_path):
+    clock = [1000.0]
+    hints = update.Hints(tmp_path, release=8, delay=0, clock=lambda: clock[0])
+    file = tmp_path / update.HINT_FILE
+    assert hints.hint()
+    assert not hints.hint()  # one waiting already
+    await settle(hints)
+    file.unlink()
+    clock[0] += update.HINT_EVERY - 1
+    assert not hints.hint() and update.HINT_EVERY == 600
+    await asyncio.sleep(0.02)
+    assert not file.exists()  # a gateway that keeps hinting gets nothing more
+    clock[0] += 1
+    assert hints.hint()
+    await settle(hints)
+    assert file.exists()
+
+
+async def test_on_hot_staging_a_hint_is_only_logged(tmp_path, caplog):
+    caplog.set_level("INFO", logger="sha.update")
+    hints = update.Hints(tmp_path, release=None, delay=0)
+    assert not hints.hint() and not hints.hint()
+    await asyncio.sleep(0.02)
+    assert not list(tmp_path.iterdir())
+    assert caplog.text.count("hot-staging is updated by its developer") == 1  # and not once per hint
+
+
+async def test_a_data_folder_that_cant_be_written_only_logs(tmp_path, caplog):
+    hints = update.Hints(tmp_path / "missing", release=8, delay=0)
+    assert hints.hint()
+    await settle(hints)
+    assert "the hourly one still runs" in caplog.text
+
+
+def test_the_host_watches_the_file_the_agent_writes(tmp_path, monkeypatch):
+    """`sha install` on a release: sha-update.path starts the timer's own check; hot-staging gets no units."""
+    import sha_local
+    from sha_local import cli
+
+    monkeypatch.setattr(cli, "USER_UNITS", tmp_path)
+    monkeypatch.setattr(cli, "UPDATE_TIMER", tmp_path / "sha-update.timer")
+    monkeypatch.setattr(cli, "HOME_DATA", tmp_path / "data")
+    monkeypatch.setattr(sha_local, "RELEASE_NUMBER", None)
+    cli.install_update_timer()
+    assert not list(tmp_path.iterdir())
+    monkeypatch.setattr(sha_local, "RELEASE_NUMBER", 8)
+    cli.install_update_timer()
+    unit = (tmp_path / "sha-update.path").read_text()
+    assert f"PathChanged={tmp_path}/data/{update.HINT_FILE}\n" in unit and "Unit=sha-update.service\n" in unit
+    assert "sha update --timer" in (tmp_path / "sha-update.service").read_text()  # [update] and idle still decide

@@ -21,7 +21,7 @@ DEVICE_CONTEXT = "sha-device-v1"
 GATEWAY_PROOF_CONTEXT = "sha-gateway-v1"  # the gateway signs a device's nonce (SPEC §6.3)
 # What each side supports (SPEC §6.5). Optional frames are only sent to a side that lists them.
 GATEWAY_FEATURES = ("report", "cert_code", "ready_sig")
-COMPUTER_FEATURES: tuple[str, ...] = ()
+COMPUTER_FEATURES: tuple[str, ...] = ("release",)
 MAX_BOX_B64 = 2_800_000  # a 2 MB ratchet message in base64
 MAX_FRAME_BYTES = 3_000_000
 MAX_PAIR_FIELD = 4_000
@@ -228,6 +228,13 @@ class ReportResult(Strict):
     code: Annotated[str, Field(pattern=r"^[a-z_]{0,40}$")] = ""
 
 
+class Release(Strict):
+    """gateway → computer: a release may be out; look at your own source (SPEC §3.9). It carries nothing, so
+    there's nothing of the gateway's to believe: what a release is comes only from the computer's own check."""
+
+    t: Literal["release"] = "release"
+
+
 class Ping(Strict):
     t: Literal["ping"] = "ping"
 
@@ -237,7 +244,7 @@ class Pong(Strict):
 
 
 ToComputer = Annotated[
-    Hello | Ready | E2E | PairCode | Pair | CertIssued | DeviceStatus | ReportResult | Notice | Ping | Pong,
+    Hello | Ready | E2E | PairCode | Pair | CertIssued | DeviceStatus | ReportResult | Notice | Release | Ping | Pong,
     Field(discriminator="t"),
 ]
 FromComputer = Annotated[

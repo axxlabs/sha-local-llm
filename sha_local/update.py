@@ -10,8 +10,11 @@ release migrates it, switches when the household is idle, and puts everything ba
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import logging
+import random
 import re
 import shutil
 import subprocess
@@ -329,6 +332,57 @@ def status_line() -> str | None:
     if (latest := st.get("latest")) and latest > RELEASE_NUMBER:
         return f"update   release {latest} is out (`sha update` installs it)"
     return "update   up to date" if st else "update   not checked yet"
+
+
+# ---- the gateway's hint
+
+HINT_FILE = "update-requested"  # in the data folder; `sha-update.path` on the host watches it (`sha install`)
+HINT_DELAY = 600  # a hint is followed after a random wait of up to this, so a gateway's computers don't ask at once
+HINT_EVERY = 600  # and at most one is followed in this long
+
+log = logging.getLogger("sha.update")
+
+
+class Hints:
+    """The gateway's `release` frame (SPEC §3.9): "a release may be out". It carries nothing and is believed for
+    nothing: all it does is make this computer's own check (`sha update`, from the host's `sha-update.service`)
+    run now rather than at its next hour. That check asks the same source, verifies with the same keys, honours
+    `[update]` and waits for idle, exactly as the timer's does. The agent runs in a container and can't start a
+    unit, so it writes a file the host watches. A gateway that sends hints all day gets one check per
+    `HINT_EVERY`; the rest are dropped. Hot-staging has no updater: the hint is logged, nothing else."""
+
+    def __init__(
+        self, data: Path, release: int | None = RELEASE_NUMBER, delay: float = HINT_DELAY, clock=time.monotonic
+    ) -> None:
+        self.clock = clock
+        self.file = data / HINT_FILE
+        self.release = release
+        self.delay = delay
+        self.every: float = HINT_EVERY
+        self._task: asyncio.Task | None = None
+        self._next = 0.0  # the clock's time before which hints are dropped
+
+    def hint(self) -> bool:
+        """A `release` frame came (called in the agent's loop). Whether a check was scheduled."""
+        if self._task is not None or self.clock() < self._next:
+            return False
+        if self.release is None:
+            self._next = self.clock() + self.every
+            log.info("the gateway says a release may be out; hot-staging is updated by its developer")
+            return False
+        self._task = asyncio.create_task(self._later(random.uniform(0, self.delay)))
+        return True
+
+    async def _later(self, wait: float) -> None:
+        log.info("the gateway says a release may be out; checking in %.0f s", wait)
+        try:
+            await asyncio.sleep(wait)
+            self.file.write_text(f"{int(time.time())}\n")
+        except OSError as e:
+            log.warning("couldn't ask for an update check (%s); the hourly one still runs", type(e).__name__)
+        finally:
+            self._next = self.clock() + self.every
+            self._task = None
 
 
 # ---- one update

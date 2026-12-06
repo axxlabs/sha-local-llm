@@ -11,7 +11,7 @@ import websockets
 
 from sha_local.accounts import Accounts, Device
 from sha_local.certs import handshake_message, issue_cert, new_key, public_b64, sign, verify
-from sha_local.protocol import E2E, FROM_COMPUTER, DeviceStatus, Hello, Ready, b64
+from sha_local.protocol import E2E, FROM_COMPUTER, TO_COMPUTER, DeviceStatus, Hello, Ready, b64
 from sha_local.tunnel import PinMismatch, Tunnel
 from sha_local.vault import Vault
 
@@ -196,3 +196,53 @@ async def test_pairing_through_the_tunnel_does_not_deadlock(tmp_path):
     assert tunnel.connected.is_set() and len(acct.devices) == 1
     task.cancel()
     server.close()
+
+
+async def test_the_gateways_release_hint_is_passed_on_and_harmless_without_a_listener(fake, tmp_path):
+    """SPEC §3.9, §6.5: `{"t":"release"}` reaches the updater's hints; the computer says it understands it."""
+    hints = []
+    tunnel = Tunnel(
+        fake.url,
+        fake.pin,
+        new_key(),
+        accounts_in(tmp_path / "d"),
+        "Home",
+        StubChannel(),
+        on_release=lambda: hints.append(1),
+    )
+    task = asyncio.create_task(tunnel.run())
+    await asyncio.wait_for(tunnel.connected.wait(), 5)
+    assert "release" in fake.auth.features
+    await fake.ws.send('{"t":"release"}')
+    await fake.ws.send('{"t":"release"}')
+    await tunnel.send(E2E(dev=public_b64(new_key()), box="BBBB"))
+    await asyncio.wait_for(fake.received.get(), 3)
+    for _ in range(100):
+        if len(hints) == 2:
+            break
+        await asyncio.sleep(0.01)
+    assert hints == [1, 1] and tunnel.status == "connected"
+    task.cancel()
+    quiet = Tunnel(fake.url, fake.pin, new_key(), accounts_in(tmp_path / "e"), "Home", StubChannel())
+    await quiet._frame(TO_COMPUTER.validate_json('{"t":"release"}'))  # nobody listening: nothing happens
+
+
+async def test_a_release_hint_that_carries_anything_is_refused():
+    """The hint has no content to believe: a number or an address in it fails the schema (SPEC §6.5)."""
+    from pydantic import ValidationError
+
+    for raw in ('{"t":"release","release":99}', '{"t":"release","url":"https://example.com/x"}'):
+        with pytest.raises(ValidationError):
+            TO_COMPUTER.validate_json(raw)
+
+
+def test_a_computer_from_before_the_hint_ignores_it():
+    """An older computer's parser doesn't list `release`: the frame is ignored, never fatal (SPEC §6.5)."""
+    from typing import Annotated
+
+    from pydantic import Field
+
+    from sha_local.protocol import Frames, Ping, Pong
+
+    older = Frames(Annotated[Hello | Ready | Ping | Pong, Field(discriminator="t")])
+    assert older.validate_json('{"t":"release"}') is None and older.unknown == 1
