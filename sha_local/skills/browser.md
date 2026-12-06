@@ -12,6 +12,7 @@ Use a specific tool when there is one; browse as a last resort. Never open email
 - browser_take_screenshot when layout matters; only show_screenshot shows the user.
 - browser_mouse_click_xy only without a reference, from a fresh screenshot.
 - Check the page after each action. Never repeat one more than twice.
+- A list of pages to go through (orders, results, listings): for_each with the links' references.
 - Reject cookie banners.
 - about:blank after a pause: reopen the page.
 - Won't load: try the home page, search, or another source; then give the link. Don't guess why.

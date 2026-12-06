@@ -9,6 +9,7 @@ tools: drive_
 - "What I edited": drive_search with changed_by "me" or a name, and dates.
 - Name each file and folder. Quote figures and dates as written.
 - Read long files part by part; say if you stopped early.
+- Many files to read: for_each with their ids.
 - Read scans carefully; say when unclear.
 - Change files with drive_create, drive_change and drive_edit without asking first. Read before changing.
 - Use existing folders before making new ones.
