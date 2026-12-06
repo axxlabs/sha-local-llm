@@ -345,6 +345,96 @@ def test_the_prompt_cache_in_ram_is_as_large_as_the_machine_allows(tmp_path, mon
     assert out.count("cache-ram") == 2 and "[own]\ncache-ram = 512\n" in out and "[*]\nc = 4096\n\n" in out
 
 
+def test_a_model_that_must_be_all_on_the_card_gets_a_size_the_card_holds(tmp_path, monkeypatch):
+    """SPEC §3.2.40-47: Bonsai is fast only with every layer on the card. `sha install` works out what it takes
+    there (weights, compute buffers, each slot's state, the context, the vision file) and, where that and the
+    preset's `fit-target` are over the card less 768 MiB, writes one slot and the biggest context that fits, in
+    steps of 4,096 and never under 32,768. Where it fits, the preset is the shipped one, untouched; `fit` stays on
+    and the vision file stays on the card everywhere."""
+    import configparser
+    import dataclasses
+
+    from sha_local import cli, models
+    from sha_local.config import Config
+
+    bonsai = "bonsai-2.5-27b-ptq1"
+    need = models.ON_CARD[bonsai]
+    assert set(models.ON_CARD) == {bonsai}  # the others: `fit` alone, as they were
+    # the model server's own figures at load, MiB: 8,431 at 64k and 4 slots, 6,862 at 32k and 1; then the vision file
+    assert need.use(65536, 4) - need.vision == 8432 and need.use(32768, 1) - need.vision == 6862
+    assert need.use(65536, 4) - need.use(65536, 1) == 450  # what four slots cost over one: their recurrent state
+
+    def sizing(vram, device="gpu", context=65536, margin=3072):
+        return models.card_sizing(bonsai, vram, device, context, margin)
+
+    assert sizing(16303) is None and sizing(24564) is None  # 16 GB and up: the preset's own, 64k and the server's slots
+    assert sizing(12227) == (40960, 1)  # 12 GB: all on the card with one slot and a 40k context
+    assert need.use(40960, 1) + 3072 <= 12227 - models.CARD_OTHER_MIB < need.use(45056, 1) + 3072
+    assert sizing(12282) == (45056, 1)  # a little more card, a step more context
+    assert sizing(8188) == sizing(10240) == (32768, 1)  # smaller: the least, and `fit` keeps the most layers it can
+    edge = need.use(65536, 4) + 3072 + models.CARD_OTHER_MIB  # 13,408
+    assert sizing(edge) is None and sizing(edge - 1) == (65536, 1)  # the slots go before any context does
+    assert sizing(12227, margin=1024) is None  # a preset keeping less free fits sooner
+    assert sizing(8188, context=32768) is None and sizing(8188, context=16384) is None  # never a bigger context
+    assert sizing(0) is None and sizing(12227, device="cpu") is None  # no card known, or none used: left alone
+    assert models.card_sizing("qwen3.6-35b", 8188, "gpu", 131072, 1024) is None
+    for vram in range(6000, 17000, 37):  # whatever the card: a context in steps, within the least and the preset's
+        context, slots = sizing(vram) or (65536, 4)
+        assert 32768 <= context <= 65536 and context % 4096 == 0 and slots in (1, 4)
+        if (context, slots) != (32768, 1):  # and it fits, with the room decoding needs
+            assert need.use(context, slots) + 3072 + models.CARD_OTHER_MIB <= vram
+
+    machine = {"vram": 16303, "ram": 125}
+    monkeypatch.setattr(cli, "machine", lambda: (machine["vram"], machine["ram"]))
+    config = Config(gateway_url="wss://g.example/v1/tunnel", gateway_pin="x", models_dir=tmp_path)
+    shipped = (cli.DEPLOY / "models.ini").read_text()
+    lines = shipped.splitlines()
+
+    def preset(text, name=bonsai):
+        made = configparser.ConfigParser(interpolation=None)
+        made.read_string(text.split("\n", 1)[1])
+        return dict(made[name])
+
+    def without(text, *settings):
+        return [x for x in text.splitlines() if not x.startswith(settings)]
+
+    for vram, ram in ((16303, 125), (16303, 15), (24564, 64)):  # where it fits: the shipped file, but for the two
+        machine.update(vram=vram, ram=ram)  # lines every install adds
+        big = cli.render_models_ini(config)
+        assert without(big, "cache-ram = ", "load-on-startup = ") == lines
+        assert cli.card_sizing(shipped, config) == shipped and "\nparallel" not in big
+        assert preset(big)["c"] == "65536" and preset(big)["fit-target"] == "3072"
+    for vram, ram, context in ((12227, 15, 40960), (8188, 15, 32768)):
+        machine.update(vram=vram, ram=ram)
+        small = cli.render_models_ini(config)
+        got = preset(small)
+        assert got.pop("cache-ram") and got == {
+            "model": "/models/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
+            "mmproj": "/models/Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf",  # on the card: no `no-mmproj-offload`
+            "c": str(context),
+            "parallel": "1",
+            "cache-type-k": "q8_0",
+            "cache-type-v": "q8_0",
+            "fit-target": "3072",
+            "reasoning-budget": "1024",
+        }
+        assert f"c = {context}\nparallel = 1\ncache-type-k = q8_0" in small  # in place of its own `c`
+        assert small.count("\nparallel = ") == 1 and "fit = on" in small and "offload" not in small
+        for model in models.TIERS:  # the others: as on any card
+            assert preset(small, model) == {**preset(big, model), "cache-ram": preset(small, model)["cache-ram"]}
+        assert without(small, "cache-ram = ", "load-on-startup = ", "parallel = ") == [
+            f"c = {context}" if x == "c = 65536" and i > lines.index(f"[{bonsai}]") else x for i, x in enumerate(lines)
+        ]
+        assert cli.card_sizing(small, config) == small  # written once: a second pass changes nothing
+    cpu = cli.render_models_ini(dataclasses.replace(config, models_device="cpu"))
+    assert preset(cpu)["c"] == "65536" and "\nparallel" not in cpu
+    # a preset that takes the shared context gets its own, after its last setting; one that sets its slots keeps them
+    text = f"version = 1\n[*]\nc = 65536\nfit-target = 3072\n\n[{bonsai}]\nmodel = /models/B.gguf\n; a note\n"
+    assert f"[{bonsai}]\nmodel = /models/B.gguf\nc = 32768\nparallel = 1\n; a note\n" in cli.card_sizing(text, config)
+    own = text + "parallel = 2\n"
+    assert cli.card_sizing(own, config) == own
+
+
 def test_models_download_gets_the_named_models_files(tmp_path, monkeypatch, capsys):
     """`sha models download` uses the app's download code: resumable, checked, the shared vision file once."""
     import hashlib

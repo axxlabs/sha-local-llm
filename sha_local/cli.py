@@ -443,7 +443,8 @@ def render_models_ini(config: Config) -> str:
     """deploy/models.ini with every preset, whether their files are here yet or not (SPEC §3.2): the model server
     lists them all and loads one once its files are here, so a model downloaded from the app needs no restart. Any
     may be tried: one that doesn't load falls back. The household's loads on start. Each preset gets its prompt
-    cache's size for this machine (`cache_ram`)."""
+    cache's size for this machine (`cache_ram`), and one that must be all on the card, a size this card holds
+    (`card_sizing`)."""
     ours = f"[{config.llm_model}]"
     lines = [
         x + ("\nload-on-startup = true" if x.strip() == ours else "")
@@ -453,7 +454,7 @@ def render_models_ini(config: Config) -> str:
 
     if RELEASE_NUMBER is None and LOCAL_PRESETS.exists():
         lines += ["", *local_presets(LOCAL_PRESETS.read_text())]
-    return cache_ram("\n".join(lines).rstrip("\n") + "\n", config)
+    return cache_ram(card_sizing("\n".join(lines).rstrip("\n") + "\n", config), config)
 
 
 def local_presets(text: str) -> list[str]:
@@ -478,6 +479,47 @@ PRESET = re.compile(r"^\[([^*\]]+)\]$")
 PRESET_FILE = re.compile(r"^(?:model|mmproj)\s*=\s*(\S+)$")
 
 
+PRESET_SETTING = re.compile(r"^([\w-]+)\s*=\s*(\S+)$")
+
+
+def sections(text: str) -> list[list[str]]:
+    """The lines of a presets file, a list per section (the first: what's above them all)."""
+    out: list[list[str]] = [[]]
+    for line in text.splitlines():
+        if line.strip().startswith("["):
+            out.append([])
+        out[-1].append(line)
+    return out
+
+
+def card_sizing(text: str, config: Config) -> str:
+    """The context and the slots of each preset that must be all on the card (SPEC §3.2.40-47), for this machine's
+    card: its own where they fit, else the smaller ones of `models.card_sizing`, which reads the preset's own
+    context (`c`, or the shared one) and the room it keeps free (`fit-target`)."""
+    from . import models
+
+    vram, _ = machine()
+    parts = sections(text)
+    read = [
+        {m.group(1): (i, m.group(2)) for i, x in enumerate(part) if (m := PRESET_SETTING.match(x.strip()))}
+        for part in parts
+    ]
+    shared = next((r for p, r in zip(parts, read, strict=True) if p and p[0].strip() == "[*]"), {})
+    for section, own in zip(parts, read, strict=True):
+        name = PRESET.match(section[0].strip()) if section else None
+        if not name or "parallel" in own or not (own.get("c") or shared.get("c")):
+            continue
+        context = int((own.get("c") or shared["c"])[1])
+        target = own.get("fit-target") or shared.get("fit-target")
+        margin = int(target[1]) if target else models.FIT_TARGET_MIB
+        size = models.card_sizing(name.group(1), vram, config.models_device, context, margin)
+        if size is None:
+            continue
+        at = own["c"][0] if "c" in own else max(i for i, _ in own.values()) + 1  # in place of its own, or last
+        section[at : at + ("c" in own)] = [f"c = {size[0]}", f"parallel = {size[1]}"]
+    return "\n".join(x for section in parts for x in section).rstrip("\n") + "\n"
+
+
 def cache_ram(text: str, config: Config) -> str:
     """Each preset's `cache-ram` (SPEC §3.2.39): from this machine's card and RAM and the
     preset's files (`models.cache_ram`), after the preset's last setting. A shipped model's size is its pinned
@@ -485,12 +527,8 @@ def cache_ram(text: str, config: Config) -> str:
     from . import models
 
     vram, ram = machine()
-    sections: list[list[str]] = [[]]
-    for line in text.splitlines():
-        if line.strip().startswith("["):
-            sections.append([])
-        sections[-1].append(line)
-    for section in sections:
+    parts = sections(text)
+    for section in parts:
         name = PRESET.match(section[0].strip()) if section else None
         settings = [i for i, x in enumerate(section) if "=" in x and not x.lstrip().startswith((";", "#"))]
         if not name or not settings or any(section[i].strip().startswith("cache-ram") for i in settings):
@@ -503,7 +541,7 @@ def cache_ram(text: str, config: Config) -> str:
         mib = models.cache_ram(size, vram, ram, config.models_device) if size else None
         if mib is not None:
             section.insert(settings[-1] + 1, f"cache-ram = {mib}")
-    return "\n".join(x for section in sections for x in section).rstrip("\n") + "\n"
+    return "\n".join(x for section in parts for x in section).rstrip("\n") + "\n"
 
 
 def render_browser_config(config: Config) -> str:

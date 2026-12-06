@@ -89,7 +89,8 @@ MODEL_NEEDS = {
     "qwen3.8-27b": Needs(16, 16, 15),  # all on the card; RAM for the prompt cache
     "qwen3.6-35b": Needs(12, 16, 30),  # on 12 GB: ~16 GB of experts mapped from the file; runs on 12 GB + 16 GB
     "qwen3.6-35b-8gb": Needs(8, 16, 16),  # on 8 GB: ~9 GB of experts in RAM, the rest for the prompt cache
-    # All on the card: 9.95 GB once loaded, 12.3 GB at most while decoding (measured on a 16 GB card, 64k context).
+    # All on the card (`card_sizing`): 9.95 GB once loaded, 12.3 GB at most while decoding (measured on a 16 GB
+    # card, 64k context); a 12 GB card holds it with a 40k context and one slot.
     "bonsai-2.5-27b-ptq1": Needs(12, 16, 8),
 }
 # What preflight and init pick: the first that fits, best first. Bonsai is offered in the app, never picked.
@@ -142,6 +143,52 @@ def cache_ram(size: int, vram: int, ram: int, device: str) -> int | None:
     in_ram = max(size / 1024**3 - card, 0)
     left = int((ram - SYSTEM_GIB - SERVER_GIB - in_ram) * 1024)
     return min(max(left, CACHE_RAM_MIB[0]), CACHE_RAM_MIB[1])
+
+
+@dataclass(frozen=True)
+class OnCard:
+    """What a model takes of the card with every layer on it, in MiB: the model server's own figures at load
+    (its memory breakdown at `-lv 4`), the build of deploy/llm/Containerfile."""
+
+    weights: int
+    compute: int  # the compute buffers, at no context
+    slot: int  # each slot's recurrent state (the hybrid models: it grows with the slots, the KV cache doesn't)
+    token_kib: int  # KiB per token of context: the KV cache at the preset's cache type, and the buffers' growth
+    vision: int  # the vision file: its weights and the most its encoder takes (the server adds it to `fit-target`)
+
+    def use(self, context: int, slots: int) -> int:
+        return self.weights + self.compute + self.slot * slots + self.token_kib * context // 1024 + self.vision
+
+
+# The models that are fast only all on the card (SPEC §3.2.40-47). Bonsai, 8-bit KV cache: 5440 + 152 + 150 a slot
+# + 35 KiB a token, seen 8,431 MiB at 64k and 4 slots and 6,862 at 32k and 1; and the vision file's 1,136.
+ON_CARD = {"bonsai-2.5-27b-ptq1": OnCard(weights=5440, compute=152, slot=150, token_kib=35, vision=1136)}
+SERVER_SLOTS = 4  # the model server's own number of slots, one KV cache between them
+CONTEXT_LEAST = 32768  # the smallest context a preset is sized down to: under it a browsing task has no room
+CONTEXT_STEP = 4096
+# Of the card, never the model's to fill: the driver's share (391 and 405 seen with no screen) and the model
+# server's own CUDA context (266 seen), taken before `fit` reads what's free.
+CARD_OTHER_MIB = 768
+FIT_TARGET_MIB = 1024  # what the model server's `fit` leaves free when the preset names no `fit-target`
+
+
+def card_sizing(model: str, vram: int, device: str, context: int, margin: int) -> tuple[int, int] | None:
+    """The context and the slots that put the whole model on this machine's card (SPEC §3.2.40-47), or None to
+    keep the preset's own (`context`, the server's slots): they fit, or nothing here is known to size by. Fits:
+    what the model takes (`OnCard.use`) and the `margin` the preset keeps free for decoding (its `fit-target`) are
+    within the card less CARD_OTHER_MIB. When the preset's own don't fit: one slot, and the biggest context that
+    does, down CONTEXT_STEP at a time to CONTEXT_LEAST; that least on any smaller card too, where `fit` then keeps
+    the most layers it can. One slot costs nothing with one model call at a time: what a person or a topic comes
+    back to is in the prompt cache in RAM (`cache_ram`), where the hybrid models' other slots' state already went.
+    `vram` and `margin` in MiB."""
+    need = ON_CARD.get(model)
+    if need is None or device == "cpu" or vram <= 0:
+        return None
+    room = vram - CARD_OTHER_MIB - margin
+    if need.use(context, SERVER_SLOTS) <= room or context <= CONTEXT_LEAST:
+        return None
+    sizes = range(context, CONTEXT_LEAST, -CONTEXT_STEP)
+    return next((c for c in sizes if need.use(c, 1) <= room), CONTEXT_LEAST), 1
 
 
 def stamp_mark(path: Path, digest: str) -> str:
@@ -210,7 +257,8 @@ MODELS: dict[str, Model] = {
     ),
     "bonsai-2.5-27b-ptq1": Model(
         "Ternary-Bonsai-2.5-27B-PTQ1_0",
-        "Qwen3.8 27B retrained to ternary weights: 6 GB. Needs 12 GB VRAM + 16 GB RAM.",
+        "Qwen3.8 27B retrained to ternary weights: 6 GB. Needs 12 GB VRAM + 16 GB RAM; 16 GB VRAM for its full"
+        " context.",
     ),
 }
 

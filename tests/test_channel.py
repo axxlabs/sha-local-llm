@@ -422,7 +422,8 @@ async def test_settings_show_the_households_model(tmp_path):
         {
             "id": "bonsai-2.5-27b-ptq1",
             "name": "Ternary-Bonsai-2.5-27B-PTQ1_0",
-            "note": "Qwen3.8 27B retrained to ternary weights: 6 GB. Needs 12 GB VRAM + 16 GB RAM.",
+            "note": "Qwen3.8 27B retrained to ternary weights: 6 GB. Needs 12 GB VRAM + 16 GB RAM; 16 GB VRAM for its"
+            " full context.",
             "ready": False,
             "size": 6_924_980_704,
             "fits": True,
