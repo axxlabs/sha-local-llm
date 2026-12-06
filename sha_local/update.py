@@ -3,9 +3,11 @@
 """Release updates (SPEC §3.9 `sha update`, §10.2).
 
 A release install lives in `~/releases/<n>` (the `sha` user's home, §3.6) with `current` pointing at the one
-running. An update finds the newest GitHub release, verifies its manifest's signature with the running release's
-key and the archive's hash, prepares the new release beside the old one, copies the data folder when the new
-release migrates it, switches when the household is idle, and puts everything back if the result isn't healthy.
+running. A computer matches its gateway: the gateway says which release it runs, and an update fetches exactly
+that release from the computer's own source, verifies its manifest's signature with the running release's key and
+the archive's hash, prepares the new release beside the old one, copies the data folder when the new release
+migrates it, switches when the household is idle, and puts everything back if the result isn't healthy. The
+gateway's number only picks the release; it never goes back to an older one.
 """
 
 from __future__ import annotations
@@ -21,16 +23,19 @@ import subprocess
 import tarfile
 import tempfile
 import time
+import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from collections.abc import Callable
 from pathlib import Path
 
 from . import RELEASE_NUMBER, SOURCE
 
-API = "https://api.github.com/repos/axxlabs/sha-local-llm/releases/latest"
+# Where a release's files are: the ones `scripts/release.sh` attaches to the tag release-N. Asked for by number,
+# only when the gateway's release differs from this one: nothing is polled.
+FILES = "https://github.com/axxlabs/sha-local-llm/releases/download/release-{release}/{name}"
 SIGNER = "release@axxlabs.ai"
 NAMESPACE = "sha-release"
-TAG = re.compile(r"^release-(\d+)$")
+ARCHIVE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$")
 # What the root side of an install is (SPEC §3.8.1, §10.2): deploy/sha-key and its unit, installed by
 # deploy/setup-key.sh. A release says in its manifest which version it needs; the updater can't change root's
 # files, so it refuses to switch to a release that needs a newer one.
@@ -44,10 +49,13 @@ class UpdateError(Exception):
     """Something that stops an update; nothing was changed."""
 
 
-@dataclass(frozen=True)
-class Latest:
-    release: int
-    assets: dict[str, str]  # name → download URL
+class Unavailable(UpdateError):
+    """The release can't be had now: not published yet, a file missing, or one that doesn't verify. Nothing was
+    changed, and it may be there later."""
+
+
+class Blocked(UpdateError):
+    """The release needs root's side updated first; the person is told how."""
 
 
 def releases_dir() -> Path:
@@ -69,73 +77,11 @@ def has_key(source: Path | None = None) -> bool:
     )
 
 
-# ---- finding and checking a release
+# ---- fetching and checking a release
 
 
-def parse_latest(body: dict) -> Latest | None:
-    """GitHub's latest-release answer → the release number and its files; None if it isn't a sha release."""
-    m = TAG.match(str(body.get("tag_name", "")))
-    if not m:
-        return None
-    assets = {
-        a["name"]: a["browser_download_url"]
-        for a in body.get("assets", [])
-        if isinstance(a, dict) and a.get("name") and a.get("browser_download_url")
-    }
-    return Latest(int(m.group(1)), assets)
-
-
-class RateLimited(UpdateError):
-    """GitHub asks to wait: the check is skipped until `until` (seconds since the epoch), not failed."""
-
-    def __init__(self, until: int):
-        super().__init__(f"GitHub's rate limit: next check after {time.strftime('%H:%M', time.localtime(until))}")
-        self.until = until
-
-
-def rate_limit_until(headers, now: float) -> int | None:
-    """When a 403/429 is a rate limit (Retry-After, or X-RateLimit-Remaining 0), the time it ends."""
-    try:
-        if (after := headers.get("Retry-After")) is not None:
-            return int(now) + max(int(after), 60)
-        if headers.get("X-RateLimit-Remaining") == "0" and (reset := headers.get("X-RateLimit-Reset")):
-            return max(int(reset), int(now) + 60)
-    except ValueError:
-        return int(now) + 3600
-    return None
-
-
-def fetch_latest(timeout: float = 30, now=time.time) -> Latest | None:
-    """Conditional request: GitHub answers 304 to an unchanged ETag/Last-Modified, which its rate limit doesn't
-    count, and the release kept from the last 200 stands. A rate limit is waited out (RateLimited), not retried."""
-    github = read_state().get("github") or {}
-    if (until := github.get("wait_until")) and now() < until:
-        raise RateLimited(until)
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "sha-update"}
-    cached = github.get("latest")
-    if github.get("etag") and "latest" in github:
-        headers["If-None-Match"] = github["etag"]
-    if github.get("last_modified") and "latest" in github:
-        headers["If-Modified-Since"] = github["last_modified"]
-    req = urllib.request.Request(API, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            latest = parse_latest(json.load(r))
-            etag, modified = r.headers.get("ETag"), r.headers.get("Last-Modified")
-    except urllib.error.HTTPError as e:
-        if e.code == 304:  # unchanged since the last answer
-            return Latest(cached["release"], cached["assets"]) if cached else None
-        if e.code == 404:  # no release yet
-            return None
-        if e.code in (403, 429) and (until := rate_limit_until(e.headers or {}, now())):
-            write_state(github={**github, "wait_until": until})
-            raise RateLimited(until) from e
-        raise UpdateError(f"GitHub answered {e.code}") from e
-    except (OSError, ValueError) as e:
-        raise UpdateError(f"couldn't ask GitHub for the latest release: {e}") from e
-    kept = {"release": latest.release, "assets": latest.assets} if latest else None
-    write_state(github={"etag": etag, "last_modified": modified, "latest": kept})
-    return latest
+def file_url(release: int, name: str) -> str:
+    return FILES.format(release=release, name=name)
 
 
 def download(url: str, target: Path, timeout: float = 600) -> None:
@@ -143,8 +89,11 @@ def download(url: str, target: Path, timeout: float = 600) -> None:
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r, target.open("wb") as f:
             shutil.copyfileobj(r, f)
+    except urllib.error.HTTPError as e:
+        why = "isn't published" if e.code == 404 else f"wasn't served ({e.code})"
+        raise Unavailable(f"{target.name} {why}") from e
     except OSError as e:
-        raise UpdateError(f"couldn't download {target.name}: {e}") from e
+        raise Unavailable(f"couldn't download {target.name}: {e}") from e
 
 
 def verify_signature(manifest: Path, signature: Path, signers: Path) -> None:
@@ -157,7 +106,7 @@ def verify_signature(manifest: Path, signature: Path, signers: Path) -> None:
             text=True,
         )
     if r.returncode != 0:
-        raise UpdateError(f"the release's signature doesn't verify: {(r.stderr or r.stdout).strip()}")
+        raise Unavailable(f"the release's signature doesn't verify: {(r.stderr or r.stdout).strip()}")
 
 
 def sha256(path: Path) -> str:
@@ -168,29 +117,33 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def check_manifest(manifest: dict, release: int, archive: Path) -> None:
-    if manifest.get("release") != release:
-        raise UpdateError(f"the manifest is for release {manifest.get('release')}, not {release}")
+def check_archive(manifest: dict, archive: Path) -> None:
     want = (manifest.get("archive") or {}).get("sha256")
     if not want or sha256(archive) != want:
-        raise UpdateError("the archive doesn't match the signed manifest")
+        raise Unavailable("the archive doesn't match the signed manifest")
 
 
-def fetch_release(latest: Latest, into: Path, signers: Path) -> tuple[dict, Path]:
-    """Download and verify a release's manifest and archive into `into`."""
-    for name in ("manifest.json", "manifest.json.sig"):
-        if name not in latest.assets:
-            raise UpdateError(f"release {latest.release} has no {name}")
-    download(latest.assets["manifest.json"], into / "manifest.json")
-    download(latest.assets["manifest.json.sig"], into / "manifest.json.sig")
+def fetch_release(
+    release: int, into: Path, signers: Path, url: Callable[[int, str], str] = file_url
+) -> tuple[dict, Path]:
+    """Download and verify release `release`'s manifest and archive into `into`. The manifest must be signed by a
+    key this running release trusts and be for that very release; the archive must have the hash it names."""
+    download(url(release, "manifest.json"), into / "manifest.json")
+    download(url(release, "manifest.json.sig"), into / "manifest.json.sig")
     verify_signature(into / "manifest.json", into / "manifest.json.sig", signers)
-    manifest = json.loads((into / "manifest.json").read_text())
+    try:
+        manifest = json.loads((into / "manifest.json").read_text())
+    except ValueError as e:
+        raise Unavailable("the manifest isn't JSON") from e
+    if not isinstance(manifest, dict) or manifest.get("release") != release:
+        got = manifest.get("release") if isinstance(manifest, dict) else None
+        raise Unavailable(f"the manifest is for release {got}, not {release}")
     name = str((manifest.get("archive") or {}).get("name", ""))
-    if not name or "/" in name or name not in latest.assets:
-        raise UpdateError("the manifest names no archive of this release")
+    if not ARCHIVE_NAME.match(name):
+        raise Unavailable("the manifest names no archive of this release")
     archive = into / name
-    download(latest.assets[name], archive)
-    check_manifest(manifest, latest.release, archive)
+    download(url(release, name), archive)
+    check_archive(manifest, archive)
     return manifest, archive
 
 
@@ -238,10 +191,10 @@ def installed_root_setup() -> int:
 def check_root_setup(release: int, needed: int, installed: int, target: Path) -> None:
     if installed < needed:
         write_state(blocked={"release": release, "root": needed})
-        raise UpdateError(
+        raise Blocked(
             f"release {release} needs sha's root setup updated (version {needed}, installed {installed}); "
             f"nothing was changed and release {RELEASE_NUMBER} keeps running. Run: "
-            f"sudo {target / 'deploy' / 'setup-key.sh'} --owner sha"
+            f"sudo {target / 'deploy' / 'setup-key.sh'} --owner sha, then `sha update`"
         )
 
 
@@ -323,73 +276,194 @@ def write_state(**values) -> None:
     state_file().write_text(json.dumps(state, indent=1) + "\n")
 
 
-def status_line() -> str | None:
+# ---- matching the gateway
+
+VERSION = re.compile(r"release (\d{1,9})(?: \(.{0,40}\))?")
+
+
+def release_number(version: str | None) -> int | None:
+    """The number in a version text ("release 9 (abc1234)" → 9). None for hot-staging, a fork's own naming or
+    anything else: there is nothing to match then."""
+    m = VERSION.fullmatch(version or "")
+    return int(m.group(1)) if m else None
+
+
+def status_line(gateway: str | None, auto: bool) -> str | None:
+    """`sha status` on a release install: where this computer stands against its gateway. `gateway` is the version
+    the gateway last said (None: sha is stopped or the gateway never said)."""
     if RELEASE_NUMBER is None:
         return None
     st = read_state()
+    theirs = release_number(gateway)
+    if theirs is None:
+        return (
+            f"update   nothing to match: the gateway is on {gateway}"
+            if gateway
+            else "update   gateway's release not known"
+        )
+    if theirs == RELEASE_NUMBER:
+        return f"update   matches the gateway (release {theirs})"
+    if theirs < RELEASE_NUMBER:
+        return f"update   the gateway is on release {theirs}, older than this computer's: sha doesn't go back"
     if st.get("error"):
         return f"update   failed: {st['error']}"
-    if (latest := st.get("latest")) and latest > RELEASE_NUMBER:
-        return f"update   release {latest} is out (`sha update` installs it)"
-    return "update   up to date" if st else "update   not checked yet"
+    if not auto:
+        return f"update   the gateway is on release {theirs} (`sha update` installs it)"
+    follow = st.get("follow") or {}
+    if follow.get("release") == theirs and follow.get("tries"):
+        when = time.strftime("%H:%M", time.localtime(follow.get("next", 0)))
+        return f"update   release {theirs} (the gateway's) wasn't there yet: next try after {when}"
+    return f"update   release {theirs} (the gateway's) installs when sha is idle"
 
 
-# ---- the gateway's hint
-
-HINT_FILE = "update-requested"  # in the data folder; `sha-update.path` on the host watches it (`sha install`)
-HINT_DELAY = 600  # a hint is followed after a random wait of up to this, so a gateway's computers don't ask at once
-HINT_EVERY = 600  # and at most one is followed in this long
+REQUEST_FILE = "update-requested"  # in the data folder; `sha-update.path` on the host watches it (`sha install`)
+REQUEST_DELAY = 600  # a request waits a random time up to this, so a gateway's computers don't all fetch at once
+REQUEST_EVERY = 600  # and at most one is made in this long
 
 log = logging.getLogger("sha.update")
 
 
-class Hints:
-    """The gateway's `release` frame (SPEC §3.9): "a release may be out". It carries nothing and is believed for
-    nothing: all it does is make this computer's own check (`sha update`, from the host's `sha-update.service`)
-    run now rather than at its next hour. That check asks the same source, verifies with the same keys, honours
-    `[update]` and waits for idle, exactly as the timer's does. The agent runs in a container and can't start a
-    unit, so it writes a file the host watches. A gateway that sends hints all day gets one check per
-    `HINT_EVERY`; the rest are dropped. Hot-staging has no updater: the hint is logged, nothing else."""
+class Follower:
+    """The agent's part of matching the gateway (SPEC §3.9). The gateway says its version on every connection and
+    before a release restart (`gateway_release`). When its release is newer than this one and `[update] auto` is
+    on, the agent asks the host to update to that number: it runs in a container and can't start a unit, so it
+    writes the number to a file the host watches (`sha-update.path` → `sha update --requested`). The number is all
+    that is taken from the gateway: the host fetches that release from its own source and checks it with its own
+    keys. An older gateway is never followed (storage migrations only go forward). A gateway that says versions
+    all day gets one request per `REQUEST_EVERY`. Hot-staging has no updater: it only logs."""
 
     def __init__(
-        self, data: Path, release: int | None = RELEASE_NUMBER, delay: float = HINT_DELAY, clock=time.monotonic
+        self,
+        data: Path,
+        auto: bool,
+        release: int | None = RELEASE_NUMBER,
+        delay: float = REQUEST_DELAY,
+        clock=time.monotonic,
     ) -> None:
         self.clock = clock
-        self.file = data / HINT_FILE
+        self.file = data / REQUEST_FILE
+        self.auto = auto
         self.release = release
         self.delay = delay
-        self.every: float = HINT_EVERY
+        self.every: float = REQUEST_EVERY
+        self.gateway = ""  # the version the gateway last said, for `sha status`
+        self._want = 0  # the release the waiting request will name
         self._task: asyncio.Task | None = None
-        self._next = 0.0  # the clock's time before which hints are dropped
+        self._next = 0.0  # the clock's time before which no new request is made
 
-    def hint(self) -> bool:
-        """A `release` frame came (called in the agent's loop). Whether a check was scheduled."""
-        if self._task is not None or self.clock() < self._next:
+    def said(self, version: str) -> bool:
+        """The gateway said its version (called in the agent's loop). Whether an update was asked for."""
+        self.gateway = version
+        theirs = release_number(version)
+        if theirs is None:
+            log.info("gateway on %s: no numbered release to match", version)
             return False
         if self.release is None:
-            self._next = self.clock() + self.every
-            log.info("the gateway says a release may be out; hot-staging is updated by its developer")
+            log.info("gateway on release %d, computer on hot-staging", theirs)
             return False
+        if theirs == self.release:
+            return False
+        if theirs < self.release:
+            log.warning("gateway on release %d, computer on release %d: sha doesn't go back", theirs, self.release)
+            return False
+        if not self.auto:
+            log.info("gateway on release %d, computer on release %d; `sha update` installs it", theirs, self.release)
+            return False
+        if self._task is not None:
+            self._want = theirs  # the request that is waiting names the latest
+            return False
+        if self.clock() < self._next:
+            return False
+        self._want = theirs
         self._task = asyncio.create_task(self._later(random.uniform(0, self.delay)))
         return True
 
     async def _later(self, wait: float) -> None:
-        log.info("the gateway says a release may be out; checking in %.0f s", wait)
+        log.info(
+            "gateway on release %d, computer on release %d: asking for the update in %.0f s",
+            self._want,
+            self.release,
+            wait,
+        )
         try:
             await asyncio.sleep(wait)
-            self.file.write_text(f"{int(time.time())}\n")
+            self.file.write_text(f"{self._want}\n")
         except OSError as e:
-            log.warning("couldn't ask for an update check (%s); the hourly one still runs", type(e).__name__)
+            log.warning("couldn't ask for the update (%s); asked again at the next connection", type(e).__name__)
         finally:
             self._next = self.clock() + self.every
             self._task = None
+
+
+def requested(data: Path) -> int | None:
+    """The release the agent asked for, if the file holds one."""
+    try:
+        text = (data / REQUEST_FILE).read_text().strip()
+    except OSError:
+        return None
+    return int(text) if text.isdigit() and len(text) <= 9 else None
+
+
+RETRY_AFTER = (600, 1800, 3600, 7200, 14400, 28800)  # waits between tries at a release that isn't there yet
+RETRY_LOOK = 60  # while waiting, how often to look whether the gateway named another release
+
+
+def follow(
+    target: Callable[[], int | None], attempt: Callable[[int], int | None], sleep=time.sleep, now=time.time, log=print
+) -> int | None:
+    """The host's part of matching the gateway (`sha update --requested`): update to the release `target()` names,
+    by `attempt(release)` (one `run`). A release that isn't published or doesn't verify yet is tried again after
+    each of RETRY_AFTER, then left alone: what was tried is kept per release number in update.json, so asking
+    again for the same number (every reconnection does) starts nothing new. Anything else that fails is left
+    alone at once, except root's setup, which the person fixes. `sha update` by hand starts afresh."""
+    while True:
+        release = target()
+        if RELEASE_NUMBER is None or release is None or release <= RELEASE_NUMBER:
+            return None
+        st = read_state().get("follow") or {}
+        if st.get("release") != release:
+            st = {"release": release, "tries": 0, "next": 0, "stopped": False}
+            write_state(follow=st, error=None)  # what an earlier release's try said no longer applies
+        if st.get("stopped"):
+            log(f"Release {release} was tried already and left alone; `sha update` tries again.")
+            return None
+        if now() < st.get("next", 0):
+            sleep(min(RETRY_LOOK, st["next"] - now()))
+            continue
+        try:
+            got = attempt(release)
+        except Unavailable as e:
+            st["tries"] += 1
+            if st["tries"] > len(RETRY_AFTER):
+                st["stopped"] = True
+                write_state(
+                    follow=st,
+                    error=f"release {release} couldn't be fetched in {st['tries']} tries ({e}); `sha update` retries",
+                )
+                log(f"Release {release} still can't be fetched ({e}); left alone.")
+                return None
+            wait = RETRY_AFTER[st["tries"] - 1]
+            st["next"] = int(now()) + wait
+            write_state(follow=st)
+            log(f"Release {release} can't be fetched yet ({e}); next try in {wait // 60} minutes.")
+            continue
+        except Blocked:
+            raise
+        except UpdateError:
+            write_state(follow={**st, "stopped": True})
+            raise
+        if got == release:
+            write_state(follow=None)
+        else:  # put back, or nothing done: not again by itself
+            write_state(follow={**st, "stopped": True})
+        return got
 
 
 # ---- one update
 
 
 def run(
-    check_only: bool,
+    release: int,
     healthy,
     idle,
     install_and_restart,
@@ -398,57 +472,51 @@ def run(
     log=print,
     root_installed=installed_root_setup,
 ) -> int | None:
-    """Update to the newest release; returns the release now running, or None when nothing changed.
+    """Update to exactly `release`; returns the release now running, or None when nothing changed. It is only ever
+    a newer one: an older build refuses a data folder a newer one migrated (SPEC §3.8.3).
     `healthy(seconds)`, `idle()`, `install_and_restart(release_dir)`, `stop()` and `root_installed()` come from the
     CLI (tests replace them)."""
     if RELEASE_NUMBER is None:
         raise UpdateError("this is a hot-staging install: pull, then `sha install --when-idle`")
     if not has_key():
         raise UpdateError("this release has no release key to check updates with")
-    try:
-        latest = fetch_latest()
-    except RateLimited as e:  # one line, no failure: the next run after the reset asks again
-        log(f"{e}.")
+    if release == RELEASE_NUMBER:
+        log(f"Release {RELEASE_NUMBER} is running already.")
         return None
-    write_state(latest=latest.release if latest else None, error=None)
-    if latest is None or latest.release <= RELEASE_NUMBER:
-        log(f"Up to date (release {RELEASE_NUMBER}).")
-        return None
-    if check_only:
-        log(f"Release {latest.release} is out; this is release {RELEASE_NUMBER}.")
-        return None
-    target = releases_dir() / str(latest.release)
+    if release < RELEASE_NUMBER:
+        raise UpdateError(f"release {release} is older than the one running ({RELEASE_NUMBER}): sha doesn't go back")
+    target = releases_dir() / str(release)
     blocked = read_state().get("blocked") or {}
-    if blocked.get("release") == latest.release and root_installed() < blocked.get("root", 0):
-        check_root_setup(latest.release, blocked["root"], root_installed(), target)  # asked already: don't fetch again
-    log(f"Updating from release {RELEASE_NUMBER} to {latest.release}…")
+    if blocked.get("release") == release and root_installed() < blocked.get("root", 0):
+        check_root_setup(release, blocked["root"], root_installed(), target)  # asked already: don't fetch again
+    log(f"Updating from release {RELEASE_NUMBER} to {release}…")
     with tempfile.TemporaryDirectory() as tmp:
-        manifest, archive = fetch_release(latest, Path(tmp), signers_file())
+        manifest, archive = fetch_release(release, Path(tmp), signers_file(), file_url)
         unpack(archive, target)
     # Before anything else changes (no copy, no switch): root's side must be new enough for this release.
-    check_root_setup(latest.release, int(manifest.get("root", 0)), root_installed(), target)
+    check_root_setup(release, int(manifest.get("root", 0)), root_installed(), target)
     prepare(target)
     previous = current().resolve()
     log("Waiting until the household is idle…")
     while not idle():
         time.sleep(15)
-    saved = backup(data, latest.release) if needs_backup(manifest, data) else None
-    switch(str(latest.release))
+    saved = backup(data, release) if needs_backup(manifest, data) else None
+    switch(str(release))
     try:
         install_and_restart(target)
         ok = healthy(HEALTH_SECONDS)
     except Exception as e:
-        log(f"Installing release {latest.release} failed: {e}")
+        log(f"Installing release {release} failed: {e}")
         ok = False
     if ok:
-        write_state(installed=latest.release, error=None, blocked=None)
-        log(f"Release {latest.release} is running.")
-        return latest.release
-    log(f"Release {latest.release} isn't healthy; putting release {RELEASE_NUMBER} back.")
+        write_state(installed=release, error=None, blocked=None)
+        log(f"Release {release} is running.")
+        return release
+    log(f"Release {release} isn't healthy; putting release {RELEASE_NUMBER} back.")
     stop()
     if saved:
         restore(data, saved)
     switch(previous.name)
     install_and_restart(previous)
-    write_state(error=f"release {latest.release} didn't start; release {RELEASE_NUMBER} is back")
+    write_state(error=f"release {release} didn't start; release {RELEASE_NUMBER} is back")
     return RELEASE_NUMBER

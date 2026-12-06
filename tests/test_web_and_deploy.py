@@ -591,15 +591,3 @@ async def test_a_ref_from_a_page_no_longer_open_says_so(ctx):
     bctx = browser_ctx(ctx, None)
     r = await web.fetch_url({"url": "e322"}, bctx)
     assert r.error and "A ref lasts only while its page is open" in r.text
-
-
-def test_a_release_install_checks_for_a_new_release_every_hour(tmp_path, monkeypatch):
-    import sha_local
-    from sha_local import cli
-
-    monkeypatch.setattr(sha_local, "RELEASE_NUMBER", 1)
-    monkeypatch.setattr(cli, "USER_UNITS", tmp_path)
-    monkeypatch.setattr(cli, "UPDATE_TIMER", tmp_path / "sha-update.timer")
-    cli.install_update_timer()
-    timer = (tmp_path / "sha-update.timer").read_text()
-    assert "OnUnitActiveSec=1h\n" in timer and "RandomizedDelaySec=10min\n" in timer

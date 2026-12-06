@@ -80,6 +80,7 @@ class Service:
             self.models,
         )
         self.models.downloads = Downloads(self.vault, data, config.models_dir, self.channel.download_progress)
+        self.follower = update.Follower(data, config.update_auto)  # matches the gateway's release (SPEC §3.9)
         self.tunnel = Tunnel(
             config.gateway_url,
             config.gateway_pin,
@@ -87,7 +88,7 @@ class Service:
             self.accounts,
             config.household_name,
             self.channel,
-            on_release=update.Hints(data).hint,
+            on_gateway_release=self.follower.said,
         )
         self.agent = Agent(config, self.accounts, self.llm, self.registry, self.channel, self.browser)
         self.channel.agent = self.agent
@@ -187,6 +188,7 @@ class Service:
                 "instance": public_b64(self.key),
                 "fingerprint": crypto.short_fingerprint(self.channel.identity.fingerprint()),
                 "gateway": self.config.gateway_url,
+                "gateway_version": self.follower.gateway,  # "" until the gateway says (an older one never does)
                 "tunnel": self.tunnel.status,
                 "accounts": len(self.accounts.all()),
                 "devices": sum(len(a.devices) for a in self.accounts.all()),

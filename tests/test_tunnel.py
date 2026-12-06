@@ -198,9 +198,10 @@ async def test_pairing_through_the_tunnel_does_not_deadlock(tmp_path):
     server.close()
 
 
-async def test_the_gateways_release_hint_is_passed_on_and_harmless_without_a_listener(fake, tmp_path):
-    """SPEC §3.9, §6.5: `{"t":"release"}` reaches the updater's hints; the computer says it understands it."""
-    hints = []
+async def test_the_gateways_version_is_passed_on_at_every_connection(fake, tmp_path):
+    """SPEC §3.9, §6.5: `gateway_release` reaches the updater; the computer says it understands it. A computer
+    that was offline hears it again when it reconnects."""
+    said = []
     tunnel = Tunnel(
         fake.url,
         fake.pin,
@@ -208,36 +209,42 @@ async def test_the_gateways_release_hint_is_passed_on_and_harmless_without_a_lis
         accounts_in(tmp_path / "d"),
         "Home",
         StubChannel(),
-        on_release=lambda: hints.append(1),
+        on_gateway_release=said.append,
     )
     task = asyncio.create_task(tunnel.run())
     await asyncio.wait_for(tunnel.connected.wait(), 5)
-    assert "release" in fake.auth.features
-    await fake.ws.send('{"t":"release"}')
-    await fake.ws.send('{"t":"release"}')
+    assert "gateway_release" in fake.auth.features
+    await fake.ws.send('{"t":"gateway_release","version":"release 9 (abc1234)"}')
+    await fake.ws.send('{"t":"gateway_release","version":"hot-staging (abc1234)"}')
     await tunnel.send(E2E(dev=public_b64(new_key()), box="BBBB"))
     await asyncio.wait_for(fake.received.get(), 3)
     for _ in range(100):
-        if len(hints) == 2:
+        if len(said) == 2:
             break
         await asyncio.sleep(0.01)
-    assert hints == [1, 1] and tunnel.status == "connected"
+    assert said == ["release 9 (abc1234)", "hot-staging (abc1234)"] and tunnel.status == "connected"
     task.cancel()
     quiet = Tunnel(fake.url, fake.pin, new_key(), accounts_in(tmp_path / "e"), "Home", StubChannel())
-    await quiet._frame(TO_COMPUTER.validate_json('{"t":"release"}'))  # nobody listening: nothing happens
+    await quiet._frame(TO_COMPUTER.validate_json('{"t":"gateway_release","version":"release 9"}'))  # nobody listening
 
 
-async def test_a_release_hint_that_carries_anything_is_refused():
-    """The hint has no content to believe: a number or an address in it fails the schema (SPEC §6.5)."""
+async def test_a_gateway_release_carries_a_version_and_nothing_else():
+    """A version text, bounded: no address and no hash to believe (SPEC §6.5)."""
     from pydantic import ValidationError
 
-    for raw in ('{"t":"release","release":99}', '{"t":"release","url":"https://example.com/x"}'):
+    for raw in (
+        '{"t":"gateway_release"}',
+        '{"t":"gateway_release","version":"release 9","url":"https://example.com/x"}',
+        '{"t":"gateway_release","version":"release 9","sha256":"00"}',
+        '{"t":"gateway_release","version":"%s"}' % ("9" * 61),
+    ):
         with pytest.raises(ValidationError):
             TO_COMPUTER.validate_json(raw)
 
 
-def test_a_computer_from_before_the_hint_ignores_it():
-    """An older computer's parser doesn't list `release`: the frame is ignored, never fatal (SPEC §6.5)."""
+def test_a_computer_from_before_it_ignores_the_frame_and_an_older_gateways_hint_is_ignored():
+    """An older computer's parser doesn't list `gateway_release`: the frame is ignored, never fatal; and this
+    one ignores the empty `release` hint a gateway from before it might send (SPEC §6.5)."""
     from typing import Annotated
 
     from pydantic import Field
@@ -245,4 +252,5 @@ def test_a_computer_from_before_the_hint_ignores_it():
     from sha_local.protocol import Frames, Ping, Pong
 
     older = Frames(Annotated[Hello | Ready | Ping | Pong, Field(discriminator="t")])
-    assert older.validate_json('{"t":"release"}') is None and older.unknown == 1
+    assert older.validate_json('{"t":"gateway_release","version":"release 9"}') is None and older.unknown == 1
+    assert TO_COMPUTER.validate_json('{"t":"release"}') is None

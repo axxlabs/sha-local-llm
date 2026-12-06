@@ -340,10 +340,9 @@ def print_warnings(warnings: list[tuple[str, str]]) -> None:
 # ---- commands
 
 
-UPDATES = {  # `sha init --updates` (SPEC §3.9): what the hourly timer does on a release install
-    "auto": {"update.auto": True, "update.check": True},
-    "notify": {"update.auto": False, "update.check": True},
-    "off": {"update.auto": False, "update.check": False},
+UPDATES = {  # `sha init --updates` (SPEC §3.9): whether a release install matches its gateway's release by itself
+    "auto": {"update.auto": True},
+    "off": {"update.auto": False},
 }
 
 
@@ -560,43 +559,32 @@ def install() -> None:
         (QUADLET_DIR / name).write_text(text)
     BROWSER_CONFIG.write_text(render_browser_config(config))
     MODELS_INI.write_text(render_models_ini(config))
-    install_update_timer()
+    remove_update_timer()
+    install_update_units()
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
     print(f"Installed {len(UNITS)} units in {QUADLET_DIR}. Start with `sha start`.")
     print("To keep sha running when you're logged out: loginctl enable-linger $USER")
-    if UPDATE_TIMER.exists():
-        subprocess.run(["systemctl", "--user", "enable", "--now", "sha-update.timer", "sha-update.path"], check=False)
+    if UPDATE_PATH.exists():
+        subprocess.run(["systemctl", "--user", "enable", "--now", "sha-update.path"], check=False)
 
 
 USER_UNITS = Path.home() / ".config" / "systemd" / "user"
-UPDATE_TIMER = USER_UNITS / "sha-update.timer"
+UPDATE_TIMER = USER_UNITS / "sha-update.timer"  # earlier releases looked for a release once an hour; removed
+UPDATE_PATH = USER_UNITS / "sha-update.path"
 UPDATE_SERVICE = """\
 [Unit]
-Description=sha: check for and install a new release (SPEC §3.9)
+Description=sha: update to the gateway's release (SPEC §3.9)
 After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=%h/releases/current/.venv/bin/sha update --timer
+ExecStart=%h/releases/current/.venv/bin/sha update --requested
 """
-UPDATE_TIMER_UNIT = """\
-[Unit]
-Description=sha: look for a new release once an hour
-
-[Timer]
-OnBootSec=15min
-OnUnitActiveSec=1h
-RandomizedDelaySec=10min
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-"""
-# The agent (in a container) writes the file when the gateway says a release may be out (`update.Hints`); this
-# starts the same check the timer does. A check already running is left alone.
+# The agent (in a container) writes the gateway's release number to the file when it is newer than this
+# computer's (`update.Follower`); this starts the update. One already running is left alone.
 UPDATE_PATH_UNIT = """\
 [Unit]
-Description=sha: look for a new release when the gateway says one may be out
+Description=sha: update when the gateway is on a newer release
 
 [Path]
 PathChanged=@DATA@/@FILE@
@@ -607,19 +595,26 @@ WantedBy=default.target
 """
 
 
-def install_update_timer() -> None:
+def remove_update_timer() -> None:
+    """A computer no longer looks for releases by itself (SPEC §3.9): the hourly timer an earlier release
+    installed is stopped and deleted, with its drop-ins. The service it started is kept: the path unit starts it."""
+    if UPDATE_TIMER.exists() or UPDATE_TIMER.is_symlink():
+        subprocess.run(["systemctl", "--user", "disable", "--now", UPDATE_TIMER.name], check=False)
+        UPDATE_TIMER.unlink(missing_ok=True)
+    shutil.rmtree(USER_UNITS / f"{UPDATE_TIMER.name}.d", ignore_errors=True)
+
+
+def install_update_units() -> None:
     """Release installs only (SPEC §3.9): a hot-staging checkout is updated by its developer."""
     from . import RELEASE_NUMBER
 
     if RELEASE_NUMBER is None:
         return
+    from .update import REQUEST_FILE
+
     USER_UNITS.mkdir(parents=True, exist_ok=True)
     (USER_UNITS / "sha-update.service").write_text(UPDATE_SERVICE)
-    UPDATE_TIMER.write_text(UPDATE_TIMER_UNIT)
-    from .update import HINT_FILE
-
-    path_unit = UPDATE_PATH_UNIT.replace("@DATA@", str(HOME_DATA)).replace("@FILE@", HINT_FILE)
-    (USER_UNITS / "sha-update.path").write_text(path_unit)
+    UPDATE_PATH.write_text(UPDATE_PATH_UNIT.replace("@DATA@", str(HOME_DATA)).replace("@FILE@", REQUEST_FILE))
 
 
 def cmd_uninstall(a) -> None:
@@ -648,12 +643,16 @@ def cmd_status(a) -> None:
     try:
         st = admin({"cmd": "status"})
     except NotRunning:
+        st = None
         print(f"\n{STOPPED}")
     else:
+        # `gateway_version`: what the gateway said it runs when the tunnel came up (absent: an agent from before it)
+        said = st.get("gateway_version") or ("not said" if st["tunnel"].startswith("connected") else "not known")
         print(
             f"\ngateway  {st['gateway']}\ntunnel   {st['tunnel']}\naccounts {st['accounts']}"
             f"\ndevices  {st['devices']} ({st['online']} online)"
-            f"\ntools    {st['tools']}\nrunning  {st['running']} task(s)\nversion  {st['version']}"
+            f"\ntools    {st['tools']}\nrunning  {st['running']} task(s)"
+            f"\nversion  {st['version']} · gateway: {said}"
             f"\ncomputer {st.get('fingerprint', '?')}  (fingerprint: compare with the app's Settings)"
         )
         if cache := st.get("cache"):  # the model server's cache hits since the agent started (SPEC §3.2)
@@ -665,7 +664,8 @@ def cmd_status(a) -> None:
             print("cache    " + " · ".join(parts) + "  (cached share, average prompt reading time, calls; since start)")
     from .update import status_line
 
-    if line := status_line():
+    config = Config.load(HOME_CONFIG) if HOME_CONFIG.exists() else None
+    if line := status_line((st or {}).get("gateway_version"), config is None or config.update_auto):
         print(line)
 
 
@@ -896,24 +896,56 @@ def install_release(release_dir: Path) -> None:
     systemctl("restart")
 
 
-def cmd_update(a) -> None:
-    from . import update
+def gateway_release() -> int:
+    """The release the gateway said it runs, as the running agent heard it: what `sha update` matches."""
+    from .update import release_number
 
-    config = Config.load(HOME_CONFIG) if HOME_CONFIG.exists() else None
-    if a.timer and config is not None and not config.update_check:
-        return
-    check_only = a.check or (a.timer and config is not None and not config.update_auto)
     try:
-        update.run(
-            check_only,
+        said = admin({"cmd": "status"}).get("gateway_version", "")
+    except NotRunning:
+        die("sha update: sha is stopped, so the gateway's release isn't known. Start it, or name one: sha update <N>")
+    if (number := release_number(said)) is None:
+        on = f"is on {said}" if said else "hasn't said its release"
+        die(f"sha update: the gateway {on}: nothing to match. Name a release: sha update <N>")
+    return number
+
+
+def cmd_update(a) -> None:
+    """`sha update`: match the gateway's release, or install the one named (SPEC §3.9). `--requested` is the
+    automatic one: the release the agent asked for, only with `[update] auto`, tried again while it isn't there."""
+    from . import RELEASE_NUMBER, update
+
+    def attempt(release: int) -> int | None:
+        return update.run(
+            release,
             healthy=services_healthy,
             idle=lambda: idle_now(IDLE_SECONDS),
             install_and_restart=install_release,
             stop=lambda: systemctl("stop"),
             data=HOME_DATA,
         )
+
+    try:
+        if a.requested:
+            config = Config.load(HOME_CONFIG) if HOME_CONFIG.exists() else None
+            if config is None or config.update_auto:
+                update.follow(lambda: update.requested(HOME_DATA), attempt)
+            return
+        if RELEASE_NUMBER is None:
+            raise update.UpdateError("this is a hot-staging install: pull, then `sha install --when-idle`")
+        release = a.release if a.release is not None else gateway_release()
+        if a.check:
+            if release == RELEASE_NUMBER:
+                print(f"Release {RELEASE_NUMBER} is running: the same as asked.")
+            elif release < RELEASE_NUMBER:
+                print(f"Release {release} is older than the one running ({RELEASE_NUMBER}): sha doesn't go back.")
+            else:
+                print(f"Release {release} is asked; this is release {RELEASE_NUMBER}. `sha update` installs it.")
+            return
+        update.write_state(follow=None, error=None)  # by hand: whatever was tried before, try now
+        attempt(release)
     except update.UpdateError as e:
-        if a.timer:
+        if a.requested:
             update.write_state(error=str(e))
         die(f"sha update: {e}")
 
@@ -1225,7 +1257,7 @@ def main(argv: list[str] | None = None) -> None:
         "--updates",
         choices=list(UPDATES),
         default="auto",
-        help="release installs: install new releases when idle (auto), only say one is out (notify), or never ask",
+        help="release installs: match the gateway's release by itself when idle (auto), or only by `sha update` (off)",
     )
     s.add_argument("--force", action="store_true")
     s.set_defaults(fn=cmd_init)
@@ -1281,9 +1313,10 @@ def main(argv: list[str] | None = None) -> None:
     )
     s.add_argument("--device", choices=["gpu", "cpu"], default="gpu", help="where the model will run")
     s.set_defaults(fn=cmd_preflight)
-    s = sub.add_parser("update", help="install the newest release (release installs)")
-    s.add_argument("--check", action="store_true", help="only say whether a newer release exists")
-    s.add_argument("--timer", action="store_true", help=argparse.SUPPRESS)  # from sha-update.timer
+    s = sub.add_parser("update", help="update to the gateway's release, or the one named (release installs)")
+    s.add_argument("release", nargs="?", type=int, help="a release number (default: the one the gateway runs)")
+    s.add_argument("--check", action="store_true", help="only say how this computer's release compares")
+    s.add_argument("--requested", action="store_true", help=argparse.SUPPRESS)  # from sha-update.path
     s.set_defaults(fn=cmd_update)
     s = sub.add_parser("doctor", help="check the setup")
     s.set_defaults(fn=cmd_doctor)

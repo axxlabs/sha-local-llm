@@ -91,8 +91,8 @@ Ask the user, don't guess:
 - the household's name and timezone;
 - where the model files may go (~23 GB; ~14 GB on an 8 GB card), if not in sha's own folder (`/var/lib/sha/sha-models`), and whether
   they're already downloaded somewhere;
-- updates: install new releases by themselves when nobody is using sha (`auto`, suggested), only say one is
-  out (`notify`), or `off`.
+- updates: keep sha on the same release as its gateway by itself, when nobody is using sha (`auto`,
+  suggested), or only when someone runs `sha update` (`off`).
 
 Steps:
 1. **Check the machine.** `uv run sha preflight` from the release folder. Its `model` line names the model for
@@ -106,7 +106,7 @@ Steps:
    by root and unseal it at boot for `sha` alone. It prints what it did. On a computer that already runs release
    3 or older, have the person run `sudo deploy/setup-key.sh --owner sha` from the new release's folder before
    `sha update`: that update moves the keys and fails without it.
-3. **Configure.** `sha init --name <household> --timezone <tz> --updates <auto|notify|off> [--language <tag>]
+3. **Configure.** `sha init --name <household> --timezone <tz> --updates <auto|off> [--language <tag>]
    [--gateway <url> --app <url>]`. `--language` is the browser's language (what sites see); it defaults to
    this computer's own, so ask only if the household uses another. It prints the gateway key's fingerprint:
    show it to the user and have them compare it with the one the gateway operator publishes (for the hosted gateway:
@@ -129,8 +129,10 @@ Steps:
 7. **Optional: email.** Ask whether anyone wants sha to use their Gmail. If so, follow "Connecting email"
    below; if not, skip it.
 
-Updates then come by themselves (SPEC §3.9): an hourly check, and sooner when the gateway says a release may be
-out (it only starts the same check). `sha status` shows the last check, and `sha update` updates now.
+Updates then come by themselves (SPEC §3.9): sha matches its gateway's release. The gateway says which release
+it runs each time sha connects; when that is newer, sha fetches that release from GitHub, checks its signature
+with the keys of the release it runs, and installs it when nobody is using it. It never goes back to an older
+release. `sha status` shows both releases, and `sha update` matches the gateway now (`sha update <N>`: that one).
 
 **Development (hot-staging)** is different: a source checkout (`git clone`), run with `uv run sha …` under the
 developer's own login, updated by pulling and `sha install --when-idle`; `loginctl enable-linger $USER` keeps

@@ -28,6 +28,7 @@ from .protocol import (
     Auth,
     CertIssued,
     DeviceStatus,
+    GatewayRelease,
     Hello,
     Notice,
     Pair,
@@ -36,7 +37,6 @@ from .protocol import (
     Ping,
     Pong,
     Ready,
-    Release,
     ReportResult,
     b64,
 )
@@ -63,10 +63,17 @@ async def open_socket(url: str):
 
 class Tunnel:
     def __init__(
-        self, url: str, pin: str, key: Ed25519PrivateKey, accounts: Accounts, name: str, channel, on_release=None
+        self,
+        url: str,
+        pin: str,
+        key: Ed25519PrivateKey,
+        accounts: Accounts,
+        name: str,
+        channel,
+        on_gateway_release=None,
     ) -> None:
         self.url, self.pin, self.key = url, pin, key
-        self.on_release = on_release  # the gateway's hint that a release may be out (SPEC §3.9)
+        self.on_gateway_release = on_gateway_release  # told the version the gateway runs (SPEC §3.9)
         self.instance = public_b64(key)
         self.accounts = accounts
         self.name = name
@@ -155,9 +162,9 @@ class Tunnel:
                 self.channel.on_report_result(frame)
             case Notice():
                 log.info("gateway notice: %s", frame.code)
-            case Release():
-                if self.on_release is not None:
-                    self.on_release()
+            case GatewayRelease():
+                if self.on_gateway_release is not None:
+                    self.on_gateway_release(frame.version)
             case Ping():
                 await self.send(Pong())
             case Pong() | None:  # None: a frame type this version doesn't know (SPEC §6.5)
