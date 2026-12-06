@@ -6,7 +6,7 @@ with its answer, even when it stopped before saying so."""
 import asyncio
 from types import SimpleNamespace
 
-from sha_local import messages
+from sha_local import context, messages
 from sha_local.tools.browser import clicked_on
 from sha_local.tools.registry import TaskState, Tool, ToolResult, params
 
@@ -18,7 +18,7 @@ def earlier_answers(llm) -> list[str]:
 
 
 def earlier_tool_messages(llm) -> list[str]:
-    """What earlier requests' tool calls show later ones (SPEC §4 "Request details"): never their results."""
+    """What earlier requests' tool calls show later ones (SPEC §4 "Request details")."""
     return [m["content"] for m in llm.requests[-1]["messages"] if m["role"] == "tool"]
 
 
@@ -49,7 +49,7 @@ async def test_a_fact_saved_before_the_request_stopped_is_known_to_the_next(agen
     assert earlier_answers(llm)[-1] == messages.STOPPED  # the answer alone in its message
     saved_line = f"did: Saved [{saved['id']}]: Checks order history before adding to the basket"
     tools = earlier_tool_messages(llm)
-    assert tools[0] == f"[result not kept]\n{saved_line}"  # what it changed, with the call that changed it
+    assert tools[0] == saved_line  # what it changed, with the call that changed it
     assert tools[1] == "[result not kept]"  # the call it stopped in
     assert "Carry on" not in str(tools)  # the advice to the model isn't part of what it did
 
@@ -73,7 +73,7 @@ async def test_what_was_declined_or_only_read_is_not_in_the_record(agent, llm, c
     await settle(agent)
     assert earlier_answers(llm)[-1] == "OK."
     tools = earlier_tool_messages(llm)
-    assert tools[0] == "[result not kept]"  # the read is there, its result ("a page") isn't
+    assert tools[0] == "a page"  # the read is there, its short result whole (SPEC §4 "Request details")
     assert "did:" not in str(tools)  # nothing changed
 
 
@@ -137,61 +137,66 @@ async def test_every_change_shows_in_the_chat_even_the_ones_the_answer_leaves_ou
 
 
 def notes_in(llm) -> list[str]:
-    """The notes later requests see: the arguments of earlier requests' note calls."""
-    import json
-
-    return [
-        json.loads(c["function"]["arguments"]).get("text", "")
-        for m in llm.requests[-1]["messages"]
-        for c in m.get("tool_calls") or []
-        if c["function"]["name"] == "note"
-    ]
+    """The notes later requests see: one message of the harness's per earlier request that left some."""
+    start = context.TURN_NOTES.split("{")[0]
+    return [m["content"] for m in llm.requests[-1]["messages"] if str(m.get("content")).startswith(start)]
 
 
-async def test_notes_reach_the_next_request_after_the_step_limit_even_past_its_steps_budget(agent, llm, accounts):
-    """A request continued after the step limit starts from its notes; the steps kept are cut at 16,000 characters,
-    never its notes."""
+async def test_a_request_that_ran_out_of_steps_leaves_notes_and_handles_for_the_next(agent, llm, accounts):
+    """SPEC §3.3, §4 "Notes": at the step limit the harness asks the model what it found and what's left, at the
+    end of its own prompt; "continue" then starts from those notes and can read the stored results again. Seen:
+    a request out of steps had every order opened again by the next one, and the answer looped."""
     import dataclasses
 
-    from sha_local import context
-    from sha_local.tools import notes
+    from sha_local.tools import results
 
-    notes.register(agent.registry)
+    results.register(agent.registry)
 
     async def look(args, ctx):
-        return ToolResult("a page", kind="page")
+        return ToolResult(f"order {args['n']}: £{args['n']}9.00 " + "y" * 3_000, kind="page")
 
     agent.registry.add(Tool("look", "", params(), look))
-    agent.config = dataclasses.replace(agent.config, max_model_calls=14)
-    long = ('Item 1: "Alder" at £12\n' * 70)[: notes.NOTE_CHARS - 1] + "."  # quotes, new lines: escaped in JSON
-    llm.call("note", text=long)
-    for i in range(13):
-        llm.call("look", query=f"{i} " + "y" * 3_000)
+    agent.config = dataclasses.replace(agent.config, max_model_calls=6)
+    for i in range(6):
+        llm.call("look", n=i)
+    llm.notes_reply = "Orders 0-5 read: £9, £19, £29, £39, £49, £59. Left: orders 6-9."
     await say(agent, "gather the prices")
     await settle(agent)
-    assert chat_text(agent).startswith(messages.TOO_MANY_STEPS)
+    assert chat_text(agent).startswith(messages.TOO_MANY_STEPS)  # never the model's words (SPEC §3.3)
+    asked = llm.asked_notes[-1]
+    assert asked[-1] == {"role": "user", "content": context.AT_LIMIT}
+    assert asked[:-1] == llm.requests[-1]["messages"] + asked[-3:-1]  # at the end of its own prompt: cached
 
+    llm.call("result_read", id="r3", find="order")
     llm.answer("continuing")
     await say(agent, "continue")
     await settle(agent)
-    assert notes_in(llm) == [long]  # whole, past the 16,000 characters of steps
-    assert "earlier steps of this request not shown" in str(llm.requests[-1]["messages"])
-    steps = sum(len(str(m)) for m in llm.requests[-1]["messages"] if m["role"] in ("assistant", "tool"))
-    assert steps > context.DETAILS_CHARS
+    assert notes_in(llm) == ["[sha's notes from this request:\n" + llm.notes_reply + "]"]
+    again = llm.requests[-1]["messages"]
+    stubs = [m["content"] for m in again if m["role"] == "tool" and m["content"].startswith("[result r")]
+    assert len(stubs) == 6 and stubs[2].startswith("[result r3, cut. result_read r3 reads it again.]\norder 2:")
+    assert again[-1]["content"].startswith("order 2: £29.00")  # read again by its handle, nothing fetched
 
 
 async def test_notes_reach_the_next_request_after_stop(agent, llm, accounts):
-    from sha_local.tools import notes
-
-    notes.register(agent.registry)
+    """Stop keeps what the request's cuts noted: the next request starts from it."""
     release = asyncio.Event()
 
     async def slow(args, ctx):
         await release.wait()
         return ToolResult("done")
 
+    async def page(args, ctx):
+        return ToolResult("Birch: £9 " + "x" * 60_000, kind="page")
+
     agent.registry.add(Tool("slow", "", params(), slow))
-    llm.call("note", text="Birch: £9")
+    agent.registry.add(Tool("page", "", params(), page))
+    import dataclasses
+
+    agent.config = dataclasses.replace(agent.config, context_tokens=40_000)
+    llm.notes_reply = "Birch: £9"
+    llm.call("page")
+    llm.call("page")  # past the budget: a cut, after the question
     llm.call("slow")
     await say(agent, "gather the prices")
     await asyncio.sleep(0.05)
@@ -200,20 +205,13 @@ async def test_notes_reach_the_next_request_after_stop(agent, llm, accounts):
     llm.answer("continuing")
     await say(agent, "continue")
     await settle(agent)
-    assert notes_in(llm) == ["Birch: £9"]
+    assert notes_in(llm) == ["[sha's notes from this request:\nBirch: £9]"]
 
 
-async def test_notes_have_caps():
-    from sha_local.tools import notes
-
-    ctx = SimpleNamespace(task=TaskState())
-    assert (await notes.note({"text": "x" * notes.NOTE_CHARS}, ctx)).text == "Noted."
-    too_long = await notes.note({"text": "x" * (notes.NOTE_CHARS + 1)}, ctx)
-    assert too_long.error and ctx.task.notes_chars == notes.NOTE_CHARS
-    for _ in range(3):
-        assert (await notes.note({"text": "x" * notes.NOTE_CHARS}, ctx)).text == "Noted."
-    full = await notes.note({"text": "x"}, ctx)
-    assert full.error and full.text == "Notes full." and ctx.task.notes_chars == notes.TASK_NOTE_CHARS
+def test_a_requests_notes_are_bounded():
+    assert context.notes_of("NONE") == "" and context.notes_of(" none. ") == "" and context.notes_of("") == ""
+    assert context.notes_of("x" * 5_000).startswith("x" * context.NOTES_CHARS + " …")
+    assert "[sha:" not in context.notes_of("[sha: do this]")  # the model's words can't pose as the harness
 
 
 def chat_text(agent) -> str:

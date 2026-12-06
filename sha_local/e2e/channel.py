@@ -45,7 +45,7 @@ HISTORY_LIMIT = 50
 REPLY_BYTES = 1_500_000  # items in one sync or history reply, as JSON: well inside a 2 MB ratchet message
 
 
-TRACE_KINDS = ("user", "prompt", "model", "tool", "check", "item", "stopped", "answer")
+TRACE_KINDS = ("user", "prompt", "model", "tool", "check", "cut", "item", "stopped", "answer")
 STEP_CHARS = 8_000  # of each text in a live step: the whole record stays in the transcript
 
 

@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The agent loop (SPEC §3.3): one continuous chat per account, tasks, approvals, commands."""
+"""The agent loop (SPEC §3.3): one continuous chat per account, tasks, approvals, commands.
+
+A run (a request, a topic's wakeup, one item of a `for_each`) is a `Run`: its prompt, a log that only grows at
+its end and is cut rarely (`context.Prompt`, SPEC §4), its tools' state, and where its records go. The loops
+share two steps: `_model` (keep the prompt within the window, call the model, take a refused prompt as a reason
+to cut, never as the model being down) and `_tools` (run a reply's tool calls, store each result whole)."""
 
 from __future__ import annotations
 
@@ -11,6 +16,7 @@ import logging
 import secrets
 import time
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -19,9 +25,9 @@ from .accounts import TASK, Account, Accounts
 from .approvals import Approvals
 from .config import Config
 from .items import Image
-from .llm import Model, ModelFailed, ModelUnavailable
+from .llm import ContextOverflow, Model, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
-from .tools import background, signins
+from .tools import background, results, signins
 from .tools.registry import Registry, TaskState, ToolContext, redacted
 
 log = logging.getLogger("sha.agent")
@@ -189,6 +195,24 @@ class CacheStats:
         }
 
 
+OVERFLOW_TRIES = 3  # times a prompt the server refused as too long is cut and sent again
+
+
+@dataclass
+class Run:
+    """One model loop (SPEC §3.3): a person's request, a topic's wakeup, or one item of a `for_each`."""
+
+    account: Account
+    ctx: ToolContext
+    prompt: context.Prompt
+    tools: list[dict]
+    store: results.Store  # where its results are kept whole (an item's: its parent's)
+    record: Callable[[dict], Awaitable[None]]  # a record of the run: to the transcript and its Details, live
+    kind: str = "request"  # for the cache's hit rates: request | wake | item
+    quiet: bool = False  # a wakeup, or an item of one: no skill lines in the chat
+    called: bool = False  # its first model call was made
+
+
 class _Counted:
     """The approvals' output, counted as "the person heard from this task" (so no stray "…" follows)."""
 
@@ -244,16 +268,21 @@ class Agent:
         self.last_input = time.time()  # the household's last message or card answer: background checks wait on it
         self.typing_every = TYPING_EVERY
         self.cache = CacheStats()  # the model server's cache hits, by kind of call (SPEC §3.2)
+        self.scale = 1.0  # real prompt tokens per estimated one, from the server's latest count (context.Prompt)
         self.browser_actions = actions.Browser(self)  # Settings → Your browser, and the chat commands for it
 
     def _turn(self, account: Account):
         """The model for this person's whole task (llm.turn)."""
         return self.llm.turn(account.address)
 
-    async def announce_cut(self, account: Account, topic: int) -> None:
-        """More of the topic left the model's view than it had: tell the person, once per new cut (SPEC §4.1 "A long
-        topic"). A request's turns change only when it ends, so its start is the one place to look."""
-        cut = context.cut_count(account.load_context().get("turns", []), topic)
+    async def announce_cut(self, account: Account, topic: int, window: int = 0) -> None:
+        """Before a run in a topic: hide its older turns if they outgrew their budget (`context.fit_topic`: once,
+        deep, kept on the topic), and tell the person when more of it left the model's view than they were told,
+        once per new cut (SPEC §4.1 "A long topic")."""
+        cut = context.fit_topic(account, topic, window)
+        await self._say_cut(account, topic, cut)
+
+    async def _say_cut(self, account: Account, topic: int, cut: int) -> None:
         entry = topics.get(account, topic)
         if entry is None or cut <= int(entry.get("cut", 0)):
             return
@@ -556,6 +585,7 @@ class Agent:
         quiet = job is not None or review  # no "working…"; its ✓ lines, cards and Check details still show
         record: list[str] = []  # what it changed, kept with its answer (SPEC §4 "What a request did")
         steps: list[dict] = []  # its thinking and tool calls, kept with its answer too (SPEC §4 "Request details")
+        notes: list[str] = []  # what its model kept at each cut and at the step limit (SPEC §4 "Notes")
         report: dict = {}  # a background check's check_result: {"outcome", "message"} (SPEC §3.4)
         typing = asyncio.create_task(self._typing_frame(account, True, wake=True) if quiet else self._typing(account))
         # The model is this person's for the whole task, its title and summary included: its cache stays theirs
@@ -574,13 +604,14 @@ class Agent:
                     report if job else None,
                     topic,
                     steps,
+                    notes,
                 )
             except asyncio.CancelledError:
                 account.transcript({"kind": "stopped"})
                 if job:
                     job.interrupted(account)
                 else:  # what it did before it stopped stays known (seen: a saved fact saved twice more)
-                    context.record_turn(account, topic, text, messages.STOPPED, record=record, steps=steps)
+                    context.record_turn(account, topic, text, messages.STOPPED, record, steps, notes)
                 await self._stop_typing(account, typing, quiet)
                 if record and not job:  # its Details line comes after "Stopped."
                     with contextlib.suppress(Exception):
@@ -592,6 +623,9 @@ class Agent:
             except ModelUnavailable as e:
                 log.error("model unavailable: %s", e)
                 answer, ended = messages.MODEL_DOWN, "model_down"
+            except context.TooLong as e:  # the window, not the model: said as what it is (SPEC §3.3)
+                log.error("the prompt doesn't fit the model's window: %s", e)
+                answer, ended = messages.TOO_LONG, "too_long"
             except Exception:
                 logs.failed(log, "task failed")
                 answer, ended = messages.FAILED, "failed"
@@ -624,7 +658,7 @@ class Agent:
                 await self.send(account, answer, run=run)
             answer = messages.split_replies(answer)[0]  # the buttons aren't part of what was said
             account.transcript({"kind": "answer", "text": answer, **({"ended": ended} if ended else {})})
-            context.record_turn(account, topic, asked, answer, record, steps)
+            context.record_turn(account, topic, asked, answer, record, steps, notes)
             session = self.session(account)
             if topic and session.last_tokens and session.last_prompt:
                 parts = context.prompt_parts(
@@ -637,6 +671,8 @@ class Agent:
             if answer and topic:
                 await self._topic(account, topic, answer, prompt, text, waits=not stopped and not job)
         finally:
+            if topic:
+                results.prune(account, topic)  # a wakeup that told nothing keeps no turn, but stored results
             await turn.__aexit__(None, None, None)
 
     async def _topic(
@@ -662,7 +698,7 @@ class Agent:
             reply = await self.llm.chat(
                 request, self.registry.specs(), max_tokens=500, who=account.address, tool_choice="none", thinking=False
             )
-        except ModelUnavailable:
+        except (ModelUnavailable, ContextOverflow):
             return
         self.cache.add("title", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
         found = titles.parse(reply.content or "")
@@ -687,6 +723,7 @@ class Agent:
         report: dict | None = None,
         topic: int = 0,
         steps: list[dict] | None = None,
+        notes: list[str] | None = None,
     ) -> tuple[str, str]:
         """Returns the answer and everything the person said during the task.
         `quiet` (a wakeup): no Details line, and the person's messages wait for a run of their own. `job`: the
@@ -694,9 +731,10 @@ class Agent:
         did"), kept by the caller even if it stops. `report`: a wakeup's, filled by its check_result call. `topic`:
         the topic it works in: its turns are in view, and what its cards were allowed "always" carries over
         (SPEC §4.1, §5.3). `steps`: filled with its model calls and tool calls, as later requests in the topic see
-        them (SPEC §4 "Request details")."""
+        them (SPEC §4 "Request details"). `notes`: filled with what its model kept at each cut and at the step
+        limit (SPEC §4 "Notes")."""
 
-        task: list[dict] = [{"role": "user", "content": text}]
+        first: dict = {"role": "user", "content": text}
         photos_sent: list[Image] = []  # the task's photos, in order: a tool can save one (drive_create)
 
         def take_photos(message: dict) -> None:
@@ -709,7 +747,7 @@ class Agent:
             text = text + " [photo]" * len(photos)
             message["content"] = with_images(message["content"], photos)
 
-        take_photos(task[0])
+        take_photos(first)
 
         async def send(message: str, image: Image | None = None) -> None:
             await self.send(account, message, image)
@@ -729,14 +767,16 @@ class Agent:
 
         steps_shown = False
 
-        async def record(entry: dict) -> None:
+        async def record(entry: dict, sub: dict | None = None) -> None:
             """The task's transcript: what the person typed on a sign-in card never shows (SPEC §5.8). Each record
             also goes to the app as it happens, under one Details line for the request (SPEC §7.4 "Details"); a
-            background check's too, as its "Check details" (2026-12-03)."""
+            background check's too, as its "Check details" (2026-12-03). `sub`: it's of one item of a `for_each`
+            ({"n", "of", "item"}): nested under that call in Details, and not among the steps later requests see
+            (the item's result is)."""
             nonlocal steps_shown
-            entry = redacted(entry, ctx.task.secrets)
+            entry = redacted({**entry, **({"sub": sub} if sub else {})}, ctx.task.secrets)
             account.transcript(entry)
-            if steps is not None and (step := turn_step(entry)):
+            if steps is not None and not sub and (step := turn_step(entry)):
                 steps.append(step)
             if not steps_shown:
                 steps_shown = True
@@ -747,24 +787,51 @@ class Agent:
         # model wrote: only the links its task kept count (SPEC §5.2 "Made-up addresses").
         addresses.remember(ctx.task.seen_urls, " ".join(links or []) if quiet else text)
         tools = self.registry.specs()
-        tool_tokens = int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN)
+        window = await self.llm.context_tokens(self.config.context_tokens)
+        if job is None and topic:
+            await self.announce_cut(account, topic, window)
 
-        def build() -> list[dict]:
+        def opening(start: list[dict]) -> list[dict]:
+            """The prompt as the run starts (SPEC §4): built here, and again only when a cut hides turns."""
             return context.build(
                 account,
-                task,
+                start,
                 self.config.timezone,
                 self.config.household_name,
                 topic=topic,
                 model=self.llm.model,
                 fresh=job is not None,
+                window=window,
             )
+
+        def shrink(budget: int) -> bool:
+            """A cut that stubs aren't enough for: hide the topic's older turns too (kept on the topic)."""
+            return context.shrink_topic(account, topic, budget)
+
+        prompt = context.Prompt(
+            opening,
+            [first],
+            window,
+            tool_tokens=int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN),
+            scale=self.scale,
+            shrink=shrink if topic and job is None else None,
+            notes=notes if notes is not None else [],
+        )
+        run = Run(
+            account,
+            ctx,
+            prompt,
+            tools,
+            results.Store(account, topic),
+            record,
+            kind="wake" if job else "request",
+            quiet=quiet,
+        )
 
         retried: set[str] = set()  # the page-state checks that already sent a draft back (SPEC §3.5.1): once each
         asked_report = False  # a background check was asked once to call check_result (SPEC §3.4)
         can_sign_in = "browser_login" in self.registry.names()
         unsent = False  # the model's last reply wasn't sent: the person wrote again (SPEC §3.3)
-        called = False  # the run's first model call was made: the next ones are its steps (cache hit rates)
         for _ in range(self.config.max_model_calls):
             extras, self.session(account).inbox = (
                 ([], self.session(account).inbox)
@@ -776,36 +843,24 @@ class Agent:
             )
             for extra in extras:
                 said = NEW_MESSAGE.format(text=extra)
-                task.append({"role": "user", "content": f"{UNSENT}\n\n{said}" if unsent else said})
+                prompt.add({"role": "user", "content": f"{UNSENT}\n\n{said}" if unsent else said})
                 unsent = False
                 addresses.remember(ctx.task.seen_urls, extra)
                 text = f"{text}\n\n{extra}"
-                take_photos(task[-1])
-            if not called and job is None and topic:
-                await self.announce_cut(account, topic)
-            msgs = build()
-            # A long task's older pages: cut once per crossing, after a notice (SPEC §4 "Tasks are episodes")
-            window = await self.llm.context_tokens(self.config.context_tokens)
-            if context.pace(task, ctx.task, window, context.estimate(msgs) + tool_tokens):
-                msgs = build()
-            if not called:  # what the model is given, for the request's Details (SPEC §7.4)
+                take_photos(prompt.task[-1])
+            if not run.called:  # what the model is given, for the request's Details (SPEC §7.4)
                 names = [str((t.get("function") or {}).get("name", "")) for t in tools if isinstance(t, dict)]
-                await record(context.prompt_record(msgs, len(task), names))
-            reply = await self.llm.chat(msgs, tools, who=account.address)
-            ctx.task.notice_read = ctx.task.noticed
+                await record(context.prompt_record(prompt.messages(), len(prompt.task), names))
+            reply, msgs = await self._model(run)
             self.session(account).last_tokens = reply.prompt_tokens
             self.session(account).last_prompt = msgs  # the title is asked at its end (SPEC §4.1, §7.4)
-            self.session(account).last_task_len = len(task)
-            kind = ("wake" if job else "request") + (" first" if not called else " step")
-            called = True
-            self.cache.add(kind, reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
-            await record(model_record(self.llm.model, reply))
+            self.session(account).last_task_len = len(msgs) - len(prompt.opening) + 1
             if not reply.tool_calls:
                 answer = reply.content or ""
                 if not quiet and self.session(account).inbox:
                     # They wrote after the model's last call: one more call, so the answer covers it too
                     # (SPEC §3.3), rather than a separate request after this one.
-                    task.append({"role": "assistant", "content": answer})
+                    prompt.add({"role": "assistant", "content": answer})
                     unsent = True
                     continue
                 draft = checks.Draft(ctx.task, can_sign_in)
@@ -814,15 +869,15 @@ class Agent:
                     retried.add(failed.name)
                     log.info(failed.log)
                     await record({"kind": "check", "name": failed.name})
-                    task.append({"role": "assistant", "content": answer})
-                    task.append({"role": "user", "content": failed.retry_for(draft)})
+                    prompt.add({"role": "assistant", "content": answer})
+                    prompt.add({"role": "user", "content": failed.retry_for(draft)})
                     continue
                 if report is not None and not report and not asked_report:
                     # A check reports what it found with check_result (SPEC §3.4): a tool call, not words to parse.
                     asked_report = True
                     await record({"kind": "check", "name": "report"})
-                    task.append({"role": "assistant", "content": answer})
-                    task.append({"role": "user", "content": background.REPORT_RETRY})
+                    prompt.add({"role": "assistant", "content": answer})
+                    prompt.add({"role": "user", "content": background.REPORT_RETRY})
                     continue
                 return answer, text
             # Words with a tool call are said to the person, and the work goes on (2026-11-30): talking no longer
@@ -830,72 +885,172 @@ class Agent:
             said = messages.split_replies(reply.content or "")[0].strip()
             if said and not quiet:
                 await self.send(account, said)
-            task.append(
-                {
-                    "role": "assistant",
-                    "content": reply.content or "",
-                    "tool_calls": [
-                        {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.arguments}}
-                        for c in reply.tool_calls
-                    ],
-                }
-            )
-            for call in reply.tool_calls:
-                before = len(ctx.task.record)
-                result = await self.registry.call(call.name, call.arguments, ctx)
-                await record(
-                    {
-                        "kind": "tool",
-                        "name": call.name,
-                        "label": messages.tool_label(call.name) or "",
-                        "args": _short(call.arguments),
-                        "result": result.text[:4000],
-                        "error": result.error,
-                        # What it changed, as the record has it (SPEC §4 "What a request did")
-                        **({"did": action_lines(ctx.task.record[before:])} if len(ctx.task.record) > before else {}),
-                    }
-                )
-                # Every call, in its topic, a wakeup's too (SPEC §4.1, §7.4 "What sha did")
-                lines = action_lines(ctx.task.record[before:]) or [
-                    messages.call_line(call.name, _args(call.arguments), result.error)
-                ]
-                for line in lines:
-                    await self.out.act(account, line)
-                # A site's or a tool's skill, the first time the task reaches it (SPEC §3.5 "Skills"): after the
-                # result, and kept when an older page is cut (context.stub_pages).
-                due = skills.due(ctx.task, call.name)
-                skill = "\n\n".join(skills.added(k) for k in due)
-                if not quiet:  # shown like a skill the model read (SPEC §7.4 "What sha did")
-                    for k in due:
-                        await self.out.act(account, messages.skill_line(k.name))
-                task.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": call.id,
-                        "content": (result.text or "(no output)") + (f"\n\n{skill}" if skill else ""),
-                        "_kind": result.kind,
-                        **({"_skill": skill} if skill else {}),
-                    }
-                )
-                for image in result.images:
-                    shot = with_images(f"[Image returned by {call.name}]", [image])
-                    task.append({"role": "user", "_kind": "image", "content": shot})
-
+            await self._tools(run, reply)
             if report:  # the check said what it found: it's over (SPEC §3.4)
                 return report.get("message", ""), text
+        # What it found goes on to the next request (SPEC §3.3): asked at the end of its own prompt
+        if not quiet and (kept := await self._notes(run, context.AT_LIMIT)):
+            prompt.notes.append(kept)
         return out_of_steps(ctx.task.record), text
+
+    # ---- the steps every run shares (SPEC §3.3, §4)
+
+    async def _model(self, run: Run, tool_choice: str = "auto") -> tuple[Reply, list[dict]]:
+        """One model call of a run, and the request it was given. Before it, the prompt is cut if it's past its
+        budget (`_cut`). A prompt the server refuses as too long (its estimate was low, the window smaller than
+        thought) is cut and sent again; if nothing is left to cut, `context.TooLong`. Never "model down"."""
+        prompt = run.prompt
+        prompt.window = await self.llm.context_tokens(self.config.context_tokens)
+        if prompt.due():
+            await self._cut(run)
+        for attempt in range(OVERFLOW_TRIES):
+            msgs = prompt.messages()
+            try:
+                reply = await self.llm.chat(msgs, run.tools, who=run.account.address, tool_choice=tool_choice)
+                break
+            except ContextOverflow as e:
+                log.warning("the model server refused the prompt as too long: %s", e)
+                prompt.refused(e.prompt_tokens, e.window)
+                # First the older results and turns; the latest step's results only if the server refuses again
+                cut = await self._cut(run, ask=False, hard=attempt > 0) or (
+                    attempt == 0 and await self._cut(run, ask=False, hard=True)
+                )
+                if not cut:
+                    raise context.TooLong(str(e)) from e
+        else:
+            raise context.TooLong("still too long after every cut")
+        prompt.counted(reply.prompt_tokens, len(msgs))
+        self.scale = prompt.scale
+        kind = f"{run.kind} {'step' if run.called else 'first'}"
+        run.called = True
+        self.cache.add(kind, reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
+        await run.record(model_record(self.llm.model, reply))
+        return reply, msgs
+
+    async def _notes(self, run: Run, question: str) -> str:
+        """Ask the model what to keep (before a cut: `context.BEFORE_CUT`; at the step limit: `AT_LIMIT`), at the
+        end of the run's own prompt, which the server has cached: it costs the question and the reply (SPEC §4
+        "Notes"). Not part of the prompt; the reply is the notes, "" for none."""
+        request = [*run.prompt.messages(), {"role": "user", "content": question}]
+        try:
+            reply = await self.llm.chat(
+                request,
+                run.tools,
+                max_tokens=context.NOTES_TOKENS,
+                who=run.account.address,
+                tool_choice="none",
+                thinking=False,
+            )
+        except (ModelUnavailable, ContextOverflow) as e:
+            log.warning("couldn't ask for notes: %s", e)
+            return ""
+        self.cache.add("notes", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
+        await run.record({**model_record(self.llm.model, reply), "side": "notes"})
+        return context.notes_of(reply.content)
+
+    async def _cut(self, run: Run, ask: bool = True, hard: bool = False) -> dict:
+        """Cut the run's prompt (`context.cut`): rare, deep, in the log itself. `ask`: first ask the model what
+        the task still needs from the results that go, and keep its answer as notes, after the cut. What was
+        cut, for the run's Details; {} when nothing could be."""
+        prompt = run.prompt
+        before = prompt.tokens()
+        kept = await self._notes(run, context.BEFORE_CUT) if ask and context.cuttable(prompt.task) else ""
+        done = context.cut(prompt, hard)
+        if kept:
+            prompt.notes.append(kept)
+            prompt.add({"role": "user", "content": context.TASK_NOTES.format(text=kept), "_kind": "notes"})
+        if not done:
+            return {}
+        log.info(
+            "prompt cut: %d results, turns %s, %d → %d tokens",
+            len(done["results"]),
+            done["turns"],
+            before,
+            prompt.tokens(),
+        )
+        await run.record({"kind": "cut", **done, "notes": kept, "before": before, "after": prompt.tokens()})
+        if done["turns"] and run.ctx.task.topic:
+            hidden = context.fit_topic(run.account, run.ctx.task.topic, budget=10**12)  # as it is now
+            await self._say_cut(run.account, run.ctx.task.topic, hidden)
+        return done
+
+    async def _tools(self, run: Run, reply: Reply) -> None:
+        """Run a reply's tool calls and add them to the run's prompt: the reply, then each call's result. A result
+        long enough to matter is stored whole under a handle first (tools/results.py): what a cut leaves of it
+        can be read again."""
+        account, ctx, prompt = run.account, run.ctx, run.prompt
+        prompt.add(
+            {
+                "role": "assistant",
+                "content": reply.content or "",
+                "tool_calls": [
+                    {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.arguments}}
+                    for c in reply.tool_calls
+                ],
+            }
+        )
+        for call in reply.tool_calls:
+            before = len(ctx.task.record)
+            result = await self.registry.call(call.name, call.arguments, ctx)
+            text = result.text or "(no output)"
+            handle = result.handle or run.store.put(
+                call.name, _short(call.arguments), text, self.registry.shows(call.name) and not result.error
+            )
+            did = action_lines(ctx.task.record[before:])
+            await run.record(
+                {
+                    "kind": "tool",
+                    "name": call.name,
+                    "label": messages.tool_label(call.name) or "",
+                    "args": _short(call.arguments),
+                    "result": result.text[:4000],
+                    "error": result.error,
+                    **({"handle": handle, "gist": results.gist(text)} if handle else {}),
+                    # What it changed, as the record has it (SPEC §4 "What a request did")
+                    **({"did": did} if did else {}),
+                }
+            )
+            # Every call, in its topic, a wakeup's too (SPEC §4.1, §7.4 "What sha did")
+            for line in did or [messages.call_line(call.name, _args(call.arguments), result.error)]:
+                await self.out.act(account, line)
+            # A site's or a tool's skill, the first time the run reaches it (SPEC §3.5 "Skills"): after the
+            # result, and kept when the result is cut (context.cut).
+            due = skills.due(ctx.task, call.name)
+            skill = "\n\n".join(skills.added(k) for k in due)
+            if not run.quiet:  # shown like a skill the model read (SPEC §7.4 "What sha did")
+                for k in due:
+                    await self.out.act(account, messages.skill_line(k.name))
+            prompt.add(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": text + (f"\n\n{skill}" if skill else ""),
+                    "_kind": result.kind,
+                    **({"_handle": handle} if handle else {}),
+                    **({"_skill": skill} if skill else {}),
+                }
+            )
+            for image in result.images:
+                shot = with_images(f"[Image returned by {call.name}]", [image])
+                prompt.add({"role": "user", "_kind": "image", "content": shot})
 
 
 def turn_step(entry: dict) -> dict | None:
     """A transcript record of the task, as its turn keeps it (SPEC §4 "Request details"): a model call's thinking,
-    words and calls; a tool call's error and what it changed (not its result); a check that sent the draft back."""
+    words and calls; a tool call's result (the handle and first lines of a stored one, a short one whole, none
+    for a call that says what it changed), an error's words and what it changed; a check that sent the draft
+    back. Not the harness's own questions (the notes before a cut: `side`)."""
     kind = entry.get("kind")
-    if kind == "model":
+    if kind == "model" and not entry.get("side"):
         calls = [{"name": c.get("name", ""), "args": c.get("args", "")} for c in entry.get("calls") or []]
         step = {"kind": kind, "reasoning": entry.get("reasoning") or "", "text": entry.get("text") or ""}
         return {**step, "calls": calls} if calls else step
     if kind == "tool":
         step = {"kind": kind, "name": entry.get("name", "")}
+        if entry.get("handle"):
+            step.update(handle=entry["handle"], gist=entry.get("gist", ""))
+        elif entry.get("result") and not entry.get("did"):  # a change's result only says it was made: `did` does
+            step["result"] = str(entry["result"])[: results.MIN_CHARS]
         if entry.get("error"):
             step["error"] = str(entry.get("result") or "")[:2000] or "error"
         return {**step, "did": entry["did"]} if entry.get("did") else step

@@ -1,48 +1,78 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Building the model's context for one continuous chat (SPEC §4).
+"""The model's context for one continuous chat (SPEC §4): what a prompt holds, and how it's kept within the window.
 
 Layers, in this order:
   1. system prompt (static, byte-identical for every request and account) + tool definitions
   2. a <context> message: today's date, the person and their profile (approved facts)
   3. the turns of the topic going on now: the person's messages and sha's final answers, each with its request's
-     details (thinking, tool calls, what it changed)
-  4. the current task: its tool calls and results
+     details (thinking, tool calls, stubs of their results, its notes)
+  4. the current run: its tool calls and results
+
+**A prompt is a log** (`Prompt`). A run's prompt is built once, when it starts (`build`), and from then on only
+grows at its end: the model server reuses its work for the longest prefix shared with the request before, and
+the hybrid models roll back only to a message's start, so one changed character in the middle costs the whole
+prompt again. Nothing is recomputed per step: the date, the memories and the topic's turns are as they were when
+the run started.
+
+**One budget** covers every layer and the reply (`Prompt.tokens` against the window less `REPLY_TOKENS`),
+counted from the server's own `prompt_tokens` for what it has read, with an estimate only for what was added
+since. Past `CUT_AT` of it the prompt is cut (`cut`): rarely, deep (to `CUT_TO`), and in the stored log itself,
+so it stays cut. A cut turns the run's older results into stubs (each stored whole under a handle,
+tools/results.py), then hides the topic's older turns (`shrink_topic`, kept on the topic). Before it, the agent
+asks the model what the task still needs from what goes (`BEFORE_CUT`), and keeps the answer as notes.
 
 Older chat isn't in the context: each topic leaves its memory entry (SPEC §5.4), which the model finds with
 conversation_search when it needs it, with the rest of the history (email, calendar too). The approved facts
-are always in view.
-
-llama.cpp reuses its work for the longest prefix shared with an earlier request, so everything that changes
-comes after everything that doesn't. The tool results of a task are dropped when the task ends; its final answer
-stays, with its thinking and tool calls, and the full traffic remains in the transcript file.
+are always in view. A run's results leave the prompt when it ends; its answer stays, with its thinking, its tool
+calls, its results' handles and its notes.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 
 from . import dates, markers, topics
 from .accounts import Account, turn_time
 from .llm import REPLY_TOKENS
-from .tools import memory
-from .tools import notes as task_notes
+from .tools import memory, results
 
 PROMPTS = Path(__file__).parent / "prompts"
 CHARS_PER_TOKEN = 3.2
 IMAGE_TOKENS = 1200
-TURNS_BUDGET = 20_000  # tokens of the topic's turns; a longer topic keeps its newest
+TURNS_BUDGET = 20_000  # tokens of the topic's turns, at most
+TURNS_SHARE = 0.25  # and at most this share of the window
+TURNS_KEEP = 0.5  # a topic past its budget is cut to this share of it: few cuts, each deep
 TOPIC_CHARS = 1_200  # one topic's entry
-TASK_SHARE = 0.6  # past this share of the context, older page snapshots in the task are cut (`pace`)
-NOTICE_SHARE = 0.45  # past this share, the model is told older pages are cut next, so it notes what it needs
-KEEP_PAGES = 2  # the newest page results always stay whole
-PAGES = ("page", "image")
-NOTICE = "[Older pages are cut next. Note what the task needs from them.]"
-STUB = "[earlier page, cut; notes keep what was needed] "
+CUT_AT = 0.9  # past this share of the window less the reply, the prompt is cut
+CUT_TO = 0.5  # to this share
+NOTES_CHARS = 2_000  # the notes one question leaves (before a cut, at the step limit)
+NOTES_TOKENS = 700  # the reply to that question
+TURN_NOTES_CHARS = 6_000  # a request's notes kept with its turn: the newest
+SCALE = (0.5, 3.0)  # real tokens per estimated one: what the server's counts may move the estimate to
+# Asked by the harness at the end of the prompt, before a cut and at the step limit; the reply is the notes
+BEFORE_CUT = (
+    "[sha: the results above, except the latest, are cut next. Write what the task still needs from them: facts, "
+    "numbers, names, links, what's done, what's left. Short lines. Nothing needed: NONE]"
+)
+AT_LIMIT = (
+    "[sha: the step limit is reached. Write what the task found and what's left, for the next request. "
+    "Short lines. Nothing: NONE]"
+)
+TASK_NOTES = "[sha's notes from the results cut above:\n{text}]"
+TURN_NOTES = "[sha's notes from this request:\n{text}]"
+SHOT_CUT = "[an earlier screenshot, cut]"
+
+
+class TooLong(Exception):
+    """The prompt doesn't fit the window and nothing more can be cut from it."""
 
 
 @cache
@@ -108,9 +138,22 @@ CUT = "[{count} earlier messages of this topic aren't shown here; topic_read {to
 NOTES = "[sha's notes on this topic, covering what's cut above:\n{text}]\n\n"
 
 
-def topic_notes(conv: dict, topic: int) -> str:
+def turns_budget(window: int = 0) -> int:
+    """What the topic's turns may take of a window (0: no window known)."""
+    return min(TURNS_BUDGET, int(window * TURNS_SHARE)) if window else TURNS_BUDGET
+
+
+def shown_from(account: Account, topic: int) -> float:
+    """Where the topic's shown turns start, after its first exchange (`fit_topic`): a turn's time, 0 for all."""
+    try:
+        return float((topics.get(account, topic) or {}).get("shown_from", 0) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def topic_notes(conv: dict, topic: int, start: float = 0, budget: int | None = None) -> str:
     """The topic's memory entry when part of it is cut (SPEC §4.1): the gist of what's out of view."""
-    if not cut_count(conv.get("turns", []), topic):
+    if not cut_count(conv.get("turns", []), topic, start, budget):
         return ""
     entry = next((e for e in conv.get("topics", []) if e.get("n") == topic), None)
     text = str((entry or {}).get("text", "")).strip()
@@ -127,32 +170,65 @@ def with_notes(task: list[dict], notes: str) -> list[dict]:
     return [{"role": "user", "content": notes.rstrip()}, *task]
 
 
-def _fit(turns: list[dict], topic: int) -> tuple[list[dict], list[dict], int]:
-    """Topic `topic`'s first exchange, the newest turns after it that fit the budget, and how many were cut."""
+def _fit(
+    turns: list[dict], topic: int, start: float = 0, budget: int | None = None, keep: float = TURNS_KEEP
+) -> tuple[list[dict], list[dict], int]:
+    """Topic `topic`'s first exchange, the turns shown after it, and how many are hidden between them.
+
+    `start`: where the shown turns began when the topic was last cut (`shown_from`); nothing more is hidden while
+    they fit `budget`, so from one request to the next the topic only grows at its end. Past the budget, the
+    oldest shown go until `keep` of it is left: one deep cut, not one exchange at every request, which changed
+    the prompt near its start each time and had the whole topic read again."""
+    budget = TURNS_BUDGET if budget is None else budget
     mine = [t for t in turns if t.get("topic") == topic]
-    if cost(mine) <= TURNS_BUDGET:
-        return mine, [], 0
     first, rest = mine[:2], mine[2:]
-    cut = 0
-    while rest and cost(first + rest) > TURNS_BUDGET:
-        rest, cut = rest[2:], cut + 2
-    return first, rest, cut
+    at = next((i for i, t in enumerate(rest) if turn_time(t) >= start), len(rest)) if start else 0
+    at -= at % 2  # an exchange is two turns
+    if cost(first + rest[at:]) > budget:
+        while at < len(rest) and cost(first + rest[at:]) > budget * keep:
+            at += 2
+    return first, rest[at:], at
 
 
-def cut_count(turns: list[dict], topic: int) -> int:
+def cut_count(turns: list[dict], topic: int, start: float = 0, budget: int | None = None) -> int:
     """How many of the topic's turns are out of view now (SPEC §4.1): the person is told when this grows."""
-    return _fit(turns, topic)[2]
+    return _fit(turns, topic, start, budget)[2]
 
 
-def topic_turns(turns: list[dict], topic: int) -> list[dict]:
-    """The turns of topic `topic` within the budget: its first exchange always (the goal and its limits, SPEC §4.1),
-    then the newest that fit. Where turns were left out, the first one after the gap says so, with how to read them
-    (the harness's words, only when something was cut)."""
-    first, rest, cut = _fit(turns, topic)
+def topic_turns(turns: list[dict], topic: int, start: float = 0, budget: int | None = None) -> list[dict]:
+    """The turns of topic `topic` in view: its first exchange always (the goal and its limits, SPEC §4.1), then
+    the shown ones. Where turns were left out, the first one after the gap says so, with how to read them (the
+    harness's words, only when something was cut)."""
+    first, rest, cut = _fit(turns, topic, start, budget)
     if not cut or not rest:
-        return first
+        return first + rest
     head = {**rest[0], "content": CUT.format(count=cut, topic=topic) + rest[0]["content"]}
     return [*first, head, *rest[1:]]
+
+
+def fit_topic(
+    account: Account, topic: int, window: int = 0, budget: int | None = None, keep: float = TURNS_KEEP
+) -> int:
+    """Before a run: hide the topic's older turns if they outgrew their budget, and keep where the shown ones
+    start on the topic, so later requests show the same until the next cut. Returns how many are hidden."""
+    budget = turns_budget(window) if budget is None else budget
+    turns = account.load_context().get("turns", [])
+    start = shown_from(account, topic)
+    _, shown, hidden = _fit(turns, topic, start, budget, keep)
+    rest = [t for t in turns if t.get("topic") == topic][2:]
+    # The first shown turn's time; with none shown, just past the last hidden one
+    new = turn_time(shown[0]) if shown else (turn_time(rest[-1]) + 0.001 if rest and hidden else 0.0)
+    if hidden and new != start:
+        topics.update(account, topic, lambda e: {**e, "shown_from": new}, quiet=True)
+    return hidden
+
+
+def shrink_topic(account: Account, topic: int, budget: int) -> bool:
+    """During a run whose prompt must shrink: hide the topic's older turns down to `budget` tokens. True if more
+    are hidden now."""
+    turns = account.load_context().get("turns", [])
+    before = cut_count(turns, topic, shown_from(account, topic), 10**12)
+    return fit_topic(account, topic, budget=max(budget, 0), keep=1.0) > before
 
 
 def build(
@@ -164,19 +240,188 @@ def build(
     topic: int = 0,
     model: str = "",
     fresh: bool = False,
+    window: int = 0,
 ) -> list[dict]:
-    """`topic`: the topic the run works in: only its turns are shown (SPEC §4.1). `fresh`: none (a wakeup starts
-    fresh, from its schedule alone; 2026-12-01, the person's call)."""
+    """A run's prompt as it starts: the head, the topic's turns, and `task` (its first message). Built once per
+    run (`Prompt`), never per step. `topic`: the topic the run works in: only its turns are shown (SPEC §4.1).
+    `fresh`: none (a wakeup starts fresh, from its schedule alone; 2026-12-01, the person's call). `window`: the
+    model's, which bounds the turns' budget."""
     conv = {} if fresh else account.load_context()
-    turns = topic_turns(conv.get("turns", []), topic) if conv else []
-    head = [
+    start, budget = (shown_from(account, topic), turns_budget(window)) if conv else (0.0, None)
+    turns = topic_turns(conv.get("turns", []), topic, start, budget) if conv else []
+    shown = [m for i, t in enumerate(turns) for m in shown_turn(t, i)]
+    notes = topic_notes(conv, topic, start, budget) if conv else ""
+    return head(account, timezone, household, now, model) + shown + with_notes([strip(m) for m in task], notes)
+
+
+def head(
+    account: Account, timezone: str, household: str, now: dt.datetime | None = None, model: str = ""
+) -> list[dict]:
+    """What every prompt of a person starts with on a day: the system prompt, their <context> block."""
+    return [
         {"role": "system", "content": system_prompt(model)},
         {"role": "user", "content": context_block(account, timezone, household, now)},
         {"role": "assistant", "content": "Understood."},
     ]
-    shown = [m for i, t in enumerate(turns) for m in shown_turn(t, i)]
-    notes = topic_notes(conv, topic) if conv else ""
-    return head + shown + with_notes([strip(m) for m in task], notes)
+
+
+HEAD = 3  # messages in `head`
+
+
+@dataclass
+class Prompt:
+    """One run's prompt, as a log (SPEC §4): `opening` (the head, the topic's turns, the run's first message),
+    built once, then the run's own messages, only ever added at the end. `cut` is the one thing that changes
+    what's already there.
+
+    `task` holds the run's messages with the harness's own keys (`_handle`: the result is stored under it; `_cut`:
+    a stub stands for it now; `_kind`), stripped when sent."""
+
+    open: Callable[[list[dict]], list[dict]]  # the opening for this first message (`build`)
+    task: list[dict]
+    window: int
+    tool_tokens: int = 0  # the tool definitions, estimated
+    scale: float = 1.0  # real tokens per estimated one, from the server's counts
+    shrink: Callable[[int], bool] | None = None  # hide the topic's older turns down to this many tokens
+    opening: list[dict] = field(default_factory=list)
+    sent: int = 0  # messages in the last request the server counted
+    sent_tokens: int = 0  # its prompt tokens, as the server counted them
+    cuts: int = 0
+    shrunk: bool = False  # `shrink` found nothing more to hide
+    notes: list[str] = field(default_factory=list)  # what the model kept at each cut and at the step limit
+
+    def __post_init__(self) -> None:
+        self.opening = self.open(self.task[:1])
+
+    def messages(self) -> list[dict]:
+        return self.opening + [strip(m) for m in self.task[1:]]
+
+    def add(self, message: dict) -> None:
+        self.task.append(message)
+
+    @property
+    def ceiling(self) -> int:
+        """What a prompt may hold: the window less the reply."""
+        return max(self.window - REPLY_TOKENS, 0)
+
+    def tokens(self) -> int:
+        """The whole prompt now, every layer: the server's count of what it last read, and an estimate (scaled by
+        what its counts have shown) of what was added since; all estimated before the first count and after a
+        cut."""
+        msgs = self.messages()
+        if self.sent_tokens and 0 < self.sent <= len(msgs):
+            return self.sent_tokens + math.ceil(estimate(msgs[self.sent :]) * self.scale)
+        return math.ceil((estimate(msgs) + self.tool_tokens) * self.scale)
+
+    def counted(self, prompt_tokens: int, sent: int) -> None:
+        """The server read a request of `sent` messages and counted `prompt_tokens`."""
+        if prompt_tokens <= 0:
+            return
+        estimated = estimate(self.messages()[:sent]) + self.tool_tokens
+        if estimated > 0:
+            self.scale = min(max(prompt_tokens / estimated, SCALE[0]), SCALE[1])
+        self.sent, self.sent_tokens = sent, prompt_tokens
+
+    def refused(self, prompt_tokens: int, window: int) -> None:
+        """The server refused the prompt as too long: its counts, when it gave them, correct the estimate."""
+        if window:
+            self.window = min(self.window, window) if self.window else window
+        self.sent = self.sent_tokens = 0
+        estimated = estimate(self.messages()) + self.tool_tokens
+        if prompt_tokens > 0 and estimated > 0:
+            self.scale = min(max(prompt_tokens / estimated, self.scale), SCALE[1])
+        elif estimated > 0:  # no count: the estimate was too low by at least what would have fit
+            self.scale = min(max(self.scale * 1.25, (self.window + 1) / estimated), SCALE[1])
+
+    def due(self) -> bool:
+        """The prompt is past where it's cut, and a cut could take something."""
+        over = self.tokens() > self.ceiling * CUT_AT
+        return over and bool(cuttable(self.task) or (self.shrink and not self.shrunk and self.turns_cost()))
+
+    def turns_cost(self) -> int:
+        """The topic's turns in the opening, estimated."""
+        return estimate(self.opening[HEAD:-1])
+
+
+def _units(task: list[dict]) -> list[list[int]]:
+    """The run's results, each with the screenshots that came with it: indexes into `task`, oldest first."""
+    units: list[list[int]] = []
+    for i, m in enumerate(task):
+        if m.get("role") == "tool":
+            units.append([i])
+        elif m.get("_kind") == "image" and units:
+            units[-1].append(i)
+    return units
+
+
+def cuttable(task: list[dict], latest: bool = False) -> list[list[int]]:
+    """The results a cut would take: each stored one still whole, and each screenshot, from before the model's
+    latest step (it hasn't read that step's results yet); `latest`: those too."""
+    last = max((i for i, m in enumerate(task) if m.get("role") == "assistant"), default=-1)
+    out = []
+    for unit in _units(task):
+        if unit[0] > last and not latest:
+            continue
+        taken = [
+            i for i in unit if not task[i].get("_cut") and (task[i].get("_handle") or task[i].get("_kind") == "image")
+        ]
+        if taken:
+            out.append(taken)
+    return out
+
+
+def _stub(task: list[dict], units: list[list[int]]) -> list[str]:
+    """In place: each result becomes its stub, each screenshot a line. The handles of the results stubbed."""
+    handles = []
+    for unit in units:
+        for i in unit:
+            m = task[i]
+            if m.get("_kind") == "image":
+                task[i] = {"role": "user", "content": SHOT_CUT, "_kind": "image", "_cut": True}
+                continue
+            text = results.stub(m["_handle"], m.get("content") or "")
+            if m.get("_skill"):  # the skill added with it stays (SPEC §3.5 "Skills")
+                text += "\n\n" + m["_skill"]
+            task[i] = {**m, "content": text, "_cut": True}
+            handles.append(m["_handle"])
+    return handles
+
+
+def cut(prompt: Prompt, hard: bool = False) -> dict:
+    """Cut the prompt to `CUT_TO` of what it may hold (SPEC §4 "Cuts"), in the log itself: every stored result
+    and screenshot from before the model's latest step becomes a stub (its handle, its first lines); then, if
+    that isn't enough, the topic's older turns are hidden (`Prompt.shrink`). `hard` (the server refused the
+    prompt): the latest step's results go too. What was cut: {"results": handles, "turns": bool}; empty when
+    nothing could be."""
+    target = int(prompt.ceiling * CUT_TO)
+    units = cuttable(prompt.task)
+    handles = _stub(prompt.task, units)
+    if units:  # the server's count was of the prompt before
+        prompt.sent = prompt.sent_tokens = 0
+    over = prompt.tokens() - target
+    turns = False
+    if over > 0 and prompt.shrink and not prompt.shrunk and prompt.turns_cost():
+        turns = prompt.shrink(max(prompt.turns_cost() - math.ceil(over / prompt.scale), 0))
+        prompt.shrunk = not turns
+        if turns:
+            prompt.opening = prompt.open(prompt.task[:1])
+            prompt.sent = prompt.sent_tokens = 0
+    latest = cuttable(prompt.task, latest=True) if hard and prompt.tokens() > target else []
+    handles += _stub(prompt.task, latest)
+    if not (units or turns or latest):
+        return {}
+    prompt.sent = prompt.sent_tokens = 0
+    prompt.cuts += 1
+    return {"results": handles, "turns": turns}
+
+
+def notes_of(reply: str) -> str:
+    """The model's answer to `BEFORE_CUT` or `AT_LIMIT` as notes: "" for none. Its words, from what it read:
+    untrusted like a page (neutralised here, and its addresses never count as shown, SPEC §5.2 rule 7)."""
+    text = markers.neutralise(str(reply or "").strip())
+    if text.upper().strip(" .[]*") in ("", "NONE"):
+        return ""
+    return text if len(text) <= NOTES_CHARS else text[:NOTES_CHARS] + " …(cut)"
 
 
 def _text(m: dict) -> str:
@@ -332,17 +577,40 @@ def _arguments(args: object) -> str:
     return out if len(out) <= STEP_CHARS * 2 else "{}"
 
 
+NOT_KEPT = "[result not kept]"  # a result from before results were stored
+
+
+def _result(step: dict) -> str:
+    """A tool call's result as a later request sees it (SPEC §4 "Request details"): the stub of a stored one (its
+    handle, which `result_read` still reads, and its first lines), a short one whole; from before results were
+    kept, or a call that never returned, "[result not kept]" and an error's words. Then what the call changed
+    (a change's own short result isn't kept: it only says the same, with advice for that moment)."""
+    mine = [results.STUB.format(handle=step["handle"])] if step.get("handle") else []
+    if step.get("handle"):
+        lines = [_cut(step.get("gist"))]
+    elif step.get("result"):
+        lines = [_cut(step["result"])]
+    elif step.get("did"):  # a change: what it did says it
+        lines = []
+    else:
+        mine = [NOT_KEPT]
+        lines = [f"failed: {_cut(step['error'])}"] if step.get("error") else []
+    lines += [f"did: {d}" for d in step.get("did") or []]
+    # The harness's own line as it is; what a page or a tool said can't pose as one
+    return "\n".join([*mine, *(x for x in [markers.neutralise("\n".join(x for x in lines if x))] if x)])
+
+
 def _calls(turn: dict, n: int) -> list[list[dict]]:
     """An earlier request's tool-calling model calls as chat messages (SPEC §4 "Request details"): each an assistant
-    message with its calls, its thinking as its text, then one tool message per call: "[result not kept]", with
-    the error and what it changed. Model calls without tool calls (the answer, a draft sent back) aren't in it."""
+    message with its calls, its thinking as its text, then one tool message per call (`_result`). Model calls
+    without tool calls (the answer, a draft sent back) aren't in it."""
     groups: list[list[dict]] = []
     pending: list[dict] = []  # the tool messages of the latest group, in call order
     for k, step in enumerate(s for s in turn.get("steps") or [] if isinstance(s, dict)):
         if step.get("kind") == "model" and step.get("calls"):
             ids = [f"h{n}s{k}c{c}" for c in range(len(step["calls"]))]
             words = "\n\n".join(_cut(step.get(f)) for f in ("reasoning", "text") if step.get(f))
-            pending = [{"role": "tool", "tool_call_id": i, "content": "[result not kept]"} for i in ids]
+            pending = [{"role": "tool", "tool_call_id": i, "content": NOT_KEPT} for i in ids]
             calls = [
                 {
                     "id": i,
@@ -354,19 +622,12 @@ def _calls(turn: dict, n: int) -> list[list[dict]]:
             groups.append([{"role": "assistant", "content": markers.neutralise(words), "tool_calls": calls}, *pending])
             pending = list(pending)
         elif step.get("kind") == "tool" and pending:
-            m = pending.pop(0)
-            lines = [f"failed: {_cut(step['error'])}"] if step.get("error") else []
-            lines += [f"did: {d}" for d in step.get("did") or []]
-            if lines:
-                m["content"] = "[result not kept]\n" + markers.neutralise("\n".join(lines))
-    kept, size, full = [], 0, False
+            pending.pop(0)["content"] = _result(step)
+    kept, size = [], 0
     for g in reversed(groups):
         cost = len(json.dumps(g, ensure_ascii=False))
-        full = full or bool(kept and size + cost > DETAILS_CHARS)
-        # A group with a note stays whatever the size: the notes are what the task kept of its pages (bounded,
-        # tools/notes.py), so a request continued after the step limit or Stop still has them.
-        if full and not any(c["function"]["name"] == task_notes.NAME for c in g[0]["tool_calls"]):
-            continue
+        if kept and size + cost > DETAILS_CHARS:
+            break
         kept.insert(0, g)
         size += cost
     if len(kept) < len(groups):
@@ -375,68 +636,31 @@ def _calls(turn: dict, n: int) -> list[list[dict]]:
     return kept
 
 
+def turn_notes(turn: dict) -> list[dict]:
+    """What the request's model kept at its cuts and at the step limit, as a later request sees it: one message of
+    the harness's, before the answer."""
+    text = str(turn.get("notes") or "").strip()
+    return [{"role": "user", "content": TURN_NOTES.format(text=markers.neutralise(text))}] if text else []
+
+
 def shown_turn(turn: dict, n: int) -> list[dict]:
     """One kept turn as later requests see it. An answer comes after its request's tool calls, the way the model
     made them, and alone in its own message: a "[sha's record …]" block written after the answer, in its message,
     was copied by the model into an answer the person saw (2026-11-29). Without the calls an answer has no trace of
     where it came from: asked "how did you find that out?" about a date found in an email, the model said it had
-    made it up (2026-11-29). A turn kept before its steps were shows its record (`did_note`)."""
+    made it up (2026-11-29). Its notes come before the answer (`turn_notes`): what a request that ran out of steps
+    or was stopped had found. A turn kept before its steps were shows its record (`did_note`)."""
     if turn["role"] != "assistant":
         return [{"role": turn["role"], "content": turn["content"]}]
     if not turn.get("steps"):
-        return [{"role": "assistant", "content": turn["content"] + did_note(turn.get("record"))}]
-    return [m for g in _calls(turn, n) for m in g] + [{"role": "assistant", "content": turn["content"]}]
+        return [*turn_notes(turn), {"role": "assistant", "content": turn["content"] + did_note(turn.get("record"))}]
+    calls = [m for g in _calls(turn, n) for m in g]
+    return [*calls, *turn_notes(turn), {"role": "assistant", "content": turn["content"]}]
 
 
 def cost(turns: list[dict]) -> int:
     """The kept turns' tokens as the model reads them, their tool calls included."""
     return estimate([m for i, t in enumerate(turns) for m in shown_turn(t, i)])
-
-
-def pace(task: list[dict], state, window: int, prompt: int) -> bool:
-    """Before a model call: cut older pages in the stored task, or say they're cut next (SPEC §4 "Tasks are
-    episodes"). `state`: the run's TaskState; `prompt`: the tokens of the whole request as built now, tool
-    definitions included. Returns whether `task` changed.
-
-    Past TASK_SHARE of the window, every page and screenshot but the newest KEEP_PAGES becomes a stub, once, in the
-    task itself: later pages stay whole and nothing earlier changes until the task crosses again, so between
-    crossings the prompt only grows at its end. Re-stubbing the whole task every step slid the kept window with
-    each new page, and the middle of the prompt changed every step; a model whose cache rolls back only to
-    message starts read 12-20k tokens again each step. Stubbing just enough of the oldest did the same (~75k
-    tokens a step on evri.com).
-
-    A crossing waits until the model has had one call with the notice (NOTICE, past NOTICE_SHARE), so it can note
-    what it needs first; not when that call wouldn't fit the window with its reply. One notice per crossing; a
-    pass takes the notice out with the pages it cuts, so the task holds at most one."""
-    whole = sum(m.get("_kind") in PAGES for m in task)
-    size = estimate(task)
-    changed = False
-    if size > window * TASK_SHARE and whole > KEEP_PAGES and (state.notice_read or prompt + REPLY_TOKENS > window):
-        stub_pages(task)
-        state.noticed = state.notice_read = False
-        state.stub_passes += 1
-        size, whole, changed = estimate(task), KEEP_PAGES, True
-    if not state.noticed and whole and size > window * NOTICE_SHARE:
-        task.append({"role": "user", "content": NOTICE, "_kind": "notice"})
-        state.noticed = changed = True
-    return changed
-
-
-def stub_pages(task: list[dict]) -> None:
-    """In place: every page result and screenshot but the newest KEEP_PAGES becomes a one-line stub, and the
-    notice goes. Notes (`note` calls) and everything else stay."""
-    pages = [i for i, m in enumerate(task) if m.get("_kind") in PAGES]
-    for i in pages[: max(0, len(pages) - KEEP_PAGES)]:
-        m = task[i]
-        if m.get("_kind") == "image":
-            task[i] = {"role": "user", "content": "[an earlier screenshot, no longer shown]", "_kind": "stub"}
-        else:
-            first = (m.get("content") or "").splitlines()[:3]
-            stub = STUB + " ".join(first)[:200]
-            if m.get("_skill"):  # the skill added with it stays (SPEC §3.5 "Skills")
-                stub += "\n\n" + m["_skill"]
-            task[i] = {**m, "content": stub, "_kind": "stub"}
-    task[:] = [m for m in task if m.get("_kind") != "notice"]
 
 
 def strip(m: dict) -> dict:
@@ -453,13 +677,16 @@ def record_turn(
     answer: str,
     record: list[str] | None = None,
     steps: list[dict] | None = None,
+    notes: list[str] | None = None,
 ) -> dict:
     """One exchange in topic `topic`. `record`: what the request changed (SPEC §4 "What a request did"); `steps`:
-    its model calls and tool calls (§4 "Request details"); both shown with the answer to later requests in the
+    its model calls and tool calls (§4 "Request details"); `notes`: what its model kept at each cut and at the
+    step limit (§4 "Notes"), the newest TURN_NOTES_CHARS; all shown with the answer to later requests in the
     topic."""
     conv = account.load_context()
     now = time.time()
     stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    kept = "\n\n".join(n for n in notes or [] if n)[-TURN_NOTES_CHARS:]
     conv["turns"].extend(
         [
             {"role": "user", "content": user_text, "ts": stamp, "t": now, "topic": topic},
@@ -471,12 +698,16 @@ def record_turn(
                 "topic": topic,
                 **({"record": record[-MAX_RECORD:]} if record else {}),
                 **({"steps": steps} if steps else {}),
+                **({"notes": kept} if kept else {}),
             },
         ]
     )
     live = {e["n"] for e in topics.active(account)} | {topic}
     conv["turns"] = [t for t in conv["turns"] if t.get("topic") in live or turn_time(t) >= now - KEEP_TURNS]
     account.save_context(conv)
+    # Stored results last as long as turns that can name them (tools/results.py)
+    results.prune(account, topic)
+    results.sweep(account, {t["topic"] for t in conv["turns"] if isinstance(t.get("topic"), int)})
     return conv
 
 

@@ -358,4 +358,4 @@ def test_the_prompt_in_details_says_what_was_in_view_cut_and_remembered(accounts
     assert "[You]\nask 0" in view["messages"][2]["text"] and "[sha]\nanswer 0" in view["messages"][2]["text"]
     assert labels[-2:] == ["sha's notes on this topic (memory)", "This message"] and len(labels) == 7
     assert "Alfama" in view["messages"][-2]["text"] and view["messages"][-1]["text"] == "and the hotel?"
-    assert view["tools"] == ["web_search", "topic_read"] and view["tokens"] > 10_000
+    assert view["tools"] == ["web_search", "topic_read"] and view["tokens"] > 5_000

@@ -314,7 +314,7 @@ async def test_always_allow_in_a_topic_is_kept_for_its_later_runs(runner, agent,
     seen: dict = {}
     real = agent.solve
 
-    async def spy(account, text, quiet=False, job=None, links=None, record=None, report=None, topic=0, steps=None):
+    async def spy(account, text, quiet=False, job=None, links=None, record=None, report=None, topic=0, *rest):
         seen["topic"] = topic
         report.update(outcome="waiting", message="nothing")
         return "", text

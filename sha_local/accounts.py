@@ -200,8 +200,11 @@ class Account:
         if not self.history_days:
             return False
         cutoff = (time.time() if now is None else now) - self.history_days * 86400
+        from .tools import results
+
         changed = self._keep_log("transcript.jsonl", cutoff)
         changed = self._keep_log("audit.jsonl", cutoff) or changed
+        changed = results.older(self, cutoff) or changed
         conv = self.load_context()
         turns = [t for t in conv.get("turns", []) if not _before(t.get("t", t.get("ts")), cutoff)]
         topics = [e for e in conv.get("topics", []) if not _before(e.get("ts"), cutoff)]
@@ -212,18 +215,24 @@ class Account:
         return changed
 
     def clear_history(self) -> None:
-        """Delete the transcript, the audit, the conversation context and every topic, with whatever they were
-        checking on (SPEC §3.8.1). Sequence and topic numbers carry on."""
+        """Delete the transcript, the audit, the conversation context, the stored results and every topic, with
+        whatever they were checking on (SPEC §3.8.1). Sequence and topic numbers carry on."""
         from . import cards, topics
+        from .tools import results
 
         for name in ("transcript.jsonl", "audit.jsonl"):
             self.vault.rewrite(self.dir / name, [])
         (self.dir / "context.json").unlink(missing_ok=True)
+        results.clear(self)
         topics.clear(self)
         cards.clear(self)
 
     def forget_topic(self, n: int) -> None:
-        """Delete topic n's chat items from the transcript (the person's Delete topic, SPEC §4.1)."""
+        """Delete topic n's chat items from the transcript, and its stored results (the person's Delete topic,
+        SPEC §4.1)."""
+        from .tools import results
+
+        results.forget(self, n)
         path = self.dir / "transcript.jsonl"
         kept = []
         for line in self.vault.records(path):

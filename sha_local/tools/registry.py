@@ -3,7 +3,7 @@
 """Tool definitions and dispatch (SPEC §3.4).
 
 Definitions are static and in a fixed order, identical for every request and account, so they stay inside
-the cached prompt prefix (SPEC §4.2).
+the cached prompt prefix (SPEC §4).
 """
 
 from __future__ import annotations
@@ -29,12 +29,15 @@ log = logging.getLogger("sha.tools")
 class ToolResult:
     text: str
     images: list[Image] = field(default_factory=list)
-    kind: str = "text"  # "page" results (browser snapshots) may be cut later in a long task (SPEC §4)
+    kind: str = "text"  # "page": a page, an email, a file as the model reads it
     error: bool = False
     full: str = field(default="", repr=False)  # a page before it was cut to fit, for the harness's own checks
     # What it changed, in one line, when it did (sent, saved, clicked, typed): kept in the request's record
     # (SPEC §4 "What a request did"). Empty: it only read.
     did: str = ""
+    # The stored result this one is, when it's one read again (`result_read`): cut later, its stub names that
+    # handle and nothing is stored twice (SPEC §4 "Results are stored whole"). Empty: the agent stores it.
+    handle: str = ""
 
 
 MAX_DID = 300  # characters of one line of a request's record
@@ -103,12 +106,6 @@ class TaskState:
     report: dict | None = None
     skills: set[str] = field(default_factory=set)  # skills read or added in this run (sha_local/skills.py)
     photos: list[Image] = field(default_factory=list)  # photos the person sent in this run, in order ("photo 1")
-    # A long task's pages (SPEC §4 "Tasks are episodes", context.pace): the notice that older pages are cut next
-    # was given in this crossing, and a model call has read it; the stub passes so far; the characters noted.
-    noticed: bool = False
-    notice_read: bool = False
-    stub_passes: int = 0
-    notes_chars: int = 0
 
 
 @dataclass
@@ -161,6 +158,11 @@ class Registry:
 
     def names(self) -> list[str]:
         return sorted(self._tools)
+
+    def shows(self, name: str) -> bool:
+        """The tool's results show outside content (`Tool.shows`)."""
+        tool = self._tools.get(name)
+        return bool(tool and tool.shows)
 
     async def call(self, name: str, raw_args: str | dict, ctx: ToolContext) -> ToolResult:
         tool = self._tools.get(name)

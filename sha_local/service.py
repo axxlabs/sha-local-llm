@@ -31,7 +31,7 @@ from .tools import (
     google,
     mail,
     memory,
-    notes,
+    results,
     trust,
     web,
 )
@@ -60,7 +60,7 @@ class Service:
         self.key = load_or_create_instance_key(self.vault, data / "keys" / "instance.key")
         self.accounts = Accounts(self.vault)
         self.registry = Registry()
-        for module in (web, memory, notes, mail, calendar, drive, background, conversation, skills):
+        for module in (web, memory, results, mail, calendar, drive, background, conversation, skills):
             module.register(self.registry)
         self.browser = browser_pool.BrowserPool(config.browser_url)
         self.llm = LLM(config.llm_url, config.llm_model)

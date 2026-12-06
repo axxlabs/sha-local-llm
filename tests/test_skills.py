@@ -86,11 +86,13 @@ async def test_the_added_skill_reaches_the_model_and_survives_shortening(agent, 
     sent = [m for m in llm.requests[1]["messages"] if m["role"] == "tool"]
     assert "[sha added the whatsapp skill for this step]" in sent[0]["content"]
     task = [
-        {"role": "tool", "content": "PAGE " * 3000 + "\n\n" + "S", "_kind": "page", "_skill": "SKILL TEXT"},
-        *({"role": "tool", "content": "PAGE " * 3000, "_kind": "page"} for _ in range(3)),
+        {"role": "user", "content": "go"},
+        {"role": "tool", "content": "PAGE " * 3000 + "\n\n" + "S", "_handle": "r1", "_skill": "SKILL TEXT"},
+        {"role": "assistant", "content": "", "tool_calls": []},
     ]
-    context.stub_pages(task)
-    assert task[0]["content"].startswith(context.STUB) and "SKILL TEXT" in task[0]["content"]
+    prompt = context.Prompt(lambda first: list(first), task, 100_000)
+    assert context.cut(prompt)["results"] == ["r1"]  # the result goes, the skill added with it stays
+    assert task[1]["content"].startswith("[result r1, cut.") and task[1]["content"].endswith("SKILL TEXT")
 
 
 def test_markers_from_outside_lose_their_shape():

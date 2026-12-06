@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from sha_local import topics
+from sha_local import context, topics
 from sha_local.accounts import Accounts
 from sha_local.agent import Agent
 from sha_local.config import Config
@@ -65,6 +65,8 @@ class FakeLLM:
         self.titles: list[list[dict]] = []  # the hidden title requests (SPEC §7.4 "Folding"), kept apart
         self.permissions_first = True  # add the empty permissions_request a task starts with (SPEC §3.4)
         self.topic_reply = "Test title"  # the reply to them: a title, and maybe a memory entry (SPEC §5.4)
+        self.asked_notes: list[list[dict]] = []  # the harness's questions before a cut and at the step limit
+        self.notes_reply = "NONE"  # the reply to them: the notes (SPEC §4 "Notes")
 
     def answer(self, text: str) -> None:
         self.script.append(Reply(text))
@@ -91,7 +93,10 @@ class FakeLLM:
         if tool_choice == "none" and "TITLE:" in str(messages[-1].get("content")):  # a title: not part of the script
             self.titles.append(messages)
             return Reply(self.topic_reply)
-        self.requests.append({"messages": messages, "tools": tools})
+        if tool_choice == "none" and str(messages[-1].get("content")) in (context.BEFORE_CUT, context.AT_LIMIT):
+            self.asked_notes.append(messages)
+            return Reply(self.notes_reply)
+        self.requests.append({"messages": messages, "tools": tools, "tool_choice": tool_choice})
         await asyncio.sleep(0)
         reply = self.script.pop(0) if self.script else Reply("(script ended)")
         if isinstance(reply, Exception):  # the model server's failure

@@ -227,7 +227,7 @@ async def close_cookie_banner(session, ctx: ToolContext, result: ToolResult) -> 
     log.info("closed a cookie banner")
     head = result.text.split("### Page", 1)[0]
     result.text = (
-        f'[sha: a cookie banner was over this page; it was closed with "{label}". This is the page now.]\n\n'
+        f'(A cookie banner was over this page; sha closed it with "{label}". This is the page now.)\n\n'
         + head
         + "### Page"
         + snap.text.split("### Page", 1)[1]

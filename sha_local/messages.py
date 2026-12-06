@@ -8,6 +8,8 @@ STOPPED = "Stopped."
 NOTHING_TO_STOP = "Nothing is running."
 MODEL_DOWN = "My language model isn't running right now, so I can't answer. Try again in a minute."
 MODEL_FAILED = "My language model couldn't load on this computer. Choose another in Settings → Model."
+# The prompt outgrew the model's window and nothing more could be cut from it (SPEC §3.3): not "model down"
+TOO_LONG = "This is more than my model can hold at once. Ask for less, or start a new topic."
 
 
 def load_failed(model: str, back: str) -> str:
@@ -106,7 +108,7 @@ TOOL_LABELS = {
     "browser_human_check": "human check",
     "current_time": None,
     "message_user": None,
-    "note": "notes",
+    "result_read": "earlier results",
 }
 TOOL_GROUPS = (
     ("browser_", "browser"),
@@ -170,7 +172,7 @@ CALL_WORDS = {
     "check_result": lambda a: CHECKED.get(str(a.get("outcome", "")).strip().lower(), "Checked"),
     "browser_login": lambda a: "Signed in",
     "browser_human_check": lambda a: "Asked you to do a human check",
-    "note": lambda a: "Took a note",
+    "result_read": lambda a: f"Read result {str(a.get('id', '')).strip()} again",
 }
 
 

@@ -8,12 +8,14 @@ send it to the background (a schedule: it wakes up on its own, inside the topic)
 topic's title, state and schedule live:
 
     {"next": N, "topics": {"<n>": {"n", "title", "first", "created", "last", "state", "seen", "news"?,
-                                    "open_card"?, "question"?, "allowed"?, "schedule"?}}}
+                                    "open_card"?, "question"?, "allowed"?, "schedule"?, "shown_from"?, "cut"?}}}
 
 `state`: "" (a plain topic), "scheduled" (it wakes on its own), "waiting" (it waits on the person: a question or
 a card), "done" or "failed" (its schedule ended). `last`: when its last message was; `news`: the number of its
 latest item new to the person (sha's message or card); `open_card`: the card waiting on the person, written only by
-cards.py. The app is told every change with a `topic` item, and gets every topic at each sync: what the screen
+cards.py; `shown_from`: where the turns the model is shown start, after the first exchange, once the topic was
+cut (context.fit_topic), and `cut`: how many hidden turns the person was told of. The app is told every change
+with a `topic` item, and gets every topic at each sync: what the screen
 shows now comes from here, never from the app's cache (SPEC §6.6).
 """
 
