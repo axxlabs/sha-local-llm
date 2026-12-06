@@ -195,6 +195,20 @@ ITEM = (
     "{instruction}\n\nItem: {item}"
 )
 LAST_STEP = "[sha: last step. Reply now with what was found.]"
+# A `for_each` whose items ended early, as its parent reads it
+ITEMS_LEFT = "Stopped at item {n} of {of}: {why}. Items {n} to {of} weren't done."
+WROTE = "the user sent a new message"
+NO_STEPS = "the request ran out of steps"
+
+
+class Interrupted(Exception):
+    """The person wrote while a child ran (SPEC §3.3): the child ends, and its parent reads the message next."""
+
+
+class OutOfSteps(Exception):
+    """The tree's model calls are spent (SPEC §3.3 "Step limits")."""
+
+
 OUT_OF_STEPS = "ran out of steps"
 # Why an item didn't finish, as its parent reads it (`ChildResult.reason`)
 ITEM_FAILED = {
@@ -220,9 +234,9 @@ class Run:
     parent: Run | None = None  # an item of a `for_each`: the run it's part of
     sub: dict | None = None  # an item's place among the others ({"n", "of", "item"})
     calls: int = 0  # its model calls so far: its steps
-    cuts: int = 0  # cuts of its prompt so far, its items' included
     bar: dict = field(default_factory=dict)  # its prompt at its latest call, for the context bar (SPEC §7.4)
     line: str = ""  # its `for_each` call's line in the chat, while that call runs: its items' lines go under it
+    line_end: str = ""  # what that line says at the end, when its items stopped early
 
     @property
     def kind(self) -> str:
@@ -858,11 +872,15 @@ class Agent:
             shrink=shrink if topic and not wake else None,
             notes=notes if notes is not None else [],
         )
-        given = (
-            {"topic": topic, "root": kind, "record": kept if kept is not None else [], "photos": photos_sent}
-            if after is None
-            else {"root": kind}
-        )
+        live = self.session(account)
+        given: dict = {"root": kind}
+        if after is None:
+            # One budget for everything under it (SPEC §3.3 "Step limits"): its own steps and one full for_each
+            calls = each.tree_calls(self.config.max_model_calls)
+            given.update(topic=topic, record=kept if kept is not None else [], photos=photos_sent)
+            given.update(budget=scopes.Budget(calls))
+        if not quiet:  # the person may write to it: anything under it ends for their message (`_model`)
+            given.update(message=lambda: bool(live.inbox))
         run = self._spawn(kind, account, prompt, record, after=after, report=report, **given)
         ctx = run.ctx
         if out is not None:
@@ -874,11 +892,11 @@ class Agent:
         elif wake:
             addresses.remember(ctx.task.seen_urls, " ".join(background.links_of(account, topic)))
 
-        retried: set[str] = set()  # the page-state checks that already sent a draft back (SPEC §3.5.1): once each
         asked_report = False  # a background check was asked once to call check_result (SPEC §3.4)
-        can_sign_in = "browser_login" in self.registry.names()
         unsent = False  # the model's last reply wasn't sent: the person wrote again (SPEC §3.3)
         for _ in range(self.config.max_model_calls):
+            if ctx.task.budget.left <= 0:  # its items spent what the tree had
+                break
             extras, self.session(account).inbox = (
                 ([], self.session(account).inbox)
                 if quiet
@@ -909,14 +927,7 @@ class Agent:
                     prompt.add({"role": "assistant", "content": answer})
                     unsent = True
                     continue
-                draft = checks.Draft(ctx.task, can_sign_in)
-                failed = next((c for c in checks.CLAIM_CHECKS if c.name not in retried and c.failed(draft)), None)
-                if failed:
-                    retried.add(failed.name)
-                    log.info(failed.log)
-                    await record({"kind": "check", "name": failed.name})
-                    prompt.add({"role": "assistant", "content": answer})
-                    prompt.add({"role": "user", "content": failed.retry_for(draft)})
+                if await self._claim_check(run, answer):
                     continue
                 if report is not None and not report and not asked_report:
                     # A check reports what it found with check_result (SPEC §3.4): a tool call, not words to parse.
@@ -992,7 +1003,13 @@ class Agent:
         """One model call of a run, and the request it was given. Before it, the prompt is cut if it's past its
         budget (`_cut`). A prompt the server refuses as too long (its estimate was low, the window smaller than
         thought) is cut and sent again; if nothing is left to cut, `context.TooLong`. Never "model down"."""
-        prompt = run.prompt
+        prompt, tree = run.prompt, run.ctx.task.tree
+        # What comes from above, read here, at any depth (SPEC §3.3): the person's message ends a child, so its
+        # parent reads it next (the parent's own loop takes it in); and the tree's budget.
+        if run.parent is not None and tree.message():
+            raise Interrupted
+        if tree.budget.left <= 0:
+            raise OutOfSteps
         prompt.window = await self.llm.context_tokens(self.config.context_tokens)
         if prompt.due():
             await self._cut(run)
@@ -1017,6 +1034,7 @@ class Agent:
         kind = f"{run.kind} {'step' if run.called else 'first'}"
         run.called = True
         run.calls += 1
+        tree.budget.take()
         self.cache.add(kind, reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
         await run.record(model_record(self.llm.model, reply))
         await self._bar(run, reply, msgs)
@@ -1047,7 +1065,7 @@ class Agent:
             **(live.call_numbers(reply) if reply is not None else {}),
             "step": main.calls,
             "steps": self.config.max_model_calls,
-            "cuts": main.cuts,
+            "cuts": main.ctx.task.cuts,
             "kept": main.store.count,
             "model": self.llm.model,
             **({"sub": {"n": run.sub["n"], "of": run.sub["of"]}} if run.sub and reply is not None else {}),
@@ -1056,6 +1074,21 @@ class Agent:
             await self.out.context(run.account, value)
         except Exception:  # the bar is never a reason for a task to fail
             logs.failed(log, "context bar not sent")
+
+    async def _claim_check(self, run: Run, answer: str) -> bool:
+        """The end-of-run checks (SPEC §3.5.1), for any run that answers: the first that fails and hasn't spoken
+        in this tree sends the draft back, once. True when it did: the run goes on."""
+        task = run.ctx.task
+        draft = checks.Draft(task, "browser_login" in self.registry.names())
+        failed = next((c for c in checks.CLAIM_CHECKS if c.name not in task.checked and c.failed(draft)), None)
+        if failed is None:
+            return False
+        task.checked.add(failed.name)
+        log.info(failed.log)
+        await run.record({"kind": "check", "name": failed.name})
+        run.prompt.add({"role": "assistant", "content": answer})
+        run.prompt.add({"role": "user", "content": failed.retry_for(draft)})
+        return True
 
     async def _notes(self, run: Run, question: str) -> str:
         """Ask the model what to keep (before a cut: `context.BEFORE_CUT`; at the step limit: `AT_LIMIT`), at the
@@ -1091,7 +1124,7 @@ class Agent:
             prompt.add({"role": "user", "content": context.TASK_NOTES.format(text=kept), "_kind": "notes"})
         if not done:
             return {}
-        (run.parent or run).cuts += 1
+        run.ctx.task.cuts += 1  # the tree's: an item's cut counts on its parent's bar
         log.info(
             "prompt cut: %d results, turns %s, %d → %d tokens",
             len(done["results"]),
@@ -1147,8 +1180,9 @@ class Agent:
             # updated where it is: what its items did is under it already.
             under = run.parent.line if run.parent else ""
             called = {**_args(call.arguments), **({"url": result.url} if result.url else {})}  # the address opened
+            said_end, run.line_end = run.line_end, ""
             if line:
-                ended = messages.call_line(call.name, called, result.error)
+                ended = said_end or messages.call_line(call.name, called, result.error)
                 await self.out.act_state(account, line, ended, failed=result.error)
             elif did:
                 for said in did:
@@ -1193,6 +1227,11 @@ class Agent:
             for n, item in enumerate(items, 1):
                 await self.out.act_state(parent.account, line, messages.each_progress(n, of))
                 done = await self._item(parent, {"n": n, "of": of, "item": item[:120]}, item, instruction)
+                left = WROTE if done.outcome == scopes.STOPPED else NO_STEPS if done.reason == "tree_limit" else ""
+                if left:  # the rest don't start: the parent reads the message, or ends, next
+                    parent.line_end = messages.each_stopped(n - 1, of)
+                    out.append(ITEMS_LEFT.format(n=n, of=of, why=left))
+                    return ToolResult("\n\n".join(out), error=n == 1)
                 failed += not done.ok
                 why = ITEM_FAILED.get(done.reason, done.reason)
                 out.append(f"{n}. {item}\n{done.text if done.ok else 'failed: ' + why}")
@@ -1244,6 +1283,8 @@ class Agent:
                     text = messages.split_replies(reply.content or "")[0].strip()
                     if not text:
                         return done(scopes.ERROR, reason="step_limit" if last else "no_result")
+                    if not last and await self._claim_check(run, text):
+                        continue
                     whole = done(scopes.OK, text)
                     if len(whole.text) <= each.ITEM_CHARS:
                         return whole
@@ -1253,6 +1294,10 @@ class Agent:
                     handle = parent.store.put(each.NAME, item, whole.text)
                     return done(scopes.OK, whole.text[: each.ITEM_CHARS] + each.CUT.format(handle=handle))
                 await self._tools(run, reply)
+        except Interrupted:
+            return done(scopes.STOPPED, reason="message")
+        except OutOfSteps:
+            return done(scopes.ERROR, reason="tree_limit")
         except context.TooLong:
             return done(scopes.ERROR, reason="too_long")
         except (ModelUnavailable, asyncio.CancelledError):

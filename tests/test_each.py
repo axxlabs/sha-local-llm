@@ -11,7 +11,7 @@ import json
 import pytest
 
 from sha_local import context, messages, topics
-from sha_local.agent import LAST_STEP
+from sha_local.agent import LAST_STEP, NEW_MESSAGE
 from sha_local.llm import ModelUnavailable
 from sha_local.policy import addresses
 from sha_local.tools import each, results
@@ -285,7 +285,8 @@ async def test_an_items_card_shows_in_the_parents_topic_and_always_allow_carries
         assert state.allowed is one.allowed and "email:sam@example.com" in state.allowed
         assert state.seen_urls is one.seen_urls and state.opened_hosts is one.opened_hosts
         assert state.secrets is one.secrets
-    assert one.page_url == "" and two.ref_lines == {} and two.skills == set()  # its own page, as if nothing was open
+    assert one.page is two.page and one.page is parent.page  # one browser, one page
+    assert two.skills == set() and two.skills is not parent.skills  # its own reading
     sub = item_requests(llm)[-1]["messages"]
     assert "hunter22" not in str(sub) and "hunter22" not in str(llm.requests[-1]["messages"])  # hidden in both
 
@@ -399,3 +400,99 @@ async def test_stop_says_where_the_calls_line_ended(agent, llm, chat, items, acc
     await agent.stop(person(accounts))
     await settle(agent)
     assert chat.lines[-1] == {"state": chat.lines[0]["id"], "text": "Stopped after 1 of 3 items"}
+
+
+# ---- what comes from above: the person's message, the tree's budget, its once-only guards
+
+
+async def test_a_message_during_an_item_ends_it_and_the_parent_reads_it_next(agent, llm, chat, items, accounts):
+    """SPEC §3.3: "no, not those" doesn't wait for twenty items. The item running ends, the rest don't start, and
+    the parent's next call has the message."""
+    fe = person(accounts)
+
+    async def interrupt(args, ctx):
+        await agent.inbound(fe, "stop, only the first one", topic=ctx.task.topic)
+        return ToolResult("read")
+
+    agent.registry.add(Tool("interrupt", "", params(), interrupt))
+    llm.call("for_each", items=["11", "12", "13"], instruction="Read the order.")
+    llm.call("order", id="11")
+    llm.answer("11 read")
+    llm.call("interrupt")  # in item 2: the person writes while it runs
+    llm.answer("Only the first, then: £11.50.")
+    await say(agent, "read my orders")
+    await settle(agent)
+    assert chat.texts()[-1] == "Only the first, then: £11.50."
+    assert len(item_requests(llm)) == 3  # item 1's two calls, item 2's one; item 3 never started
+    last = llm.requests[-1]["messages"]
+    result, said = last[-2], last[-1]
+    assert result["role"] == "tool" and result["content"] == (
+        "1. 11\n11 read\n\nStopped at item 2 of 3: the user sent a new message. Items 2 to 3 weren't done."
+    )
+    assert said["role"] == "user" and said["content"] == NEW_MESSAGE.format(text="stop, only the first one")
+    assert {"state": chat.lines[0]["id"], "text": messages.each_stopped(1, 3)} in chat.lines
+    assert fe.load_context()["turns"][-1]["record"] == ["order: Opened order 11"]
+
+
+async def test_a_message_that_cancels_an_items_card_ends_the_item_too(agent, llm, chat, items, accounts):
+    """The card's result tells the item a message follows; the item can't read it, so it ends and its parent does."""
+    fe = person(accounts)
+    llm.call("for_each", items=["1", "2"], instruction="Save it.")
+    llm.call("memory_add", text="Orders mugs in pairs")
+    llm.answer("Left the orders alone.")
+    await say(agent, "go through my orders")
+    card = await chat.next()
+    assert "Orders mugs in pairs" in card.text
+    await agent.inbound(fe, "no, leave them", topic=agent.session(fe).topic)
+    await settle(agent)
+    assert chat.states[-1][1] == "cancelled" and not fe.load_memory()
+    assert len(item_requests(llm)) == 1  # the item never went on; item 2 never started
+    last = llm.requests[-1]["messages"]
+    assert last[-2]["content"] == "Stopped at item 1 of 2: the user sent a new message. Items 1 to 2 weren't done."
+    assert last[-1]["content"] == NEW_MESSAGE.format(text="no, leave them")
+    assert chat.texts()[-1] == "Left the orders alone."
+
+
+async def test_one_budget_for_the_tree(agent, llm, chat, items, monkeypatch):
+    """SPEC §3.3 "Step limits": an item's calls come off the request's total, and a second for_each has what the
+    first left."""
+    monkeypatch.setattr(each, "tree_calls", lambda own: 7)
+    llm.call("for_each", items=["1", "2"], instruction="Read the order.")  # 1
+    for n in ("1", "2"):
+        llm.call("order", id=n)  # 2, 4
+        llm.answer(f"{n} read")  # 3, 5
+    llm.call("for_each", items=["3", "4"], instruction="Read the order.")  # 6
+    llm.call("order", id="3")  # 7: the last the tree has
+    await say(agent, "read my orders")
+    await settle(agent)
+    assert chat.texts()[-1] == messages.TOO_MANY_STEPS and len(llm.requests) == 7
+    assert chat.lines[-1]["text"] == messages.each_stopped(0, 2)
+
+
+async def test_once_per_run_guards_and_end_checks_are_the_trees(agent, llm, chat, items, accounts):
+    """SPEC §3.5.1: an item that ends on an "are you human?" page is sent back like a request is; the next items,
+    and the parent, aren't asked again."""
+    fe = person(accounts)
+
+    async def blocked(args, ctx):
+        ctx.task.page_url, ctx.task.challenge_page, ctx.task.browsed = "https://shop.example/", "shop.example", True
+        return ToolResult("Verify you are human")
+
+    async def none(args, ctx):
+        return ToolResult("")
+
+    agent.registry.add(Tool("blocked", "", params(), blocked))
+    agent.registry.add(Tool("browser_login", "", params(), none))  # the browser is there
+    llm.call("for_each", items=["1", "2"], instruction="Read the order.")
+    llm.call("blocked")
+    llm.answer("1: couldn't read it")
+    llm.answer("1: the site wants a human check")  # after the check sent its draft back
+    llm.call("blocked")
+    llm.answer("2: the same")
+    llm.answer("Neither could be read.")
+    await say(agent, "read my orders")
+    await settle(agent)
+    assert chat.texts()[-1] == "Neither could be read."
+    sent_back = [e for e in fe.read_transcript() if e.get("kind") == "check"]
+    assert [(e["name"], (e.get("sub") or {}).get("n")) for e in sent_back] == [("challenge", 1)]
+    assert "browser_human_check" in item_requests(llm)[2]["messages"][-1]["content"]

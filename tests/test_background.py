@@ -579,3 +579,22 @@ def test_a_paused_or_stopped_schedule_isnt_scheduled(accounts):
     background.stop(fe, n)
     entry = topics.get(fe, n)
     assert not topics.scheduled(entry) and entry["state"] == "" and "schedule" not in topics.for_app(entry)
+
+
+async def test_the_run_after_a_wakeup_has_the_steps_the_wakeup_left(runner, agent, llm, chat, accounts, monkeypatch):
+    """SPEC §3.3 "Step limits": a wakeup and the topic's run after it are one tree, with one budget."""
+    from sha_local.tools import each
+
+    monkeypatch.setattr(each, "tree_calls", lambda own: 3)
+    fe = person(accounts)
+    waiting_topic(fe)
+    idle(agent)
+    llm.call("current_time")
+    llm.call("check_result", outcome="waiting", message="nothing yet")
+    llm.call("current_time")  # the run after it: the tree's last call
+    llm.answer("never asked for")
+    await runner.tick()
+    await settle(agent)
+    assert len(llm.requests) == 3
+    after = [e for e in fe.read_transcript() if e.get("job") == "review"]
+    assert [e.get("ended") for e in after] == ["step_limit"]

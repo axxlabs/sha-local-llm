@@ -165,18 +165,18 @@ TABLE: dict[str, dict[str, str]] = {
     "short_urls": _ALL,
     "opened_hosts": _ALL,
     # Tree
-    "root": _row(FRESH, FRESH, FRESH, COPIED),
+    "root": _TREE,
     "record": _AFTER,  # what a wakeup and the run after it changed is one record
     "secrets": _AFTER,
     "budget": _AFTER,  # the run after a wakeup has what the wakeup left
     "photos": _TREE,
-    "message": _OWN,
-    "login_tried": _OWN,
-    "human_check_offered": _OWN,
-    "human_check_asked": _OWN,
-    "checked": _OWN,
-    "browsed": _OWN,
-    "cuts": _OWN,
+    "message": _TREE,
+    "login_tried": _TREE,
+    "human_check_offered": _TREE,
+    "human_check_asked": _TREE,
+    "checked": _TREE,
+    "browsed": _TREE,
+    "cuts": _TREE,
     # Own
     "topic": _row(FRESH, FRESH, COPIED, COPIED),
     "kind": _OWN,

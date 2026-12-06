@@ -22,6 +22,14 @@ ITEM_STEPS = 8  # model calls one item may take; the last must answer
 ITEM_CHARS = 1_500  # of one item's result: twenty fit in less than two pages
 CUT = " …(cut by sha; whole in {handle})"  # ends a longer one: `result_read` reads the handle
 MAX_ITEM = 500  # characters of one item as given
+
+
+def tree_calls(own: int) -> int:
+    """The model calls a request or wakeup has for everything under it (SPEC §3.3 "Step limits"): its own steps
+    and one full `for_each`. Every call at any depth takes one; a second `for_each` has what the first left."""
+    return own + MAX_ITEMS * ITEM_STEPS
+
+
 MAX_INSTRUCTION = 2_000
 
 
