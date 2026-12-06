@@ -2,10 +2,13 @@
 # Copyright (C) 2026 Axxlabs Limited
 """The agent loop (SPEC §3.3): one continuous chat per account, tasks, approvals, commands.
 
-A run (a request, a topic's wakeup, one item of a `for_each`) is a `Run`: its prompt, a log that only grows at
-its end and is cut rarely (`context.Prompt`, SPEC §4), its tools' state, and where its records go. The loops
-share two steps: `_model` (keep the prompt within the window, call the model, take a refused prompt as a reason
-to cut, never as the model being down) and `_tools` (run a reply's tool calls, store each result whole)."""
+A run (a request, a topic's wakeup, the topic's run after one, one item of a `for_each`) is a `Run`: its prompt, a
+log that only grows at its end and is cut rarely (`context.Prompt`, SPEC §4), its tools' state, and where its records
+go. Every run is started in one place (`_spawn`), its state built from one table (tools/scopes.py: what's the
+browser's, the topic's, the tree's and the run's own), and gives back one shape of result (`scopes.ChildResult`).
+The loops share two steps: `_model` (read what comes from above: the person's message, the tree's budget; keep the
+prompt within the window, call the model, take a refused prompt as a reason to cut, never as the model being down)
+and `_tools` (run a reply's tool calls, store each result whole)."""
 
 from __future__ import annotations
 
@@ -20,7 +23,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from . import actions, checks, context, grants, live, logs, messages, skills, titles, topics
+from . import actions, cards, checks, context, grants, live, logs, messages, skills, titles, topics
 from .accounts import TASK, Account, Accounts
 from .approvals import Approvals
 from .config import Config
@@ -947,8 +950,8 @@ class Agent:
             if report:  # the check said what it found: it's over (SPEC §3.4)
                 return report.get("message", ""), text
         # What it found goes on to the next request (SPEC §3.3): asked at the end of its own prompt
-        if not quiet and (kept := await self._notes(run, context.AT_LIMIT)):
-            prompt.notes.append(kept)
+        if not quiet and (noted := await self._notes(run, context.AT_LIMIT)):
+            prompt.notes.append(noted)
         return out_of_steps(ctx.task.record), text
 
     def _spawn(
@@ -1268,6 +1271,7 @@ class Agent:
         run = self._spawn("item", parent.account, prompt, record, parent=parent, sub=sub, item=sub["n"])
         task = run.ctx.task
         before = len(task.record)
+        mine = cards.ITEM.set(sub["n"])  # a card it raises says which item's it is (cards.py)
 
         def done(outcome: str, text: str = "", reason: str = "") -> scopes.ChildResult:
             return scopes.result(outcome, text, reason, task.record[before:], task.secrets)
@@ -1306,6 +1310,8 @@ class Agent:
         except Exception:
             logs.failed(log, "a for_each item failed")
             return done(scopes.ERROR, reason="error")
+        finally:
+            cards.ITEM.reset(mine)
         return done(scopes.ERROR, reason="step_limit")
 
 

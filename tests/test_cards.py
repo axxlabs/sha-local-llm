@@ -112,3 +112,24 @@ def test_the_topic_record_has_what_the_screen_shows(accounts):
     topics.item_shown(account, {"t": "msg", "role": "sha", "text": "", "topic": n, "seq": 8, "ts": 500})
     app = topics.for_app(topics.get(account, n))
     assert app["last"] == 500 and app["news"] == 7 and app["open_card"] is None
+
+
+async def test_a_card_knows_the_run_and_the_item_that_raised_it(accounts):
+    """After a restart the run is gone: the record still says which request or wakeup the card belonged to, and
+    which item of its for_each."""
+    from sha_local.accounts import TASK
+
+    account = person(accounts)
+    n = topics.new(account)
+    cards.open_card(account, "c0", n, "action", "Outside a run?")
+    run, item = TASK.set("ab12cd34ef56"), cards.ITEM.set(3)
+    try:
+        cards.open_card(account, "c1", n, "action", "Fill?")
+    finally:
+        TASK.reset(run)
+        cards.ITEM.reset(item)
+    assert "run" not in cards.get(account, "c0") and "item" not in cards.get(account, "c0")
+    assert cards.get(account, "c1")["run"] == "ab12cd34ef56" and cards.get(account, "c1")["item"] == 3
+    assert await Approvals(Out()).reconcile(account) == 2
+    closed = cards.get(account, "c1")
+    assert closed["state"] == "stopped" and closed["run"] == "ab12cd34ef56" and closed["item"] == 3

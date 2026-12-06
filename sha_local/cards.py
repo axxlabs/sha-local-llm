@@ -2,18 +2,26 @@
 # Copyright (C) 2026 Axxlabs Limited
 """Approval cards' states, kept on disk (SPEC §5.3 "A card's life"): `cards.json` per person.
 
-    {"cards": {"<id>": {"id", "topic", "kind", "title", "state", "opened", "closed"?}}}
+    {"cards": {"<id>": {"id", "topic", "run"?, "item"?, "kind", "title", "state", "opened", "closed"?}}}
 
-`state`: "open", then one of CLOSED, once. This module is the only writer of the file and of a topic's
-`open_card`: a card is opened here before it's shown, and closed here before anything else happens (the task goes
-on, its state is published). A closed card's record stays, so a tap on it later gets its state back, in its topic.
+`state`: "open", then one of CLOSED, once ("expired" is in the protocol, §6.5; nothing closes a card that way: one
+that isn't answered waits). `run`: the request or wakeup that raised it (the id its transcript records carry), and
+`item`: which item of its `for_each`, so a card left by a run that's gone still says whose it was. This module is
+the only writer of the file and of a topic's `open_card`: a card is opened here before it's shown, and closed here
+before anything else happens (the task goes on, its state is published). A closed card's record stays, so a tap
+on it later gets its state back, in its topic.
 """
 
 from __future__ import annotations
 
 import time
+from contextvars import ContextVar
 
 from . import topics
+from .accounts import TASK
+
+# The item of a `for_each` that runs now, from 1 (agent.py sets it): a card raised meanwhile is that item's.
+ITEM: ContextVar[int] = ContextVar("sha_item", default=0)
 
 FILE = "cards.json"
 OPEN = "open"
@@ -42,8 +50,11 @@ def open_cards(account) -> list[dict]:
 
 
 def open_card(account, card_id: str, topic: int, kind: str, title: str) -> None:
+    """Open a card in its topic, for the run that raises it (read from where it's raised: the run's own task)."""
     cards = _load(account)
-    cards[card_id] = {"id": card_id, "topic": topic, "kind": kind, "title": title, "state": OPEN, "opened": _now()}
+    whose = {**({"run": run} if (run := TASK.get()) else {}), **({"item": item} if (item := ITEM.get()) else {})}
+    card = {"id": card_id, "topic": topic, **whose, "kind": kind, "title": title, "state": OPEN, "opened": _now()}
+    cards[card_id] = card
     _save(account, cards)
     if topic:
         topics.update(account, topic, lambda e: {**e, "open_card": card_id})

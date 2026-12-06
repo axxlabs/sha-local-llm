@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from sha_local import context, messages, topics
+from sha_local import cards, context, messages, topics
 from sha_local.agent import LAST_STEP, NEW_MESSAGE
 from sha_local.llm import ModelUnavailable
 from sha_local.policy import addresses
@@ -276,6 +276,10 @@ async def test_an_items_card_shows_in_the_parents_topic_and_always_allow_carries
     card = await chat.next()
     n = max(e["n"] for e in topics.all_topics(fe))
     assert "Orders mugs in pairs" in card.text and agent.session(fe).topic == n  # the parent's topic
+    # the card's record says which run and which item raised it (SPEC §5.3 "A card's life")
+    kept = cards.get(fe, card.card["id"])
+    assert kept["topic"] == n and kept["item"] == 1
+    assert kept["run"] == next(e["task"] for e in reversed(fe.read_transcript()) if e.get("kind") == "model")
     await say(agent, "ok", button=card.buttons[0].id)
     await settle(agent)
     assert chat.texts()[-1] == "Done." and [m["text"] for m in fe.load_memory()] == ["Orders mugs in pairs"]

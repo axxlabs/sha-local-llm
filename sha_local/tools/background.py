@@ -690,7 +690,7 @@ class Runner:
         for account in self.accounts.all():
             for entry in topics.all_topics(account):
                 s = entry.get("schedule")
-                if not s or (s.get("paused") and not s.get("now")):
+                if not s or not (topics.scheduled(entry) or s.get("now")):  # paused: only on Run now
                     continue
                 if (s["next"] <= now or s.get("now")) and not self.agent.is_running(account):
                     due.append((s["next"], account, entry["n"], s))
