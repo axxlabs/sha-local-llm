@@ -920,7 +920,8 @@ class Agent:
             approvals = _Pausing(self.approvals, self.llm, account.address)  # a card frees the model meanwhile
             topic = given.get("topic", 0)
             grants = scopes.Grants(allowed=set((topics.get(account, topic) or {}).get("allowed", [])))
-            state = scopes.spawn(kind, grants=grants, **given)
+            page = getattr(browser, "page", None)  # the browser's own (SPEC §3.3): the same in every run
+            state = scopes.spawn(kind, page=page, grants=grants, **given)
             tools, store = self.registry.specs(), results.Store(account, topic)
 
             async def send(message: str, image: Image | None = None) -> None:

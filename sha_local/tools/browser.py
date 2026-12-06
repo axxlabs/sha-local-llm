@@ -76,18 +76,29 @@ async def run_approved(session, name: str, args: dict, ctx: ToolContext) -> Tool
     return await call_with_snapshot(session, name, args, ctx)
 
 
+NOT_ON_PAGE = (
+    "{ref} isn't in the latest snapshot. Take a snapshot and give the element's reference exactly as shown after "
+    "ref=, like e12 or f8e31."
+)
+
+
 def check_targets(name: str, args: dict, ctx: ToolContext) -> ToolResult | None:
-    """Typing goes only into elements of the latest snapshot, and never into a password or code field."""
+    """Typing and clicks go only to elements of the latest snapshot; typing never into a password or code field."""
     spec = TYPING.get(name)
+    if name == "browser_click":
+        # A click is labelled, and asks or not, by the page's own line for its element (SPEC §5.2): one the open
+        # page never showed has no label, so it's refused, never run unlabelled.
+        ref = str(args.get("target", ""))
+        return (
+            None
+            if not human.is_ref(ref) or ref in ctx.task.ref_lines
+            else ToolResult(NOT_ON_PAGE.format(ref=ref), error=True)
+        )
     if spec is None or not spec.checks_targets:
         return None
     for ref in spec.targets(args):
         if ref not in ctx.task.ref_lines:
-            return ToolResult(
-                f"{ref or 'That element'} isn't in the latest snapshot. Take a snapshot and give the element's "
-                "reference exactly as shown after ref=, like e12 or f8e31.",
-                error=True,
-            )
+            return ToolResult(NOT_ON_PAGE.format(ref=ref or "That element"), error=True)
         label = element_label(ctx.task.ref_lines[ref], ref)
         if SECRET_FIELD.search(label):
             return ToolResult(
@@ -120,10 +131,15 @@ async def open_chat(session, site: str, ref: str = "") -> tuple[str, str]:
         return "", ""
 
 
+def _label(ctx: ToolContext, ref: str) -> str:
+    """An element's own label: from the latest snapshot, else from its line when the page last showed it."""
+    return element_label(ctx.task.last_snapshot, ref) or element_label(ctx.task.ref_lines.get(ref, ""), ref)
+
+
 def labels_of(name: str, args: dict, ctx: ToolContext) -> list[str]:
     """The page's own labels of the elements a typing call targets, from the latest snapshot."""
     if name == "browser_click":  # what it clicks: a button that commits something asks (policy/browser.py)
-        return [element_label(ctx.task.last_snapshot, str(args.get("target", "")))]
+        return [_label(ctx, str(args.get("target", "")))]
     spec = TYPING.get(name)
     return [element_label(ctx.task.last_snapshot, ref) for ref in spec.targets(args)] if spec else []
 
@@ -133,7 +149,7 @@ def labelled(name: str, args: dict, ctx: ToolContext) -> dict:
     snap = ctx.task.last_snapshot
     out = dict(args)
     if name in ("browser_type", "browser_select_option", "browser_click") and (
-        label := element_label(snap, str(args.get("target", "")))
+        label := element_label(snap, str(args.get("target", ""))) or _label(ctx, str(args.get("target", "")))
     ):
         out["element"] = label
     if name == "browser_fill_form" and isinstance(args.get("fields"), list):

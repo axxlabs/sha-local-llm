@@ -62,7 +62,7 @@ def _host(url: str) -> str:
 
 def due(task: TaskState, tool: str) -> list[Skill]:
     """The skills the harness adds after this call: its site's or its tool's, not yet in the task."""
-    host = _host(task.page_url)
+    host = _host(task.page_url) if task.browsed else ""  # a page an earlier request left open isn't this run's
     out = []
     for s in all_skills().values():
         if s.name in task.skills:

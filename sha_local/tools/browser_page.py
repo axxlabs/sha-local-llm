@@ -264,6 +264,7 @@ def remember_refs(ctx: ToolContext, text: str) -> None:
     m = PAGE_URL.search(text)
     if m and m.group(1) != ctx.task.page_url:
         ctx.task.page_url, ctx.task.ref_lines = m.group(1), {}
+        ctx.task.banners_tried = {b for b in ctx.task.banners_tried if b[0] == m.group(1)}  # another page's
     for line in text.splitlines():
         for ref in REF_IN_LINE.findall(line):
             ctx.task.ref_lines[ref] = line
@@ -271,6 +272,7 @@ def remember_refs(ctx: ToolContext, text: str) -> None:
 
 def annotate(ctx: ToolContext, result: ToolResult) -> None:
     """What the harness tells the model about a page it opened, in code (SPEC §3.4, §5.6)."""
+    ctx.task.browsed = True  # this run read the browser's page: its end-of-run checks may speak of it
     remember_refs(ctx, result.text)
     if m := YAML_BLOCK.search(result.text):
         ctx.task.last_snapshot = m.group(1)

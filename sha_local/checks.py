@@ -4,8 +4,10 @@
 
 The person audits what the model writes (every send shows its card, every answer is theirs to read); the harness
 doesn't second-guess the text with patterns. What it checks is what it knows for a fact: the page the browser
-is on. A task that ends on a new window's blank page, on a sign-in form it didn't use, or on an "are you human?"
-check it didn't hand to the person, goes back to the model once. The text itself is never changed.
+is on, when the request or anything under it read that page (the page is the browser's, so one left open by an
+earlier request says nothing of this one). A task that ends on a new window's blank page, on a sign-in form it
+didn't use, or on an "are you human?" check it didn't hand to the person, goes back to the model once. The text
+itself is never changed.
 """
 
 from __future__ import annotations
@@ -46,7 +48,7 @@ class Check:
 
 def ignores_sign_in_page(d: Draft) -> bool:
     """The task ends on a sign-in page and browser_login didn't run: the model didn't notice, or gave up."""
-    return d.can_sign_in and bool(d.task.sign_in_page) and not d.task.login_tried
+    return d.can_sign_in and d.task.browsed and bool(d.task.sign_in_page) and not d.task.login_tried
 
 
 def sign_in_page_retry(site: str) -> str:
@@ -59,7 +61,7 @@ def sign_in_page_retry(site: str) -> str:
 
 def ignores_challenge(d: Draft) -> bool:
     """The task ends on a page with an "are you human?" check and browser_human_check didn't run."""
-    return d.can_sign_in and bool(d.task.challenge_page) and not d.task.human_check_offered
+    return d.can_sign_in and d.task.browsed and bool(d.task.challenge_page) and not d.task.human_check_offered
 
 
 CHALLENGE_RETRY = retry(

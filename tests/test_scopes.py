@@ -70,7 +70,7 @@ def test_a_shared_cell_is_really_shared():
 def test_spawn_follows_the_table(kind):
     parent = spawn("wake", topic=7, root="wake")
     child = spawn(kind, parent)
-    for scope, f in fields():
+    for _, f in fields():
         cell, mine, theirs = TABLE[f.name][kind], getattr(child, f.name), getattr(parent, f.name)
         if f.name == "kind":
             assert mine == kind
@@ -99,3 +99,75 @@ def test_one_spawn():
         if re.search(r"\bTaskState\(", p.read_text()) and p.name != "scopes.py"
     ]
     assert built == []
+
+
+# ---- the page is the browser's
+
+
+def snapshot(url: str, *lines: str) -> str:
+    return f"- Page URL: {url}\n```yaml\n" + "\n".join(lines) + "\n```"
+
+
+def test_the_page_is_one_object_for_a_parent_and_its_items_and_a_stale_click_is_labelled_from_the_open_page():
+    """After a for_each the browser is on the last item's page: the parent's next click is labelled, and asks or
+    not, from that page, never from the one it had before the call."""
+    from sha_local.policy.browser import classify
+    from sha_local.tools import browser
+    from sha_local.tools.browser_page import annotate
+    from sha_local.tools.registry import ToolContext, ToolResult
+
+    parent = ToolContext(None, None, None, spawn("request", topic=1))
+    annotate(parent, ToolResult(snapshot("https://shop.example/orders", '- link "Order 11" [ref=e58]')))
+    assert browser.labels_of("browser_click", {"target": "e58"}, parent) == ["Order 11"]
+
+    item = ToolContext(None, None, None, spawn("item", parent.task, item=1))
+    assert item.task.page is parent.task.page
+    annotate(item, ToolResult(snapshot("https://shop.example/basket", '- button "Pay now" [ref=e58]')))
+
+    # the parent, after its items: the same reference is now the page's "Pay now", a commit, so it asks
+    assert parent.task.page_url == "https://shop.example/basket"
+    labels = browser.labels_of("browser_click", {"target": "e58"}, parent)
+    assert labels == ["Pay now"]
+    assert classify("browser_click", {"target": "e58"}, "shop.example", labels).what == "commit"
+    assert browser.clicked_on({"target": "e58"}, parent) == "Clicked “Pay now” on shop.example"
+
+
+def test_a_click_on_an_element_the_open_page_never_showed_is_refused():
+    """A reference from another page (before a for_each, an earlier request, a restart) has no label: it doesn't
+    run as a read."""
+    from sha_local.tools import browser
+    from sha_local.tools.browser_page import annotate
+    from sha_local.tools.registry import ToolContext, ToolResult
+
+    ctx = ToolContext(None, None, None, spawn("request"))
+    refused = browser.check_targets("browser_click", {"target": "e7"}, ctx)  # no snapshot in this run
+    assert refused is not None and refused.error and "isn't in the latest snapshot" in refused.text
+    annotate(ctx, ToolResult(snapshot("https://a.example/", '- button "Next" [ref=e7]')))
+    assert browser.check_targets("browser_click", {"target": "e7"}, ctx) is None
+    annotate(ctx, ToolResult(snapshot("https://b.example/", '- link "Home" [ref=e2]')))  # the page changed
+    assert browser.check_targets("browser_click", {"target": "e7"}, ctx) is not None
+
+
+def test_the_page_lasts_as_long_as_the_browsers_connection():
+    from sha_local.tools.browser_pool import BrowserPool
+
+    pool = BrowserPool("http://sha-browser:8930")
+    one, other = pool.for_account("a"), pool.for_account("b")
+    assert one.page is pool.for_account("a").page and one.page is not other.page  # per person, across runs
+    one.page.page_url = "https://a.example/"
+    pool._pages.pop("a")  # what `close` does with the connection
+    assert pool.for_account("a").page.page_url == ""
+
+
+def test_a_page_left_open_by_an_earlier_request_isnt_this_ones():
+    """The page is shared, so the end-of-run checks and the site's skill speak of it only in a tree that read it."""
+    from sha_local import checks, skills
+    from sha_local.tools.scopes import Page
+
+    page = Page(page_url="https://web.whatsapp.com/", sign_in_page="whatsapp.com", challenge_page="whatsapp.com")
+    task = spawn("request", page=page)
+    assert not any(c.failed(checks.Draft(task, True)) for c in checks.CLAIM_CHECKS)
+    assert skills.due(task, "memory_save") == []
+    task.browsed = True
+    assert all(c.failed(checks.Draft(task, True)) for c in checks.CLAIM_CHECKS)
+    assert [s.name for s in skills.due(task, "memory_save")] == ["whatsapp"]

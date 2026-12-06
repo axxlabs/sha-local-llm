@@ -39,8 +39,8 @@ async def for_each(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult("instruction: what to do with one item.", error=True)
     if len(items) > MAX_ITEMS:
         return ToolResult(f"{len(items)} items: {MAX_ITEMS} at most a call. Call again for the rest.", error=True)
-    # A link's reference on the page in view becomes its address, as the page has it: an item starts with no page
-    # open, where the reference means nothing, and the model never writes the address (SPEC §5.2 rule 7).
+    # A link's reference on the page in view becomes its address, as the page has it: by the time an item runs,
+    # an earlier one has moved the browser on, and the model never writes the address (SPEC §5.2 rule 7).
     from .browser_page import REF, link_address
 
     for n, item in enumerate(items):

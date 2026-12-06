@@ -142,7 +142,6 @@ def _row(request: str, wake: str, after_wake: str, item: str) -> dict[str, str]:
 
 
 _ALL = _row(SHARED, SHARED, SHARED, SHARED)  # the owner's one object, whoever runs
-_PAGE = _row(SHARED, SHARED, SHARED, FRESH)
 _TREE = _row(FRESH, FRESH, FRESH, SHARED)  # one per request or wakeup; its items join it
 _OWN = _row(FRESH, FRESH, FRESH, FRESH)
 
@@ -150,15 +149,15 @@ _OWN = _row(FRESH, FRESH, FRESH, FRESH)
 # browser's page, the topic's grants).
 TABLE: dict[str, dict[str, str]] = {
     # Page
-    "last_snapshot": _PAGE,
-    "page_url": _PAGE,
-    "ref_lines": _PAGE,
-    "page_parts": _PAGE,
-    "parts_url": _PAGE,
-    "parts_fence": _PAGE,
-    "sign_in_page": _PAGE,
-    "challenge_page": _PAGE,
-    "banners_tried": _PAGE,
+    "last_snapshot": _ALL,
+    "page_url": _ALL,
+    "ref_lines": _ALL,
+    "page_parts": _ALL,
+    "parts_url": _ALL,
+    "parts_fence": _ALL,
+    "sign_in_page": _ALL,
+    "challenge_page": _ALL,
+    "banners_tried": _ALL,
     # Grants
     "allowed": _ALL,
     "seen_urls": _ALL,

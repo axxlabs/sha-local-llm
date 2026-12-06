@@ -65,16 +65,18 @@ async def test_skill_read_returns_the_body_and_names_the_others():
 
 
 def test_a_site_skill_is_added_once_per_task():
-    task = TaskState(page_url="https://web.whatsapp.com/")
+    task = TaskState(page_url="https://web.whatsapp.com/", browsed=True)
     first = [s.name for s in skills.due(task, "browser_navigate")]
     assert first == ["browser", "whatsapp"]
     assert skills.due(task, "browser_snapshot") == []
-    assert [s.name for s in skills.due(TaskState(page_url="https://example.com/"), "web_search")] == ["google"]
+    assert [s.name for s in skills.due(TaskState(page_url="https://example.com/", browsed=True), "web_search")] == [
+        "google"
+    ]
 
 
 async def test_the_added_skill_reaches_the_model_and_survives_shortening(agent, llm, registry):
     async def page(args, ctx):
-        ctx.task.page_url = "https://web.whatsapp.com/"
+        ctx.task.page_url, ctx.task.browsed = "https://web.whatsapp.com/", True
         return ToolResult("PAGE " * 3000, kind="page")
 
     registry.add(Tool("browser_fake", "a page", params(), page))

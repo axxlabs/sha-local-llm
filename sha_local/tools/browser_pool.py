@@ -16,6 +16,8 @@ import mcp.types as mt
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
+from .scopes import Page
+
 log = logging.getLogger("sha.browser")
 
 
@@ -87,6 +89,9 @@ class BrowserPool:
         self._session = session
         self._supervise = supervise or self._post
         self._sessions: dict[str, BrowserSession] = {}
+        # What the harness last read of each person's open page (SPEC §3.3 "State and its owners"): kept with the
+        # connection, so every run that drives the browser labels clicks and cards from the page that's open
+        self._pages: dict[str, Page] = {}
 
     async def _post(self, path: str, account_id: str) -> dict:
         async with httpx.AsyncClient(timeout=60) as http:
@@ -121,6 +126,9 @@ class BrowserPool:
             log.info("browser connected for an account (%d open)", len(self._sessions))
         return s
 
+    def page(self, account_id: str) -> Page:
+        return self._pages.setdefault(account_id, Page())
+
     def for_account(self, account_id: str) -> AccountBrowser:
         return AccountBrowser(self, account_id)
 
@@ -134,6 +142,7 @@ class BrowserPool:
     async def close(self, account_id: str, browser_too: bool = False) -> None:
         """Close the connection; `browser_too`: the person's browser as well (its profile stays on disk)."""
         s = self._sessions.pop(account_id, None)
+        self._pages.pop(account_id, None)  # nothing is known of a page nothing is connected to
         if s is not None:
             await s.stop()
             log.info("browser disconnected for an account (%d open)", len(self._sessions))
@@ -163,3 +172,8 @@ class AccountBrowser:
 
     def is_open(self) -> bool:
         return self._pool.is_open(self._account_id)
+
+    @property
+    def page(self) -> Page:
+        """What's known of the page it shows: the one object every run of this account reads and writes."""
+        return self._pool.page(self._account_id)
