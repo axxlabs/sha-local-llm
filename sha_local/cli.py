@@ -51,6 +51,7 @@ AGENT_IMAGE = "localhost/sha-agent:latest"
 DATA_KEY_CRED = KEY_DIR / "data-key.cred"
 USER_CREDS = HOME_CONFIG.parent  # where installs before release 4 sealed them, with `systemd-creds --user`
 MODELS_INI = HOME_CONFIG.parent / "models.ini"  # deploy/models.ini with the presets whose files are here (SPEC §3.2)
+LOCAL_PRESETS = HOME_CONFIG.parent / "models.local.ini"  # hot-staging only: presets added to models.ini (SPEC §3.2)
 BROWSER_CONFIG = HOME_CONFIG.parent / "browser.json"  # the browser's Playwright MCP configuration (SPEC §3.7)
 
 
@@ -446,6 +447,10 @@ def render_models_ini(config: Config) -> str:
         x + ("\nload-on-startup = true" if x.strip() == ours else "")
         for x in (DEPLOY / "models.ini").read_text().splitlines()
     ]
+    from . import RELEASE_NUMBER
+
+    if RELEASE_NUMBER is None and LOCAL_PRESETS.exists():
+        lines += ["", *LOCAL_PRESETS.read_text().splitlines()]
     return "\n".join(lines).rstrip("\n") + "\n"
 
 

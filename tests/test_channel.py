@@ -1064,3 +1064,36 @@ async def test_every_sync_carries_each_topics_open_card_last_and_news(tmp_path):
     state = next(m for m in sync["items"] if m["t"] == "approval_state")
     assert state["topic"] == n and state["state"] == "stopped"
     assert next(t for t in sync["topics"] if t["topic"] == n)["open_card"] is None
+
+
+async def test_hot_staging_offers_its_local_presets_and_a_release_ignores_them(tmp_path, monkeypatch):
+    """models.local.ini (hot-staging): install adds its presets to models.ini; the app lists those the model server
+    lists, named after their model file, and they load like any. A release ignores both."""
+    import sha_local
+    from sha_local import cli, models
+    from sha_local.config import Config
+    from sha_local.models import ModelChoice
+
+    monkeypatch.setattr(models, "LOAD_POLL", 0.001)
+    for module in (sha_local, models):
+        monkeypatch.setattr(module, "RELEASE_NUMBER", None)
+    monkeypatch.setattr(cli, "LOCAL_PRESETS", tmp_path / "models.local.ini")
+    cli.LOCAL_PRESETS.write_text("[trial]\nmodel = /models/Trial-Q1.gguf\n")
+    config = Config(gateway_url="wss://g.example/v1/tunnel", gateway_pin="x", models_dir=tmp_path)
+    assert cli.render_models_ini(config).endswith("\n[trial]\nmodel = /models/Trial-Q1.gguf\n")
+    llm = FakeModelServer([*models.MODELS, "trial"])
+    llm.state["trial"]["args"] = ["/app/llama-server", "--model", "/models/Trial-Q1.gguf"]
+    vault = Rig(tmp_path).accounts.vault
+    choice = ModelChoice(vault, tmp_path / "data", llm, "qwen3.6-35b", tmp_path, (16303, 125))
+    trial = (await choice.listing())["choices"][-1]
+    assert trial["id"] == "trial" and trial["name"] == "Trial-Q1" and trial["ready"] and trial["fit"] == "fits"
+    assert await choice.trial("trial") == "loaded" and choice.current == "trial"
+    restarted = ModelChoice(vault, tmp_path / "data", llm, "qwen3.6-35b")
+    await restarted.start()
+    assert restarted.current == "trial"  # kept across a restart
+    for module in (sha_local, models):
+        monkeypatch.setattr(module, "RELEASE_NUMBER", 7)
+    assert "[trial]" not in cli.render_models_ini(config)
+    released = ModelChoice(vault, tmp_path / "data", llm, "qwen3.6-35b")
+    assert released.current == "qwen3.6-35b" and not await released.choosable("trial")
+    assert "trial" not in [c["id"] for c in (await released.listing())["choices"]]

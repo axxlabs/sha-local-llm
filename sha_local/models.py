@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import itertools
 import logging
 import time
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from pathlib import Path
 
 import httpx
 
+from . import RELEASE_NUMBER
 from .config import RENAMED
 from .vault import Vault
 
@@ -178,6 +180,14 @@ LOAD_TIMEOUT = 240  # seconds a model may take to load, by the model server's ow
 LOAD_POLL = 2
 
 
+def _model_name(listed: dict) -> str:
+    """A preset's model file, without its extension, from the model server's listing."""
+    status = listed.get("status")
+    args = status.get("args", []) if isinstance(status, dict) else []
+    path = next((b for a, b in itertools.pairwise(args) if a == "--model"), None)
+    return Path(str(path)).stem if path else listed["id"]
+
+
 class ModelChoice:
     def __init__(
         self,
@@ -201,10 +211,21 @@ class ModelChoice:
         self.trying: str | None = None  # the model being loaded on trial
         self.notice: dict | None = None  # the last trial that failed: {"model", "back"}, until the next one
         self._trial: asyncio.Task | None = None
+        # Hot-staging only: presets the model server lists that no release names (`models.local.ini`), {id: name}.
+        self.local: dict[str, str] = {}
         saved = vault.read_json(self.path, None) if self.path.exists() else None
         chosen = saved.get("model") if isinstance(saved, dict) else None
         chosen = RENAMED.get(chosen, chosen) if isinstance(chosen, str) else None
         self.llm.model = chosen if chosen in MODELS else default
+        # Hot-staging: a saved local preset, tried by start() if the model server lists it.
+        self._saved_local = chosen if RELEASE_NUMBER is None and chosen and chosen not in MODELS else None
+
+    @property
+    def models(self) -> dict[str, Model]:
+        return {
+            **MODELS,
+            **{k: Model(name, "Local preset (hot-staging); files not checked.") for k, name in self.local.items()},
+        }
 
     @property
     def current(self) -> str:
@@ -221,18 +242,23 @@ class ModelChoice:
             return listed
         try:
             r = await self.llm.client.get(f"{self.llm.url}/models", timeout=10)
-            listed = {m["id"] for m in r.json().get("data", []) if isinstance(m, dict) and "id" in m}
+            data = [m for m in r.json().get("data", []) if isinstance(m, dict) and "id" in m]
+            listed = {m["id"] for m in data}
         except (httpx.HTTPError, ValueError, AttributeError):
-            listed = set()
+            data, listed = [], set()
+        if RELEASE_NUMBER is None and data:
+            self.local = {m["id"]: _model_name(m) for m in data if m["id"] not in MODELS}
         self._listed = (time.monotonic(), listed)
         return listed
 
     def fit(self, model: str) -> str:
-        if self.machine is None:
+        if self.machine is None or model in self.local:
             return "fits"
         return fit(model, *self.machine, self.device)
 
     def files_here(self, model: str) -> bool:
+        if model in self.local:
+            return True  # the model server lists it; a load that fails falls back
         return self.models_dir is None or files_ready(self.models_dir, model)
 
     async def listing(self, fresh: bool = True) -> dict:
@@ -243,11 +269,11 @@ class ModelChoice:
                 "name": m.name,
                 "note": m.note,
                 "ready": k in listed and self.files_here(k),
-                "size": model_size(k),
+                "size": 0 if k in self.local else model_size(k),
                 "fits": True,  # older apps show Download only when true: any model may be tried
                 "fit": self.fit(k),
             }
-            for k, m in MODELS.items()
+            for k, m in self.models.items()
         ]
         out = {"t": "model", "current": self.current, "choices": choices}
         if self.downloads is not None and (state := self.downloads.status()):
@@ -259,7 +285,7 @@ class ModelChoice:
         return out
 
     async def choosable(self, model: str) -> bool:
-        return model in MODELS and model in await self.available() and self.files_here(model)
+        return model in self.models and model in await self.available() and self.files_here(model)
 
     async def trial(self, model: str) -> str:
         """Load the model, and make it the household's only once it loaded (SPEC §3.2 "Trying a model"): `loaded`,
@@ -352,6 +378,8 @@ class ModelChoice:
     async def start(self) -> None:
         """At start: a choice saved by an older sha (one that couldn't load here was saved all the same) is tried
         once; if it doesn't load, the household is back on the default and the choice is forgotten, so no loop."""
+        if self._saved_local and self._saved_local in await self.available() and self._saved_local in self.local:
+            self.llm.model = self._saved_local
         chosen = self.llm.model
         if chosen == self.default:
             return
