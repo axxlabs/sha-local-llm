@@ -810,8 +810,9 @@ class Agent:
         """Returns the answer and everything the person said during the task.
         `kind`: request, wake or after_wake; the last two are quiet: no Details line, and the person's messages
         wait for a run of their own. `kept`: filled with what it changes, one line each (SPEC
-        §4.2.25-29), kept by the caller even if it stops. `report`: a wakeup's, filled by its check_result call. `topic`:
-        the topic it works in: its turns are in view (but for a wakeup), and its grants hold (SPEC §4.1, §5.3).
+        §4.2.25-29), kept by the caller even if it stops. `report`: a wakeup's, filled by its check_result call.
+        `topic`: the topic it works in: its turns are in view (but for a wakeup), and its grants hold (SPEC §4.1,
+        §5.3).
         `steps`: filled with its model calls and tool calls, as later requests in the topic see them (SPEC §4
         "Request details"). `notes`: filled with what its model kept at each cut and at the step limit (SPEC §4
         "Notes"). `after`: the wakeup's state, for the run after it. `out`: given the run once it started."""
