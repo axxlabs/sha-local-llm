@@ -38,14 +38,13 @@ def test_the_model_file_loads_only_for_its_model(accounts, tmp_path, monkeypatch
         assert own.startswith(base) and own.endswith("Copy codes and references exactly.")
         assert "Copy codes" not in base
         a = context.build(
-            person(accounts), [], "Europe/London", "Home", 131072, now=dt.datetime(2026, 11, 20), model="small-model"
+            person(accounts), [], "Europe/London", "Home", now=dt.datetime(2026, 11, 20), model="small-model"
         )
         b = context.build(
             accounts.create("Ana"),
             [],
             "Europe/London",
             "Home",
-            131072,
             now=dt.datetime(2026, 11, 21),
             model="small-model",
         )
@@ -90,8 +89,8 @@ async def test_the_added_skill_reaches_the_model_and_survives_shortening(agent, 
         {"role": "tool", "content": "PAGE " * 3000 + "\n\n" + "S", "_kind": "page", "_skill": "SKILL TEXT"},
         *({"role": "tool", "content": "PAGE " * 3000, "_kind": "page"} for _ in range(3)),
     ]
-    short = context.shorten_task(task, 1000)
-    assert short[0]["content"].startswith("[earlier page result, superseded]") and "SKILL TEXT" in short[0]["content"]
+    context.stub_pages(task)
+    assert task[0]["content"].startswith(context.STUB) and "SKILL TEXT" in task[0]["content"]
 
 
 def test_markers_from_outside_lose_their_shape():

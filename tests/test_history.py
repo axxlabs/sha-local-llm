@@ -191,7 +191,7 @@ def test_every_fact_is_in_view_and_earlier_topics_are_searched(tmp_path):
     for i in range(80):
         context.save_topic(acct, 100 + i, f"Topic {i}", f"Tracking CODE{i:03d}", time.time() - (80 - i) * 60)
         memory.add_fact(acct, f"Fact {i}")
-    block = context.build(acct, [], "Europe/London", "Home", 100_000)[1]["content"]
+    block = context.build(acct, [], "Europe/London", "Home")[1]["content"]
     assert all(f"Fact {i}" in block for i in range(80)) and "CODE" not in block
     assert "conversation_search" in block
     found = asyncio.run(conversation_search({"query": "tracking code042"}, SimpleNamespace(account=acct))).text
@@ -313,18 +313,18 @@ def test_a_cut_topic_shows_its_notes_last_so_the_cached_part_stays_the_same(acco
     acct.save_context({"turns": turns, "topics": []})
     task = [{"role": "user", "content": "and the hotel?"}]
     now = dt.datetime(2026, 12, 3, 9)
-    without = context.build(acct, task, "Europe/London", "Home", 131072, now=now, topic=7)
+    without = context.build(acct, task, "Europe/London", "Home", now=now, topic=7)
     context.save_topic(acct, 7, "Lisbon trip", "Lisbon 12-15 May, fictional; budget 300 a night; hotel near Alfama")
-    shown = context.build(acct, task, "Europe/London", "Home", 131072, now=now, topic=7)
+    shown = context.build(acct, task, "Europe/London", "Home", now=now, topic=7)
     assert shown[:-1] == without[:-1]  # everything cached stays byte-identical
     assert shown[-1]["content"].startswith("[sha's notes on this topic") and "Alfama" in shown[-1]["content"]
     assert shown[-1]["content"].endswith("and the hotel?") and task[0]["content"] == "and the hotel?"
     image = [{"role": "user", "content": [{"type": "text", "text": "this one?"}]}]
-    with_image = context.build(acct, image, "Europe/London", "Home", 131072, now=now, topic=7)
+    with_image = context.build(acct, image, "Europe/London", "Home", now=now, topic=7)
     assert with_image[-2]["content"].startswith("[sha's notes") and with_image[-1] == image[0]
 
     acct.save_context({"turns": turns[:4], "topics": acct.load_context()["topics"]})  # short: nothing cut
-    short = context.build(acct, task, "Europe/London", "Home", 131072, now=now, topic=7)
+    short = context.build(acct, task, "Europe/London", "Home", now=now, topic=7)
     assert short[-1]["content"] == "and the hotel?"
 
 
@@ -343,7 +343,7 @@ def test_the_prompt_in_details_says_what_was_in_view_cut_and_remembered(accounts
     acct.save_context({"turns": turns, "topics": []})
     context.save_topic(acct, 7, "Lisbon trip", "Lisbon 12-15 May, fictional; hotel near Alfama")
     task = [{"role": "user", "content": "and the hotel?"}]
-    msgs = context.build(acct, task, "Europe/London", "Home", 131072, now=dt.datetime(2026, 12, 3, 9), topic=7)
+    msgs = context.build(acct, task, "Europe/London", "Home", now=dt.datetime(2026, 12, 3, 9), topic=7)
     view = context.prompt_record(msgs, len(task), ["web_search", "topic_read"])
     labels = [p["label"] for p in view["messages"]]
     assert labels[0].startswith("System prompt") and view["messages"][0]["text"] == ""

@@ -747,6 +747,19 @@ class Agent:
         # model wrote: only the links its task kept count (SPEC §5.2 "Made-up addresses").
         addresses.remember(ctx.task.seen_urls, " ".join(links or []) if quiet else text)
         tools = self.registry.specs()
+        tool_tokens = int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN)
+
+        def build() -> list[dict]:
+            return context.build(
+                account,
+                task,
+                self.config.timezone,
+                self.config.household_name,
+                topic=topic,
+                model=self.llm.model,
+                fresh=job is not None,
+            )
+
         retried: set[str] = set()  # the page-state checks that already sent a draft back (SPEC §3.5.1): once each
         asked_report = False  # a background check was asked once to call check_result (SPEC §3.4)
         can_sign_in = "browser_login" in self.registry.names()
@@ -770,20 +783,16 @@ class Agent:
                 take_photos(task[-1])
             if not called and job is None and topic:
                 await self.announce_cut(account, topic)
-            msgs = context.build(
-                account,
-                task,
-                self.config.timezone,
-                self.config.household_name,
-                await self.llm.context_tokens(self.config.context_tokens),
-                topic=topic,
-                model=self.llm.model,
-                fresh=job is not None,
-            )
+            msgs = build()
+            # A long task's older pages: cut once per crossing, after a notice (SPEC §4 "Tasks are episodes")
+            window = await self.llm.context_tokens(self.config.context_tokens)
+            if context.pace(task, ctx.task, window, context.estimate(msgs) + tool_tokens):
+                msgs = build()
             if not called:  # what the model is given, for the request's Details (SPEC §7.4)
                 names = [str((t.get("function") or {}).get("name", "")) for t in tools if isinstance(t, dict)]
                 await record(context.prompt_record(msgs, len(task), names))
             reply = await self.llm.chat(msgs, tools, who=account.address)
+            ctx.task.notice_read = ctx.task.noticed
             self.session(account).last_tokens = reply.prompt_tokens
             self.session(account).last_prompt = msgs  # the title is asked at its end (SPEC §4.1, §7.4)
             self.session(account).last_task_len = len(task)
@@ -853,7 +862,7 @@ class Agent:
                 for line in lines:
                     await self.out.act(account, line)
                 # A site's or a tool's skill, the first time the task reaches it (SPEC §3.5 "Skills"): after the
-                # result, and kept when an older page is shortened (context.shorten_task).
+                # result, and kept when an older page is cut (context.stub_pages).
                 due = skills.due(ctx.task, call.name)
                 skill = "\n\n".join(skills.added(k) for k in due)
                 if not quiet:  # shown like a skill the model read (SPEC §7.4 "What sha did")

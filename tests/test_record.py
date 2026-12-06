@@ -134,3 +134,87 @@ async def test_every_change_shows_in_the_chat_even_the_ones_the_answer_leaves_ou
     assert chat.sent[-1].text == "I'll keep an eye out."
     assert [line.split(" ", 2)[:2] for line in chat.acts] == [["Set", "topic"]]
     assert "Reply from Natalia" in chat.acts[0]
+
+
+def notes_in(llm) -> list[str]:
+    """The notes later requests see: the arguments of earlier requests' note calls."""
+    import json
+
+    return [
+        json.loads(c["function"]["arguments"]).get("text", "")
+        for m in llm.requests[-1]["messages"]
+        for c in m.get("tool_calls") or []
+        if c["function"]["name"] == "note"
+    ]
+
+
+async def test_notes_reach_the_next_request_after_the_step_limit_even_past_its_steps_budget(agent, llm, accounts):
+    """A request continued after the step limit starts from its notes; the steps kept are cut at 16,000 characters,
+    never its notes."""
+    import dataclasses
+
+    from sha_local import context
+    from sha_local.tools import notes
+
+    notes.register(agent.registry)
+
+    async def look(args, ctx):
+        return ToolResult("a page", kind="page")
+
+    agent.registry.add(Tool("look", "", params(), look))
+    agent.config = dataclasses.replace(agent.config, max_model_calls=14)
+    long = ('Item 1: "Alder" at £12\n' * 70)[: notes.NOTE_CHARS - 1] + "."  # quotes, new lines: escaped in JSON
+    llm.call("note", text=long)
+    for i in range(13):
+        llm.call("look", query=f"{i} " + "y" * 3_000)
+    await say(agent, "gather the prices")
+    await settle(agent)
+    assert chat_text(agent).startswith(messages.TOO_MANY_STEPS)
+
+    llm.answer("continuing")
+    await say(agent, "continue")
+    await settle(agent)
+    assert notes_in(llm) == [long]  # whole, past the 16,000 characters of steps
+    assert "earlier steps of this request not shown" in str(llm.requests[-1]["messages"])
+    steps = sum(len(str(m)) for m in llm.requests[-1]["messages"] if m["role"] in ("assistant", "tool"))
+    assert steps > context.DETAILS_CHARS
+
+
+async def test_notes_reach_the_next_request_after_stop(agent, llm, accounts):
+    from sha_local.tools import notes
+
+    notes.register(agent.registry)
+    release = asyncio.Event()
+
+    async def slow(args, ctx):
+        await release.wait()
+        return ToolResult("done")
+
+    agent.registry.add(Tool("slow", "", params(), slow))
+    llm.call("note", text="Birch: £9")
+    llm.call("slow")
+    await say(agent, "gather the prices")
+    await asyncio.sleep(0.05)
+    await agent.stop(person(accounts))
+    await settle(agent)
+    llm.answer("continuing")
+    await say(agent, "continue")
+    await settle(agent)
+    assert notes_in(llm) == ["Birch: £9"]
+
+
+async def test_notes_have_caps():
+    from sha_local.tools import notes
+
+    ctx = SimpleNamespace(task=TaskState())
+    assert (await notes.note({"text": "x" * notes.NOTE_CHARS}, ctx)).text == "Noted."
+    too_long = await notes.note({"text": "x" * (notes.NOTE_CHARS + 1)}, ctx)
+    assert too_long.error and ctx.task.notes_chars == notes.NOTE_CHARS
+    for _ in range(3):
+        assert (await notes.note({"text": "x" * notes.NOTE_CHARS}, ctx)).text == "Noted."
+    full = await notes.note({"text": "x"}, ctx)
+    assert full.error and full.text == "Notes full." and ctx.task.notes_chars == notes.TASK_NOTE_CHARS
+
+
+def chat_text(agent) -> str:
+    return agent.out.texts()[-1]

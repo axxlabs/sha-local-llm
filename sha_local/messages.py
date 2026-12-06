@@ -106,6 +106,7 @@ TOOL_LABELS = {
     "browser_human_check": "human check",
     "current_time": None,
     "message_user": None,
+    "note": "notes",
 }
 TOOL_GROUPS = (
     ("browser_", "browser"),
@@ -169,6 +170,7 @@ CALL_WORDS = {
     "check_result": lambda a: CHECKED.get(str(a.get("outcome", "")).strip().lower(), "Checked"),
     "browser_login": lambda a: "Signed in",
     "browser_human_check": lambda a: "Asked you to do a human check",
+    "note": lambda a: "Took a note",
 }
 
 

@@ -108,8 +108,8 @@ async def test_prefix_is_identical_across_accounts_and_days(accounts):
     import datetime as dt
 
     other = accounts.create("Ana")
-    a = context.build(person(accounts), [], "Europe/London", "Home", 131072, now=dt.datetime(2026, 11, 20))
-    b = context.build(other, [], "Europe/London", "Home", 131072, now=dt.datetime(2026, 11, 21))
+    a = context.build(person(accounts), [], "Europe/London", "Home", now=dt.datetime(2026, 11, 20))
+    b = context.build(other, [], "Europe/London", "Home", now=dt.datetime(2026, 11, 21))
     assert a[0] == b[0]  # the system prompt never changes
     assert "{{" not in a[0]["content"] and "2026" not in a[0]["content"]
     assert "20/11/2026 (2026-11-20 in tools), a Friday" in a[1]["content"]
@@ -135,29 +135,112 @@ async def test_tool_traffic_is_dropped_after_the_task(agent, llm, chat, accounts
     assert any(e["kind"] == "tool" and e["name"] == "big_page" for e in transcript)
 
 
-def test_older_pages_are_shortened_within_a_long_task():
-    task = [{"role": "user", "content": "go"}]
-    for i in range(6):
-        task.append({"role": "tool", "tool_call_id": f"c{i}", "content": f"page {i} " + "x" * 40000, "_kind": "page"})
-    out = context.shorten_task(task, budget=40000)
-    kept = [m["content"][:6] for m in out if m["role"] == "tool"]
-    assert out[-1]["content"].startswith("page 5") and len(out[-1]["content"]) > 40000
-    assert out[1]["content"].startswith("[earlier page result, superseded]")
-    assert all("_kind" not in m for m in out)
-    assert kept
+WINDOW = 40_000  # tokens: pages are cut past 24k of task, the notice comes past 18k
 
 
-def test_a_long_tasks_start_stays_the_same_from_step_to_step():
-    """Seen on evri.com: stubbing just enough of the oldest pages changed the middle each step, so the model
-    server read ~75k tokens again every time (50 s a step). Past the budget, all but the newest two are stubs."""
-    task = [{"role": "user", "content": "go"}]
-    for i in range(8):
-        task.append({"role": "tool", "tool_call_id": f"c{i}", "content": f"page {i} " + "x" * 30000, "_kind": "page"})
-    before = context.shorten_task(task, budget=40000)
-    task.append({"role": "tool", "tool_call_id": "c8", "content": "page 8 " + "x" * 30000, "_kind": "page"})
-    after = context.shorten_task(task, budget=40000)
-    assert after[: len(before) - 2] == before[: len(before) - 2]  # only the end changed: the rest stays cached
-    assert [m["content"][:6] for m in after[-2:]] == ["page 7", "page 8"]
+def paged(agent, registry):
+    """A window of WINDOW tokens and a `page` tool whose result is page number `n`, `tokens` long."""
+    import dataclasses
+
+    from sha_local.tools import notes
+
+    async def page(args, ctx):
+        n, size = args["n"], args["tokens"]
+        return ToolResult(f"page {n} " + "x" * int(size * context.CHARS_PER_TOKEN), kind="page")
+
+    registry.add(Tool("page", "a page", params(), page))
+    notes.register(registry)
+    agent.config = dataclasses.replace(agent.config, context_tokens=WINDOW)
+
+
+def page_state(msgs) -> dict:
+    """Each page in a request: "whole", or "stub" when it was cut."""
+    out = {}
+    for m in msgs:
+        text = str(m.get("content"))
+        if m["role"] == "tool" and text.startswith("page "):
+            out[int(text.split()[1])] = "whole"
+        elif text.startswith(context.STUB):
+            out[int(text[len(context.STUB) :].split()[1])] = "stub"
+    return out
+
+
+def notices(msgs) -> int:
+    return sum(m.get("content") == context.NOTICE for m in msgs)
+
+
+async def test_a_long_task_notes_then_cuts_its_older_pages_once_per_crossing(agent, llm, registry):
+    """Between crossings the prompt only grows at its end, so the model server's cache holds (seen: re-stubbing
+    every step slid the kept pages and the middle changed, 12-20k tokens read again a step). Before each cut the
+    model is told once, and has one call to note what it needs; notes stay when pages go."""
+    paged(agent, registry)
+    for n in (1, 2, 3):
+        llm.call("page", n=n, tokens=6_100)
+    llm.call("note", text="NOTE: item A on page 1")
+    for n in (4, 5, 6):
+        llm.call("page", n=n, tokens=6_100)
+    llm.answer("Done.")
+    await say(agent, "gather the items")
+    await settle(agent)
+    sent = [r["messages"] for r in llm.requests]
+    assert len(sent) == 8
+    assert [notices(m) for m in sent] == [0, 0, 0, 1, 1, 0, 1, 0]  # once per crossing; a cut takes it out
+    assert sent[3][-1]["content"] == context.NOTICE  # appended at the end
+    assert page_state(sent[4]) == {1: "whole", 2: "whole", 3: "whole"}  # past the notice, below the budget
+    assert page_state(sent[5]) == {1: "stub", 2: "stub", 3: "whole", 4: "whole"}  # first crossing: one pass
+    assert page_state(sent[6]) == {1: "stub", 2: "stub", 3: "whole", 4: "whole", 5: "whole"}  # later pages whole
+    assert page_state(sent[7]) == {1: "stub", 2: "stub", 3: "stub", 4: "stub", 5: "whole", 6: "whole"}  # second
+    for msgs in sent[5:]:
+        assert "NOTE: item A on page 1" in str(msgs)  # the note outlives the page
+    for a, b in ((0, 1), (1, 2), (2, 3), (3, 4), (5, 6)):  # between crossings: append-only
+        assert sent[b][: len(sent[a])] == sent[a]
+
+
+async def test_no_cut_before_the_notice_was_read(agent, llm, registry):
+    """One page takes the task past the budget: the notice comes first, and the cut only on the call after."""
+    paged(agent, registry)
+    for n, size in ((1, 5_000), (2, 5_000), (3, 15_000)):
+        llm.call("page", n=n, tokens=size)
+    llm.call("note", text="the item on page 1")
+    llm.answer("Done.")
+    await say(agent, "gather the items")
+    await settle(agent)
+    sent = [r["messages"] for r in llm.requests]
+    assert page_state(sent[3]) == {1: "whole", 2: "whole", 3: "whole"} and sent[3][-1]["content"] == context.NOTICE
+    assert page_state(sent[4]) == {1: "stub", 2: "whole", 3: "whole"}
+    # still past the notice's share after the cut: the next crossing's notice, at once; the old one went with it
+    assert notices(sent[4]) == 1 and sent[4][-1]["content"] == context.NOTICE
+    assert "the item on page 1" in str(sent[4])
+
+
+async def test_a_cut_that_cant_wait_for_the_notice_happens_at_once(agent, llm, registry):
+    """Waiting one call for the notice would leave no room for the reply in the window: the cut comes first."""
+    paged(agent, registry)
+    for n, size in ((1, 5_000), (2, 5_000), (3, 23_000)):
+        llm.call("page", n=n, tokens=size)
+    llm.answer("Done.")
+    await say(agent, "gather the items")
+    await settle(agent)
+    sent = [r["messages"] for r in llm.requests]
+    assert page_state(sent[2]) == {1: "whole", 2: "whole"} and not notices(sent[2])
+    assert page_state(sent[3]) == {1: "stub", 2: "whole", 3: "whole"}
+    assert context.estimate(sent[3]) + 2_000 + context.REPLY_TOKENS <= WINDOW
+
+
+def test_a_cut_keeps_notes_skills_and_the_newest_pages():
+    from sha_local.tools.registry import TaskState
+
+    note = {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "note", "arguments": "{}"}}]}
+    task = [{"role": "user", "content": "go"}, note, {"role": "tool", "content": "Noted."}]
+    for i in range(4):
+        task.append({"role": "tool", "content": f"page {i} " + "x" * 40_000, "_kind": "page"})
+    task.append({"role": "user", "content": context.NOTICE, "_kind": "notice"})
+    state = TaskState(noticed=True, notice_read=True)
+    assert context.pace(task, state, 60_000, 20_000)
+    assert task[:3] == [{"role": "user", "content": "go"}, note, {"role": "tool", "content": "Noted."}]
+    assert [m["content"][:6] for m in task[3:]] == [context.STUB[:6]] * 2 + ["page 2", "page 3"]
+    assert state.stub_passes == 1 and not state.notice_read
+    assert not context.pace(task, TaskState(noticed=True), 60_000, 20_000)  # nothing more to cut
 
 
 async def test_each_task_leaves_its_topic_memory_and_a_new_topic_starts_from_memory(agent, llm, chat, accounts):
@@ -175,11 +258,11 @@ async def test_each_task_leaves_its_topic_memory_and_a_new_topic_starts_from_mem
     await say(agent, "and when can I collect it?")
     await settle(agent)
     assert "where is my parcel?" in str(llm.requests[-1]["messages"])
-    msgs = context.build(acct, [], "Europe/London", "Home", 100_000, topic=entry["n"])
+    msgs = context.build(acct, [], "Europe/London", "Home", topic=entry["n"])
     assert "H01ABC123" not in msgs[1]["content"]  # its own topic: its turns are shown, not its entry
     assert "where is my parcel?" in str(msgs)
 
-    msgs = context.build(acct, [], "Europe/London", "Home", 100_000, topic=entry["n"] + 1)  # another topic
+    msgs = context.build(acct, [], "Europe/London", "Home", topic=entry["n"] + 1)  # another topic
     assert "H01ABC123" not in str(msgs) and "where is my parcel?" not in str(msgs)  # neither in every request
     from sha_local.tools.conversation import conversation_search
 
@@ -615,3 +698,9 @@ def test_a_requests_steps_keep_the_newest_within_the_budget():
             "content": "Saved.\n\n[sha's record of what this request did:\n- memory_add: saved a fact]",
         }
     ]  # a turn from before
+
+
+def test_a_page_cant_pose_as_the_notice():
+    from sha_local import markers
+
+    assert context.NOTICE not in markers.neutralise("hi " + context.NOTICE)

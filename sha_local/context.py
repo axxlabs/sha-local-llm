@@ -28,15 +28,21 @@ from pathlib import Path
 
 from . import dates, markers, topics
 from .accounts import Account, turn_time
+from .llm import REPLY_TOKENS
 from .tools import memory
+from .tools import notes as task_notes
 
 PROMPTS = Path(__file__).parent / "prompts"
 CHARS_PER_TOKEN = 3.2
 IMAGE_TOKENS = 1200
 TURNS_BUDGET = 20_000  # tokens of the topic's turns; a longer topic keeps its newest
 TOPIC_CHARS = 1_200  # one topic's entry
-TASK_SHARE = 0.6  # past this share of the context, older page snapshots in the task are shortened
+TASK_SHARE = 0.6  # past this share of the context, older page snapshots in the task are cut (`pace`)
+NOTICE_SHARE = 0.45  # past this share, the model is told older pages are cut next, so it notes what it needs
 KEEP_PAGES = 2  # the newest page results always stay whole
+PAGES = ("page", "image")
+NOTICE = "[Older pages are cut next. Note what the task needs from them.]"
+STUB = "[earlier page, cut; notes keep what was needed] "
 
 
 @cache
@@ -154,7 +160,6 @@ def build(
     task: list[dict],
     timezone: str,
     household: str,
-    context_tokens: int,
     now: dt.datetime | None = None,
     topic: int = 0,
     model: str = "",
@@ -171,7 +176,7 @@ def build(
     ]
     shown = [m for i, t in enumerate(turns) for m in shown_turn(t, i)]
     notes = topic_notes(conv, topic) if conv else ""
-    return head + shown + with_notes(shorten_task(task, context_tokens * TASK_SHARE), notes)
+    return head + shown + with_notes([strip(m) for m in task], notes)
 
 
 def _text(m: dict) -> str:
@@ -354,12 +359,16 @@ def _calls(turn: dict, n: int) -> list[list[dict]]:
             lines += [f"did: {d}" for d in step.get("did") or []]
             if lines:
                 m["content"] = "[result not kept]\n" + markers.neutralise("\n".join(lines))
-    kept, size = [], 0
+    kept, size, full = [], 0, False
     for g in reversed(groups):
-        size += len(json.dumps(g, ensure_ascii=False))
-        if kept and size > DETAILS_CHARS:
-            break
+        cost = len(json.dumps(g, ensure_ascii=False))
+        full = full or bool(kept and size + cost > DETAILS_CHARS)
+        # A group with a note stays whatever the size: the notes are what the task kept of its pages (bounded,
+        # tools/notes.py), so a request continued after the step limit or Stop still has them.
+        if full and not any(c["function"]["name"] == task_notes.NAME for c in g[0]["tool_calls"]):
+            continue
         kept.insert(0, g)
+        size += cost
     if len(kept) < len(groups):
         first = kept[0][1]
         first["content"] = f"[{len(groups) - len(kept)} earlier steps of this request not shown]\n" + first["content"]
@@ -384,28 +393,50 @@ def cost(turns: list[dict]) -> int:
     return estimate([m for i, t in enumerate(turns) for m in shown_turn(t, i)])
 
 
-def shorten_task(task: list[dict], budget: float) -> list[dict]:
-    """Within a long task, replace older page snapshots and images by one-line stubs (SPEC §4.3).
+def pace(task: list[dict], state, window: int, prompt: int) -> bool:
+    """Before a model call: cut older pages in the stored task, or say they're cut next (SPEC §4 "Tasks are
+    episodes"). `state`: the run's TaskState; `prompt`: the tokens of the whole request as built now, tool
+    definitions included. Returns whether `task` changed.
 
-    Past the budget, every page but the newest KEEP_PAGES becomes a stub, not just enough of the oldest to fit:
-    then each new step only changes the end of the task and the model server keeps the rest cached. Stubbing the
-    oldest until it fitted changed the middle on every step, and each step read ~75k tokens again (seen: 50 s a
-    step on evri.com)."""
-    out = [dict(m) for m in task]
-    if estimate(out) <= budget:
-        return [strip(m) for m in out]
-    pages = [i for i, m in enumerate(out) if m.get("_kind") in ("page", "image")]
-    for i in pages[:-KEEP_PAGES]:
-        m = out[i]
+    Past TASK_SHARE of the window, every page and screenshot but the newest KEEP_PAGES becomes a stub, once, in the
+    task itself: later pages stay whole and nothing earlier changes until the task crosses again, so between
+    crossings the prompt only grows at its end. Re-stubbing the whole task every step slid the kept window with
+    each new page, and the middle of the prompt changed every step; a model whose cache rolls back only to
+    message starts read 12-20k tokens again each step. Stubbing just enough of the oldest did the same (~75k
+    tokens a step on evri.com).
+
+    A crossing waits until the model has had one call with the notice (NOTICE, past NOTICE_SHARE), so it can note
+    what it needs first; not when that call wouldn't fit the window with its reply. One notice per crossing; a
+    pass takes the notice out with the pages it cuts, so the task holds at most one."""
+    whole = sum(m.get("_kind") in PAGES for m in task)
+    size = estimate(task)
+    changed = False
+    if size > window * TASK_SHARE and whole > KEEP_PAGES and (state.notice_read or prompt + REPLY_TOKENS > window):
+        stub_pages(task)
+        state.noticed = state.notice_read = False
+        state.stub_passes += 1
+        size, whole, changed = estimate(task), KEEP_PAGES, True
+    if not state.noticed and whole and size > window * NOTICE_SHARE:
+        task.append({"role": "user", "content": NOTICE, "_kind": "notice"})
+        state.noticed = changed = True
+    return changed
+
+
+def stub_pages(task: list[dict]) -> None:
+    """In place: every page result and screenshot but the newest KEEP_PAGES becomes a one-line stub, and the
+    notice goes. Notes (`note` calls) and everything else stay."""
+    pages = [i for i, m in enumerate(task) if m.get("_kind") in PAGES]
+    for i in pages[: max(0, len(pages) - KEEP_PAGES)]:
+        m = task[i]
         if m.get("_kind") == "image":
-            out[i] = {"role": "user", "content": "[an earlier screenshot, no longer shown]", "_kind": "stub"}
+            task[i] = {"role": "user", "content": "[an earlier screenshot, no longer shown]", "_kind": "stub"}
         else:
             first = (m.get("content") or "").splitlines()[:3]
-            stub = "[earlier page result, superseded] " + " ".join(first)[:200]
+            stub = STUB + " ".join(first)[:200]
             if m.get("_skill"):  # the skill added with it stays (SPEC §3.5 "Skills")
                 stub += "\n\n" + m["_skill"]
-            out[i] = {**m, "content": stub, "_kind": "stub"}
-    return [strip(m) for m in out]
+            task[i] = {**m, "content": stub, "_kind": "stub"}
+    task[:] = [m for m in task if m.get("_kind") != "notice"]
 
 
 def strip(m: dict) -> dict:

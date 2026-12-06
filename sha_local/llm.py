@@ -17,6 +17,7 @@ import httpx
 log = logging.getLogger("sha.llm")
 
 
+REPLY_TOKENS = 4096  # a reply's tokens, its thinking included: room the prompt leaves in the window (context.pace)
 TIMINGS = ("prompt_n", "prompt_ms", "predicted_n", "predicted_ms", "cache_n")
 
 
@@ -86,7 +87,7 @@ class Model(Protocol):
         self,
         messages: list[dict],
         tools=None,
-        max_tokens: int = 4096,
+        max_tokens: int = REPLY_TOKENS,
         who: str | None = None,
         tool_choice: str = "auto",
         thinking: bool = True,
@@ -204,7 +205,7 @@ class LLM:
         self,
         messages: list[dict],
         tools: list[dict] | None = None,
-        max_tokens: int = 4096,
+        max_tokens: int = REPLY_TOKENS,
         who: str | None = None,
         tool_choice: str = "auto",
         thinking: bool = True,
