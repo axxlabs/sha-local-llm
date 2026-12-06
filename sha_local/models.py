@@ -75,9 +75,9 @@ class Needs:
 # out from the files' sizes: RAM holds the experts that don't fit on the card, the prompt cache and ~4 GB for the
 # system, the browser and the agent.
 MODEL_NEEDS = {
-    "qwen3.8-27b": Needs(16, 16, 15),  # all on the card; RAM for the 8 GB prompt cache
+    "qwen3.8-27b": Needs(16, 16, 15),  # all on the card; RAM for the prompt cache
     "qwen3.6-35b": Needs(12, 16, 30),  # on 12 GB: ~16 GB of experts mapped from the file; runs on 12 GB + 16 GB
-    "qwen3.6-35b-8gb": Needs(8, 16, 16),  # on 8 GB: ~9 GB of experts + 1 GB prompt cache in RAM
+    "qwen3.6-35b-8gb": Needs(8, 16, 16),  # on 8 GB: ~9 GB of experts in RAM, the rest for the prompt cache
 }
 TIERS = tuple(MODEL_NEEDS)  # what preflight and init pick: the first that fits, best first
 
@@ -106,6 +106,28 @@ def fit(model: str, vram: int, ram: int, device: str) -> str:
 
 def model_size(model: str) -> int:
     return sum(FILE_SIZE[f] for f in MODEL_FILES[model])
+
+
+CARD_KEPT_GIB = 3  # of the card, not for weights: the context's KV cache, compute buffers, the desktop
+SERVER_GIB = 1  # RAM the model server uses besides weights and the prompt cache (compute buffers)
+CACHE_RAM_MIB = (2048, 16384)  # the prompt cache in RAM: at least an entry's worth, at most this
+
+
+def cache_ram(size: int, vram: int, ram: int, device: str) -> int | None:
+    """The model server's prompt cache in RAM for a model of `size` bytes on this machine (`--cache-ram`, MiB; SPEC
+    §3.2 "The prompt cache in RAM"): what the RAM has left after the system's share (SYSTEM_GIB), the server's own
+    (SERVER_GIB) and the weights that don't fit on the card and run from RAM. The cache is what a topic, a person or
+    a `for_each`'s parent comes back to instead of reading its prompt again, so it's as large as the machine allows,
+    up to 16 GB; never under 2 GB, because an entry is 1.5-6 GB (its slot's state and context checkpoints) and one
+    that doesn't fit the limit is skipped (seen: a 1 GB cache kept nothing). It's anonymous memory in the model
+    server's cgroup, with the weights' page cache: together under MemoryMax (the RAM less 1 GB). `vram` in MiB,
+    `ram` in GiB; None when the RAM isn't known (the server's own default then)."""
+    if ram <= 0:
+        return None
+    card = max(vram / 1024 - CARD_KEPT_GIB, 0) if device != "cpu" else 0
+    in_ram = max(size / 1024**3 - card, 0)
+    left = int((ram - SYSTEM_GIB - SERVER_GIB - in_ram) * 1024)
+    return min(max(left, CACHE_RAM_MIB[0]), CACHE_RAM_MIB[1])
 
 
 def stamp_mark(path: Path, digest: str) -> str:

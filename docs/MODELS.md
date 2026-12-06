@@ -6,7 +6,7 @@ sha offers these models in the app's **Settings → Model** (SPEC §3.2):
 |---|---|---|---|
 | **Qwen3.8-27B-UD-IQ3_S** (`qwen3.8-27b`) | 12.0 GB + vision `mmproj-F16` (0.9 GB) | 16 GB, 16 GB | Dense, all 27B per token: most capable (first in our browsing tests), fast only all on the card. 64k context, 8-bit KV cache (2.3 GB); ~25 tok/s |
 | **Qwen3.6-35B-A3B-UD-Q4_K_XL** (`qwen3.6-35b`) | 22.4 GB + vision (0.9 GB) | 12 GB, 16 GB | Mixture of experts, 3B active. 128k context, f16 KV cache (2.7 GB). `--fit` keeps what fits on the card; on 12 GB ~16 GB of experts run from RAM, mapped from the file |
-| **Qwen3.6-35B-A3B-UD-IQ3_XXS** (`qwen3.6-35b-8gb`) | 13.2 GB + the same vision file | 8 GB, 16 GB | The same model at 3 bits. 64k context, 8-bit KV cache (0.7 GB), a 1 GB prompt cache in RAM; on 8 GB `--fit` keeps ~2.5 GB of experts on the card, ~8-9 GB in RAM; a 12 GB card keeps ~6.5 GB. Less careful than 4 bits in our browsing tests |
+| **Qwen3.6-35B-A3B-UD-IQ3_XXS** (`qwen3.6-35b-8gb`) | 13.2 GB + the same vision file | 8 GB, 16 GB | The same model at 3 bits. 64k context, 8-bit KV cache (0.7 GB); on 8 GB `--fit` keeps ~2.5 GB of experts on the card, ~8-9 GB in RAM; a 12 GB card keeps ~6.5 GB. Less careful than 4 bits in our browsing tests |
 
 The app names each model after its file. `sha preflight` and `sha init` pick the first of these (best first) the
 card and RAM allow (`TIERS`, `MODEL_NEEDS` in `sha_local/models.py`). A bigger card needs no other preset: `--fit`
@@ -62,3 +62,11 @@ card it needs) and in `MODEL_NEEDS` in `sha_local/cli.py` (card, RAM, disk), its
 (a test checks that the three agree), and, if it needs one, a prompt file
 `sha_local/prompts/models/<name>.md`. Then `sha install && sha restart`. Keep a vision projector (`mmproj`):
 approvals and pages are read from screenshots.
+
+## The prompt cache in RAM
+
+The model server keeps saved prompt states in RAM (`cache-ram`), which is what a person or a topic comes back to
+instead of having its prompt read again. `sha install` sizes it for each preset from this machine's RAM and card
+(`models.cache_ram`): what the RAM has left after 4 GB for the system, 1 GB for the server and the weights that
+don't fit on the card, at most 16 GB and never under 2 GB (an entry is 1.5-6 GB, and one that doesn't fit the
+limit is skipped). A preset in `models.local.ini` that sets its own `cache-ram` keeps it.

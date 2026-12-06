@@ -441,7 +441,8 @@ def memory_limits(ram: int) -> dict[str, str]:
 def render_models_ini(config: Config) -> str:
     """deploy/models.ini with every preset, whether their files are here yet or not (SPEC §3.2): the model server
     lists them all and loads one once its files are here, so a model downloaded from the app needs no restart. Any
-    may be tried: one that doesn't load falls back. The household's loads on start."""
+    may be tried: one that doesn't load falls back. The household's loads on start. Each preset gets its prompt
+    cache's size for this machine (`cache_ram`)."""
     ours = f"[{config.llm_model}]"
     lines = [
         x + ("\nload-on-startup = true" if x.strip() == ours else "")
@@ -451,7 +452,39 @@ def render_models_ini(config: Config) -> str:
 
     if RELEASE_NUMBER is None and LOCAL_PRESETS.exists():
         lines += ["", *LOCAL_PRESETS.read_text().splitlines()]
-    return "\n".join(lines).rstrip("\n") + "\n"
+    return cache_ram("\n".join(lines).rstrip("\n") + "\n", config)
+
+
+PRESET = re.compile(r"^\[([^*\]]+)\]$")
+PRESET_FILE = re.compile(r"^(?:model|mmproj)\s*=\s*(\S+)$")
+
+
+def cache_ram(text: str, config: Config) -> str:
+    """Each preset's `cache-ram` (SPEC §3.2 "The prompt cache in RAM"): from this machine's card and RAM and the
+    preset's files (`models.cache_ram`), after the preset's last setting. A shipped model's size is its pinned
+    files'; a local preset's, its files' on disk, and it's left alone when they aren't here or it sets its own."""
+    from . import models
+
+    vram, ram = machine()
+    sections: list[list[str]] = [[]]
+    for line in text.splitlines():
+        if line.strip().startswith("["):
+            sections.append([])
+        sections[-1].append(line)
+    for section in sections:
+        name = PRESET.match(section[0].strip()) if section else None
+        settings = [i for i, x in enumerate(section) if "=" in x and not x.lstrip().startswith((";", "#"))]
+        if not name or not settings or any(section[i].strip().startswith("cache-ram") for i in settings):
+            continue
+        if name.group(1) in MODEL_FILES:
+            size = models.model_size(name.group(1))
+        else:
+            files = [config.models_dir / Path(m.group(1)).name for x in section if (m := PRESET_FILE.match(x.strip()))]
+            size = sum(f.stat().st_size for f in files) if files and all(f.is_file() for f in files) else 0
+        mib = models.cache_ram(size, vram, ram, config.models_device) if size else None
+        if mib is not None:
+            section.insert(settings[-1] + 1, f"cache-ram = {mib}")
+    return "\n".join(x for section in sections for x in section).rstrip("\n") + "\n"
 
 
 def render_browser_config(config: Config) -> str:

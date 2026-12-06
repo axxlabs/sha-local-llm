@@ -279,9 +279,46 @@ def test_every_model_has_a_preset_and_files_and_the_server_gets_every_preset(tmp
         small = cli.render_models_ini(dataclasses.replace(config, llm_model="qwen3.6-35b-8gb", models_device=device))
         assert all(x in small for x in order) and small.count("load-on-startup = true") == 1
         assert "[qwen3.6-35b-8gb]\nload-on-startup = true" in small
-        assert "c = 65536" in small and "cache-ram = 1024" in small and "; The same model at 3 bits" in small
+        assert "c = 65536" in small and "; The same model at 3 bits" in small
+        made = configparser.ConfigParser(interpolation=None)
+        made.read_string(small.split("\n", 1)[1])
+        for model in models.MODEL_FILES:  # the prompt cache in RAM: each preset's, for this machine
+            want = models.cache_ram(models.model_size(model), vram, ram, device)
+            assert made[model]["cache-ram"] == str(want) and 2048 <= want <= 16384
     assert set(models.MODEL_NEEDS) == set(MODELS) and tuple(MODELS) == models.TIERS  # best first, as the app lists
     assert cli.MODEL_FILES is models.MODEL_FILES and cli.file_ok is models.file_ok  # one copy, shared
+
+
+def test_the_prompt_cache_in_ram_is_as_large_as_the_machine_allows(tmp_path, monkeypatch):
+    """SPEC §3.2 "The prompt cache in RAM": what the RAM has left after the system (4 GB), the server (1 GB) and
+    the weights that run from RAM; 2 GB at least (an entry that doesn't fit is skipped: seen, a 1 GB cache kept
+    nothing), 16 GB at most; with the weights' page cache it stays under the unit's MemoryMax (RAM less 1 GB)."""
+    from sha_local import cli, models
+    from sha_local.config import Config
+
+    gib = 1024**3
+    size = {m: models.model_size(m) for m in models.MODEL_FILES}
+    assert models.cache_ram(size["qwen3.8-27b"], 16303, 125, "gpu") == 16384  # plenty of RAM: the most
+    assert models.cache_ram(size["qwen3.8-27b"], 16303, 15, "gpu") == 10 * 1024  # all on the card: 15 - 4 - 1
+    small = models.cache_ram(size["qwen3.6-35b-8gb"], 8192, 15, "gpu")  # ~9 GB of experts in RAM
+    assert small == 2048 and models.cache_ram(size["qwen3.6-35b"], 12282, 15, "gpu") == 2048  # never under an entry
+    assert (
+        models.cache_ram(size["qwen3.6-35b"], 0, 64, "cpu") == 16384 and models.cache_ram(gib, 16303, 0, "gpu") is None
+    )
+    for bytes_ in size.values():
+        for vram, ram in ((16303, 31), (12282, 31), (8192, 15), (16303, 15)):
+            mib = models.cache_ram(bytes_, vram, ram, "gpu")
+            in_ram = max(bytes_ / gib - max(vram / 1024 - models.CARD_KEPT_GIB, 0), 0)
+            if mib > 2048:  # above the floor, the cache and the weights in RAM leave the system's and the server's
+                assert mib / 1024 + in_ram <= ram - cli.RAM_KEPT - models.SYSTEM_GIB + 1e-6
+    # a local preset (hot-staging): sized from its files when they're here, left alone when it sets its own
+    monkeypatch.setattr(cli, "machine", lambda: (16303, 15))
+    config = Config(gateway_url="wss://g.example/v1/tunnel", gateway_pin="x", models_dir=tmp_path)
+    (tmp_path / "Trial.gguf").write_bytes(b"x" * 10)
+    text = "version = 1\n[*]\nc = 4096\n\n[trial]\nmodel = /models/Trial.gguf\n; a note\n\n[own]\ncache-ram = 512\n"
+    out = cli.cache_ram(text + "\n[away]\nmodel = /models/Missing.gguf\n", config)
+    assert "[trial]\nmodel = /models/Trial.gguf\ncache-ram = 10240\n; a note\n" in out
+    assert out.count("cache-ram") == 2 and "[own]\ncache-ram = 512\n" in out and "[*]\nc = 4096\n\n" in out
 
 
 def test_models_download_gets_the_named_models_files(tmp_path, monkeypatch, capsys):
