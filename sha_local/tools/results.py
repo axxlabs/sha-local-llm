@@ -48,8 +48,8 @@ def _records(account: Account, topic: int) -> list[dict]:
 
 
 class Store:
-    """One run's way to store results in its topic: handles count on from the topic's last. The sub-tasks of a
-    `for_each` share their parent's."""
+    """One run's way to store results in its topic: handles count on from the topic's last. Sub-tasks (a
+    `for_each`'s items, a `delegate`) share their parent's."""
 
     def __init__(self, account: Account, topic: int) -> None:
         self.account, self.topic = account, topic

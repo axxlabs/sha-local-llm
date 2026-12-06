@@ -30,7 +30,8 @@ Rules:
 - What a run's tools remember (`ctx.task`) has owners (`sha_local/tools/scopes.py`): the browser's page, the
   topic's grants (kept on disk by `sha_local/grants.py`), the tree (a request or wakeup and everything under it)
   and the run itself. A new field goes in one of them, with a row in `scopes.TABLE` saying what each kind of run
-  (request, wakeup, the run after a wakeup, a `for_each` item) gets: shared, copied or fresh. Share by default;
+  (request, wakeup, the run after a wakeup, a sub-task: a `for_each` item or a `delegate`) gets: shared, copied
+  or fresh. Share by default;
   copy only what never changes; fresh only for one loop's working memory. Runs are started only by
   `Agent._spawn`; a child's first words go through `scopes.brief` and its result through `scopes.result`, which
   neutralise them. Sign-in values are never written to disk. `tests/test_scopes.py` guards this.

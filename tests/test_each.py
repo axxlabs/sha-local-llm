@@ -239,7 +239,7 @@ async def test_an_item_cant_call_for_each(agent, llm, chat, items):
     await say(agent, "read my order")
     await settle(agent)
     refused = item_requests(llm)[-1]["messages"][-1]["content"]
-    assert refused.startswith("for_each can't be used inside an item")
+    assert refused == "for_each can't be used inside a sub-task. Do the work here."
 
 
 async def test_an_items_card_shows_in_the_parents_topic_and_always_allow_carries_over(

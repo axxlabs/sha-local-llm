@@ -110,6 +110,7 @@ TOOL_LABELS = {
     "message_user": None,
     "result_read": "earlier results",
     "for_each": "each item in turn",
+    "delegate": "sub-task",
 }
 TOOL_GROUPS = (
     ("browser_", "browser"),
@@ -133,6 +134,12 @@ def tool_label(name: str) -> str | None:
 def _host(url: str) -> str:
     rest = str(url).split("://", 1)[-1]
     return rest[:80] + ("…" if len(rest) > 80 else "")
+
+
+def _brief(text: str, limit: int = 80) -> str:
+    """An instruction's first words, on one line."""
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def skill_line(name: str) -> str:
@@ -175,6 +182,7 @@ CALL_WORDS = {
     "browser_human_check": lambda a: "Asked you to do a human check",
     "result_read": lambda a: f"Read result {str(a.get('id', '')).strip()} again",
     "for_each": lambda a: f"Worked through {len(a.get('items') or [])} items, one at a time",
+    "delegate": lambda a: f"Did a sub-task: {_brief(a.get('instruction', ''))}",
 }
 
 
@@ -191,6 +199,14 @@ def each_progress(n: int, of: int) -> str:
 def each_stopped(done: int, of: int) -> str:
     """A `for_each` line when the request ended before its items did."""
     return f"Stopped after {done} of {of} items"
+
+
+def delegate_start(instruction: str) -> str:
+    """A `delegate` line as its sub-task starts: its steps' lines go under it."""
+    return f"Working on a sub-task: {_brief(instruction)}"
+
+
+DELEGATE_STOPPED = "Sub-task stopped"  # a `delegate` line when the request ended, or the person wrote, before it did
 
 
 # How a topic's check ended (check_result), as its line in the chat says it (2026-11-30: "Reported: waiting"

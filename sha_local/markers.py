@@ -4,7 +4,7 @@
 
 The model is told that a few shapes come from sha itself or the person: "[New message from the user while you
 were working]", the <context> block, a background check's header, a request's record and notes, an added skill,
-sha's own lines ("[sha: …]": a reply not sent, the question before a cut, an item of a for_each; "[sha check]",
+sha's own lines ("[sha: …]": a reply not sent, the question before a cut, a sub-task's first line; "[sha check]",
 "[sha app, …") and the stub of a cut result ("[result r7, cut. …]"). Text from
 outside (a page, an email, a WhatsApp chat, a search result) could carry the same words and pass as them. Every
 tool result goes through `neutralise` (in `Registry.call`), which rewrites each marker it carries so it no longer

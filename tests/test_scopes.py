@@ -66,7 +66,14 @@ def test_a_shared_cell_is_really_shared():
                 assert not (cell == COPIED and hints[name] not in PLAIN), f"{scope}.{name} for {kind}"
 
 
-@pytest.mark.parametrize("kind", ["item", "after_wake"])
+def test_a_delegate_gets_what_an_item_gets():
+    """One column for every sub-task: `delegate` has no state-handoff path of its own."""
+    assert scopes.CHILDREN == ("item", "delegate") and set(scopes.CHILDREN) <= set(KINDS)
+    for name, row in TABLE.items():
+        assert row["delegate"] == row["item"], name
+
+
+@pytest.mark.parametrize("kind", ["item", "delegate", "after_wake"])
 def test_spawn_follows_the_table(kind):
     parent = spawn("wake", topic=7, root="wake")
     child = spawn(kind, parent)

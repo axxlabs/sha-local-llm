@@ -73,6 +73,8 @@ class ToolContext:
     send: Callable[..., Awaitable[None]] | None = None  # message the person now (text, image=None), mid-task
     # Run each item as a sub-task of this run (tools/each.py `for_each`); None inside a sub-task: they don't nest
     each: Callable[[list[str], str], Awaitable[ToolResult]] | None = None
+    # Run one instruction as a sub-task of this run (tools/each.py `delegate`); None inside a sub-task
+    delegate: Callable[[str], Awaitable[ToolResult]] | None = None
 
 
 Handler = Callable[[dict, ToolContext], Awaitable[ToolResult]]
@@ -135,7 +137,7 @@ class Registry:
             return ToolResult(f"The arguments for {name} weren't valid JSON ({e}).", error=True)
         try:
             result = await tool.handler(args, ctx)
-        except ModelUnavailable:  # the model went down inside a for_each item: the request's end, not a tool's
+        except ModelUnavailable:  # the model went down inside a sub-task: the request's end, not a tool's
             raise
         except Exception as e:  # a failing tool must not end the task; the model can adjust
             logs.failed(log, "tool %s failed", name)

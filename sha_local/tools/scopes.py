@@ -2,8 +2,9 @@
 # Copyright (C) 2026 Axxlabs Limited
 """What a run knows, by who owns it (SPEC §3.3 "State and its owners").
 
-A run is one model loop: a person's request, a topic's wakeup, the topic's own run after a wakeup, or one item of a
-`for_each`. Its tools read and write one object, `TaskState` (`ctx.task`), which is four owned parts:
+A run is one model loop: a person's request, a topic's wakeup, the topic's own run after a wakeup, or a sub-task
+(one item of a `for_each`, or a `delegate`). Its tools read and write one object, `TaskState` (`ctx.task`), which is
+four owned parts:
 
 - `Page`: what the harness knows of the page the browser shows. The browser's: one per account.
 - `Grants`: what a topic may do without asking. The topic's, kept on disk (`grants.py`).
@@ -124,7 +125,7 @@ class Own:
     """One model loop's own."""
 
     topic: int = 0  # the topic it works in (SPEC §4.1)
-    kind: str = "request"  # request | wake | after_wake | item
+    kind: str = "request"  # request | wake | after_wake | item | delegate
     item: int = 0  # an item of a `for_each`: its place, from 1
     # A wakeup (SPEC §4.1): where its check_result call puts {"outcome", "message"}. None: this isn't one, and
     # check_result refuses.
@@ -133,16 +134,18 @@ class Own:
 
 
 SCOPES: dict[str, type] = {"page": Page, "grants": Grants, "tree": Tree, "own": Own}
-KINDS = ("request", "wake", "after_wake", "item")
+KINDS = ("request", "wake", "after_wake", "item", "delegate")
+CHILDREN = ("item", "delegate")  # sub-tasks (tools/each.py): a `for_each`'s item, a `delegate`
 SHARED, COPIED, FRESH = "shared", "copied", "fresh"
 
 
-def _row(request: str, wake: str, after_wake: str, item: str) -> dict[str, str]:
-    return dict(zip(KINDS, (request, wake, after_wake, item), strict=True))
+def _row(request: str, wake: str, after_wake: str, child: str) -> dict[str, str]:
+    """`child`: what a sub-task gets, an item and a `delegate` alike: one column, so they can't differ."""
+    return dict(zip(KINDS, (request, wake, after_wake, *[child] * len(CHILDREN)), strict=True))
 
 
 _ALL = _row(SHARED, SHARED, SHARED, SHARED)  # the owner's one object, whoever runs
-_TREE = _row(FRESH, FRESH, FRESH, SHARED)  # one per request or wakeup; its items join it
+_TREE = _row(FRESH, FRESH, FRESH, SHARED)  # one per request or wakeup; its sub-tasks join it
 _AFTER = _row(FRESH, FRESH, SHARED, SHARED)  # the run after a wakeup goes on with the wakeup's
 _OWN = _row(FRESH, FRESH, FRESH, FRESH)
 
@@ -224,7 +227,7 @@ class TaskState:
 def spawn(
     kind: str, parent: TaskState | None = None, *, page: Page | None = None, grants: Grants | None = None, **given
 ) -> TaskState:
-    """The state of a new run, by the table. `parent`: the run it's under (an item's), or goes on from (the run
+    """The state of a new run, by the table. `parent`: the run it's under (a sub-task's), or goes on from (the run
     after a wakeup). `page`, `grants`: the owners' objects, for a run with no parent. `given`: what the caller
     sets as it starts (its topic, its place, its budget)."""
     assert kind in KINDS, kind

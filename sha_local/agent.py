@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Axxlabs Limited
 """The agent loop (SPEC §3.3): one continuous chat per account, tasks, approvals, commands.
 
-A run (a request, a topic's wakeup, the topic's run after one, one item of a `for_each`) is a `Run`: its prompt, a
+A run (a request, a topic's wakeup, the topic's run after one, a sub-task: one item of a `for_each` or a `delegate`)
+is a `Run`: its prompt, a
 log that only grows at its end and is cut rarely (`context.Prompt`, SPEC §4), its tools' state, and where its records
 go. Every run is started in one place (`_spawn`), its state built from one table (tools/scopes.py: what's the
 browser's, the topic's, the tree's and the run's own), and gives back one shape of result (`scopes.ChildResult`).
@@ -197,9 +198,11 @@ ITEM = (
     "[sha: one item of a for_each. Do only this. Reply with its result, under {chars} characters.]\n"
     "{instruction}\n\nItem: {item}"
 )
+DELEGATED = "[sha: a delegated sub-task. Do only this. Reply with its result, under {chars} characters.]\n{instruction}"
 LAST_STEP = "[sha: last step. Reply now with what was found.]"
 # A `for_each` whose items ended early, as its parent reads it
 ITEMS_LEFT = "Stopped at item {n} of {of}: {why}. Items {n} to {of} weren't done."
+SUB_LEFT = "Stopped: {why}. The sub-task wasn't finished."  # a `delegate` that ended early, as its parent reads it
 WROTE = "the user sent a new message"
 NO_STEPS = "the request ran out of steps"
 
@@ -224,22 +227,24 @@ ITEM_FAILED = {
 
 @dataclass
 class Run:
-    """One model loop (SPEC §3.3): a person's request, a topic's wakeup, the topic's run after one, or one item of
-    a `for_each`. What kind it is and whether the person is there are its state's (`ctx.task.kind`, `attended`)."""
+    """One model loop (SPEC §3.3): a person's request, a topic's wakeup, the topic's run after one, or a sub-task
+    (one item of a `for_each`, a `delegate`). What kind it is and whether the person is there are its state's
+    (`ctx.task.kind`, `attended`)."""
 
     account: Account
     ctx: ToolContext
     prompt: context.Prompt
     tools: list[dict]
-    store: results.Store  # where its results are kept whole (an item's: its parent's)
+    store: results.Store  # where its results are kept whole (a sub-task's: its parent's)
     record: Callable[[dict], Awaitable[None]]  # a record of the run: to the transcript and its Details, live
     called: bool = False  # its first model call was made
-    parent: Run | None = None  # an item of a `for_each`: the run it's part of
-    sub: dict | None = None  # an item's place among the others ({"n", "of", "item"})
+    parent: Run | None = None  # a sub-task: the run it's part of
+    sub: dict | None = None  # a sub-task's place among the others ({"n", "of", "item"}; a `delegate`'s: "name" too)
     calls: int = 0  # its model calls so far: its steps
     bar: dict = field(default_factory=dict)  # its prompt at its latest call, for the context bar (SPEC §7.4)
-    line: str = ""  # its `for_each` call's line in the chat, while that call runs: its items' lines go under it
-    line_end: str = ""  # what that line says at the end, when its items stopped early
+    line: str = ""  # its `for_each` or `delegate` call's line in the chat, while that call runs: its sub-tasks'
+    # lines go under it
+    line_end: str = ""  # what that line says at the end, when its sub-tasks stopped early
 
     @property
     def kind(self) -> str:
@@ -883,7 +888,7 @@ class Agent:
         asked_report = False  # a background check was asked once to call check_result (SPEC §3.4)
         unsent = False  # the model's last reply wasn't sent: the person wrote again (SPEC §3.3)
         for _ in range(self.config.max_model_calls):
-            if ctx.task.budget.left <= 0:  # its items spent what the tree had
+            if ctx.task.budget.left <= 0:  # its sub-tasks spent what the tree had
                 break
             extras, self.session(account).inbox = (
                 ([], self.session(account).inbox)
@@ -952,7 +957,7 @@ class Agent:
     ) -> Run:
         """Start a run (SPEC §3.3 "State and its owners"): the one place a run's state, its tools' context and
         the run itself are made. Its state comes from the table (`scopes.spawn`): a request or a wakeup gets the
-        owners' objects (the browser's page, the topic's grants); an item what the table says of the run it's
+        owners' objects (the browser's page, the topic's grants); a sub-task what the table says of the run it's
         under (`parent`); the run after a wakeup what it says of the wakeup's (`after`). `given`: what it starts
         with."""
         if parent is None:
@@ -976,13 +981,17 @@ class Agent:
             state = scopes.spawn(kind, page=page, grants=grants.load(account, topic), **given)
         ctx = ToolContext(account, approvals, self.config, state, browser, send)
         run = Run(account, ctx, prompt, tools, store, write, parent=parent, sub=sub)
-        if kind != "item":  # items don't nest (tools/each.py)
+        if kind not in scopes.CHILDREN:  # sub-tasks don't nest (tools/each.py)
 
             async def items(given: list[str], instruction: str) -> ToolResult:
                 """`for_each`: each item a sub-task, one after another, then one result for all."""
                 return await self._each(run, given, instruction)
 
-            ctx.each = items
+            async def one(instruction: str) -> ToolResult:
+                """`delegate`: one sub-task, then its result."""
+                return await self._delegate(run, instruction)
+
+            ctx.each, ctx.delegate = items, one
         return run
 
     # ---- the steps every run shares (SPEC §3.3, §4)
@@ -1149,7 +1158,7 @@ class Agent:
                 call.name, _short(call.arguments), text, self.registry.shows(call.name) and not result.error
             )
             did = action_lines(ctx.task.record[before:])
-            line, run.line = run.line, ""  # a for_each's own line, shown when its items started
+            line, run.line = run.line, ""  # a for_each's or delegate's own line, shown when its sub-tasks started
             await run.record(
                 {
                     "kind": "tool",
@@ -1200,7 +1209,7 @@ class Agent:
                 shot = with_images(f"[Image returned by {call.name}]", [image])
                 prompt.add({"role": "user", "_kind": "image", "content": shot})
 
-    # ---- for_each (SPEC §3.3 "Sub-tasks")
+    # ---- for_each and delegate (SPEC §3.3 "Sub-tasks")
 
     async def _each(self, parent: Run, items: list[str], instruction: str) -> ToolResult:
         """Each item as a sub-task (`_item`), one after another in the parent's turn, then all their results at
@@ -1231,16 +1240,56 @@ class Agent:
         await self._bar(parent)  # its items are done: the bar shows no item running
         return ToolResult("\n\n".join(out), error=failed == len(items))
 
+    async def _delegate(self, parent: Run, instruction: str) -> ToolResult:
+        """One instruction as a sub-task (`_child`), in the parent's turn: a `for_each` item without the list, with
+        more steps and a longer result. Its line in the chat first, its steps' lines under it; `_tools` says how it
+        ended, on the same line."""
+        parent.line = line = f"sub-{secrets.token_hex(6)}"
+        await self.out.act(parent.account, messages.delegate_start(instruction), line=line)
+        sub = {"n": 1, "of": 1, "item": instruction[:120], "name": each.DELEGATE}
+        ask = scopes.brief(DELEGATED, chars=each.DELEGATE_CHARS, instruction=instruction)
+        try:
+            done, handle = await self._child(
+                "delegate", parent, sub, ask, each.DELEGATE_STEPS, each.DELEGATE_CHARS, (each.DELEGATE, instruction)
+            )
+        except BaseException:  # Stop, or the model down: the line says it ended
+            parent.line = ""
+            with contextlib.suppress(Exception):
+                await self.out.act_state(parent.account, line, messages.DELEGATE_STOPPED)
+            raise
+        await self._bar(parent)  # the bar shows no sub-task running
+        if done.ok:  # a cut one keeps its own handle: what a later cut of the prompt names reads it whole
+            return ToolResult(done.text, handle=handle)
+        left = WROTE if done.outcome == scopes.STOPPED else NO_STEPS if done.reason == "tree_limit" else ""
+        if left:  # the parent reads the message, or ends, next
+            parent.line_end = messages.DELEGATE_STOPPED
+            return ToolResult(SUB_LEFT.format(why=left), error=True)
+        return ToolResult("failed: " + ITEM_FAILED.get(done.reason, done.reason), error=True)
+
     async def _item(self, parent: Run, sub: dict, item: str, instruction: str) -> scopes.ChildResult:
-        """One item of a `for_each`: a run of its own whose prompt is the parent's head (the system prompt, the
-        tools, the <context> block, all cached), then the instruction and the item; none of the topic's turns,
-        nothing of the other items. Its own step limit (`each.ITEM_STEPS`), the last call answering with what it
-        has. Its tools run under the parent's rules and on the parent's page (`scopes.TABLE`: the same approvals,
-        shown addresses, opened sites, "always allow", record and page). Its records carry `sub`, so Details nests
-        them under the call. Its result (`scopes.ChildResult`): a text over `each.ITEM_CHARS` is stored whole under
-        a handle and cut there, the cut naming the handle."""
-        head = parent.prompt.opening[: context.HEAD]
+        """One item of a `for_each`: a sub-task (`_child`) given the instruction and the item, with an item's step
+        limit (`each.ITEM_STEPS`) and result size (`each.ITEM_CHARS`)."""
         ask = scopes.brief(ITEM, chars=each.ITEM_CHARS, instruction=instruction, item=item)
+        mine = cards.ITEM.set(sub["n"])  # a card it raises says which item's it is (cards.py)
+        try:
+            done, _ = await self._child(
+                "item", parent, sub, ask, each.ITEM_STEPS, each.ITEM_CHARS, (each.NAME, item), item=sub["n"]
+            )
+        finally:
+            cards.ITEM.reset(mine)
+        return done
+
+    async def _child(
+        self, kind: str, parent: Run, sub: dict, ask: str, steps: int, chars: int, kept: tuple[str, str], **given
+    ) -> tuple[scopes.ChildResult, str]:
+        """A sub-task, an item's and a `delegate`'s alike: a run of its own whose prompt is the parent's head (the
+        system prompt, the tools, the <context> block, all cached), then `ask`; none of the topic's turns, nothing
+        of any other sub-task. Its own step limit (`steps`), the last call answering with what it has. Its tools
+        run under the parent's rules and on the parent's page (`scopes.TABLE`: the same approvals, shown addresses,
+        opened sites, "always allow", record and page). Its records carry `sub`, so Details nests them under the
+        call. Its result (`scopes.ChildResult`): a text over `chars` is stored whole under a handle (as `kept`: the
+        tool's name and what it was given) and cut there, the cut naming the handle, which is returned too."""
+        head = parent.prompt.opening[: context.HEAD]
         prompt = context.Prompt(
             lambda start: head + [context.strip(m) for m in start],
             [{"role": "user", "content": ask}],
@@ -1252,17 +1301,16 @@ class Agent:
         async def record(entry: dict) -> None:
             await parent.record(entry, sub)
 
-        run = self._spawn("item", parent.account, prompt, record, parent=parent, sub=sub, item=sub["n"])
+        run = self._spawn(kind, parent.account, prompt, record, parent=parent, sub=sub, **given)
         task = run.ctx.task
         before = len(task.record)
-        mine = cards.ITEM.set(sub["n"])  # a card it raises says which item's it is (cards.py)
 
-        def done(outcome: str, text: str = "", reason: str = "") -> scopes.ChildResult:
-            return scopes.result(outcome, text, reason, task.record[before:], task.secrets)
+        def done(outcome: str, text: str = "", reason: str = "", handle: str = "") -> tuple[scopes.ChildResult, str]:
+            return scopes.result(outcome, text, reason, task.record[before:], task.secrets), handle
 
         try:
-            for step in range(each.ITEM_STEPS):
-                last = step == each.ITEM_STEPS - 1
+            for step in range(steps):
+                last = step == steps - 1
                 if last:  # no more tool calls: it answers with what it has
                     prompt.add({"role": "user", "content": LAST_STEP})
                 reply, _ = await self._model(run)
@@ -1274,14 +1322,14 @@ class Agent:
                         return done(scopes.ERROR, reason="step_limit" if last else "no_result")
                     if not last and await self._claim_check(run, text):
                         continue
-                    whole = done(scopes.OK, text)
-                    if len(whole.text) <= each.ITEM_CHARS:
-                        return whole
+                    whole, _ = done(scopes.OK, text)
+                    if len(whole.text) <= chars:
+                        return whole, ""
                     # Too long for the call's result: stored whole first, as the model may read it (what a tool
                     # result is: neutralised, sign-in values hidden), and the cut names its handle (SPEC §4
                     # "Results are stored whole")
-                    handle = parent.store.put(each.NAME, item, whole.text)
-                    return done(scopes.OK, whole.text[: each.ITEM_CHARS] + each.CUT.format(handle=handle))
+                    handle = parent.store.put(*kept, whole.text)
+                    return done(scopes.OK, whole.text[:chars] + each.CUT.format(handle=handle), handle=handle)
                 await self._tools(run, reply)
         except Interrupted:
             return done(scopes.STOPPED, reason="message")
@@ -1292,10 +1340,8 @@ class Agent:
         except (ModelUnavailable, asyncio.CancelledError):
             raise  # the model is down, or the person pressed Stop: the whole request ends
         except Exception:
-            logs.failed(log, "a for_each item failed")
+            logs.failed(log, "a sub-task failed")
             return done(scopes.ERROR, reason="error")
-        finally:
-            cards.ITEM.reset(mine)
         return done(scopes.ERROR, reason="step_limit")
 
 

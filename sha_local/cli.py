@@ -641,7 +641,8 @@ def cmd_status(a) -> None:
         )
         if cache := st.get("cache"):  # the model server's cache hits since the agent started (SPEC §3.2)
             order = ["request first", "request step", "wake first", "wake step", "after_wake first", "after_wake step"]
-            order += ["item first", "item step", "title", "notes"]  # a for_each's items; the harness's questions
+            order += ["item first", "item step", "delegate first", "delegate step"]  # the sub-tasks
+            order += ["title", "notes"]  # the harness's questions
             got = [(k, v) for k in order if (v := cache.get(k))]
             parts = [f"{k} {v['rate']}% {v.get('read_ms', 0) / 1000:.1f}s ({v['calls']})" for k, v in got]
             print("cache    " + " · ".join(parts) + "  (cached share, average prompt reading time, calls; since start)")

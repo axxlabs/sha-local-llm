@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""`for_each` (SPEC §3.3 "Sub-tasks"): the same work on each item of a list, each in a run of its own.
+"""Sub-tasks (SPEC §3.3 "Sub-tasks"): `for_each`, the same work on each item of a list, each in a run of its own;
+and `delegate`, one piece of work in a run of its own.
 
 A request that reads ten orders in its own context holds ten orders' pages, and runs out of window or of steps
 before the last. Here each item is a sub-task: the same system prompt, tools and <context> block, then the
@@ -9,6 +10,9 @@ one after another (`ToolContext.each`, agent.py), each with its own step limit, 
 same approvals, addresses shown, "always allow" and record), and gives back one short result per item: a longer
 one is stored whole under a handle (tools/results.py) and cut, the cut naming the handle. The tool only checks
 the call.
+
+`delegate` is the same run without the list (`agent._child` runs both): one instruction, more steps
+(`DELEGATE_STEPS`), a longer result (`DELEGATE_CHARS`), stored and cut the same way. Neither nests.
 """
 
 from __future__ import annotations
@@ -22,11 +26,16 @@ ITEM_STEPS = 8  # model calls one item may take; the last must answer
 ITEM_CHARS = 1_500  # of one item's result: twenty fit in less than two pages
 CUT = " …(cut by sha; whole in {handle})"  # ends a longer one: `result_read` reads the handle
 MAX_ITEM = 500  # characters of one item as given
+DELEGATE = "delegate"
+DELEGATE_STEPS = 20  # model calls a delegated sub-task may take, the last answering: half a request's own
+DELEGATE_CHARS = 4_000  # of its result: about a thousand tokens
+NESTED = "{name} can't be used inside a sub-task. Do the work here."
 
 
 def tree_calls(own: int) -> int:
     """The model calls a request or wakeup has for everything under it (SPEC §3.3 "Step limits"): its own steps
-    and one full `for_each`. Every call at any depth takes one; a second `for_each` has what the first left."""
+    and one full `for_each`. Every call at any depth takes one: a `delegate`'s too, and a second `for_each` has
+    what the first left."""
     return own + MAX_ITEMS * ITEM_STEPS
 
 
@@ -35,7 +44,7 @@ MAX_INSTRUCTION = 2_000
 
 async def for_each(args: dict, ctx: ToolContext) -> ToolResult:
     if ctx.each is None:
-        return ToolResult("for_each can't be used inside an item. Do this item here.", error=True)
+        return ToolResult(NESTED.format(name=NAME), error=True)
     items = args.get("items")
     if isinstance(items, str):  # a list written as lines
         items = [line for line in items.splitlines() if line.strip()]
@@ -68,6 +77,15 @@ async def for_each(args: dict, ctx: ToolContext) -> ToolResult:
     return await ctx.each(items, instruction)
 
 
+async def delegate(args: dict, ctx: ToolContext) -> ToolResult:
+    if ctx.delegate is None:
+        return ToolResult(NESTED.format(name=DELEGATE), error=True)
+    instruction = str(args.get("instruction", "")).strip()[:MAX_INSTRUCTION]
+    if not instruction:
+        return ToolResult("instruction: what to do and what to reply.", error=True)
+    return await ctx.delegate(instruction)
+
+
 def register(reg: Registry) -> None:
     reg.add(
         Tool(
@@ -84,5 +102,14 @@ def register(reg: Registry) -> None:
                 instruction=string("What to do with one item and what to reply. Complete on its own"),
             ),
             for_each,
+        )
+    )
+    reg.add(
+        Tool(
+            DELEGATE,
+            "Do one separate piece of work in a fresh context that sees only the instruction. Returns its short "
+            "result.",
+            params(["instruction"], instruction=string("What to do and what to reply. Complete on its own")),
+            delegate,
         )
     )

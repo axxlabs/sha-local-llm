@@ -501,7 +501,13 @@ def prompt_parts(msgs: list[dict], task_len: int, tools: list[dict], total: int)
         est[kind] += section["chars"] / CHARS_PER_TOKEN
     whole = sum(est.values())
     scale = total / whole if total > 0 and whole > 0 else 1.0
-    return [[k, round(est[k] * scale)] for k in PARTS if round(est[k] * scale) > 0]
+    exact = {k: est[k] * scale for k in PARTS}
+    parts = {k: int(v) for k, v in exact.items()}
+    # Rounded each on its own they could miss the total by one: what's left goes to the largest remainders
+    left = round(sum(exact.values())) - sum(parts.values())
+    for k in sorted(PARTS, key=lambda k: exact[k] - parts[k], reverse=True)[: max(left, 0)]:
+        parts[k] += 1
+    return [[k, parts[k]] for k in PARTS if parts[k] > 0]
 
 
 def _sections(parts: list[dict]) -> list[dict]:
