@@ -12,11 +12,9 @@ gateway's number only picks the release; it never goes back to an older one.
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
-import random
 import re
 import shutil
 import subprocess
@@ -376,8 +374,7 @@ def mode_line(mode: dict | None) -> str | None:
 
 
 REQUEST_FILE = "update-requested"  # in the data folder; `sha-update.path` on the host watches it (`sha install`)
-REQUEST_DELAY = 600  # a request waits a random time up to this, so a gateway's computers don't all fetch at once
-REQUEST_EVERY = 600  # and at most one is made in this long
+REQUEST_EVERY = 600  # at most one request is made in this long
 
 log = logging.getLogger("sha.update")
 
@@ -385,7 +382,7 @@ log = logging.getLogger("sha.update")
 class Follower:
     """The agent's part of matching the gateway (SPEC §3.9). The gateway says its version on every connection and
     before a release restart (`gateway_release`). When its release is newer than this one and `[update] auto` is
-    on, the agent asks the host to update to that number: it runs in a container and can't start a unit, so it
+    on, the agent asks the host at once to update to that number: it runs in a container and can't start a unit, so it
     writes the number to a file the host watches (`sha-update.path` → `sha update --requested`). The number is all
     that is taken from the gateway: the host fetches that release from its own source and checks it with its own
     keys. An older gateway is never followed (storage migrations only go forward). A gateway that says versions
@@ -396,7 +393,6 @@ class Follower:
         data: Path,
         auto: bool,
         release: int | None = RELEASE_NUMBER,
-        delay: float = REQUEST_DELAY,
         clock=time.monotonic,
     ) -> None:
         self.clock = clock
@@ -404,11 +400,8 @@ class Follower:
         self.state = data / STATE_FILE  # the host's record of the update (`write_state`)
         self.auto = auto
         self.release = release
-        self.delay = delay
         self.every: float = REQUEST_EVERY
         self.gateway = ""  # the version the gateway last said, for `sha status`
-        self._want = 0  # the release the waiting request will name
-        self._task: asyncio.Task | None = None
         self._next = 0.0  # the clock's time before which no new request is made
 
     def said(self, version: str) -> bool:
@@ -431,13 +424,14 @@ class Follower:
         if not self.auto:
             log.info("gateway on release %d, computer on release %d; `sha update` installs it", theirs, self.release)
             return False
-        if self._task is not None:
-            self._want = theirs  # the request that is waiting names the latest
-            return False
         if self.clock() < self._next:
             return False
-        self._want = theirs
-        self._task = asyncio.create_task(self._later(random.uniform(0, self.delay)))
+        self._next = self.clock() + self.every
+        log.info("gateway on release %d, computer on release %d: asking for the update", theirs, self.release)
+        try:
+            self.file.write_text(f"{theirs}\n")
+        except OSError as e:
+            log.warning("couldn't ask for the update (%s); asked again at the next connection", type(e).__name__)
         return True
 
     def mismatch(self) -> tuple[int, int] | None:
@@ -452,22 +446,6 @@ class Follower:
         mine, theirs = found
         state = progress(read_state(self.state), theirs, self.auto, time.time()) if theirs > mine else {}
         return {"computer": mine, "gateway": theirs, **state}
-
-    async def _later(self, wait: float) -> None:
-        log.info(
-            "gateway on release %d, computer on release %d: asking for the update in %.0f s",
-            self._want,
-            self.release,
-            wait,
-        )
-        try:
-            await asyncio.sleep(wait)
-            self.file.write_text(f"{self._want}\n")
-        except OSError as e:
-            log.warning("couldn't ask for the update (%s); asked again at the next connection", type(e).__name__)
-        finally:
-            self._next = self.clock() + self.every
-            self._task = None
 
 
 def requested(data: Path) -> int | None:

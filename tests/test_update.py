@@ -5,7 +5,6 @@ only a signed, matching release is installed, and a release that doesn't start i
 
 from __future__ import annotations
 
-import asyncio
 import itertools
 import json
 import shutil
@@ -330,100 +329,70 @@ def test_only_a_numbered_release_is_a_number(version, number):
     assert update.release_number(version) == number
 
 
-async def settle(follower: update.Follower) -> None:
-    while follower._task is not None:
-        await asyncio.sleep(0.01)
-
-
 def follower(tmp_path, release: int | None = 8, auto: bool = True, **k) -> update.Follower:
-    return update.Follower(tmp_path, auto, release=release, delay=k.pop("delay", 0), **k)
+    return update.Follower(tmp_path, auto, release=release, **k)
 
 
-async def test_a_newer_gateway_is_matched(tmp_path):
+def test_a_newer_gateway_is_matched_at_once(tmp_path):
+    """SPEC 3.9.16: the request is written while the gateway's release is handled, with no wait."""
     f = follower(tmp_path)
     assert f.said("release 9 (abc1234)")
-    await settle(f)
     assert (tmp_path / update.REQUEST_FILE).read_text() == "9\n" and f.gateway == "release 9 (abc1234)"
 
 
 @pytest.mark.parametrize(
     "version", ["release 8 (abc1234)", "release 7 (abc1234)", "hot-staging (abc1234)", "release nine", "v10", "10"]
 )
-async def test_the_same_an_older_or_an_unnumbered_gateway_asks_for_nothing(tmp_path, version):
+def test_the_same_an_older_or_an_unnumbered_gateway_asks_for_nothing(tmp_path, version):
     f = follower(tmp_path)
     assert not f.said(version)
-    await asyncio.sleep(0.02)
     assert not list(tmp_path.iterdir()) and f.gateway == version  # `sha status` still shows what it said
 
 
-async def test_an_older_gateway_is_logged_not_followed(tmp_path, caplog):
+def test_an_older_gateway_is_logged_not_followed(tmp_path, caplog):
     f = follower(tmp_path)
     assert not f.said("release 7 (abc1234)")
     assert "gateway on release 7, computer on release 8: sha doesn't go back" in caplog.text
 
 
-async def test_with_automatic_updates_off_nothing_is_asked(tmp_path, caplog):
+def test_with_automatic_updates_off_nothing_is_asked(tmp_path, caplog):
     caplog.set_level("INFO", logger="sha.update")
     f = follower(tmp_path, auto=False)
     assert not f.said("release 9 (abc1234)")
-    await asyncio.sleep(0.02)
     assert not list(tmp_path.iterdir())
     assert "gateway on release 9, computer on release 8; `sha update` installs it" in caplog.text
 
 
-async def test_on_hot_staging_the_gateways_release_is_only_logged(tmp_path, caplog):
+def test_on_hot_staging_the_gateways_release_is_only_logged(tmp_path, caplog):
     caplog.set_level("INFO", logger="sha.update")
     f = follower(tmp_path, release=None)
     assert not f.said("release 9 (abc1234)")
-    await asyncio.sleep(0.02)
     assert not list(tmp_path.iterdir())
     assert "gateway on release 9, computer on hot-staging" in caplog.text
     assert not f.said("hot-staging (abc1234)") and f.gateway == "hot-staging (abc1234)"
 
 
-async def test_the_request_waits_a_random_time(tmp_path, monkeypatch):
-    waits = []
-    monkeypatch.setattr(update.random, "uniform", lambda a, b: waits.append((a, b)) or 0.05)
-    f = update.Follower(tmp_path, True, release=8)
-    assert f.said("release 9")
-    assert not (tmp_path / update.REQUEST_FILE).exists()  # not at once
-    await settle(f)
-    assert waits == [(0, update.REQUEST_DELAY)] and update.REQUEST_DELAY == 600
-    assert (tmp_path / update.REQUEST_FILE).read_text() == "9\n"
-
-
-async def test_at_most_one_request_in_ten_minutes_and_a_reconnection_asks_again(tmp_path):
+def test_at_most_one_request_in_ten_minutes_and_a_reconnection_asks_again(tmp_path):
     """A computer that was offline hears the gateway's release when it reconnects and asks then; a tunnel that
-    flaps, or a gateway that says its version all day, gets one request per ten minutes."""
+    flaps, or a gateway that says its version all day, gets one request per ten minutes. The first is not held."""
     clock = [1000.0]
     f = follower(tmp_path, clock=lambda: clock[0])
     file = tmp_path / update.REQUEST_FILE
     assert f.said("release 9")  # announced before the restart
-    assert not f.said("release 9 (abc1234)")  # the reconnection right after: one is waiting already
-    await settle(f)
+    assert file.read_text() == "9\n"
     file.unlink()
+    assert not f.said("release 9 (abc1234)")  # the reconnection right after
     clock[0] += update.REQUEST_EVERY - 1
-    assert not f.said("release 9 (abc1234)") and update.REQUEST_EVERY == 600
-    await asyncio.sleep(0.02)
+    assert not f.said("release 10 (abc1234)") and update.REQUEST_EVERY == 600
     assert not file.exists()
     clock[0] += 1
-    assert f.said("release 9 (abc1234)")  # a later reconnection, still behind
-    await settle(f)
-    assert file.read_text() == "9\n"
+    assert f.said("release 10 (abc1234)")  # a later reconnection, still behind
+    assert file.read_text() == "10\n"
 
 
-async def test_a_request_that_is_waiting_names_the_latest_release(tmp_path):
-    f = follower(tmp_path, delay=0.1)
-    assert f.said("release 9")
-    assert not f.said("release 10 (abc1234)")
-    await settle(f)
-    assert (tmp_path / update.REQUEST_FILE).read_text() == "10\n"
-
-
-async def test_a_data_folder_that_cant_be_written_only_logs(tmp_path, caplog):
+def test_a_data_folder_that_cant_be_written_only_logs(tmp_path, caplog):
     f = follower(tmp_path / "missing")
     assert f.said("release 9")
-    await settle(f)
     assert "couldn't ask for the update" in caplog.text
 
 
@@ -761,7 +730,7 @@ def test_how_the_update_stands_for_the_app():
     assert progress({"error": "x"}, 9, False, 100) == {"update": "off"}  # off: nothing was tried
 
 
-async def test_the_agent_enters_and_leaves_the_mode_as_the_gateway_says_its_version(tmp_path):
+def test_the_agent_enters_and_leaves_the_mode_as_the_gateway_says_its_version(tmp_path):
     f = follower(tmp_path, release=8)
     assert f.wrong_version() is None  # nothing said yet
     f.said("release 9 (abc1234)")
@@ -780,7 +749,6 @@ async def test_the_agent_enters_and_leaves_the_mode_as_the_gateway_says_its_vers
     hot = follower(tmp_path, release=None)
     hot.said("release 9 (abc1234)")
     assert hot.wrong_version() is None
-    await settle(f)
 
 
 def test_after_the_update_the_new_release_isnt_in_the_mode(tmp_path):

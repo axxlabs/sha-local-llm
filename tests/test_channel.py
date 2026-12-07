@@ -1149,9 +1149,8 @@ def in_mode(rig, tmp_path, mine=8, **k):
     """The channel with the real updater: what the gateway says decides the mode."""
     from sha_local import update
 
-    follower = update.Follower(tmp_path, k.pop("auto", True), release=mine, delay=3600)
+    follower = update.Follower(tmp_path, k.pop("auto", True), release=mine)
     rig.channel.wrong_version = follower.wrong_version
-    rig.followers = [*getattr(rig, "followers", []), follower]  # their waiting requests end with the test's loop
     return follower
 
 
