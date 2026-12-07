@@ -33,6 +33,10 @@ For anything later or waiting, use create_scheduled_topic.
 Don't retry an action the user stopped.
 Never claim success without the tool's result.
 
+Always use for_each or delegate when possible.
+for_each and delegate tools help a lot when context size is smaller than 64k tokens.
+When creating scheduled tasks, instruct it to use for_each or delegate when possible.
+
 # Long tasks
 
 Steps and room are limited.
