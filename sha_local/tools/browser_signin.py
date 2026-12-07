@@ -22,6 +22,7 @@ from . import guard, human, signins
 from .browser_page import (
     NO_FACTS,
     call_with_snapshot,
+    code_result,
     human_type,
     is_sign_in_form,
     read_page,
@@ -176,14 +177,14 @@ def image_size(image: Image) -> tuple[int, int] | None:
     return None
 
 
+PAGE_SIZE = "async (page) => JSON.stringify(await page.evaluate(() => [innerWidth, innerHeight]))"
+
+
 async def page_size(session) -> tuple[int, int] | None:
     """The page's size in CSS pixels, where the mouse moves (fixed harness code)."""
     try:
-        r = await session.call(
-            "browser_run_code_unsafe",
-            {"code": "async (page) => JSON.stringify(await page.evaluate(() => [innerWidth, innerHeight]))"},
-        )
-        w, h = json.loads(signins._result(r))
+        r = await session.call("browser_run_code_unsafe", {"code": PAGE_SIZE}, timeout=signins.TIMEOUT)
+        w, h = json.loads(code_result(r))
         return int(w), int(h)
     except Exception:
         return None

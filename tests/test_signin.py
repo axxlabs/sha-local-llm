@@ -17,7 +17,7 @@ import pytest
 
 from sha_local.agent import Agent
 from sha_local.policy import chats
-from sha_local.tools import browser, browser_page, signins
+from sha_local.tools import browser, browser_page, browser_signin, signins
 from sha_local.tools.browser_pool import BrowserPool, BrowserSession
 
 from .conftest import person, settle
@@ -541,3 +541,21 @@ async def test_with_no_page_facts_the_login_card_is_never_shown(setup, llm, chat
     results = json.dumps(llm.requests[-1]["messages"])
     assert "address couldn't be read" in results
     assert fake.contexts[-1].fields == {}
+
+
+class CodeSession:
+    """A browser session that runs harness code on a FakeContext."""
+
+    def __init__(self, error: bool = False) -> None:
+        self.context, self.error = FakeContext(), error
+
+    async def call(self, name: str, args: dict, timeout: float = 90) -> mt.CallToolResult:
+        if self.error:
+            return text_result("Error: the code didn't run", error=True)
+        return self.context.run_code(args["code"])
+
+
+async def test_a_check_cards_taps_map_to_the_pages_size_read_in_the_browser():
+    """The page's size comes from harness code; the screenshot's size is used only when that code fails."""
+    assert await browser_signin.page_size(CodeSession()) == (1280, 813)
+    assert await browser_signin.page_size(CodeSession(error=True)) is None
