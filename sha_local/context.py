@@ -726,24 +726,36 @@ def record_turn(
     record: list[str] | None = None,
     steps: list[dict] | None = None,
     notes: list[str] | None = None,
+    quiet: bool = False,
 ) -> dict:
     """One exchange in topic `topic`. `record`: what the request changed (SPEC §4.2.25-29); `steps`:
     its model calls and tool calls (§4.2.25-29); `notes`: what its model kept at each cut and at the
     step limit (§4.2.15-19), the newest TURN_NOTES_CHARS; all shown with the answer to later requests in the
-    topic."""
+    topic. `quiet`: a `waiting` check's line (SPEC §4.1.14, §4.1.51, §4.1.54): the topic keeps only its newest
+    one, so it replaces the one before (whose record, if any, stays)."""
     conv = account.load_context()
+    if quiet:
+        conv["turns"] = _without_quiet(conv["turns"], topic)
     now = time.time()
     stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
     kept = "\n\n".join(n for n in notes or [] if n)[-TURN_NOTES_CHARS:]
     conv["turns"].extend(
         [
-            {"role": "user", "content": user_text, "ts": stamp, "t": now, "topic": topic},
+            {
+                "role": "user",
+                "content": user_text,
+                "ts": stamp,
+                "t": now,
+                "topic": topic,
+                **({"quiet": True} if quiet else {}),
+            },
             {
                 "role": "assistant",
                 "content": answer,
                 "ts": stamp,
                 "t": now,
                 "topic": topic,
+                **({"quiet": True} if quiet else {}),
                 **({"record": record[-MAX_RECORD:]} if record else {}),
                 **({"steps": steps} if steps else {}),
                 **({"notes": kept} if kept else {}),
@@ -757,6 +769,26 @@ def record_turn(
     results.prune(account, topic)
     results.sweep(account, {t["topic"] for t in conv["turns"] if isinstance(t.get("topic"), int)})
     return conv
+
+
+def _without_quiet(turns: list[dict], topic: int) -> list[dict]:
+    """The topic's turns without its quiet line: a quiet exchange goes; one that changed something keeps its
+    record, with no line."""
+    out = []
+    for t in turns:
+        if t.get("topic") != topic or not t.get("quiet"):
+            out.append(t)
+        elif t["role"] == "assistant" and t.get("record"):
+            out.append({**{k: v for k, v in t.items() if k != "quiet"}, "content": ""})
+        elif t["role"] == "user" and _keeps_record(turns, t):
+            out.append({k: v for k, v in t.items() if k != "quiet"})
+    return out
+
+
+def _keeps_record(turns: list[dict], user: dict) -> bool:
+    i = next(i for i, t in enumerate(turns) if t is user)
+    after = turns[i + 1] if i + 1 < len(turns) else {}
+    return after.get("topic") == user.get("topic") and after.get("quiet") and bool(after.get("record"))
 
 
 def save_topic(account: Account, n: int, title: str, text: str, started: float = 0) -> None:

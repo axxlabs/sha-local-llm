@@ -130,6 +130,8 @@ async def test_every_change_shows_in_the_chat_even_the_ones_the_answer_leaves_ou
     llm.call("create_scheduled_topic", done_when="it happened", **wait)
     llm.answer("I'll keep an eye out.")
     await say(agent, "wait for Natalia's reply", new=True)
+    card = await chat.next()  # the schedule's card (SPEC §4.1.6)
+    await agent.approval_reply(person(accounts), card.card["id"], "approve")
     await settle(agent)
     assert chat.sent[-1].text == "I'll keep an eye out."
     assert [line.split(" ", 2)[:2] for line in chat.acts] == [["Set", "topic"]]

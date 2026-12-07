@@ -129,8 +129,7 @@ KINDS = {
     "task": Kind(
         "⏳",
         ("Start", "Edit", "Don't"),
-        "This topic will check on its own later, while you're not using sha, without you there, so it always asks "
-        "first. You can change what it checks, how often and what ends it.",
+        "Runs later, unattended. Asks first, every time.",
     ),
     "memory": Kind(
         "🧠",

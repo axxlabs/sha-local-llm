@@ -181,7 +181,7 @@ CALL_WORDS = {
     "message_user": lambda a: "Sent you a message",
     "topic_rename": lambda a: f"Renamed this topic to “{' '.join(str(a.get('title', '')).split())}”",
     "create_scheduled_topic": lambda a: f"Set this topic to check on its own: {a.get('waiting_for', '')}",
-    "topic_stop": lambda a: f"Stopped topic {str(a.get('number', '')).strip().lstrip('#')} checking on its own",
+    "topic_stop": lambda a: "Stopped this topic checking on its own",
     "topic_next_check": lambda a: f"Moved the next check to {a.get('at', '')}",
     "check_result": lambda a: CHECKED.get(str(a.get("outcome", "")).strip().lower(), "Checked"),
     "browser_login": lambda a: "Signed in",

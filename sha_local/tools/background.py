@@ -3,16 +3,18 @@
 """Topics that wait (SPEC §4.1): a topic sent to the background wakes up on its own, inside itself.
 
 When the work has to wait (a reply, a delivery, a page changing, a time), the model schedules the topic it's working
-in (`create_scheduled_topic`, no card): what it waits for, how each wakeup checks, when (every so many minutes,
-at least 5; or at given times: once, daily, weekly or monthly) and what ends it (or never). The model moves its own
-next check with `topic_next_check`. The schedule is the topic's own (topics.json).
+in (`create_scheduled_topic`, always a card: a change that outlives the run is a `send`, SPEC §5.2.53): what it
+waits for, how each wakeup checks, when (every so many minutes, at least 5; or at given times: once, daily, weekly
+or monthly) and what ends it (or never). What runs is what the card showed. Only the card or the person's own edit
+changes the brief; a scheduled run never does (it ends with needs_you, and the person's answer starts a run that
+can). The model moves its own next check with `topic_next_check`, never sooner than 5 minutes after the last.
+The schedule is the topic's own (topics.json).
 Scheduled runs start only when the household is idle (nobody typed or answered a card for 5 minutes, no request
 running), one at a time, in the topic. A scheduled run first starts its wakeup, a sub-task that is fresh: its
-schedule alone, none of the topic's turns (what the person writes in the topic reaches it by sha rewriting the
-schedule, create_scheduled_topic again). The wakeup replies with what it found; the scheduled run reads that with the
-topic's turns and ends with check_result: waiting (only its ✓ action lines show), notify (news; it goes on),
-needs_you (a question; the topic waits on the person, its wakeups paused until they answer), done or failed (the
-schedule ends).
+schedule alone, none of the topic's turns. The wakeup replies with what it found; the scheduled run reads that with
+the topic's turns and ends with check_result: waiting (only its ✓ action lines show; its line is kept as the topic's
+one quiet turn, for the next scheduled run), notify (news; it goes on), needs_you (a question; the topic waits on
+the person, its wakeups paused until they answer), done or failed (the schedule ends).
 """
 
 from __future__ import annotations
@@ -27,7 +29,9 @@ from zoneinfo import ZoneInfo
 
 from .. import dates, grants, logs, topics
 from ..accounts import Account
+from ..approvals import Field
 from ..policy import addresses
+from . import guard
 from .registry import Registry, Tool, ToolContext, ToolResult, params, string
 from .scopes import ChildResult, brief
 
@@ -47,6 +51,7 @@ REPEATS = ("once", "daily", "weekly", "monthly")
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 SPAN = {"once": 1440, "daily": 1440, "weekly": 7 * 1440, "monthly": 30 * 1440}  # minutes, for "later than planned"
 MAX_DONE_WHEN = 300
+MAX_QUIET = 300  # a waiting line, kept as the topic's quiet turn
 NEVER = "never"
 OUTCOMES = ("waiting", "notify", "needs_you", "done", "failed")
 
@@ -64,8 +69,7 @@ SCHEDULED = (
     "notify: news for the user; checks go on.\n"
     "needs_you: a question only the user can answer; checks pause until answered.\n"
     "done: {done_when} happened, and anything due then is done. {never}\n"
-    "failed: it can't happen any more (cancelled, sold out). A page that didn't load is waiting.\n"
-    "To change the schedule, first rewrite it with create_scheduled_topic."
+    "failed: it can't happen any more (cancelled, sold out). A page that didn't load is waiting."
 )
 REPORT_RETRY = "[sha check] Call check_result now with the outcome and message. Don't mention this."
 NEVER_DONE = "It never ends: never report done."
@@ -273,8 +277,8 @@ def _when(repeat: str, value, tz: ZoneInfo, now: float) -> tuple[list[str] | Non
     return sorted(set(out)), ""
 
 
-def next_check(s: dict, now: float) -> float | None:
-    """When it wakes next after `now`: its next time (in its own time zone), or its interval; None when a once
+def _planned(s: dict, now: float) -> float | None:
+    """Its next planned time after `now`: its next time (in its own time zone), or its interval; None when a once
     has no time left."""
     repeat = repeat_of(s)
     if not repeat:
@@ -282,6 +286,18 @@ def next_check(s: dict, now: float) -> float | None:
     tz = dates.tz(s.get("tz") or "UTC")
     times = [t for t in (_next_of(repeat, i, tz, now) for i in s["at"]) if t]
     return min(times) if times else None
+
+
+def floored(s: dict, when: float) -> float:
+    """The one floor on timing (SPEC §4.1.52): no wakeup sooner than MIN_EVERY minutes after the last check."""
+    last = s.get("last_at")
+    return max(when, float(last) + MIN_EVERY * 60) if last else when
+
+
+def next_check(s: dict, now: float) -> float | None:
+    """When it wakes next after `now`, never sooner than the floor; None when a once has no time left."""
+    when = _planned(s, now)
+    return None if when is None else floored(s, when)
 
 
 def _schedule(every, repeat, at, tz: ZoneInfo, now: float) -> tuple[dict | None, str]:
@@ -342,12 +358,50 @@ def _validate(title, prompt, when, done_when):
 # ---- tools
 
 
+TASK_TITLE = "Check on its own?"
+FIELDS = ("Waiting for", "How to check", "When", "Done when")
+
+
+def _build(ctx: ToolContext, old: dict, model_prompt: str):
+    """The card's values -> the schedule that runs (SPEC §5.1.11): what the card shows is what's kept."""
+    tz = dates.tz(ctx)
+
+    def build(values: list[str]) -> guard.Outgoing | str:
+        title, prompt, when, ends = values
+        now = time.time()
+        got, why = _validate(title, prompt, parse_checks(when, tz, now), ends)
+        if got is None:
+            return f"Not deferred: {why}."
+        title, prompt, schedule, ends = got
+        kept = {k: old[k] for k in ("created", "checks", "last_how", "last_at") if k in old}
+        s = {
+            "title": title,
+            "prompt": prompt,
+            "done_when": ends,
+            **schedule,
+            **({"tz": ctx.config.timezone} if schedule.get("at") else {}),
+            "created": int(now),
+            "checks": 0,
+            **kept,
+        }
+        s["next"] = next_check(s, now)
+        if s["next"] is None:
+            return "Not deferred: its time has passed. Ask the person."
+        mine = set(_urls(model_prompt))  # checked before the card; any other address the person typed
+        return guard.Outgoing(
+            values=(title, prompt, checks_line(s), ends),
+            data=(s, [u for u in _urls(prompt) if u not in mine]),
+        )
+
+    return build
+
+
 async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
     n = ctx.task.topic
     if not n or topics.get(ctx.account, n) is None:
         return ToolResult("There's no topic to defer here.", error=True)
-    if ctx.task.root == "scheduled" and ctx.task.kind != "scheduled":  # its wakeup, or a sub-task under it
-        return ToolResult("This topic already wakes up on its own: reply with what was found.", error=True)
+    if ctx.task.root == "scheduled":  # a scheduled run, its wakeup, or a sub-task under them (SPEC §4.1.49-50)
+        return ToolResult("Not changed: a scheduled run never changes its schedule. End with needs_you.", error=True)
     tz, now = dates.tz(ctx), time.time()
     when = _schedule(args.get("every_minutes"), args.get("repeat"), args.get("at"), tz, now)
     got, why = _validate(args.get("waiting_for"), args.get("prompt"), when, args.get("done_when"))
@@ -357,10 +411,6 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
     if len(others) >= MAX_SCHEDULED:
         return ToolResult(f"Not deferred: {MAX_SCHEDULED} topics already wake up on their own.", error=True)
     title, prompt, schedule, ends = got
-    # Called again in a topic that checks: a rewrite (2026-12-01: wakeups start fresh, so what the person says in
-    # the topic reaches them only through it). Its count and start carry on.
-    old = schedule_of(ctx.account, n) or {}
-    kept = {k: old[k] for k in ("created", "checks", "last_how", "last_at") if k in old}
     # Its wakeups open only addresses the topic was shown (SPEC §5.2.24-32; the topic's grants are
     # theirs too): one written from memory would be opened by every wakeup (seen: a tracking address, a 404, the
     # task ended).
@@ -373,20 +423,18 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
             "create_scheduled_topic again.",
             error=True,
         )
-    now = time.time()
-    s = {
-        "title": title,
-        "prompt": prompt,
-        "done_when": ends,
-        **schedule,
-        **({"tz": ctx.config.timezone} if schedule.get("at") else {}),
-        "created": int(now),
-        "checks": 0,
-        **kept,
-    }
-    s["next"] = next_check(s, now)
-    if s["next"] is None:
-        return ToolResult("Not deferred: its time has passed. Ask the person.", error=True)
+    # Called again in a topic that checks: a rewrite, through the same card. Its count and start carry on.
+    old = schedule_of(ctx.account, n) or {}
+    values = (title, prompt, checks_line(schedule), ends)
+    fields = [
+        Field(label, v, "longtext" if label == FIELDS[1] else "text") for label, v in zip(FIELDS, values, strict=True)
+    ]
+    decision, refused = await guard.send(ctx, "task", TASK_TITLE, fields, build=_build(ctx, old, prompt))
+    if refused:
+        return refused
+    s, typed = decision.built
+    if typed:  # the person's own words on the card: its addresses are theirs (kept with the run's grants)
+        addresses.remember(ctx.task.seen_urls, " ".join(typed))
     # A new schedule: an ended one's done or failed is old news; a wait on the person stays.
     topics.update(
         ctx.account,
@@ -397,36 +445,36 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
         f"Deferred: {describe(n, s, tz)} Wakeups run when the household is idle, so timing isn't exact. Tell the "
         "person briefly what you'll watch for.",
         did=f"{f'Rewrote how topic {n} checks' if old else f'Set topic {n} to check on its own'}: "
-        f"{schedule_words(s)}, waiting for {title}",
+        f"{schedule_words(s)}, waiting for {s['title']}",
     )
 
 
 async def topic_stop(args: dict, ctx: ToolContext) -> ToolResult:
-    try:
-        n = int(str(args.get("number", "")).strip().lstrip("#"))
-    except ValueError:
-        return ToolResult("Give the topic's number.", error=True)
-    entry = topics.get(ctx.account, n)
+    """This topic's own schedule ends (SPEC §4.1.53): no other topic's."""
+    n = ctx.task.topic
+    entry = topics.get(ctx.account, n) if n else None
     if not entry or not entry.get("schedule"):
-        return ToolResult(f"Topic {n} doesn't check on its own.", error=True)
+        return ToolResult("This topic doesn't check on its own.", error=True)
     stop(ctx.account, n)
     return ToolResult("Stopped.", did=f"Stopped topic {n} checking on its own ({entry['schedule']['title']})")
 
 
 async def topic_next_check(args: dict, ctx: ToolContext) -> ToolResult:
     """The model moves this topic's own next check (SPEC §4.1): a time it learned (a reply promised by Friday, a
-    sale opening at 10:00). Its schedule goes on from there."""
+    sale opening at 10:00). Its schedule goes on from there, never sooner than the floor after the last check."""
     n = ctx.task.topic
-    if not n or schedule_of(ctx.account, n) is None:
+    s = schedule_of(ctx.account, n) if n else None
+    if s is None:
         return ToolResult("This topic doesn't check on its own: use create_scheduled_topic.", error=True)
     tz, now = dates.tz(ctx), time.time()
     times, why = _when("once", [args.get("at")], tz, now)
     if times is None:
         return ToolResult(f"Not moved: {why}.", error=True)
-    when = _next_of("once", times[0], tz, now)
+    when = floored(s, _next_of("once", times[0], tz, now))
     change(ctx.account, n, lambda s: {**s, "next": when, "paused": False})
+    at = dates.for_model(dt.datetime.fromtimestamp(when, tz))
     return ToolResult(
-        f"The next check is {times[0]}.",
+        f"The next check is {at}.",
         did=f"Moved topic {n}'s next check to {dates.in_words(times[0])} {times[0][-5:]}",
     )
 
@@ -494,8 +542,8 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "topic_stop",
-            "Stop a topic from checking on its own (the active ones are listed in the context), when the user asks.",
-            params(["number"], number=string("The topic's number")),
+            "Stop this topic from checking on its own, when the user asks.",
+            params(),
             topic_stop,
         )
     )
@@ -547,8 +595,10 @@ def finish(account: Account, n: int, done: ChildResult) -> str:
         topics.update(account, n, lambda e: {**{k: v for k, v in e.items() if k != "schedule"}, "state": kind})
         return kind
     now = time.time()
-    # A next still ahead stays: Run now's wakeup is an extra one, and topic_next_check moved it.
-    later = s["next"] if s["next"] > now else next_check(s, now)
+    # A next still ahead stays: Run now's wakeup is an extra one, and topic_next_check moved it. Either way, never
+    # sooner than the floor after this check.
+    after = {**s, "last_at": now}
+    later = floored(after, s["next"]) if s["next"] > now else next_check(after, now)
     failing = int(s.get("failing", 0))  # wakeups in a row that didn't finish
     if later is None and kind != "needs_you":  # a once, checked: it's over, unless it was moved
         account.audit({"topic_schedule_closed": n, "outcome": "once"})
@@ -654,7 +704,7 @@ def edit(account: Account, n: int, changes: dict) -> str:
         new = {k: v for k, v in new.items() if k not in ("at", "repeat")} | got
         new.setdefault("tz", s.get("tz") or "UTC")
         if "next" not in changes:
-            new["next"] = next_check(new, now)
+            new["next"] = _planned(new, now)
             if new["next"] is None:
                 return "that time has passed"
     if "next" in changes:

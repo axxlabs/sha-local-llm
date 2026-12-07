@@ -734,10 +734,16 @@ class Agent:
                 checks_before = (background.schedule_of(account, topic) or {}).get("checks", 0)
                 shown = background.finish(account, topic, done)
                 if not shown:
-                    # Nothing to tell yet: only its ✓ lines show, and the topic's turns grow only by what it changed
-                    # (SPEC §4.1).
+                    # Nothing to tell yet: only its ✓ lines show. A waiting line is kept as the topic's one quiet
+                    # turn, for the next scheduled run, never its wakeup (SPEC §4.1.14, §4.1.51, §4.1.54); else
+                    # the topic's turns grow only by what it changed.
                     account.transcript({"kind": "answer", "text": "", "job": "wake", "quiet": True, **why})
-                    if record:
+                    line = done.text[: background.MAX_QUIET] if done.outcome == "waiting" else ""  # neutralised
+                    if line.strip():
+                        context.record_turn(
+                            account, topic, AFTER_CHECK, line, record, steps if record else None, notes, quiet=True
+                        )
+                    elif record:
                         said = messages.split_replies(answer)[0]
                         context.record_turn(account, topic, AFTER_CHECK, said, record, steps, notes)
                     return done, state

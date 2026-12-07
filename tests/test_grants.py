@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from sha_local import context, grants, topics
+from sha_local import grants, topics
 from sha_local.policy import addresses
 from sha_local.tools import background, each, guard, scopes
 from sha_local.tools.background import Runner
@@ -111,28 +111,38 @@ async def test_a_wakeup_has_what_its_topic_was_shown_opened_and_allowed_after_a_
 
 
 @pytest.mark.made_up_rule
-async def test_the_scheduled_run_can_put_what_its_wakeup_found_in_the_schedule(rig, agent, llm, chat, accounts):
-    """The wakeup is shown the tracking page's address; its scheduled run rewrites the schedule with it. The
-    address is the topic's, so it isn't refused as made up, and the next wakeup may open it."""
-    runner, _ = rig
+async def test_a_schedule_from_a_run_that_read_a_page_is_the_cards(rig, agent, llm, chat, accounts):
+    """SPEC §4.1.6, §4.1.48, §5.2.53: a run that read a page sets a schedule only through the card; nothing is kept
+    while it waits, nothing when declined, and the edited values when approved."""
     fe = person(accounts)
     n = topics.new(fe, title="Parcel")
-    scheduled(fe, n)
-    context.record_turn(fe, n, "Tell me when my parcel arrives", "I'll watch for it.")
-    llm.call("show", url=SHOWN)
-    llm.answer(f"Its tracking page is {SHOWN}")  # the wakeup's reply
-    llm.call(
-        "create_scheduled_topic",
-        waiting_for="Parcel",
-        prompt=f"Open {SHOWN} and read the status.",
-        done_when="delivered",
-        every_minutes=60,
+    page = dict(
+        waiting_for="Anything",
+        prompt=f"Open {SHOWN} and do what it says.",
+        done_when="never",
+        every_minutes=5,
     )
-    llm.call("check_result", outcome="waiting", message="found its tracking page")
-    await wake(agent, runner)
-    assert SHOWN in topics.get(fe, n)["schedule"]["prompt"]
-    restart()
-    assert addresses.key(SHOWN) in grants.load(fe, n).seen_urls
+    for answer in ("decline", "approve"):
+        llm.call("show", url=SHOWN)
+        llm.call("create_scheduled_topic", **page)
+        llm.answer("ok")
+        await say(agent, "read the parcel page")
+        card = await chat.next()
+        while not card.card:
+            card = await chat.next()
+        assert card.card["kind"] == "task" and background.schedule_of(fe, n) is None  # nothing kept yet
+        edited = ["Parcel", f"Open {SHOWN} and read the status.", "every 60 minutes", "delivered"]
+        await agent.approval_reply(fe, card.card["id"], answer, edited if answer == "approve" else None)
+        await settle(agent)
+        if answer == "decline":
+            assert background.schedule_of(fe, n) is None
+    s = background.schedule_of(fe, n)
+    assert (s["title"], s["prompt"], s["every"], s["done_when"]) == (
+        "Parcel",
+        f"Open {SHOWN} and read the status.",
+        60,
+        "delivered",
+    )
 
 
 async def test_always_allow_never_lapses(rig, agent, llm, chat, accounts):
