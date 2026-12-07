@@ -23,6 +23,8 @@ GATEWAY_PROOF_CONTEXT = "sha-gateway-v1"  # the gateway signs a device's nonce (
 # `gateway_release` in the gateway's list: it says its version after `ready` (SPEC §3.9); one that doesn't list it
 # never says, so a computer forgets what an earlier gateway said.
 GATEWAY_FEATURES = ("report", "cert_code", "ready_sig", "gateway_release")
+# Listed besides those only while the gateway takes problem reports (a repository and a token): never which or whose.
+REPORTS_ON = "reports_on"
 COMPUTER_FEATURES: tuple[str, ...] = ("gateway_release",)
 MAX_BOX_B64 = 2_800_000  # a 2 MB ratchet message in base64
 MAX_FRAME_BYTES = 3_000_000

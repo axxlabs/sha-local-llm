@@ -44,7 +44,20 @@ from .. import (
 from ..accounts import TASK, Account, Accounts, Device
 from ..certs import needs_renewal
 from ..items import Image
-from ..protocol import E2E, Cert, CertIssued, CertRequest, DeviceStatus, Pair, Push, Report, ReportResult, Revoke, b64
+from ..protocol import (
+    E2E,
+    REPORTS_ON,
+    Cert,
+    CertIssued,
+    CertRequest,
+    DeviceStatus,
+    Pair,
+    Push,
+    Report,
+    ReportResult,
+    Revoke,
+    b64,
+)
 from ..tools import background, google, google_connect, trust
 from . import crypto, webpush
 
@@ -578,6 +591,8 @@ class Channel:
                 "context": self.live.of(r.account, {t["topic"] for t in known}),
                 **({"more": True} if more else {}),
                 **({"release": RELEASE_NUMBER} if RELEASE_NUMBER is not None else {}),  # SPEC §10.2
+                # The gateway takes problem reports: the app shows Feedback (SPEC §7.7.10). Absent: it hides it.
+                **({"reports": True} if REPORTS_ON in self.gateway_features else {}),
             }
         )
         for alert in list(r.device.alerts):  # again on every connect until closed (SPEC §6.6)

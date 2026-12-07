@@ -91,3 +91,18 @@ async def test_nothing_is_sent_without_the_draft_then_the_gateway_answers(tmp_pa
     assert box == [{"t": "report_sent", "id": draft["id"], "ok": True}]
     await phone.send({"t": "report_send", "id": draft["id"]})  # a draft is sent once
     assert phone.inbox()[0]["ok"] is False
+
+
+async def test_the_sync_says_reports_only_when_the_gateway_takes_them(tmp_path):
+    """The app shows Feedback only on `reports`; an older gateway lists no `reports_on`, so it hides (SPEC §7.7)."""
+    rig = Rig(tmp_path)
+    _, phone = await rig.pair()
+    for features, said in [
+        (frozenset(), False),
+        (frozenset({"report"}), False),  # a release-12 gateway: `report` always, whether on or off
+        (frozenset({"report", "reports_on"}), True),
+    ]:
+        rig.channel.gateway_features = features
+        await phone.send({"t": "sync_request", "after": 0})
+        sync = next(m for m in phone.inbox() if m["t"] == "sync")
+        assert sync.get("reports", False) is said
