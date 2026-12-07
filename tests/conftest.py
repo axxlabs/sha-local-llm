@@ -289,3 +289,12 @@ def a_16gb_card(monkeypatch):
     from sha_local import cli
 
     monkeypatch.setattr(cli, "machine", lambda: (16303, 125))
+
+
+@pytest.fixture(autouse=True)
+def no_local_presets(monkeypatch, tmp_path):
+    """`sha install` on hot-staging adds this computer's models.local.ini to models.ini: tests never read it. Tests
+    of local presets write their own."""
+    from sha_local import cli
+
+    monkeypatch.setattr(cli, "LOCAL_PRESETS", tmp_path / "no-models.local.ini")
