@@ -20,8 +20,7 @@ import time
 from pathlib import Path
 
 from ..accounts import Account
-from ..policy import addresses
-from .registry import Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
 NAME = "result_read"
 MIN_CHARS = 400  # a result this long gets a handle; a shorter one costs less whole than its stub
@@ -59,7 +58,7 @@ class Store:
         self._next: int | None = None  # read from the topic's log on the first result
         self.count = 0  # results this run stored (its items' included): the context bar's "kept" (SPEC §7.4)
 
-    def put(self, name: str, args: str, text: str, shows: bool = False) -> str:
+    def put(self, name: str, args: str, text: str, outside: list[Outside] | None = None) -> str:
         """Store a result; its handle, or "" when it's too short to need one."""
         if len(text) < MIN_CHARS:
             return ""
@@ -69,7 +68,9 @@ class Store:
         handle = f"r{self._next}"
         self._next += 1
         self.count += 1
-        record = {"h": handle, "t": int(time.time()), "name": name, "args": args[:2000], "text": text, "shows": shows}
+        record = {"h": handle, "t": int(time.time()), "name": name, "args": args[:2000], "text": text}
+        if outside:  # its outside parts, so read again it shows the same addresses and no others (SPEC 5.2.47)
+            record["outside"] = [{"text": o.text, "base": o.base} for o in outside]
         self.account.vault.append(path(self.account, self.topic), json.dumps(record, ensure_ascii=False).encode())
         return handle
 
@@ -173,8 +174,8 @@ async def result_read(args: dict, ctx: ToolContext) -> ToolResult:
     if record is None:
         return ToolResult(f"{handle} isn't kept. Get it again with the tool that made it.", error=True)
     text = str(record.get("text", ""))
-    if record.get("shows"):  # outside content, shown to this topic before: its addresses count as shown again
-        addresses.remember(ctx.task.seen_urls, text)
+    parts = [p for p in record.get("outside") or [] if isinstance(p, dict)]
+    outside = [Outside(str(p.get("text", "")), str(p.get("base", ""))) for p in parts]
     find = str(args.get("find", "")).strip()
     if find:
         found = _matching(text, find)
@@ -184,7 +185,7 @@ async def result_read(args: dict, ctx: ToolContext) -> ToolResult:
     if len(text) > MAX_READ:
         text = text[:MAX_READ] + "\n[… cut to fit: use find]"
     # Read whole, it is that result again: cut later, its stub names the same handle
-    return ToolResult(text, kind="page", handle="" if find else handle)
+    return ToolResult(text, kind="page", handle="" if find else handle, outside=outside)
 
 
 def register(reg: Registry) -> None:

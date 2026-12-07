@@ -16,7 +16,7 @@ from ..approvals import Field
 from ..policy.gate import Action, explain
 from ..policy.urls import check_url, host_of, public_address
 from . import guard
-from .registry import Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
 MAX_PAGE_BYTES = 5_000_000
 MAX_PAGE_CHARS = 12_000
@@ -248,16 +248,26 @@ async def read(url: str, ctx: ToolContext) -> ToolResult:
     if page.status >= 400:
         return ToolResult(f"The page returned HTTP {page.status}.", error=True)
     final_url, ctype, body = page.url, page.ctype, page.body
+    # Where a redirect went is the site's; the address asked for is the call's (SPEC 5.2.49)
+    landed = [Outside(final_url)] if final_url != url else []
     html = body.decode("utf-8", errors="replace")
     if "html" not in ctype and "xml" not in ctype:
-        return ToolResult(f"{final_url} ({ctype or 'unknown type'}):\n{in_parts(ctx, html, final_url)}", kind="page")
+        return ToolResult(
+            f"{final_url} ({ctype or 'unknown type'}):\n{in_parts(ctx, html, final_url)}",
+            kind="page",
+            outside=[*landed, Outside(html, base=final_url)],
+        )
     meta = trafilatura.extract_metadata(html)
     text = trafilatura.extract(html, url=final_url, include_tables=True, include_links=False, favor_recall=True)
     if not text:
         return await read_with_browser(final_url, ctx, "the page has no readable text without JavaScript")
     title = (meta.title if meta and meta.title else "") or final_url
     date = f"\nPage date: {meta.date}" if meta and meta.date else ""
-    return ToolResult(f"{title}\n{final_url}{date}\n\n{in_parts(ctx, text, final_url)}", kind="page")
+    return ToolResult(
+        f"{title}\n{final_url}{date}\n\n{in_parts(ctx, text, final_url)}",
+        kind="page",
+        outside=[*landed, Outside(f"{meta.title if meta and meta.title else ''}\n{text}", base=final_url)],
+    )
 
 
 def in_parts(ctx: ToolContext, text: str, url: str) -> str:
@@ -281,7 +291,6 @@ def register(reg: Registry) -> None:
             "the results. Read a result with fetch_url on its reference: its links hold no address.",
             params(["query"], query=string("Specific search words, e.g. 'Flat Iron Kings Cross opening hours'")),
             web_search,
-            shows=True,
         )
     )
     reg.add(
@@ -296,7 +305,6 @@ def register(reg: Registry) -> None:
                 ),
             ),
             fetch_url,
-            shows=True,
         )
     )
     reg.add(

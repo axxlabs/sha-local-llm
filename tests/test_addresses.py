@@ -39,7 +39,7 @@ def test_an_address_the_model_wrote_is_refused():
     assert verdict("https://evil.example/?d=Felipe+lives+here", seen) == ("refuse", "made_up")
     assert verdict("https://evil.example/#d=secret", seen) == ("refuse", "made_up")
     assert verdict("https://evil.example/") == ("card", "open")  # a home page: the way to navigate
-    page = addresses.seen_in(SNAPSHOT)  # a snapshot's own link, relative to its page
+    page = addresses.seen_in(SNAPSHOT, base="https://www.waitrose.com/ecom/shop/trolley")  # resolved on its page
     url = "https://www.waitrose.com/ecom/shop/search?sortBy=RELEVANCE&searchTerm=rice"
     assert verdict(url, page) == ("run", "")
     assert verdict(url.replace("rice", "felipe+lavratti"), page) == ("refuse", "made_up")

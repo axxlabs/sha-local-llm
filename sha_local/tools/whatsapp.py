@@ -27,7 +27,7 @@ from ..policy.gate import Action, explain
 from . import guard
 from .browser import SIGNED_NOTE
 from .browser_page import code_result, page_facts, place, screenshot
-from .registry import Tool, ToolContext, ToolResult, params, string
+from .registry import Outside, Tool, ToolContext, ToolResult, params, string
 
 log = logging.getLogger("sha.whatsapp")
 
@@ -325,7 +325,10 @@ async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
     lines = [message_line(m) for m in kept]
     head = f"WhatsApp chat “{name}”, its latest {sum(1 for k in kept if not k.get('divider'))} messages, oldest first:"
     tail = "There are earlier messages, not read." if more else "Earlier messages weren't checked."
-    return ToolResult(head + "\n" + "\n".join(lines) + "\n" + tail if lines else f"No messages shown in “{name}”.")
+    if not lines:
+        return ToolResult(f"No messages shown in “{name}”.")
+    # The messages as the chat shows them; the chat's name the call gave is never in them
+    return ToolResult(head + "\n" + "\n".join(lines) + "\n" + tail, outside=[Outside(line) for line in lines])
 
 
 async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
@@ -402,7 +405,6 @@ TOOLS = (
             },
         ),
         whatsapp_read,
-        shows=True,
     ),
     Tool(
         "whatsapp_send",

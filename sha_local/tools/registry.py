@@ -24,9 +24,30 @@ from ..markers import neutralise
 from ..policy import addresses
 from .scopes import TaskState, redact
 
-__all__ = ["Registry", "TaskState", "Tool", "ToolContext", "ToolResult", "params", "redact", "redacted", "string"]
+__all__ = [
+    "Outside",
+    "Registry",
+    "TaskState",
+    "Tool",
+    "ToolContext",
+    "ToolResult",
+    "params",
+    "redact",
+    "redacted",
+    "string",
+]
 
 log = logging.getLogger("sha.tools")
+
+
+@dataclass(frozen=True)
+class Outside:
+    """Text a tool got from outside (a page, a search, an email, a file, an event), as it came, and the page address
+    its relative links resolve on. Only this shows addresses (SPEC 5.2.27, 5.2.46-49): a tool's own words and the
+    call's arguments never do."""
+
+    text: str
+    base: str = ""
 
 
 @dataclass
@@ -45,6 +66,8 @@ class ToolResult:
     # The address it opened, when it isn't the one the call gave (a link's ref, a shortened address, a bare address
     # of a page shown with its query): in the request's record and its line, so the person sees the real one.
     url: str = ""
+    # The outside content in it, part by part (SPEC 5.2.47): where the registry finds the addresses it shows.
+    outside: list[Outside] = field(default_factory=list)
 
 
 MAX_DID = 300  # characters of one line of a request's record
@@ -86,9 +109,6 @@ class Tool:
     description: str
     parameters: dict
     handler: Handler
-    # Its results show outside content (pages, search results, mail, documents, events): the addresses in them
-    # count as shown to the task (SPEC §5.2.24-32). Others (errors, echoes, sha's own notes) never do.
-    shows: bool = False
 
     def spec(self) -> dict:
         return {
@@ -118,11 +138,6 @@ class Registry:
     def names(self) -> list[str]:
         return sorted(self._tools)
 
-    def shows(self, name: str) -> bool:
-        """The tool's results show outside content (`Tool.shows`)."""
-        tool = self._tools.get(name)
-        return bool(tool and tool.shows)
-
     async def call(self, name: str, raw_args: str | dict, ctx: ToolContext) -> ToolResult:
         tool = self._tools.get(name)
         if tool is None:
@@ -145,9 +160,11 @@ class Registry:
         result.text = neutralise(result.text)  # no harness marker comes from outside (SPEC §9.3)
         if ctx.task.secrets:
             result.text = redact(result.text, ctx.task.secrets)
+            result.outside = [Outside(redact(o.text, ctx.task.secrets), o.base) for o in result.outside]
         if not result.error:
-            if tool.shows:
-                addresses.remember(ctx.task.seen_urls, result.full or result.text)
+            # The one place that records shown addresses: from outside parts only (SPEC 5.2.27, 5.2.46-49)
+            for part in result.outside:
+                addresses.remember(ctx.task.seen_urls, part.text, base=part.base)
             if line := " ".join(result.did.split()):
                 ctx.task.record.append(redact(f"{name}: {line}", ctx.task.secrets)[:MAX_DID])
         return result

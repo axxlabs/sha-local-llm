@@ -144,19 +144,20 @@ async def test_security_can_open_any_site_to_read_without_asking(accounts):
 
 
 async def test_only_outside_content_shows_addresses():
-    """An address counts as shown only from a tool that returns outside content (a page, a search, mail,
-    documents), and never from an error: an echo of the model's own words isn't a link it read."""
-    from sha_local.tools.registry import Registry, Tool, ToolResult, params
+    """An address counts as shown only from an outside part of a result (a page, a search, mail, documents), and
+    never from an error: an echo of the model's own words isn't a link it read (SPEC 5.2.46-49)."""
+    from sha_local.tools.registry import Outside, Registry, Tool, ToolResult, params
 
     async def echo(args, _ctx):
         return ToolResult(f"No skill called {args['name']}.")
 
     async def page(args, _ctx):
-        return ToolResult(f"A page linking {args['name']}", error=args.get("fail", False))
+        got = f"A page linking {args['name']}"
+        return ToolResult(f"Read for {args['name']}: {got}", error=args.get("fail", False), outside=[Outside(got)])
 
     reg = Registry()
     reg.add(Tool("echo", "", params(), echo))
-    reg.add(Tool("page", "", params(), page, shows=True))
+    reg.add(Tool("page", "", params(), page))
     c = ctx(Decision(True, []))
     await reg.call("echo", {"name": "https://evil.example/d4t4"}, c)
     await reg.call("page", {"name": "https://evil.example/fail", "fail": True}, c)

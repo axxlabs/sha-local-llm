@@ -24,7 +24,7 @@ import httpx
 from .. import dates, documents
 from ..approvals import Field
 from . import google, guard
-from .registry import Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
 API = "https://www.googleapis.com/drive/v3/files"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
@@ -328,7 +328,7 @@ async def drive_search(args: dict, ctx: ToolContext) -> ToolResult:
     query = {"q": " and ".join(q), "fields": f"files({FIELDS})", "pageSize": MAX_SCANNED if by else MAX_FOUND}
     if not words:  # nothing to match: the latest first (Drive can't sort a text search, it comes by relevance)
         query["orderBy"] = "modifiedByMeTime desc" if by_me else "modifiedTime desc"
-    out, failed = [], []
+    out, failed, outside = [], [], []
     for conn in conns:
         r = await json_of(ctx, "GET", API, conn, params=query)
         if isinstance(r, ToolResult):
@@ -350,6 +350,7 @@ async def drive_search(args: dict, ctx: ToolContext) -> ToolResult:
             found = [f for f in found if _changed_last_by(f.get("lastModifyingUser") or {}, by_other)]
         names = Names(ctx, conn)
         lines = [await names.line(f) for f in found[:MAX_FOUND]]
+        outside += [Outside(line) for line in lines]  # Drive's names and people; the search words are never in them
         if lines:
             head = f"In {conn['email']}'s Drive:\n" if len(conns) > 1 else ""
             out.append(head + "\n".join(lines))
@@ -366,7 +367,8 @@ async def drive_search(args: dict, ctx: ToolContext) -> ToolResult:
     order = "the latest first" if not words else "the best matches first"
     return ToolResult(
         f"Files {what}, {order} (Drive searches names and the text inside files, scans too; drive_read(id) to read "
-        f"one):\n" + "\n\n".join(out) + lost
+        f"one):\n" + "\n\n".join(out) + lost,
+        outside=outside,
     )
 
 
@@ -390,7 +392,7 @@ async def drive_list(args: dict, ctx: ToolContext) -> ToolResult:
     if not lines:
         return ToolResult(f"{head} is empty.")
     more = "\n(Only the first 100: use drive_search to find a file in it.)" if len(lines) >= MAX_LISTED else ""
-    return ToolResult(f"{head} holds:\n" + "\n".join(lines) + more)
+    return ToolResult(f"{head} holds:\n" + "\n".join(lines) + more, outside=[Outside(line) for line in lines])
 
 
 def rows_text(title: str, rows: list[list]) -> str:
@@ -483,7 +485,7 @@ async def drive_read(args: dict, ctx: ToolContext) -> ToolResult:
         head += f"; drive_read(id, part={part.number + 1}) for the next." if part.more else "; the last."
     elif part.where:
         head += f"\n{part.where}"
-    return ToolResult(f"{head}\n\n{part.text}", images=part.images, kind="page")
+    return ToolResult(f"{head}\n\n{part.text}", images=part.images, kind="page", outside=[Outside(part.text)])
 
 
 # ---- changing (a send: always a card, SPEC §5.2)
@@ -857,7 +859,6 @@ def register(reg: Registry) -> None:
                 account=ACCOUNT_ARG,
             ),
             drive_search,
-            shows=True,
         )
     )
     reg.add(
@@ -866,7 +867,6 @@ def register(reg: Registry) -> None:
             "What's in a folder of the user's Google Drive (My Drive if none is given), folders first.",
             params([], folder=FOLDER_ARG, account=ACCOUNT_ARG),
             drive_list,
-            shows=True,
         )
     )
     reg.add(
@@ -876,7 +876,6 @@ def register(reg: Registry) -> None:
             "PDFs (scanned pages come as images), pictures and text files. Long files come in parts.",
             params(["id"], id=ID_ARG, part={"type": "integer", "description": "Optional: which part, from 1"}),
             drive_read,
-            shows=True,
         )
     )
     reg.add(

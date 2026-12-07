@@ -20,7 +20,7 @@ from .. import dates, messages
 from ..approvals import Field
 from ..policy.emails import emails_in
 from . import google, guard
-from .registry import Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
 API = "https://www.googleapis.com/calendar/v3"
 OWN = {"", "primary", "main", "my calendar", "my own", "mine", "default", "your calendar", "personal"}
@@ -225,7 +225,7 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
         cals = await calendars(ctx)  # every calendar of every account (SPEC §3.4): "Family" too
     if isinstance(cals, ToolResult):
         return cals
-    out, empty, failed = [], [], []
+    out, empty, failed, outside = [], [], [], []
     for cal in cals:
         found = await call(ctx, "GET", cal.events, cal.conn, params=query)
         if isinstance(found, ToolResult):
@@ -235,7 +235,9 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
             continue
         events = found.get("items", [])
         if events:  # always under its calendar: the answer says which account (SPEC §3.4)
-            out.append(f"Events in {cal.label}:\n" + "\n".join(describe(e, tz) for e in events))
+            lines = [describe(e, tz) for e in events]
+            outside += [Outside(line) for line in lines]  # the events as Google has them
+            out.append(f"Events in {cal.label}:\n" + "\n".join(lines))
         else:
             empty.append(cal.label)
     span = f"from {dates.editable(start)} to {dates.editable(end)}"
@@ -243,7 +245,7 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
         out.append(f"No events {span} in: " + "; ".join(empty) + ".")
     if failed:
         out.append("Couldn't read: " + "; ".join(failed) + ".")
-    return ToolResult("\n\n".join(out))
+    return ToolResult("\n\n".join(out), outside=outside)
 
 
 # ---- changing (a send: always a card, SPEC §5.2)
@@ -429,7 +431,6 @@ def register(reg: Registry) -> None:
                 calendar=CALENDAR_ARG,
             ),
             calendar_list,
-            shows=True,
         )
     )
     reg.add(

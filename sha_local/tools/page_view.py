@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
 from ..context import CHARS_PER_TOKEN
-from .registry import ToolContext, ToolResult
+from .registry import Outside, ToolContext, ToolResult
 
 PART_TOKENS = 8_000  # one part of a long page
 PART_CHARS = int(PART_TOKENS * CHARS_PER_TOKEN)
@@ -221,4 +221,8 @@ async def browser_read_more(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult(f"The latest page has parts 1 to {len(parts)}.", error=True)
     tail = more(n, len(parts)) if n < len(parts) else f"\n[Part {n} of {n}: the end of this page.]"
     url, fence = ctx.task.parts_url or ctx.task.page_url, ctx.task.parts_fence
-    return ToolResult(f"- Page URL: {url}\n```{fence}\n{parts[n - 1]}\n```{tail}", kind="page")
+    return ToolResult(
+        f"- Page URL: {url}\n```{fence}\n{parts[n - 1]}\n```{tail}",
+        kind="page",
+        outside=[Outside(parts[n - 1], base=url)],
+    )

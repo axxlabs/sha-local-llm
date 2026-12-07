@@ -28,8 +28,7 @@ def test_only_browser_page_reads_the_page_address():
         for p in SRC.rglob("*.py")
         if READS_AN_ADDRESS.search(p.read_text()) and p.name != "browser_page.py"
     ]
-    # policy/addresses.py resolves a snapshot's links on its "Page URL" line, for shown addresses only.
-    assert readers == ["policy/addresses.py"]
+    assert readers == []
 
 
 def text(t: str, error: bool = False) -> mt.CallToolResult:

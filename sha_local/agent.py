@@ -1208,7 +1208,7 @@ class Agent:
             result = await self.registry.call(call.name, call.arguments, ctx)
             text = result.text or "(no output)"
             handle = result.handle or run.store.put(
-                call.name, _short(call.arguments), text, self.registry.shows(call.name) and not result.error
+                call.name, _short(call.arguments), text, [] if result.error else result.outside
             )
             did = action_lines(ctx.task.record[before:])
             line, run.line = run.line, ""  # a for_each's or delegate's own line, shown when its sub-tasks started

@@ -16,7 +16,6 @@ from urllib.parse import parse_qsl, unquote_plus, urljoin, urlsplit
 from .urls import site_of
 
 URL_IN_TEXT = re.compile(r"https?://[^\s<>\"'`)\]|]+", re.I)
-PAGE_URL = re.compile(r"^- Page URL: (\S+)", re.M)
 SNAPSHOT_LINK = re.compile(r'/url: "?([^"\s]+)"?')
 MAX_SEEN = 20_000  # addresses remembered at once; the oldest go first
 GOOGLE = re.compile(r"^google\.(?:com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$")  # Google's own, not google.xyz
@@ -91,24 +90,23 @@ def _page(url: str) -> tuple | None:
     return (urlsplit(url.strip()).scheme.lower(), k[0], k[1]) if k else None
 
 
-def shown_in(text: str) -> list[str]:
-    """The addresses a tool result or message shows, in order: plain ones, and a snapshot's links resolved on its
-    page."""
+def shown_in(text: str, base: str = "") -> list[str]:
+    """The addresses an outside part or a user message shows, in order: plain ones, and a snapshot's links resolved
+    on `base`, the address of its page (the page facts)."""
     found = [u.rstrip(".,;:") for u in URL_IN_TEXT.findall(text)]
-    page = PAGE_URL.search(text)
-    if page:
-        found += [urljoin(page.group(1), link) for link in SNAPSHOT_LINK.findall(text)]
+    if base:
+        found += [urljoin(base, link) for link in SNAPSHOT_LINK.findall(text)]
     return [u for u in found if key(u)]
 
 
-def seen_in(text: str) -> set[tuple]:
-    return {k for u in shown_in(text) if (k := key(u))}
+def seen_in(text: str, base: str = "") -> set[tuple]:
+    return {k for u in shown_in(text, base) if (k := key(u))}
 
 
-def remember(seen: set[tuple], text: str) -> None:
+def remember(seen: set[tuple], text: str, base: str = "") -> None:
     if not isinstance(seen, Seen) and len(seen) >= MAX_SEEN:
         return
-    for url in shown_in(text):
+    for url in shown_in(text, base):
         if isinstance(seen, Seen):
             seen.note(url)
         elif k := key(url):

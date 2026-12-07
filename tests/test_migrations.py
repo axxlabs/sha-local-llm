@@ -275,12 +275,41 @@ def test_a_topics_allowed_and_its_schedules_links_become_its_grants(tmp_path):
     topics.update(acct, a, lambda e: {**e, "schedule": sched, "allowed": ["search", "open:evri.com"]})
     topics.update(acct, b, lambda e: {**e, "state": "done", "allowed": ["message:whatsapp.com:Sam"]})
     v.write_json(grants.path(acct, b), {"allowed": ["search"], "shown": [], "short": {}, "opened": ["evri.com"]})
-    (tmp_path / "format.json").write_text(json.dumps({"rest": 1, "version": 23}))
-    assert upgrade(v) == ["topic_grants"]
+    from sha_local.migrations import m0024_topic_grants
+
+    assert m0024_topic_grants.needed(v)
+    m0024_topic_grants.run(v)  # alone: m0025 drops what it moved
     assert "allowed" not in topics.get(acct, a) and "links" not in topics.get(acct, a)["schedule"]
     assert topics.get(acct, a)["schedule"]["title"] == "x" and "allowed" not in topics.get(acct, b)
     one, two = grants.load(acct, a), grants.load(acct, b)
     assert one.allowed == {"search", "open:evri.com"} and addresses.key(link) in one.seen_urls
     assert two.allowed == {"search", "message:whatsapp.com:Sam"} and two.opened_hosts == {"evri.com"}  # a done topic's
     assert not grants.path(acct, c).exists()
+    assert not m0024_topic_grants.needed(v)
+
+
+def test_every_topics_grants_go_and_security_trust_stays(tmp_path):
+    """m0025 (SPEC 5.3.16): shown addresses, shortened ones, opened hosts and "always allow" keys of every topic of
+    every account go; Security's levels stay."""
+    from sha_local import grants, topics
+    from sha_local.accounts import Accounts
+    from sha_local.tools import trust
+
+    v = vault(tmp_path)
+    accounts = Accounts(v)
+    ana, bo = accounts.create("Ana"), accounts.create("Bo")
+    for acct in (ana, bo):
+        n = topics.new(acct)
+        data = {"allowed": ["search"], "shown": ["https://x.example/a?b=1"], "short": {"a": "b"}, "opened": ["x.ex"]}
+        v.write_json(grants.path(acct, n), data)
+    trust.set_opens_any(ana, True)
+    kept = (ana.dir / trust.FILE).read_bytes()
+    (tmp_path / "format.json").write_text(json.dumps({"rest": 1, "version": 24}))
+    assert upgrade(v) == ["grants_dropped"]
+    for acct in (ana, bo):
+        grants._LIVE.clear()
+        assert not (acct.dir / grants.DIR).exists()
+        g = grants.load(acct, 1)
+        assert not g.allowed and not g.seen_urls and not g.short_urls and not g.opened_hosts
+    assert (ana.dir / trust.FILE).read_bytes() == kept and trust.opens_any(ana)
     assert upgrade(v) == [] and version(tmp_path) == LATEST

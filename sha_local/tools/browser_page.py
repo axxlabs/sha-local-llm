@@ -21,7 +21,7 @@ from ..items import IMAGE_TYPES, Image
 from ..policy.urls import host_of, site_of
 from . import human, signins
 from .page_view import for_model
-from .registry import ToolContext, ToolResult
+from .registry import Outside, ToolContext, ToolResult
 
 log = logging.getLogger("sha.browser")
 
@@ -211,8 +211,27 @@ async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext) -
             )
     await close_cookie_banner(session, ctx, result)
     annotate(ctx, result)
+    if not result.error:
+        result.outside = page_outside(result.full or result.text, ctx.task.page_url)
     for_model(ctx, result)
     return result
+
+
+SECTION = re.compile(r"^### (.+)$", re.M)
+
+
+def page_outside(text: str, base: str) -> list[Outside]:
+    """A browser result's outside content (SPEC 5.2.46-49): the page's snapshot, its links resolved on the page
+    facts. Only the Snapshot section: "Ran Playwright code" repeats the call's arguments, and the page's title
+    and the tab list are text the page wrote around no link."""
+    heads = list(SECTION.finditer(text))
+    out = []
+    for n, head in enumerate(heads):
+        if head.group(1).strip() != "Snapshot":
+            continue
+        body = text[head.end() : heads[n + 1].start() if n + 1 < len(heads) else len(text)]
+        out += [Outside(m.group(1), base=base) for m in YAML_BLOCK.finditer(body)]
+    return out
 
 
 def cookie_banner(snapshot: str) -> tuple[str, str] | None:

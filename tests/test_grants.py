@@ -13,7 +13,7 @@ from sha_local import context, grants, topics
 from sha_local.policy import addresses
 from sha_local.tools import background, each, guard, scopes
 from sha_local.tools.background import Runner
-from sha_local.tools.registry import Tool, ToolContext, ToolResult, params
+from sha_local.tools.registry import Outside, Tool, ToolContext, ToolResult, params
 
 from .conftest import person, say, settle
 
@@ -40,10 +40,10 @@ def rig(agent, registry):
 
     async def show(args, ctx):
         states.append(ctx.task)
-        return ToolResult(f"Track it at {args['url']}")
+        return ToolResult(f"Track it at {args['url']}", outside=[Outside(f"Track it at {args['url']}")])
 
     registry.add(Tool("open", "", params(), open_))
-    registry.add(Tool("show", "", params(), show, shows=True))
+    registry.add(Tool("show", "", params(), show))
     return Runner(agent.accounts, agent, "Europe/London"), states
 
 
