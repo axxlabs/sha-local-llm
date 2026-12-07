@@ -18,7 +18,7 @@ import httpx
 
 from .. import dates, messages
 from ..approvals import Field
-from ..policy.emails import emails_in
+from ..policy import recipients
 from . import google, guard
 from .registry import Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
@@ -191,9 +191,14 @@ def describe(event: dict, tz) -> str:
     return ", ".join(parts)
 
 
-def guests_of(text: str) -> list[str] | None:
-    found = [g.strip() for g in re.split(r"[,;\s]+", text or "") if g.strip()]
-    return found if all(google.EMAIL.fullmatch(g) for g in found) else None
+GUESTS = 5  # the Guests field of event_fields
+
+
+def guests(values: list[str]) -> guard.Outgoing:
+    """The one value of an event's guests: read once, as an email's recipients are (SPEC §5.5.9)."""
+    found = recipients.read({"Guests": values[GUESTS]})
+    shown = [*values[:GUESTS], recipients.render(found.found), *values[GUESTS + 1 :]]
+    return guard.Outgoing(to=found.addresses, unread=found.unread, values=tuple(shown), data=found.addresses)
 
 
 # ---- reading
@@ -262,9 +267,9 @@ def event_fields(title, start, end, where, notes, guests) -> list[Field]:
     ]
 
 
-def event_body(values: list[str], tz) -> dict | str:
-    """The event from the card's values, or what's wrong with them."""
-    title, start_s, end_s, where, notes, guests_s = (v.strip() for v in values[:6])
+def event_body(values: list[str], tz, invited: tuple[str, ...]) -> dict | str:
+    """The event from the card's values and the guests read from them, or what's wrong with them."""
+    title, start_s, end_s, where, notes = (v.strip() for v in values[:5])
     start, end = dates.when_of(start_s, tz), dates.when_of(end_s, tz) if end_s else None
     if not title or start is None:
         return "the event needs a title and a start ('YYYY-MM-DD HH:MM', or 'YYYY-MM-DD' for a whole day)"
@@ -272,12 +277,9 @@ def event_body(values: list[str], tz) -> dict | str:
         end = start + (dt.timedelta(hours=1) if isinstance(start, dt.datetime) else dt.timedelta(days=1))
     if type(end) is not type(start) or end <= start:
         return "the end must be after the start, and both times or both whole days"
-    guests = guests_of(guests_s)
-    if guests is None:
-        return "the guests must be email addresses"
     body = {"summary": title[:300], "start": to_api(start, tz), "end": to_api(end, tz)}
     body |= {"location": where[:300], "description": notes[:MAX_TEXT]}
-    body["attendees"] = [{"email": g} for g in guests]
+    body["attendees"] = [{"email": g} for g in invited]
     return body
 
 
@@ -298,15 +300,14 @@ async def calendar_add(args: dict, ctx: ToolContext) -> ToolResult:
         dates.editable(end) if end else "",
         " ".join(str(args.get("location", "") or "").split()),
         messages.signed(str(args.get("notes", "") or ""), medium="event", limit=MAX_TEXT),
-        ", ".join(guests_of(str(args.get("guests", "") or "")) or []),
+        str(args.get("guests", "") or "").strip(),
     )
     fields += [Field("Calendar", cal.name, "info"), day_field(fields[1].value)]
     invite = " and invite the guests" if fields[5].value else ""
-    guests = emails_in(fields[5].value)
-    decision, refused = await guard.send(ctx, "calendar", f"Add this to {cal.label}{invite}?", fields, to=guests)
+    decision, refused = await guard.send(ctx, "calendar", f"Add this to {cal.label}{invite}?", fields, build=guests)
     if refused:
         return refused
-    body = event_body(decision.values, tz)
+    body = event_body(decision.values, tz, decision.built)
     if isinstance(body, str):
         return ToolResult(f"Not added: {body}. Ask the user.", error=True)
     sends = "all" if body["attendees"] else "none"
@@ -375,11 +376,10 @@ async def calendar_update(args: dict, ctx: ToolContext) -> ToolResult:
     )
     fields += [Field("Calendar", cal.name, "info"), day_field(fields[1].value)]
     title = f"Change “{event.get('summary', 'this event')}”?"
-    guests = emails_in(fields[5].value)
-    decision, refused = await guard.send(ctx, "calendar", title, fields, to=guests, what="calendar_change")
+    decision, refused = await guard.send(ctx, "calendar", title, fields, what="calendar_change", build=guests)
     if refused:
         return refused
-    body = event_body(decision.values, tz)
+    body = event_body(decision.values, tz, decision.built)
     if isinstance(body, str):
         return ToolResult(f"Not changed: {body}. Ask the user.", error=True)
     sends = "all" if body["attendees"] or current_guests else "none"

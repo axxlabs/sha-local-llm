@@ -16,6 +16,10 @@ topic from then on, its wakeups included. It's one of the topic's grants (grants
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from typing import Any
+
 from ..approvals import Decision, Field
 from ..items import Image
 from ..policy import addresses, chats
@@ -55,16 +59,19 @@ def allow_key(action: Action) -> str:
     return f"{action.kind}:{action.site}" if action.site else action.kind
 
 
-def check(ctx: ToolContext, action: Action, tool: str) -> Verdict:
+def check(ctx: ToolContext, action: Action, tool: str, card: bool = False) -> Verdict:
     """The gate's verdict, then the person's choices: where it goes trusted enough in Security (SPEC §5.7), or
     "always" in this topic, runs without asking. Every card that comes up is counted for Security, shown or not.
-    A run because of trust or an "always" is audited (the tool and what it covers, never the values)."""
+    A run because of trust or an "always" is audited (the tool and what it covers, never the values). `card`:
+    the action always shows its card, whatever the trust and the grants (text a reader could not read)."""
     verdict = decide(action, facts(ctx))
     if verdict.outcome != "card":
         return verdict
     places = trust.dests(action)
     if ctx.account is not None and places:
         trust.seen(ctx.account, places)
+    if card:
+        return verdict
     key = allow_key(action)
     if ctx.account is not None and trust.trusted(ctx.account, places):
         verdict, covered = Verdict("run", "trusted"), ",".join(d for d, _ in places)
@@ -126,16 +133,43 @@ async def ask(
     declined: str = "",
     allow: str = "",
     allow_for: str = "",
+    keep: bool = True,
 ) -> tuple[Decision, ToolResult | None]:
     """Show a card. (decision, None) when approved; (decision, the result to return) when not. `why`: the gate's
     reason, for the card's (i) (policy.gate.explain); without it, the kind's own (approvals.KINDS). `allow`: the
     action's `allow_key`, for the card's "Always allow for this task" tick (none on cards the person fills in:
-    a sign-in, a human check); `allow_for`: what it covers, named on the tick (a site)."""
+    a sign-in, a human check); `allow_for`: what it covers, named on the tick (a site). `keep=False`: the caller
+    keeps the grant itself, from the values the card was approved with (send)."""
     named = {"always_for": allow_for} if allow_for else {}
     decision = await ctx.approvals.ask(ctx.account, kind, title, fields, image, why=why, always=bool(allow), **named)
-    if decision.approved and decision.always and allow:
+    if decision.approved and decision.always and allow and keep:
         remember(ctx, allow)
     return decision, (None if decision.approved else stopped(decision, then, declined))
+
+
+NOT_READ = "Not read"
+
+
+@dataclass(frozen=True)
+class Outgoing:
+    """One value for the gate, the card and the action (SPEC §5.1.11): what a builder makes from a card's values.
+    `to`: the addresses it goes to (None: no recipients). `unread`: text a reader could not read, never sent to,
+    shown under "Not read", always a card. `values`: the card's values as built (recipients written from what was
+    found); None keeps them. `data`: what the action uses."""
+
+    to: tuple[str, ...] | None = None
+    unread: tuple[str, ...] = ()
+    values: tuple[str, ...] | None = None
+    data: Any = None
+
+
+Builder = Callable[[list[str]], "Outgoing | str"]  # a card's values -> the value, or why there is none
+
+
+def _as_built(fields: list[Field], out: Outgoing) -> list[Field]:
+    if out.values is None:
+        return fields
+    return [replace(f, value=v) for f, v in zip(fields, out.values, strict=True)]
 
 
 async def send(
@@ -144,21 +178,51 @@ async def send(
     title: str,
     fields: list[Field],
     then: str = "",
-    to: list[str] | None = None,
     what: str = "",
     image: Image | None = None,
+    build: Builder | None = None,
 ) -> tuple[Decision, ToolResult | None]:
     """Something that goes out in the person's name or changes what they keep (an email, an event, a memory, a
     change in Drive): a `send` for the gate (SPEC §5.2.17-23), a card unless the person trusts that kind to those
-    people in Security, or ticked "always" on one for the same kind and people in this task (`to`: the
-    addresses; `what`: the kind when not the card's, as changing an event). Then it runs as it is."""
-    action = Action("send", what=what or kind, to=None if to is None else tuple(to))
-    verdict = check(ctx, action, kind)
+    people in Security, or ticked "always" on one for the same kind and people in this task. `what`: the kind when
+    not the card's, as changing an event.
+
+    `build` makes the one value from the card's values (SPEC §5.1.11): the gate reads it, the card shows it, the
+    action uses it (`decision.built`). After the card it runs again on the final values; the "always" key comes
+    from that, and text it could not read brings the card back, marked (SPEC §5.1.12, §5.2.54). A builder that
+    gives a string: nothing runs, and that is the result."""
+    out = build([f.value for f in fields]) if build else Outgoing()
+    if isinstance(out, str):
+        return Decision(False, reason="invalid"), ToolResult(out, error=True)
+    fields = _as_built(fields, out)
+    action = Action("send", what=what or kind, to=out.to)
+    verdict = check(ctx, action, kind, card=bool(out.unread))
     if verdict.outcome == "block":
         return Decision(False, reason="blocked"), blocked(verdict.why)
     if verdict.outcome == "run":
-        return Decision(True, [f.value for f in fields]), None
-    return await ask(ctx, kind, title, fields, image, then=then, allow=allow_key(action))
+        return Decision(True, [f.value for f in fields], built=out.data), None
+    while True:
+        shown = fields + ([Field(NOT_READ, ", ".join(out.unread), "info")] if out.unread else [])
+        decision, refused = await ask(ctx, kind, title, shown, image, then=then, allow=allow_key(action), keep=False)
+        if refused:
+            return decision, refused
+        if build is None:  # nothing to build again: the values as answered
+            if decision.always and (key := allow_key(action)):
+                remember(ctx, key)
+            return decision, None
+        final = [decision.values[i] if i < len(decision.values) else f.value for i, f in enumerate(fields)]
+        out = build(final)
+        if isinstance(out, str):
+            return Decision(False, reason="invalid"), ToolResult(out, error=True)
+        action = Action("send", what=what or kind, to=out.to)
+        fields = _as_built([replace(f, value=v) for f, v in zip(fields, final, strict=True)], out)
+        if out.unread:  # the edit left text the reader could not read: the card again, with it marked
+            continue
+        if decision.always and (key := allow_key(action)):
+            remember(ctx, key)
+        decision.values = [f.value for f in fields]
+        decision.built = out.data
+        return decision, None
 
 
 async def open_address(ctx: ToolContext, url: str, tool: str) -> tuple[str, Verdict, ToolResult | None]:

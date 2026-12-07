@@ -74,16 +74,15 @@ async def test_always_allow_covers_the_same_action_for_the_rest_of_the_request()
     on that site, an email to those people) runs without a card again, and nothing else does."""
     from sha_local.policy.gate import Action
 
-    c = ctx(Decision(True, ["x"], always=True))
-    _, refused = await guard.send(
-        c, "email", "Send this email?", [Field("To", "sam@example.com")], to=["sam@example.com"]
-    )
+    def to(values):
+        return guard.Outgoing(to=(values[0],))
+
+    c = ctx(Decision(True, ["sam@example.com"], always=True))
+    _, refused = await guard.send(c, "email", "Send this email?", [Field("To", "sam@example.com")], build=to)
     assert refused is None and len(c.approvals.asked) == 1 and c.task.allowed == {"email:sam@example.com"}
-    _, refused = await guard.send(
-        c, "email", "Send this email?", [Field("To", "sam@example.com")], to=["sam@example.com"]
-    )
+    _, refused = await guard.send(c, "email", "Send this email?", [Field("To", "sam@example.com")], build=to)
     assert refused is None and len(c.approvals.asked) == 1  # the same: no card
-    await guard.send(c, "email", "Send this email?", [Field("To", "ana@example.com")], to=["ana@example.com"])
+    await guard.send(c, "email", "Send this email?", [Field("To", "ana@example.com")], build=to)
     assert len(c.approvals.asked) == 2  # someone else: its own card
     assert guard.allow_key(Action("type", "waitrose.com")) == "type:waitrose.com"
     # Chats are user-driven (policy/chats.py): no "always" for a message whose chat the page didn't name, or typing

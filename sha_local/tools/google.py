@@ -10,7 +10,6 @@ connection, gets an access token and forgets it when Google says it's no longer 
 from __future__ import annotations
 
 import logging
-import re
 import time
 
 import httpx
@@ -82,7 +81,6 @@ NOT_CONNECTED = (
 
 _tokens: dict[tuple[str, str], tuple[str, float]] = {}  # (account id, address) -> (access token, expiry), in memory
 
-EMAIL = re.compile(r"[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+")  # one address, as a guest or a recipient (fullmatch)
 
 FILE = "mail.json"
 PROVIDERS = ("gmail",)  # SPEC §3.4.46-48: each connection names its provider; only Gmail for now

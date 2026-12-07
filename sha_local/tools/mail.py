@@ -12,15 +12,15 @@ from __future__ import annotations
 import base64
 import logging
 import re
+from email.headerregistry import Address
 from email.message import EmailMessage
-from email.utils import getaddresses
 from html import unescape
 
 import httpx
 
 from .. import messages
 from ..approvals import Field
-from ..policy.emails import emails_in
+from ..policy import recipients
 from . import google, guard
 from .google import COMPOSE, MODIFY, READ, NotConnected, addresses, connections, pick, unavailable
 from .registry import Outside, Registry, Tool, ToolContext, ToolResult, params, string
@@ -187,19 +187,35 @@ async def email_read(args: dict, ctx: ToolContext) -> ToolResult:
     )
 
 
-def _addresses(value: str) -> str | None:
-    """A cleaned address list, or None if it isn't one. Newlines would let a value add its own headers."""
-    if "\n" in value or "\r" in value:
-        return None
-    pairs = [(n, a) for n, a in getaddresses([value]) if a]
-    if not all(google.EMAIL.fullmatch(a) for _, a in pairs):
-        return None
-    return ", ".join(f"{n} <{a}>" if n else a for n, a in pairs)
+NO_ADDRESS = "Not sent: no address found."
 
 
-def build(to: str, cc: str, subject: str, body: str, reply: dict | None) -> EmailMessage:
+def _people(found: tuple[recipients.Found, ...]) -> tuple[Address, ...]:
+    """Header addresses written from what the reader found, never from the text given."""
+    return tuple(Address(f.name, *f.address.split("@")) for f in found)
+
+
+def _recipients(labels: list[str]) -> guard.Builder:
+    """The one value of an email: the recipients of its To and Cc, read once (SPEC §5.5)."""
+
+    def build(values: list[str]) -> guard.Outgoing | str:
+        v = dict(zip(labels, values, strict=True))
+        found = recipients.read({"To": v["To"], "Cc": v["Cc"]})
+        if not found.found:
+            return NO_ADDRESS
+        shown = [recipients.render(found.of(k)) if k in ("To", "Cc") else x for k, x in v.items()]
+        return guard.Outgoing(to=found.addresses, unread=found.unread, values=tuple(shown), data=found)
+
+    return build
+
+
+Addresses = tuple[Address, ...]
+
+
+def build(to: Addresses, cc: Addresses, subject: str, body: str, reply: dict | None) -> EmailMessage:
     m = EmailMessage()
-    m["To"] = to
+    if to:
+        m["To"] = to
     if cc:
         m["Cc"] = cc
     m["Subject"] = subject
@@ -253,12 +269,13 @@ def _compose(kind: str):
         if reply:
             fields.append(Field("In reply to", f"{reply.get('from', '')}: {reply.get('subject', '')}", "info"))
         title = "Send this email?" if kind == "email" else "Save this draft in your mailbox?"
-        to = emails_in(" ".join(f.value for f in fields if f.label in ("To", "Cc")))
-        decision, refused = await guard.send(ctx, kind, title, fields, to=to)
+        build_value = _recipients([f.label for f in fields])
+        decision, refused = await guard.send(ctx, kind, title, fields, build=build_value)
         if refused:
             return refused
+        found: recipients.Recipients = decision.built
         values = dict(zip((f.label for f in fields), decision.values, strict=False))
-        to, cc, subj, body = values["To"], values["Cc"], values["Subject"], values["Message"]
+        subj, body = values["Subject"], values["Message"]
         if several:
             conn = pick(ctx.account, values["From"], COMPOSE) if "@" in values["From"] else None
             if conn is None or conn["email"].lower() != values["From"].strip().lower():
@@ -269,17 +286,15 @@ def _compose(kind: str):
                 )
             if conn["email"] != home["email"]:
                 thread = None  # a thread belongs to its own mailbox
-        to_ok, cc_ok = _addresses(to), _addresses(cc) if cc.strip() else ""
-        if not to_ok or cc_ok is None or "\n" in subj or "\r" in subj:
-            return ToolResult(
-                "Not sent: the To or Cc addresses or the subject aren't valid. Ask the user to check them.",
-                error=True,
-            )
-        raw = base64.urlsafe_b64encode(build(to_ok, cc_ok, subj, body, reply).as_bytes()).decode()
+        if "\n" in subj or "\r" in subj:
+            return ToolResult("Not sent: the subject isn't valid. Ask the user to check it.", error=True)
+        to_ok, cc_ok = recipients.render(found.of("To")), recipients.render(found.of("Cc"))
+        email = build(_people(found.of("To")), _people(found.of("Cc")), subj, body, reply)
+        raw = base64.urlsafe_b64encode(email.as_bytes()).decode()
         message = {"raw": raw, **({"threadId": thread} if thread else {})}
         if kind == "email":
             await gmail(ctx, "POST", "/messages/send", conn, json=message)
-            done = f"sent to {to_ok}" + (f" from {conn['email']}" if several else "")
+            done = f"sent to {to_ok or cc_ok}" + (f" from {conn['email']}" if several else "")
         else:
             await gmail(ctx, "POST", "/drafts", conn, json={"message": message})
             done = "saved as a draft (not sent)"

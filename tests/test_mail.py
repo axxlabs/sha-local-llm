@@ -250,13 +250,21 @@ async def test_a_declined_email_sends_nothing(google, two, config):
     assert result.error and "the user stopped it" in result.text and not google.sent
 
 
-async def test_header_injection_in_edited_values_is_refused(google, two, config):
+async def test_edited_values_never_add_a_header(google, two, config):
+    """A new line in an edited To is a separator for the one reader: what it found is written as To, nothing else.
+    A new line in the subject is refused."""
     fe, _ = two
-    bad = Decision(True, values=["sam@example.com\nBcc: spy@example.com", "", "Hi", "x"])
+    edited = Decision(True, values=["sam@example.com\nBcc: spy@example.com", "", "Hi", "x"])
+    result = await mail.email_send(
+        {"to": "sam@example.com", "subject": "Hi", "body": "x"}, ctx_for(fe, config, FakeApprovals(edited))
+    )
+    msg = message_from_bytes(base64.urlsafe_b64decode(google.sent[0][1]["raw"]), policy=policy.default)
+    assert msg["To"] == "sam@example.com, spy@example.com" and msg["Bcc"] is None and not result.error
+    bad = Decision(True, values=["sam@example.com", "", "Hi\nBcc: spy@example.com", "x"])
     result = await mail.email_send(
         {"to": "sam@example.com", "subject": "Hi", "body": "x"}, ctx_for(fe, config, FakeApprovals(bad))
     )
-    assert result.error and not google.sent
+    assert result.error and len(google.sent) == 1
 
 
 async def test_a_reply_is_threaded_and_a_draft_is_not_sent(google, two, config):

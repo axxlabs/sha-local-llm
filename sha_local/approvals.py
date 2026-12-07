@@ -47,6 +47,7 @@ class Decision:
     reason: str = ""  # declined | stopped | message (the person wrote instead)
     card: str = ""  # the card it answered (a topic's schedule keeps the one that set it up, SPEC §4.1)
     always: bool = False  # "Always allow for this topic" was ticked (SPEC §5.3)
+    built: object = None  # the value the action uses, built from the final values (tools.guard.send)
 
 
 @dataclass
