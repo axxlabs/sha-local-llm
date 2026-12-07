@@ -94,7 +94,7 @@ async def test_the_added_skill_reaches_the_model_and_survives_shortening(agent, 
     ]
     prompt = context.Prompt(lambda first: list(first), task, 100_000)
     assert context.cut(prompt)["results"] == ["r1"]  # the result goes, the skill added with it stays
-    assert task[1]["content"].startswith("[result r1, cut.") and task[1]["content"].endswith("SKILL TEXT")
+    assert task[1]["content"].startswith("[result r1, 4,685 tokens, cut.") and task[1]["content"].endswith("SKILL TEXT")
 
 
 def test_markers_from_outside_lose_their_shape():

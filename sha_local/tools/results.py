@@ -31,6 +31,9 @@ MAX_READ = 26_000  # characters result_read returns: one part of a long page is 
 AROUND = 2  # lines shown before and after each line that holds `find`
 HANDLE = re.compile(r"r[1-9]\d{0,5}")
 STUB = "[result {handle}, cut. result_read {handle} reads it again.]"
+SIZED = "[result {handle}, {tokens:,} tokens, cut. result_read {handle} reads it again.]"
+UNSEEN = "[result {handle}, {tokens:,} tokens, not shown. result_read {handle} reads it.]"
+NO_ROOM = "[result {handle}, {tokens:,} tokens, not shown. Room: {room:,} tokens. result_read {handle} with find.]"
 
 
 def path(account: Account, topic: int) -> Path:
@@ -81,9 +84,19 @@ def gist(text: str) -> str:
     return " ".join(" ".join(text.split("\n")[:3]).split())[:GIST_CHARS]
 
 
-def stub(handle: str, text: str) -> str:
-    """What stands in the prompt for a result that was cut: its handle, how to read it again, its first lines."""
-    return f"{STUB.format(handle=handle)}\n{gist(text)}"
+def stub(handle: str, text: str, tokens: int = 0) -> str:
+    """What stands in the prompt for a result that was cut: its handle, its size, how to read it again, its first
+    lines (SPEC §4.2.12)."""
+    head = SIZED.format(handle=handle, tokens=tokens) if tokens else STUB.format(handle=handle)
+    return f"{head}\n{gist(text)}"
+
+
+def unseen(handle: str, tokens: int, room: int | None = None) -> str:
+    """What stands in the prompt for a result that never fit: its handle and its size; read again, the room there
+    is and `find`. No first lines: the model never read it."""
+    if room is None:
+        return UNSEEN.format(handle=handle, tokens=tokens)
+    return NO_ROOM.format(handle=handle, tokens=tokens, room=room)
 
 
 def prune(account: Account, topic: int) -> None:

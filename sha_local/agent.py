@@ -193,7 +193,6 @@ class CacheStats:
         }
 
 
-OVERFLOW_TRIES = 3  # times a prompt the server refused as too long is cut and sent again
 ITEM = (
     "[sha: one item of a for_each. Do only this. Reply with its result, under {chars} characters.]\n"
     "{instruction}\n\nItem: {item}"
@@ -1013,9 +1012,10 @@ class Agent:
     # ---- the steps every run shares (SPEC §3.3, §4)
 
     async def _model(self, run: Run) -> tuple[Reply, list[dict]]:
-        """One model call of a run, and the request it was given. Before it, the prompt is cut if it's past its
-        budget (`_cut`). A prompt the server refuses as too long (its estimate was low, the window smaller than
-        thought) is cut and sent again; if nothing is left to cut, `context.TooLong`. Never "model down"."""
+        """One model call of a run, and the request it was given. The prompt fits by `_admit`; a prompt the server
+        refuses as too long (its estimate was low, the window smaller than thought) has its counts corrected, its
+        latest step admitted again by them, and is sent one more time; refused again, `context.TooLong`. Never
+        "model down"."""
         prompt, tree = run.prompt, run.ctx.task.tree
         # What comes from above, read here, at any depth (SPEC §3.3): the person's message ends a child, so its
         # parent reads it next (the parent's own loop takes it in); and the tree's budget.
@@ -1024,24 +1024,18 @@ class Agent:
         if tree.budget.left <= 0:
             raise OutOfSteps
         prompt.window = await self.llm.context_tokens(self.config.context_tokens)
-        if prompt.due():
-            await self._cut(run)
-        for attempt in range(OVERFLOW_TRIES):
+        try:
             msgs = prompt.messages()
+            reply = await self.llm.chat(msgs, run.tools, who=run.account.address)
+        except ContextOverflow as e:
+            log.warning("the model server refused the prompt as too long: %s", e)
+            prompt.refused(e.prompt_tokens, e.window)
+            await self._admit(run, again=True)
             try:
+                msgs = prompt.messages()
                 reply = await self.llm.chat(msgs, run.tools, who=run.account.address)
-                break
-            except ContextOverflow as e:
-                log.warning("the model server refused the prompt as too long: %s", e)
-                prompt.refused(e.prompt_tokens, e.window)
-                # First the older results and turns; the latest step's results only if the server refuses again
-                cut = await self._cut(run, ask=False, hard=attempt > 0) or (
-                    attempt == 0 and await self._cut(run, ask=False, hard=True)
-                )
-                if not cut:
-                    raise context.TooLong(str(e)) from e
-        else:
-            raise context.TooLong("still too long after every cut")
+            except ContextOverflow as again:
+                raise context.TooLong(str(again)) from again
         prompt.counted(reply.prompt_tokens, len(msgs))
         self.scale = prompt.scale
         kind = f"{run.kind} {'step' if run.called else 'first'}"
@@ -1079,6 +1073,7 @@ class Agent:
             "step": main.calls,
             "steps": self.config.max_model_calls,
             "cuts": main.ctx.task.cuts,
+            **({"unnoted": main.ctx.task.unnoted} if main.ctx.task.unnoted else {}),
             "kept": main.store.count,
             "model": self.llm.model,
             **({"sub": {"n": run.sub["n"], "of": run.sub["of"]}} if run.sub and reply is not None else {}),
@@ -1103,11 +1098,12 @@ class Agent:
         run.prompt.add({"role": "user", "content": failed.retry_for(draft)})
         return True
 
-    async def _notes(self, run: Run, question: str) -> str:
+    async def _notes(self, run: Run, question: str, step: list[dict] | None = None) -> str:
         """Ask the model what to keep (before a cut: `context.BEFORE_CUT`; at the step limit: `AT_LIMIT`), at the
         end of the run's own prompt, which the server has cached: it costs the question and the reply (SPEC §4
-        "Notes"). Not part of the prompt; the reply is the notes, "" for none."""
-        request = [*run.prompt.messages(), {"role": "user", "content": question}]
+        "Notes"). `step`: the new results, as stubs, before the question. Not part of the prompt; the reply is the
+        notes, "" for none."""
+        request = [*run.prompt.messages(), *(step or []), {"role": "user", "content": question}]
         try:
             reply = await self.llm.chat(
                 request,
@@ -1124,32 +1120,50 @@ class Agent:
         # A reply that calls a tool isn't notes (seen with tool_choice "none": the call kept as "sha's notes")
         return "" if reply.calls else context.notes_of(reply.content)
 
-    async def _cut(self, run: Run, ask: bool = True, hard: bool = False) -> dict:
-        """Cut the run's prompt (`context.cut`): rare, deep, in the log itself. `ask`: first ask the model what
-        the task still needs from the results that go, and keep its answer as notes, after the cut. What was
-        cut, for the run's Details; {} when nothing could be."""
+    async def _admit(self, run: Run, step: list[dict] | None = None, read: bool = False, again: bool = False) -> None:
+        """The one way a step's results enter the run's prompt (SPEC §4.2): all of them whole if they fit the
+        room left; if not and a cut could make room, first the model is asked what to keep from what goes (the
+        new results as stubs), the older results are cut and the notes kept; then each result whole while it fits,
+        else as its stub. `again`: the server refused the prompt, so the latest step goes through by the corrected
+        counts (none, when other messages came after it)."""
         prompt = run.prompt
-        before = prompt.tokens()
-        kept = await self._notes(run, context.BEFORE_CUT) if ask and context.cuttable(prompt.task) else ""
-        done = context.cut(prompt, hard)
+        notes: list[dict] = []  # the notes kept after the step's results
+        if again:
+            step, tail = [], prompt.task[prompt.step_at + len(prompt.step) :]
+            if prompt.step and all(m.get("_kind") == "notes" for m in tail):  # nothing came after it
+                step, notes = prompt.step, tail
+                del prompt.task[prompt.step_at :]
+        step = step or []
+        before, kept, done = prompt.tokens(), "", {}
+        if prompt.size(step) > prompt.room() and prompt.can_cut():
+            if context.cuttable(prompt.task):
+                stubs = [context.strip(context.unseen(prompt, m)) for m in step]
+                kept = await self._notes(run, context.BEFORE_CUT, stubs)
+            done = context.cut(prompt)
         if kept:
             prompt.notes.append(kept)
-            prompt.add({"role": "user", "content": context.TASK_NOTES.format(text=kept), "_kind": "notes"})
+            notes.append({"role": "user", "content": context.TASK_NOTES.format(text=kept), "_kind": "notes"})
+        context.admit(prompt, step, prompt.size(notes), read)
+        for m in notes:
+            prompt.add(m)
         if not done:
-            return {}
-        run.ctx.task.cuts += 1  # the tree's: an item's cut counts on its parent's bar
+            return
+        task = run.ctx.task
+        task.cuts += 1  # the tree's: an item's cut counts on its parent's bar
+        if done["results"] and not kept:  # the model gave no notes: cut anyway, and said (SPEC §4.2)
+            task.unnoted += 1
         log.info(
-            "prompt cut: %d results, turns %s, %d → %d tokens",
+            "prompt cut: %d results, turns %s, %d → %d tokens, notes %s",
             len(done["results"]),
             done["turns"],
             before,
             prompt.tokens(),
+            bool(kept),
         )
         await run.record({"kind": "cut", **done, "notes": kept, "before": before, "after": prompt.tokens()})
-        if done["turns"] and run.ctx.task.topic:
-            hidden = context.fit_topic(run.account, run.ctx.task.topic, budget=10**12)  # as it is now
-            await self._say_cut(run.account, run.ctx.task.topic, hidden)
-        return done
+        if done["turns"] and task.topic:
+            hidden = context.fit_topic(run.account, task.topic, budget=10**12)  # as it is now
+            await self._say_cut(run.account, task.topic, hidden)
 
     async def _tools(self, run: Run, reply: Reply) -> None:
         """Run a reply's tool calls and add them to the run's prompt: the reply, then each call's result. A result
@@ -1166,6 +1180,7 @@ class Agent:
                 ],
             }
         )
+        step: list[dict] = []
         for call in reply.tool_calls:
             before = len(ctx.task.record)
             result = await self.registry.call(call.name, call.arguments, ctx)
@@ -1211,7 +1226,7 @@ class Agent:
             if not run.quiet:  # shown like a skill the model read (SPEC §7.4.34-36)
                 for k in due:
                     await self.out.act(account, messages.skill_line(k.name), under=under)
-            prompt.add(
+            step.append(
                 {
                     "role": "tool",
                     "tool_call_id": call.id,
@@ -1223,7 +1238,9 @@ class Agent:
             )
             for image in result.images:
                 shot = with_images(f"[Image returned by {call.name}]", [image])
-                prompt.add({"role": "user", "_kind": "image", "content": shot})
+                step.append({"role": "user", "_kind": "image", "content": shot})
+        # All of the step's results together, once all are stored (SPEC §4.2): through the one door
+        await self._admit(run, step, read=any(c.name == results.NAME for c in reply.tool_calls))
 
     # ---- for_each and delegate (SPEC §3.3.32-44)
 

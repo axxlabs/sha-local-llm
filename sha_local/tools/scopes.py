@@ -113,6 +113,7 @@ class Tree:
     checked: set[str] = field(default_factory=set)  # the end-of-run checks that sent a draft back: once each
     browsed: bool = False  # it read the browser's page: only then do the end-of-run checks speak of it
     cuts: int = 0  # cuts of its prompts so far (the context bar)
+    unnoted: int = 0  # of them, cuts of results with no notes kept (SPEC §4.2)
 
     @property
     def attended(self) -> bool:
@@ -180,6 +181,7 @@ TABLE: dict[str, dict[str, str]] = {
     "checked": _TREE,
     "browsed": _TREE,
     "cuts": _TREE,
+    "unnoted": _TREE,
     # Own
     "topic": _row(FRESH, FRESH, COPIED, COPIED),
     "kind": _OWN,

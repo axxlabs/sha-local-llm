@@ -5,6 +5,8 @@
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+
 from sha_local import context, messages, topics
 from sha_local.tools.registry import Tool, ToolResult, params
 
@@ -643,3 +645,97 @@ async def test_everything_running_stops_with_the_reason_in_its_topic(agent, llm,
     assert not [m for m in chat.sent if m.text == messages.STOPPED]
     await agent.halt_all(messages.WRONG_VERSION)  # nothing runs: nothing said
     assert len([m for m in chat.sent if m.text == messages.WRONG_VERSION]) == 1
+
+
+# ---- the topic 11 replay (SPEC §4.2): a step of 14 long results on a small window
+
+
+class WindowServer:
+    """A scripted model server with a fixed window that refuses any larger request, as llama.cpp does, and counts
+    each prompt a little heavier than sha's estimate. The model: the time, then 14 searches at once, then the
+    results the stubs say were not shown, 3 a step, then its answer."""
+
+    def __init__(self, llm, window: int, notes) -> None:
+        self.llm, self.window, self.notes = llm, window, notes
+        self.refusals, self.largest, self.steps, self.read = 0, 0, 0, set()
+
+    async def chat(self, messages, tools=None, max_tokens=4096, who=None, tool_choice="auto", thinking=True):
+        import json
+        import re
+
+        from sha_local.llm import ContextOverflow, Reply, ToolCall
+
+        tokens = int((context.estimate(messages) + len(json.dumps(tools or [])) / context.CHARS_PER_TOKEN) * 1.1)
+        if tokens > self.window:
+            self.refusals += 1
+            raise ContextOverflow(f"request ({tokens} tokens) exceeds the available context size", tokens, self.window)
+        last = str(messages[-1].get("content"))
+        if "TITLE:" in last:
+            return Reply("Holdings")
+        if last == context.BEFORE_CUT:
+            self.llm.asked_notes.append(messages)
+            return self.notes
+        self.largest = max(self.largest, tokens)
+        self.steps += 1
+        if self.steps == 1:
+            return Reply("", [ToolCall("t0", "current_time", "{}")], prompt_tokens=tokens)
+        if self.steps == 2:
+            calls = [ToolCall(f"s{n}", "web_search", json.dumps({"query": f"holding {n} price"})) for n in range(14)]
+            return Reply("", calls, prompt_tokens=tokens)
+        unseen = [
+            h for m in messages for h in re.findall(r"\[result (r\d+), [\d,]+ tokens, not shown", str(m.get("content")))
+        ]
+        due = [h for h in dict.fromkeys(unseen) if h not in self.read][:3]
+        if not due:
+            return Reply("Done.", prompt_tokens=tokens)
+        self.read.update(due)
+        calls = [ToolCall(f"read-{h}", "result_read", json.dumps({"id": h})) for h in due]
+        return Reply("", calls, prompt_tokens=tokens)
+
+
+def topic11(agent, llm, registry, window: int, notes) -> WindowServer:
+    import dataclasses
+
+    from sha_local.tools import results
+
+    async def now(args, ctx):
+        return ToolResult("2026-12-07 08:00 UTC")
+
+    async def search(args, ctx):
+        return ToolResult(f"{args.get('query')}\n" + "price line\n" * 1_182, kind="page")  # 13,000 characters
+
+    registry.add(Tool("current_time", "the time", params(), now))
+    registry.add(Tool("web_search", "search", params(), search))
+    results.register(registry)
+    agent.config = dataclasses.replace(agent.config, context_tokens=window)
+    server = WindowServer(llm, window, notes)
+    llm.chat = server.chat
+    return server
+
+
+@pytest.mark.parametrize("window", [40_960, 32_768])
+async def test_topic_11_replay_fits_without_refusals_and_keeps_notes_at_each_cut(agent, llm, registry, chat, window):
+    from sha_local.llm import Reply
+
+    server = topic11(agent, llm, registry, window, Reply("holdings read so far: prices kept"))
+    await say(agent, "check my 14 holdings")
+    await settle(agent, timeout=10)
+    assert chat.texts()[-1] == "Done."
+    assert server.refusals == 0
+    assert server.largest <= window - 4_096  # never past the budget
+    assert server.steps < 40 and len(server.read) == {40_960: 8, 32_768: 10}[window]  # not shown, then read
+    cuts = [e for e in chat.events if e.get("kind") == "cut"]
+    assert cuts and all(c["notes"] == "holdings read so far: prices kept" for c in cuts)
+    assert len(llm.asked_notes) == len(cuts)
+
+
+async def test_topic_11_replay_with_a_notes_reply_that_calls_a_tool_cuts_and_says_no_notes(agent, llm, registry, chat):
+    from sha_local.llm import Reply, ToolCall
+
+    server = topic11(agent, llm, registry, 40_960, Reply("", [ToolCall("n1", "web_search", "{}")]))
+    await say(agent, "check my 14 holdings")
+    await settle(agent, timeout=10)
+    assert chat.texts()[-1] == "Done." and server.refusals == 0
+    cuts = [e for e in chat.events if e.get("kind") == "cut"]
+    assert cuts and all(c["notes"] == "" and c["results"] for c in cuts)
+    assert chat.bars[-1]["unnoted"] == len(cuts) == chat.bars[-1]["cuts"]

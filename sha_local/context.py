@@ -51,7 +51,7 @@ TURNS_BUDGET = 20_000  # tokens of the topic's turns, at most
 TURNS_SHARE = 0.25  # and at most this share of the window
 TURNS_KEEP = 0.5  # a topic past its budget is cut to this share of it: few cuts, each deep
 TOPIC_CHARS = 1_200  # one topic's entry
-CUT_AT = 0.9  # past this share of the window less the reply, the prompt is cut
+CUT_AT = 0.9  # a step's results never take the prompt past this share of the window less the reply
 CUT_TO = 0.5  # to this share
 NOTES_CHARS = 2_000  # the notes one question leaves (before a cut, at the step limit)
 NOTES_TOKENS = 700  # the reply to that question
@@ -284,6 +284,8 @@ class Prompt:
     scale: float = 1.0  # real tokens per estimated one, from the server's counts
     shrink: Callable[[int], bool] | None = None  # hide the topic's older turns down to this many tokens
     opening: list[dict] = field(default_factory=list)
+    step_at: int = 0  # where the latest step's results start in `task`, as `admit` added them
+    step: list[dict] = field(default_factory=list)  # those results as they came, before `admit`
     sent: int = 0  # messages in the last request the server counted
     sent_tokens: int = 0  # its prompt tokens, as the server counted them
     cuts: int = 0
@@ -333,10 +335,17 @@ class Prompt:
         elif estimated > 0:  # no count: the estimate was too low by at least what would have fit
             self.scale = min(max(self.scale * 1.25, (self.window + 1) / estimated), SCALE[1])
 
-    def due(self) -> bool:
-        """The prompt is past where it's cut, and a cut could take something."""
-        over = self.tokens() > self.ceiling * CUT_AT
-        return over and bool(cuttable(self.task) or (self.shrink and not self.shrunk and self.turns_cost()))
+    def room(self) -> int:
+        """What a step's results may still add: up to `CUT_AT` of what the prompt may hold."""
+        return int(self.ceiling * CUT_AT) - self.tokens()
+
+    def size(self, messages: list[dict]) -> int:
+        """These messages' tokens, estimated and scaled by the server's counts."""
+        return math.ceil(estimate([strip(m) for m in messages]) * self.scale)
+
+    def can_cut(self) -> bool:
+        """A cut could take something: an older result or screenshot, or older turns of the topic."""
+        return bool(cuttable(self.task) or (self.shrink and not self.shrunk and self.turns_cost()))
 
     def turns_cost(self) -> int:
         """The topic's turns in the opening, estimated."""
@@ -354,13 +363,13 @@ def _units(task: list[dict]) -> list[list[int]]:
     return units
 
 
-def cuttable(task: list[dict], latest: bool = False) -> list[list[int]]:
+def cuttable(task: list[dict]) -> list[list[int]]:
     """The results a cut would take: each stored one still whole, and each screenshot, from before the model's
-    latest step (it hasn't read that step's results yet); `latest`: those too."""
+    latest step (it hasn't read that step's results yet)."""
     last = max((i for i, m in enumerate(task) if m.get("role") == "assistant"), default=-1)
     out = []
     for unit in _units(task):
-        if unit[0] > last and not latest:
+        if unit[0] > last:
             continue
         taken = [
             i for i in unit if not task[i].get("_cut") and (task[i].get("_handle") or task[i].get("_kind") == "image")
@@ -370,7 +379,7 @@ def cuttable(task: list[dict], latest: bool = False) -> list[list[int]]:
     return out
 
 
-def _stub(task: list[dict], units: list[list[int]]) -> list[str]:
+def _stub(task: list[dict], units: list[list[int]], scale: float = 1.0) -> list[str]:
     """In place: each result becomes its stub, each screenshot a line. The handles of the results stubbed."""
     handles = []
     for unit in units:
@@ -379,7 +388,10 @@ def _stub(task: list[dict], units: list[list[int]]) -> list[str]:
             if m.get("_kind") == "image":
                 task[i] = {"role": "user", "content": SHOT_CUT, "_kind": "image", "_cut": True}
                 continue
-            text = results.stub(m["_handle"], m.get("content") or "")
+            content = m.get("content") or ""
+            own = content[: -len(m["_skill"]) - 2] if m.get("_skill") else content  # the result, not its skill
+            tokens = math.ceil(len(own) / CHARS_PER_TOKEN * scale)
+            text = results.stub(m["_handle"], content, tokens)
             if m.get("_skill"):  # the skill added with it stays (SPEC §3.5.8-11)
                 text += "\n\n" + m["_skill"]
             task[i] = {**m, "content": text, "_cut": True}
@@ -387,15 +399,14 @@ def _stub(task: list[dict], units: list[list[int]]) -> list[str]:
     return handles
 
 
-def cut(prompt: Prompt, hard: bool = False) -> dict:
+def cut(prompt: Prompt) -> dict:
     """Cut the prompt to `CUT_TO` of what it may hold (SPEC §4.2.7-10), in the log itself: every stored result
-    and screenshot from before the model's latest step becomes a stub (its handle, its first lines); then, if
-    that isn't enough, the topic's older turns are hidden (`Prompt.shrink`). `hard` (the server refused the
-    prompt): the latest step's results go too. What was cut: {"results": handles, "turns": bool}; empty when
-    nothing could be."""
+    and screenshot from before the model's latest step becomes a stub (its handle, its size, its first lines);
+    then, if that isn't enough, the topic's older turns are hidden (`Prompt.shrink`). The latest step's results
+    stay. What was cut: {"results": handles, "turns": bool}; empty when nothing could be."""
     target = int(prompt.ceiling * CUT_TO)
     units = cuttable(prompt.task)
-    handles = _stub(prompt.task, units)
+    handles = _stub(prompt.task, units, prompt.scale)
     if units:  # the server's count was of the prompt before
         prompt.sent = prompt.sent_tokens = 0
     over = prompt.tokens() - target
@@ -406,13 +417,44 @@ def cut(prompt: Prompt, hard: bool = False) -> dict:
         if turns:
             prompt.opening = prompt.open(prompt.task[:1])
             prompt.sent = prompt.sent_tokens = 0
-    latest = cuttable(prompt.task, latest=True) if hard and prompt.tokens() > target else []
-    handles += _stub(prompt.task, latest)
-    if not (units or turns or latest):
+    if not (units or turns):
         return {}
     prompt.sent = prompt.sent_tokens = 0
     prompt.cuts += 1
     return {"results": handles, "turns": turns}
+
+
+def unseen(prompt: Prompt, m: dict, room: int | None = None) -> dict:
+    """A step's result as it enters the prompt when it doesn't fit the room left: a stored result, its handle and
+    its size (`room`: a result read again, with the room there is); a screenshot, a line. Short results stay."""
+    if m.get("_kind") == "image":
+        return {"role": "user", "content": SHOT_CUT, "_kind": "image", "_cut": True}
+    if not m.get("_handle"):
+        return m
+    tokens = prompt.size([m])
+    text = results.unseen(m["_handle"], tokens, room)
+    if m.get("_skill"):  # the skill added with it stays (SPEC §3.5.8-11)
+        text += "\n\n" + m["_skill"]
+    return {**m, "content": text, "_cut": True}
+
+
+def admit(prompt: Prompt, step: list[dict], reserve: int = 0, read: bool = False) -> list[str]:
+    """Add a step's results to the prompt (SPEC §4.2): in order, each whole while it fits the room left less
+    `reserve`, else as its stub (`unseen`). After it the prompt is at or below `CUT_AT` of what it may hold,
+    short results aside. `read`: the step read stored results again, so a stub gives the room. The handles not
+    shown."""
+    prompt.step_at, prompt.step = len(prompt.task), list(step)
+    room = prompt.room() - reserve
+    out = []
+    for m in step:
+        size = prompt.size([m])
+        if size > room and (m.get("_handle") or m.get("_kind") == "image"):
+            m = unseen(prompt, m, max(room, 0) if read else None)
+            out += [m["_handle"]] if m.get("_handle") else []
+            size = prompt.size([m])
+        prompt.add(m)
+        room -= size
+    return out
 
 
 def notes_of(reply: str) -> str:

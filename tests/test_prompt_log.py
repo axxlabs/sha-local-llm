@@ -141,7 +141,8 @@ async def test_the_budget_is_counted_from_the_servers_own_prompt_tokens(agent, l
 
 
 async def test_a_refused_prompt_is_cut_and_sent_again_never_model_down(agent, llm, registry, chat):
-    """The server refuses a prompt past its window (it never truncates): the agent cuts and asks again."""
+    """The server refuses a prompt past its window (it never truncates): the agent corrects its counts, admits the
+    latest step again by them (a cut, notes first) and sends once more."""
     paged(agent, registry)
     agent.config = dataclasses.replace(agent.config, context_tokens=120_000)  # the window it thinks it has
     for n in (1, 2, 3):
@@ -154,11 +155,12 @@ async def test_a_refused_prompt_is_cut_and_sent_again_never_model_down(agent, ll
     refused, again = llm.requests[-2]["messages"], llm.requests[-1]["messages"]
     assert page_state(refused) == {1: "whole", 2: "whole", 3: "whole"}
     assert page_state(again) == {1: "r1", 2: "r2", 3: "whole"}
-    assert not llm.asked_notes  # no question: the prompt it would go after doesn't fit
+    assert len(llm.asked_notes) == 1 and len(llm.requests) == 5  # one resend
 
 
-async def test_a_prompt_that_cant_be_cut_any_more_says_so(agent, llm, chat, accounts):
-    llm.script.append(ContextOverflow("request (9000 tokens) exceeds the available context size", 9_000, 8_000))
+async def test_a_prompt_refused_twice_says_so(agent, llm, chat, accounts):
+    for _ in range(2):  # sent once more after the first refusal, never a third time
+        llm.script.append(ContextOverflow("request (9000 tokens) exceeds the available context size", 9_000, 8_000))
     await say(agent, "hello")
     await settle(agent)
     assert chat.texts()[-1] == messages.TOO_LONG != messages.MODEL_DOWN
@@ -181,7 +183,7 @@ async def test_side_calls_start_with_the_runs_own_prompt_as_the_model_reads_it(t
     rendered = [render(template, r["messages"], tools) for r in llm.requests]
     assert all(text.endswith(GENERATION) for text in rendered)
     read = [text[: -len(GENERATION)] for text in rendered]  # the model's own reply follows: not part of the next
-    cut = next(i for i, r in enumerate(llm.requests) if "[result r1, cut" in str(r["messages"]))
+    cut = next(i for i, r in enumerate(llm.requests) if "[result r1," in str(r["messages"]))
     for i in range(1, len(read)):
         if i != cut:
             assert rendered[i].startswith(read[i - 1]), f"request {i} doesn't start with request {i - 1}"
@@ -247,6 +249,8 @@ async def test_when_results_arent_enough_a_cut_hides_older_turns_too(agent, llm,
             {"role": "assistant", "content": f"answer {i}", "topic": n, "t": 1000.0 + i},
         ]
     fe.save_context({"turns": turns, "topics": []})  # ~8,500 tokens of turns: within a 40k window's 10,000
+    # a long head (the real system prompt and tools take about 11,000): stubs alone don't reach half the budget
+    registry.add(Tool("manual", "m" * 30_000, params(), lambda args, ctx: ToolResult("ok")))
     llm.call("page", n=1, tokens=8_000)
     llm.call("page", n=2, tokens=8_000)
     llm.call("page", n=3, tokens=8_000)
@@ -261,7 +265,7 @@ async def test_when_results_arent_enough_a_cut_hides_older_turns_too(agent, llm,
     assert context.estimate(last) < WINDOW * context.CUT_AT
 
 
-def test_a_cut_takes_older_results_with_their_screenshots_and_only_a_hard_one_the_latest():
+def test_a_cut_takes_older_results_with_their_screenshots_never_the_latest():
     image = [{"type": "text", "text": "[Image returned by shot]"}, {"type": "image_url", "image_url": {"url": "data:"}}]
     task = [
         {"role": "user", "content": "go"},
@@ -274,15 +278,48 @@ def test_a_cut_takes_older_results_with_their_screenshots_and_only_a_hard_one_th
         {"role": "user", "content": image, "_kind": "image"},
     ]
     prompt = context.Prompt(lambda first: list(first), task, 8_000)
-    assert prompt.due() and len(context.cuttable(task)) == 1
+    assert prompt.can_cut() and len(context.cuttable(task)) == 1
     assert context.cut(prompt) == {"results": ["r1"], "turns": False}
-    assert task[2]["content"].startswith("[result r1, cut. result_read r1 reads it again.]\nold page xxx")
+    assert task[2]["content"].startswith("[result r1, 2,816 tokens, cut. result_read r1 reads it again.]\nold page xx")
     assert task[3] == {"role": "user", "content": context.SHOT_CUT, "_kind": "image", "_cut": True}
     assert task[4]["content"] == "ok" and task[6]["content"].startswith("new page") and task[7]["content"] == image
     assert prompt.cuts == 1 and context.cut(prompt) == {} and prompt.cuts == 1  # nothing more: the latest stays
-    assert context.cut(prompt, hard=True) == {"results": ["r2"], "turns": False}  # the server refused it: that too
-    assert task[6]["content"].startswith("[result r2, cut.") and task[7]["content"] == context.SHOT_CUT
     assert all(set(m) <= {"role", "content", "tool_calls"} for m in prompt.messages())  # the harness's keys stay home
+
+
+def test_a_step_enters_whole_while_it_fits_then_as_stubs_with_its_size():
+    """The one door (SPEC §4.2): after it, the prompt is at or below 90% of its budget; every result is stored."""
+    for window in (32_768, 40_960, 65_536):
+        prompt = context.Prompt(lambda first: list(first), [{"role": "user", "content": "go " * 8_000}], window)
+        prompt.add({"role": "assistant", "content": "", "tool_calls": []})
+        step = [
+            {"role": "tool", "content": f"result {n} " + "z" * 10_600, "_handle": f"r{n}", "_kind": "page"}
+            for n in range(1, 21)  # more than the largest window holds
+        ]
+        step.insert(1, {"role": "tool", "content": "short"})
+        hidden = context.admit(prompt, step)
+        assert prompt.tokens() <= prompt.ceiling * context.CUT_AT
+        shown = [m for m in prompt.task[2:] if not m.get("_cut")]
+        assert shown[0]["content"].startswith("result 1 ") and shown[1]["content"] == "short"
+        assert hidden and hidden == [m["_handle"] for m in prompt.task[2:] if m.get("_cut")]
+        first = next(m for m in prompt.task if m.get("_cut"))
+        assert (
+            first["content"]
+            == f"[result {first['_handle']}, 3,315 tokens, not shown. result_read {first['_handle']} reads it.]"
+        )
+        # the notes request before a cut: the prompt, the step as stubs, the question, and the reply fit the window
+        stubs = [context.strip(context.unseen(prompt, m)) for m in step]
+        asked = [
+            *prompt.messages()[: len(prompt.task) - len(step)],
+            *stubs,
+            {"role": "user", "content": context.BEFORE_CUT},
+        ]
+        assert context.estimate(asked) + context.NOTES_TOKENS < window
+    read = context.Prompt(lambda first: list(first), [{"role": "user", "content": "go " * 8_000}], 32_768)
+    read.add({"role": "assistant", "content": "", "tool_calls": []})
+    context.admit(read, [{"role": "tool", "content": "q" * 90_000, "_handle": "r3"}], read=True)
+    assert read.task[-1]["content"].startswith("[result r3, 28,125 tokens, not shown. Room: ")
+    assert read.task[-1]["content"].endswith(" tokens. result_read r3 with find.]")
 
 
 def test_details_carry_cuts_and_items_records(accounts):
