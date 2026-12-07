@@ -121,7 +121,7 @@ class Chat:
     def __init__(self) -> None:
         self.sent: list[SimpleNamespace] = []
         self.read = 0  # messages already returned by next()
-        self.typed: list[bool] = []  # typing on/off, in order
+        self.runs: list[tuple[int, dict | None]] = []  # each topic's run state as it changed (SPEC §3.3)
         self.states: list[tuple[str, str]] = []
         self.acts: list[str] = []  # what requests did, in the chat as it happened
         self.lines: list[dict] = []  # those lines with their ids, and their updates (`act_state`), in order
@@ -177,11 +177,11 @@ class Chat:
     async def waiting(self, account, waits) -> None:
         self.waits = [*getattr(self, "waits", []), waits]
 
-    async def typing(self, account, on, queued=False, wake=False) -> None:
-        if wake:  # a wakeup: only its topic's line shows it (SPEC §4.1)
-            self.woke = [*getattr(self, "woke", []), on]
-            return
-        self.typed.append("queued" if on and queued else on)
+    def topic_changed(self, account, entry) -> None:
+        """A topic's `topic` item, as the real channel sends it (topics.WATCHERS): its run state, in order."""
+        run = topics.for_app(entry).get("run")
+        if not self.runs or self.runs[-1] != (entry["n"], run):
+            self.runs.append((entry["n"], run))
 
     async def card(self, account, card) -> None:
         self.order.append(("card", card["title"]))
@@ -249,8 +249,10 @@ def chat() -> Chat:
 
 
 @pytest.fixture
-def agent(config, accounts, llm, registry, chat) -> Agent:
-    return Agent(config, accounts, llm, registry, chat)
+def agent(config, accounts, llm, registry, chat):
+    topics.WATCHERS.append(chat.topic_changed)
+    yield Agent(config, accounts, llm, registry, chat)
+    topics.WATCHERS.remove(chat.topic_changed)
 
 
 def person(accounts: Accounts):

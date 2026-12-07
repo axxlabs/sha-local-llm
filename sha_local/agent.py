@@ -80,7 +80,6 @@ class AgentOut(Protocol):
     async def note(self, account: Account, text: str) -> None: ...  # the harness telling the person (SPEC §4.1)
     async def step(self, account: Account, event: dict) -> None: ...  # one of its records, as it happens
     async def context(self, account: Account, value: dict) -> None: ...  # a model call, for the context bar (§7.4)
-    async def typing(self, account: Account, on: bool, queued: bool = False, wake: bool = False) -> None: ...
     async def waiting(self, account: Account, waits: list[dict]) -> None: ...  # topics waiting behind another
     async def card(self, account: Account, card: dict) -> None: ...
     async def state(self, account: Account, approval_id: str, state: str, topic: int = 0) -> None: ...
@@ -98,10 +97,6 @@ class State:
     @property
     def model_busy(self) -> bool:
         return self.kind != "idle" and not self.card
-
-    @property
-    def owes_reply(self) -> bool:
-        return self.kind == "request" and not self.card
 
 
 @dataclass
@@ -130,7 +125,6 @@ class Session:
         self.last_prompt = None
 
 
-TYPING_EVERY = 4.0  # seconds between `typing` frames while a reply is owed (SPEC §3.3)
 STOP_WORDS = {"stop", "cancel", "stop it", "stop that"}
 NEW_MESSAGE = "[New message from the user while you were working]\n{text}"
 UNSENT = "[sha: your reply above wasn't sent: the user wrote again. Reply to everything in one answer.]"
@@ -262,15 +256,11 @@ class _Counted:
         self.agent.last_activity = time.monotonic()
         self.agent.session(account).sent += 1
         await self.agent.out.card(account, card)
-        await self.agent._typing_frame(account, False)  # waiting for the person now, not working (SPEC §3.3)
+        self.agent.run_waits(account, "card")  # waiting for the person now, not working (SPEC §3.3)
 
     async def state(self, account: Account, approval_id: str, state: str, topic: int = 0) -> None:
         await self.agent.out.state(account, approval_id, state, topic)
-        # Answered: working again, said now rather than at the next tick. Not for a background check, which
-        # shows nothing while it works and never turns it off (seen: "sha is working…" stayed after a check's
-        # note, once a card in it was answered).
-        if self.agent.state(account.address).kind == "request":
-            await self.agent._typing_frame(account, True, self.agent.queued(account))
+        self.agent.run_waits(account, "")  # answered: working again
 
     async def text(self, account: Account, text: str) -> None:
         self.agent.session(account).sent += 1
@@ -305,7 +295,6 @@ class Agent:
         self.sessions: dict[str, Session] = defaultdict(Session)  # each person's live state, by address
         self.last_activity = time.monotonic()  # a message in or out, a card: `sha install --when-idle` waits on it
         self.last_input = time.time()  # the household's last message or card answer: background checks wait on it
-        self.typing_every = TYPING_EVERY
         self.cache = CacheStats()  # the model server's cache hits, by kind of call (SPEC §3.2)
         self.scale = 1.0  # real prompt tokens per estimated one, from the server's latest count (context.Prompt)
         self.browser_actions = actions.Browser(self)  # Settings → Your browser, and the chat commands for it
@@ -347,10 +336,6 @@ class Agent:
         """The model is at work for someone (a request or a check), not waiting on a card: one waiting for the
         person, maybe for days, leaves the model free."""
         return any(self.state(a).model_busy for a in self.sessions)
-
-    def working(self) -> bool:
-        """A person's request is being worked on (the idle line says so)."""
-        return any(self.state(a).owes_reply for a in self.sessions)
 
     def idle(self, now: float | None = None) -> bool:
         """Nobody typed or answered a card for background.IDLE_AFTER seconds (SPEC §3.4.86-90)."""
@@ -429,7 +414,7 @@ class Agent:
         live = self.session(account)
         if live.task is not None:
             if live.topic == topic and not live.wake:
-                live.inbox.append(text)  # the running task reads it; "typing…" already shows
+                live.inbox.append(text)  # the running task reads it; the topic shows its run already
             else:
                 live.queue.append((topic, text))  # another topic: it runs next (SPEC §3.3.15-20)
                 await self._waiting_frame(account)
@@ -513,9 +498,47 @@ class Agent:
         """A request or wakeup runs for this person in that topic."""
         return self.is_running(account) and self.session(account).topic == topic
 
-    def owes_reply(self, account: Account) -> bool:
-        """What "typing…" shows (SPEC §3.3): their request is running and isn't waiting for their approval."""
-        return self.state(account.address).owes_reply
+    # ---- the run of a topic, on the topic (SPEC §3.3 "Run state"): the one source of what the app shows
+
+    def run_mark(self, account: Account, topic: int, run: dict | None) -> None:
+        """Set the topic's `run` ({"task", "by", "since", "waits", "sub"}), or remove it (None)."""
+        if topic:
+            topics.update(
+                account,
+                topic,
+                lambda e: {**{k: v for k, v in e.items() if k != "run"}, **({"run": run} if run else {})},
+            )
+
+    def run_change(self, account: Account, topic: int, **changes) -> None:
+        """Change fields of the topic's run while it works; a None value removes the field."""
+
+        def fn(e: dict) -> dict:
+            if not e.get("run"):
+                return e
+            run = {**e["run"], **changes}
+            return {**e, "run": {k: v for k, v in run.items() if v is not None}}
+
+        if topic:
+            topics.update(account, topic, fn)
+
+    def run_waits(self, account: Account, waits: str) -> None:
+        """What the running run of this person waits for: "" (nothing: it works), "card" or "model"."""
+        live = self.session(account)
+        if live.task is not None:
+            self.run_change(account, live.topic, waits=waits)
+
+    async def recover(self, account: Account) -> int:
+        """At start: no run works. Each topic's `run` left by a process that ended goes, and the topic says the run
+        didn't complete (SPEC §3.3). How many there were."""
+        left = [e["n"] for e in topics.all_topics(account) if e.get("run")]
+        for n in left:
+            self.run_mark(account, n, None)
+            token = topics.TOPIC.set(n)
+            try:
+                await self.send(account, messages.RUN_LOST)
+            finally:
+                topics.TOPIC.reset(token)
+        return len(left)
 
     async def warm(self) -> None:
         """Load the chosen model and read the fixed start of every request (the system prompt and the tool
@@ -580,18 +603,6 @@ class Agent:
             live.topic = topic
             await self._waiting_frame(account)
 
-    async def _typing(self, account: Account) -> None:
-        """While the task runs: whether sha is working, said every few seconds. The computer is the only source
-        for the app (SPEC §3.3): working, unless a card waits for the person."""
-        while True:
-            await self._typing_frame(account, self.owes_reply(account), self.queued(account))
-            await asyncio.sleep(self.typing_every)
-
-    async def _stop_typing(self, account: Account, typing: asyncio.Task, quiet: bool = False) -> None:
-        """Said off at the end of every run, a wakeup's too: harmless when it was never on."""
-        typing.cancel()
-        await self._typing_frame(account, False, wake=quiet)
-
     def waits(self, account: Account) -> list[dict]:
         """The topics whose message waits for another topic's run to end (SPEC §3.3.15-20): the app
         says so in each, with the topic it's behind (waiting on the person's answer there, or still working)."""
@@ -610,14 +621,6 @@ class Agent:
     def queued(self, account: Account) -> bool:
         """Its task waits for the model while another person's runs (SPEC §3.3): the app says so."""
         return self.llm.queued(account.address)
-
-    async def _typing_frame(self, account: Account, on: bool, queued: bool = False, wake: bool = False) -> None:
-        """`wake`: a topic's wakeup works (or stopped): the app shows it on the topic's line only, no "working…"
-        and no Stop (SPEC §7.4.10-25)."""
-        try:
-            await self.out.typing(account, on, queued, wake)
-        except Exception:
-            log.warning("couldn't send a typing message")
 
     async def _request(
         self, account: Account, text: str, topic: int, kind: str = "request"
@@ -641,17 +644,29 @@ class Agent:
         notes: list[str] = []  # what its model kept at each cut and at the step limit (SPEC §4.2.15-19)
         report: dict = {}  # a background check's check_result: {"outcome", "message"} (SPEC §3.4)
         runs: list[Run] = []  # the run, once it started
-        typing = asyncio.create_task(self._typing_frame(account, True, wake=True) if quiet else self._typing(account))
+        # The topic's run, from now to its end (SPEC §3.3 "Run state"): what the app shows, Stop included
+        by = "schedule" if wake else "user"
+        self.run_mark(account, topic, {"task": TASK.get() or "", "by": by, "since": int(time.time()), "waits": ""})
         # The model is this person's for the whole task, its title and summary included: its cache stays theirs
         # (SPEC §3.3.15-20). Waiting for the turn shows as "finishing someone else's request".
         turn = self._turn(account)
-        await turn.__aenter__()
+        try:
+            entering = asyncio.ensure_future(turn.__aenter__())
+            await asyncio.sleep(0)
+            if not entering.done() and self.queued(account):
+                self.run_change(account, topic, waits="model")
+            await entering
+            self.run_change(account, topic, waits="")
+        except BaseException:
+            self.run_mark(account, topic, None)
+            raise
         try:
             try:
                 answer, text = await self.solve(
                     account, text, kind, topic, record, report if wake else None, steps, notes, runs
                 )
             except asyncio.CancelledError:
+                self.run_mark(account, topic, None)
                 account.transcript({"kind": "stopped"})
                 if wake:
                     background.interrupted(account, topic)
@@ -659,7 +674,6 @@ class Agent:
                         context.record_turn(account, topic, AFTER_CHECK, messages.STOPPED, record, steps, notes)
                 else:  # what it did before it stopped stays known (seen: a fact saved twice more)
                     context.record_turn(account, topic, text, messages.STOPPED, record, steps, notes)
-                await self._stop_typing(account, typing, quiet)
                 if record and kind == "request":  # its Details line comes after "Stopped."
                     with contextlib.suppress(Exception):
                         await self.send(account, "", run=TASK.get() or "")
@@ -693,7 +707,7 @@ class Agent:
                 # After "✅ Save" there may be nothing to add; if they've heard nothing at all, say something
                 # (its ✓ lines are something).
                 answer = "" if self.session(account).sent > sent_before or record else "…"
-            await self._stop_typing(account, typing, quiet)  # before the answer, so no refresh can land after it
+            self.run_mark(account, topic, None)  # ended: before the answer, so no refresh can land after it
             asked = text
             done = scopes.result(how, answer, ended, record, typed)
             if wake:
@@ -741,6 +755,7 @@ class Agent:
                 await self._topic(account, topic, answer, prompt, text, waits=not ended and not wake)
             return done, state
         finally:
+            self.run_mark(account, topic, None)  # whatever ended it
             if topic:
                 results.prune(account, topic)  # a wakeup that told nothing keeps no turn, but stored results
                 if runs:  # what the topic was shown, opened and allowed, for its next run (stopped or not)
@@ -1246,6 +1261,7 @@ class Agent:
         of = len(items)
         above = parent.parent.line if parent.parent else ""  # a sub-task's own for_each: under its line
         await self.out.act(parent.account, messages.each_start(of), line=line, under=above)
+        self._sub(parent, {"name": each.NAME, "of": of})
         try:
             for n, item in enumerate(items, 1):
                 await self.out.act_state(parent.account, line, messages.each_progress(n, of))
@@ -1263,6 +1279,8 @@ class Agent:
             with contextlib.suppress(Exception):
                 await self.out.act_state(parent.account, line, messages.each_stopped(len(out), of))
             raise
+        finally:
+            self._sub(parent, None)
         await self._bar(parent)  # its items are done: the bar shows no item running
         return ToolResult("\n\n".join(out), error=failed == len(items))
 
@@ -1275,6 +1293,7 @@ class Agent:
         await self.out.act(parent.account, messages.delegate_start(instruction), line=line, under=above)
         sub = {"n": 1, "of": 1, "item": instruction[:120], "name": each.DELEGATE}
         ask = scopes.brief(DELEGATED, chars=each.DELEGATE_CHARS, instruction=instruction)
+        self._sub(parent, {"name": each.DELEGATE})
         try:
             done, handle = await self._child(
                 "delegate", parent, sub, ask, each.DELEGATE_STEPS, each.DELEGATE_CHARS, (each.DELEGATE, instruction)
@@ -1284,6 +1303,8 @@ class Agent:
             with contextlib.suppress(Exception):
                 await self.out.act_state(parent.account, line, messages.DELEGATE_STOPPED)
             raise
+        finally:
+            self._sub(parent, None)
         await self._bar(parent)  # the bar shows no sub-task running
         if done.ok:  # a cut one keeps its own handle: what a later cut of the prompt names reads it whole
             return ToolResult(done.text, handle=handle)
@@ -1293,6 +1314,11 @@ class Agent:
             return ToolResult(SUB_LEFT.format(why=left), error=True)
         return ToolResult("failed: " + ITEM_FAILED.get(done.reason, done.reason), error=True)
 
+    def _sub(self, parent: Run, sub: dict | None) -> None:
+        """The sub-tasks a topic's run has started, on its run state (SPEC §3.3): set by its own calls only."""
+        if parent.depth == 0:
+            self.run_change(parent.account, parent.ctx.task.topic, sub=sub)
+
     async def _wakeup(self, parent: Run, brief: str) -> str:
         """A scheduled run's wakeup (SPEC §4.1): a sub-task (`_child`) given the schedule alone, with a request's
         step limit and a `delegate`'s result size. What it found, or why it didn't finish, as the scheduled run's
@@ -1301,9 +1327,13 @@ class Agent:
         s = background.schedule_of(account, topic) or {}
         title = str(s.get("title", ""))
         sub = {"n": 1, "of": 1, "item": title[:120], "name": WAKEUP}
-        done, _ = await self._child(
-            WAKEUP, parent, sub, brief, self.config.max_model_calls, each.DELEGATE_CHARS, (WAKEUP, title)
-        )
+        self._sub(parent, {"name": WAKEUP})
+        try:
+            done, _ = await self._child(
+                WAKEUP, parent, sub, brief, self.config.max_model_calls, each.DELEGATE_CHARS, (WAKEUP, title)
+            )
+        finally:
+            self._sub(parent, None)
         found = done.text if done.ok else "failed: " + ITEM_FAILED.get(done.reason, done.reason)
         await self._bar(parent)  # the bar shows no sub-task running
         if not s:  # stopped while it ran: what's left is only what it found

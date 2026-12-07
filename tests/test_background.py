@@ -108,8 +108,15 @@ async def test_wakeups_wait_for_idle_and_a_quiet_one_leaves_only_its_action_line
     assert len(sent) == 4  # a sub-task's prompt: the head, then its brief
     assert {e["sub"]["name"] for e in chat.events if e.get("sub")} == {"wakeup"}  # its records nest in Details
     assert agent.last_input == since  # a wakeup is no input
-    assert not chat.sent and True not in chat.typed  # no message, no "working…"
-    assert chat.woke == [True, False]  # only its topic's line says it works: one scheduled run
+    assert not chat.sent  # no message
+    runs = [r for t, r in chat.runs if t == n]  # one scheduled run on the topic, its wakeup as its sub-task
+    runs = runs[next(i for i, r in enumerate(runs) if r) :]
+    assert (
+        runs[0]["by"] == "schedule"
+        and runs.count(None) == 1
+        and {"name": "wakeup"} in [r.get("sub") for r in runs if r]
+        and runs[-1] is None
+    )
     review = str(llm.requests[2]["messages"])  # the scheduled run, after its wakeup's two steps
     assert "Tell me when Sam answers about Saturday" in review  # the scheduled run has the topic's history
     assert (
@@ -629,3 +636,36 @@ async def test_nothing_wakes_while_paused_and_what_was_due_wakes_after(runner, a
     await runner.tick()
     await settle(agent)
     assert llm.requests and topics.get(fe, n)["schedule"]["checks"] == 1
+
+
+async def test_stop_in_the_topic_ends_its_scheduled_run_and_its_wakeup(runner, agent, llm, chat, accounts):
+    """One Stop (SPEC §3.3): the topic's run is the scheduled run; its wakeup is cancelled with it."""
+    fe = person(accounts)
+    n = waiting_topic(fe)
+    idle(agent)
+    gate = asyncio.Event()
+    real = llm.chat
+
+    async def slow(messages, *a, **kw):
+        await gate.wait()
+        return await real(messages, *a, **kw)
+
+    llm.chat = slow
+    await runner.tick()
+    await asyncio.sleep(0.02)
+    run = topics.for_app(topics.get(fe, n))["run"]
+    assert run["by"] == "schedule" and run["sub"] == {"name": "wakeup"} and run["waits"] == ""
+    await agent.stop(fe, topic=n)
+    await settle(agent)
+    assert "run" not in topics.get(fe, n) and not agent.is_running(fe)
+    assert chat.texts() == [messages.STOPPED]
+
+
+async def test_a_run_left_on_a_topic_is_cleared_at_start_and_said(agent, chat, accounts):
+    fe = person(accounts)
+    n = waiting_topic(fe)
+    topics.update(fe, n, lambda e: {**e, "run": {"task": "t1", "by": "user", "since": 1, "waits": ""}})
+    assert await agent.recover(fe) == 1
+    assert "run" not in topics.get(fe, n)
+    assert chat.texts() == [messages.RUN_LOST] and chat.sent[-1].topic == n
+    assert await agent.recover(fe) == 0  # once

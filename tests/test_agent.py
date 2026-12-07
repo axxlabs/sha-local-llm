@@ -249,20 +249,19 @@ async def test_cancel_words_stop_the_task(agent, llm, chat, registry):
     assert chat.texts() == ["Stopped."]
 
 
-async def test_typing_while_a_reply_is_owed_but_not_while_an_approval_waits(agent, llm, chat):
-    """The computer is the only source of "working" (SPEC §3.3): it says so, and says when it isn't."""
-    agent.typing_every = 0.02
+async def test_the_topic_carries_its_run_and_what_it_waits_for(agent, llm, chat):
+    """The computer is the only source of the run state (SPEC §3.3): on the topic while the run works, `waits` a
+    card while one is open, then gone."""
     llm.call("memory_add", text="Wife is vegetarian")
     llm.answer("Noted.")
     await say(agent, "my wife is vegetarian")
     ask = await chat.next()
-    during = len(chat.typed)
-    await asyncio.sleep(0.1)  # waiting on the person: the computer keeps saying it isn't working
-    assert chat.typed[during - 1] is False and set(chat.typed[during:]) <= {False}
+    n, run = chat.runs[-1]
+    assert run["by"] == "user" and run["waits"] == "card" and run["task"] and run["since"] > 0
     await say(agent, "ok", button=ask.buttons[0].id)
     await settle(agent)
-    assert chat.typed[0] is True and chat.typed[-1] is False
-    assert True in chat.typed[during:]  # answered: working again, said straight away
+    waits = [r["waits"] if r else None for t, r in chat.runs if t == n]
+    assert waits[-3:] == ["card", "", None]  # answered: working again; then ended
     assert chat.texts() == [ask.text, "Noted."]  # no "On it…", no "Busy…"
 
 
@@ -278,8 +277,7 @@ async def test_an_empty_answer_after_an_approval_adds_nothing_to_its_action_line
     assert chat.acts == [f"Saved [{saved['id']}]: Lives in Testville"]  # what was done, by the code
 
 
-async def test_typing_ends_before_the_answer_and_stays_off_while_the_topic_is_written(agent, llm, chat, accounts):
-    agent.typing_every = 0.01
+async def test_the_run_ends_before_the_answer_and_stays_off_while_the_topic_is_written(agent, llm, chat, accounts):
     gate = asyncio.Event()
     real_chat = llm.chat
 
@@ -295,10 +293,10 @@ async def test_typing_ends_before_the_answer_and_stays_off_while_the_topic_is_wr
         if chat.texts():
             break
         await asyncio.sleep(0.01)
-    assert chat.typed[-1] is False  # off, sent before "Fine."
-    count = len(chat.typed)
+    assert chat.runs[-1][1] is None  # ended, before "Fine."
+    count = len(chat.runs)
     await asyncio.sleep(0.05)
-    assert len(chat.typed) == count  # no typing while the topic is written
+    assert len(chat.runs) == count  # no run while the topic is written
     gate.set()
     await settle(agent)
 
@@ -374,21 +372,27 @@ async def test_the_model_is_one_at_a_time_and_a_waiting_person_is_told_they_are_
     assert not llm.queued("hb") and llm.holder is None and not llm.waiting
 
 
-async def test_typing_says_queued_while_the_task_waits_for_another_persons_request(agent, llm, chat, accounts):
+async def test_the_run_says_it_waits_for_the_model_while_another_persons_request_runs(agent, llm, chat, accounts):
+    import contextlib
+
     fe = person(accounts)
     llm.queued_for.add(fe.address)
-    agent.typing_every = 0.01
-    real_chat = llm.chat
+    free = asyncio.Event()
 
-    async def slow(messages, tools=None, max_tokens=4096, who=None, **kw):
-        await asyncio.sleep(0.05)
-        return await real_chat(messages, tools, max_tokens, who, **kw)
+    @contextlib.asynccontextmanager
+    async def turn(who):
+        await free.wait()  # another person's request has the model
+        llm.queued_for.discard(who)
+        yield
 
-    llm.chat = slow
+    llm.turn = turn
     llm.answer("done")
     await say(agent, "hello")
+    await asyncio.sleep(0.02)
+    assert chat.runs[-1][1]["waits"] == "model"
+    free.set()
     await settle(agent)
-    assert "queued" in chat.typed and chat.typed[-1] is False
+    assert [r["waits"] if r else None for _, r in chat.runs[-2:]] == ["", None]
 
 
 async def test_by_default_cards_and_tasks_wait_for_the_person_however_long(agent, llm, chat, accounts):

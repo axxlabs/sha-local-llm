@@ -31,10 +31,6 @@ class FakeAgent:
         self.photos: list = []
         self.replies: list[tuple] = []
         self.stopped = 0
-        self.working = False
-
-    def owes_reply(self, account):
-        return self.working
 
     def runs_in(self, account, topic):
         return topic == getattr(self, "running_topic", 0)
@@ -166,8 +162,17 @@ async def test_pairing_then_messages_both_ways(tmp_path):
     assert echo[0]["role"] == "me" and echo[0]["cid"] == "c1" and echo[0]["seq"] == 1
     await rig.channel.message(acct, "Which day?")
     assert phone.inbox()[0]["text"] == "Which day?"
-    await rig.channel.typing(acct, True)
-    assert phone.inbox() == [{"t": "typing", "on": True}]
+    from sha_local import topics
+
+    n = topics.new(acct)
+    topics.WATCHERS.append(rig.channel.topic_changed)
+    try:  # what works in a topic is the topic's own: its `topic` item carries it (SPEC §3.3)
+        topics.update(acct, n, lambda e: {**e, "run": {"task": "t1", "by": "user", "since": 1, "waits": ""}})
+        await asyncio.sleep(0)
+    finally:
+        topics.WATCHERS.remove(rig.channel.topic_changed)
+    [item] = [m for m in phone.inbox() if m.get("t") == "topic"]
+    assert item["run"] == {"task": "t1", "by": "user", "since": 1, "waits": ""}
 
 
 JPEG = base64.b64encode(b"\xff\xd8\xff\xe0 a fictional receipt").decode()
@@ -229,11 +234,7 @@ async def test_sync_and_history(tmp_path):
     await phone.send({"t": "sync_request", "after": 3})
     sync = phone.inbox()[0]
     assert sync["t"] == "sync" and [x["seq"] for x in sync["items"]] == [4, 5] and sync["last"] == 5
-    assert sync["working"] is False
-    # Seen: the phone was offline for the answer's `typing: false` and showed "working" under it for good.
-    rig.agent.working = True
-    await phone.send({"t": "sync_request", "after": 5})
-    assert phone.inbox()[0]["working"] is True
+    assert "working" not in sync  # the topics' own run state says it (SPEC §3.3)
     await phone.send({"t": "history_request", "before": 4, "limit": 2})
     assert [x["seq"] for x in phone.inbox()[0]["items"]] == [2, 3]
     await phone.send({"t": "sync_request", "after": 0, "days": 0})
@@ -253,8 +254,8 @@ async def test_approval_cards_and_replies(tmp_path):
     await phone.send({"t": "approval_reply", "id": "abcd1234", "decision": "approve", "values": ["x"]})
     await phone.send({"t": "approval_reply", "id": "abcd1234", "decision": "hack"})  # unknown decisions are ignored
     assert rig.agent.replies == [("abcd1234", "approve", ["x"], "")]
-    await phone.send({"t": "stop", "topic": 3})  # Stop pressed in topic 3
-    assert rig.agent.stopped == 1 and rig.agent.stopped_in == 3
+    await phone.send({"t": "stop"})  # Stop with no topic: what runs
+    assert rig.agent.stopped == 1
     await phone.send({"t": "nonsense"})
     assert phone.inbox()[-1] == {"t": "error", "code": "unknown_type"}
 
@@ -968,16 +969,17 @@ async def test_seen_only_moves_on_and_every_device_gets_it(tmp_path):
     assert topics.for_app(topics.get(acct, n))["seen"] == acct.seq
 
 
-async def test_a_strips_stop_stops_only_its_own_topics_run(tmp_path):
-    """2026-11-30: the strip's Stop stops this topic's run now, never another topic's; Delete ends the schedule."""
+async def test_stop_stops_only_its_own_topics_run(tmp_path):
+    """One stop frame, with its topic (SPEC §3.3): the message box's Stop and the strip's stop that topic's run
+    now, never another topic's."""
     rig = Rig(tmp_path)
     _, phone = await rig.pair()
     await phone.send({"t": "hello", "name": "P"})
     phone.inbox()
     rig.agent.running_topic = 5
-    await phone.send({"t": "topic_halt", "topic": 73})  # topic 5 runs, not 73: nothing stops
+    await phone.send({"t": "stop", "topic": 73})  # topic 5 runs, not 73: nothing stops
     assert rig.agent.stopped == 0
-    await phone.send({"t": "topic_halt", "topic": 5})
+    await phone.send({"t": "stop", "topic": 5})
     assert rig.agent.stopped == 1 and rig.agent.stopped_in == 5
 
 

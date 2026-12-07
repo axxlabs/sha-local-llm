@@ -122,13 +122,18 @@ class Service:
 
     async def _close_orphan_cards(self) -> None:
         """At start no task runs: a card still open from before (sha stopped or was killed) is closed as stopped,
-        its state published in its topic (SPEC §5.3)."""
+        its state published in its topic (SPEC §5.3); a run left on a topic is cleared, and said."""
         for account in self.accounts.all():
             try:
                 if n := await self.agent.approvals.reconcile(account):
                     log.info("closed %d card(s) left open", n)
             except Exception:
                 logs.failed(log, "closing cards left open failed")
+            try:  # and a topic's run left by a process that ended: it didn't complete (SPEC §3.3)
+                if n := await self.agent.recover(account):
+                    log.info("cleared %d run(s) left on topics", n)
+            except Exception:
+                logs.failed(log, "clearing runs left on topics failed")
 
     async def _warm(self) -> None:
         """A saved choice that can't load goes back to the default first (SPEC §3.2), then the model warms."""

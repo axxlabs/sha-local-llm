@@ -26,6 +26,7 @@ WRONG_VERSION = (
     "sha on the computer and its gateway were on different releases, so this stopped. Ask again once they match."
 )
 TOO_MANY_STEPS = "I couldn't finish that within my step limit."
+RUN_LOST = "This didn't finish: sha restarted."  # a run left on a topic by a process that ended (SPEC §3.3)
 TREE_LIMIT = "I couldn't finish that: its sub-tasks used all the steps it had."  # the tree's budget (SPEC §3.3)
 
 # Quick replies (SPEC §7.4.30-33): the model ends an answer with the replies the person may want to tap,

@@ -19,7 +19,9 @@
       "note?",
       "always?"
     ],
-    "stop": [],
+    "stop": [
+      "topic?"
+    ],
     "sync_request": [
       "after",
       "days?",
@@ -111,9 +113,6 @@
       "q",
       "id"
     ],
-    "topic_halt": [
-      "topic"
-    ],
     "security_open_any": [
       "on"
     ],
@@ -159,12 +158,6 @@
       "state",
       "topic?"
     ],
-    "typing": [
-      "on",
-      "queued?",
-      "topic?",
-      "wake?"
-    ],
     "waiting": [
       "topics"
     ],
@@ -172,7 +165,6 @@
       "items",
       "last",
       "start",
-      "working",
       "topics?",
       "waiting?",
       "context?",
@@ -271,6 +263,7 @@
       "state",
       "last",
       "question?",
+      "run?",
       "schedule?",
       "prompt?",
       "seen?",

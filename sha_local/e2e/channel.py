@@ -323,13 +323,6 @@ class Channel:
         item = {"t": "approval_state", "id": approval_id, "state": state, **({"topic": topic} if topic else {})}
         await self.publish(account, item)
 
-    async def typing(self, account: Account, on: bool, queued: bool = False, wake: bool = False) -> None:
-        """ "sha is working…", or, while it waits for another person's request to finish, that it's queued.
-        `wake`: a topic's wakeup, shown on its line only (SPEC §4.1)."""
-        topic = topics.TOPIC.get()  # the topic it works in: the app shows "working…" there (SPEC §4.1)
-        frame = {"t": "typing", "on": on, **({"queued": True} if queued else {}), **({"topic": topic} if topic else {})}
-        await self.to_devices(account, {**frame, **({"wake": True} if wake else {})})
-
     async def waiting(self, account: Account, waits: list[dict]) -> None:
         """The topics waiting behind another topic's run, each with the one it's behind (SPEC §4.1)."""
         await self.to_devices(account, {"t": "waiting", "topics": waits})
@@ -545,9 +538,15 @@ class Channel:
             self.watching.discard(r.device.dev)
 
     async def _stop(self, r: Request) -> None:
-        if self.agent is not None:
-            topic = r.msg.get("topic")  # the topic Stop was pressed in
-            await self.agent.stop(r.account, topic=topic if isinstance(topic, int) and topic > 0 else 0)
+        """Stop, in the message box or the strip: the run of that topic only, never another's (SPEC §3.3)."""
+        if self.agent is None:
+            return
+        topic = r.msg.get("topic")  # the topic Stop was pressed in
+        if isinstance(topic, int) and topic > 0:
+            if self.agent.runs_in(r.account, topic):
+                await self.agent.stop(r.account, topic=topic)
+            return
+        await self.agent.stop(r.account)
 
     async def _sync(self, r: Request) -> None:
         after = r.msg.get("after")
@@ -562,7 +561,6 @@ class Channel:
         items = fit(window[-SYNC_LIMIT:])
         # The first sync fills the window in pages (SPEC §6.6): `more` while older items of it were left out.
         more = after == 0 and bool(items) and len(items) < len(window)
-        working = self.agent is not None and self.agent.owes_reply(r.account)  # it may have missed `typing`
         start = r.account.history_start()
         # Every topic's title and state, whatever the device keeps: a topic scheduled long ago still shows its strip
         # and its state icon (SPEC §4.1).
@@ -574,7 +572,6 @@ class Channel:
                 "items": items,
                 "last": r.account.seq,
                 "start": start,
-                "working": working,
                 "topics": known,
                 "waiting": waits,
                 # Each topic's latest model call: the context bar of a task running now (SPEC §7.4)
@@ -699,10 +696,6 @@ class Channel:
             await r.reply({"t": "topic_idle", "idle_after": background.IDLE_AFTER})
             return
         if t == "topic_stop" and actions.stop_topic(r.account, n, via="topic"):
-            return
-        if t == "topic_halt":  # the strip's Stop: this topic's run only, never another's (2026-11-30)
-            if self.agent is not None and self.agent.runs_in(r.account, n):
-                await self.agent.stop(r.account, topic=n)
             return
         if t == "topic_delete":
             # A run in that topic stops first; then it goes, and every device drops it (a `topic` item "deleted").
@@ -1025,7 +1018,6 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "stats_watch": Channel._stats_watch,
     "topic_idle": Channel._topic,
     "topic_stop": Channel._topic,
-    "topic_halt": Channel._topic,
     "topic_run": Channel._topic,
     "topic_edit": Channel._topic,
     "topic_delete": Channel._topic,

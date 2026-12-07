@@ -204,6 +204,8 @@ def for_app(entry: dict) -> dict:
     }
     if entry.get("question"):
         out["question"] = entry["question"]
+    if isinstance(entry.get("run"), dict):  # what runs in it now (SPEC §3.3 "Run state")
+        out["run"] = entry["run"]
     if isinstance(entry.get("prompt"), dict):
         out["prompt"] = entry["prompt"]
     s = entry.get("schedule")
