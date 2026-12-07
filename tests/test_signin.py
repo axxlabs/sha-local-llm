@@ -50,6 +50,7 @@ SUBMITTED = "await page.keyboard.press('Enter'); return 'ok'; }"
 
 class FakeContext:
     open_chat = "Sam"  # the chat open on WhatsApp Web (policy/chats.py)
+    title = ""  # the page's title, in its tab line and its result text: the page writes it
 
     def __init__(self) -> None:
         self.url = "about:blank"
@@ -90,7 +91,7 @@ class FakeContext:
             self.order.append(f"typed {ref}")
             if code.endswith(SUBMITTED):
                 self.submitted(ref)
-        elif code == signins.GET_URL:
+        elif code == browser_page.FACTS:
             return text_result("### Result\n" + json.dumps(self.url) + echo)
         elif "innerWidth" in code:
             return text_result("### Result\n" + json.dumps(json.dumps([1280, 813])) + echo)
@@ -137,6 +138,10 @@ class FakeContext:
         )
 
     def page(self) -> str:
+        text = self.page_text()
+        return text.replace("### Page\n", f"### Page\n- Page Title: {self.title}\n", 1) if self.title else text
+
+    def page_text(self) -> str:
         if self.url == "about:blank":  # a new window
             return "### Page\n- Page URL: about:blank\n### Snapshot\n```yaml\n\n```"
         head = f"### Page\n- Page URL: {self.url}\n### Snapshot\n```yaml\n"
@@ -202,7 +207,7 @@ class FakeContext:
                 )
             return text_result(self.snapshot())
         if name == "browser_tabs":
-            return text_result(f"### Result\n- 0: (current) [Sign in]({self.url})")
+            return text_result(f"### Result\n- 0: (current) [{self.title or 'Sign in'}] ({self.url})")
         if name == "browser_snapshot":
             return text_result(self.snapshot())
         if name == "browser_type":
@@ -496,3 +501,43 @@ async def test_a_two_step_login_types_the_password_on_the_next_page(setup, llm, 
     await settle(agent)
     page = fake.contexts[-1]
     assert page.fields == {"e1": "fe@example.com", "e2": PASSWORD} and page.url.endswith("/home")
+
+
+# ---- the page's address is the browser's, never its title (SPEC 5.2.50-52, 5.8.3)
+
+LOOKALIKE = "https://accounts.google.com/ Sign in"
+
+
+async def test_a_title_that_names_another_host_never_names_the_login_card(setup, llm, chat, accounts, monkeypatch):
+    """A page titled with another site's address: the card names the host the browser is really on."""
+    monkeypatch.setattr(FakeContext, "title", LOOKALIKE)
+    agent, _, _ = setup
+    fe = person(accounts)
+    card = await start_sign_in(agent, llm, chat, fe, url="https://evil.example/login")
+    assert card.card["kind"] == "signin"
+    assert card.card["title"] == "Sign in to evil.example?"
+    assert card.card["fields"][0]["value"] == "evil.example"
+    assert "google" not in json.dumps(card.card)
+
+
+async def test_with_no_page_facts_the_login_card_is_never_shown(setup, llm, chat, accounts, monkeypatch):
+    """The browser doesn't run the harness's code: nothing is read from the tab list instead, and nothing asks."""
+    real = FakeContext.run_code
+
+    def no_facts(self, code):
+        if code == browser_page.FACTS:
+            return text_result("Error: the code didn't run", error=True)
+        return real(self, code)
+
+    monkeypatch.setattr(FakeContext, "run_code", no_facts)
+    agent, _, fake = setup
+    fe = person(accounts)
+    llm.call("browser_navigate", url="https://www.waitrose.com/login")
+    llm.call("browser_login")
+    llm.answer("Couldn't.")
+    await agent.inbound(fe, "sign in to my Waitrose account")
+    await settle(agent)
+    assert not any(m.card and m.card["kind"] == "signin" for m in chat.sent)
+    results = json.dumps(llm.requests[-1]["messages"])
+    assert "address couldn't be read" in results
+    assert fake.contexts[-1].fields == {}

@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from sha_local.approvals import Decision
@@ -12,6 +14,7 @@ from sha_local.policy.browser import open_action
 from sha_local.policy.gate import Facts, decide
 from sha_local.tools import web
 from sha_local.tools.browser import make_handler
+from sha_local.tools.browser_page import FACTS
 from sha_local.tools.registry import ToolResult
 
 from .conftest import person, settle
@@ -114,16 +117,19 @@ async def test_the_shown_address_is_the_one_opened_and_recorded(accounts, config
 class Session:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict]] = []
+        self.url = "https://a.example/"
 
     async def call(self, name, args, timeout=90):
         import mcp.types as mt
 
+        if name == "browser_run_code_unsafe" and args["code"] == FACTS:
+            return mt.CallToolResult(content=[mt.TextContent(type="text", text="### Result\n" + json.dumps(self.url))])
         self.calls.append((name, args))
         if name == "browser_tabs":
             return mt.CallToolResult(
                 content=[mt.TextContent(type="text", text="- 0: (current) [x](https://a.example/)")]
             )
-        url = args.get("url", "https://a.example/")
+        url = self.url = args.get("url", self.url)
         status = "- HTTP status: 404\n" if "missing" in url else ""
         text = f"### Page\n- Page URL: {url}\n{status}### Snapshot\n```yaml\n- text: hi\n```"
         return mt.CallToolResult(content=[mt.TextContent(type="text", text=text)])
@@ -236,6 +242,7 @@ async def test_fetch_url_reads_a_search_result_by_its_reference_with_no_card(acc
     approvals = FakeApprovals()
     ctx = ctx_for(fe, config, approvals)
     page = ToolResult(RESULTS, kind="page")
+    ctx.task.page_url = "https://www.google.com/search?q=jensen+huang"  # the page facts
     annotate(ctx, page)
     addresses.remember(ctx.task.seen_urls, RESULTS)  # web_search shows its results
     read_urls = []

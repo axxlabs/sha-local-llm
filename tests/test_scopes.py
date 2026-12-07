@@ -116,21 +116,43 @@ def snapshot(url: str, *lines: str) -> str:
     return f"- Page URL: {url}\n```yaml\n" + "\n".join(lines) + "\n```"
 
 
+class OnPage:
+    """A browser on `url`: it answers the page facts."""
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+
+    async def call(self, name, args, timeout=90):
+        import mcp.types as mt
+
+        return mt.CallToolResult(content=[mt.TextContent(type="text", text=f'### Result\n"{self.url}"')])
+
+
+def show(ctx, url: str, *lines: str) -> None:
+    """The browser shows `url`: the harness reads its facts, then its snapshot."""
+    import asyncio
+
+    from sha_local.tools.browser_page import annotate, read_page
+    from sha_local.tools.registry import ToolResult
+
+    asyncio.run(read_page(OnPage(url), ctx))
+    annotate(ctx, ToolResult(snapshot(url, *lines)))
+
+
 def test_the_page_is_one_object_for_a_parent_and_its_items_and_a_stale_click_is_labelled_from_the_open_page():
     """After a for_each the browser is on the last item's page: the parent's next click is labelled, and asks or
     not, from that page, never from the one it had before the call."""
     from sha_local.policy.browser import classify
     from sha_local.tools import browser
-    from sha_local.tools.browser_page import annotate
-    from sha_local.tools.registry import ToolContext, ToolResult
+    from sha_local.tools.registry import ToolContext
 
     parent = ToolContext(None, None, None, spawn("request", topic=1))
-    annotate(parent, ToolResult(snapshot("https://shop.example/orders", '- link "Order 11" [ref=e58]')))
+    show(parent, "https://shop.example/orders", '- link "Order 11" [ref=e58]')
     assert browser.labels_of("browser_click", {"target": "e58"}, parent) == ["Order 11"]
 
     item = ToolContext(None, None, None, spawn("item", parent.task, item=1))
     assert item.task.page is parent.task.page
-    annotate(item, ToolResult(snapshot("https://shop.example/basket", '- button "Pay now" [ref=e58]')))
+    show(item, "https://shop.example/basket", '- button "Pay now" [ref=e58]')
 
     # the parent, after its items: the same reference is now the page's "Pay now", a commit, so it asks
     assert parent.task.page_url == "https://shop.example/basket"
@@ -144,15 +166,14 @@ def test_a_click_on_an_element_the_open_page_never_showed_is_refused():
     """A reference from another page (before a for_each, an earlier request, a restart) has no label: it doesn't
     run as a read."""
     from sha_local.tools import browser
-    from sha_local.tools.browser_page import annotate
-    from sha_local.tools.registry import ToolContext, ToolResult
+    from sha_local.tools.registry import ToolContext
 
     ctx = ToolContext(None, None, None, spawn("request"))
     refused = browser.check_targets("browser_click", {"target": "e7"}, ctx)  # no snapshot in this run
     assert refused is not None and refused.error and "isn't in the latest snapshot" in refused.text
-    annotate(ctx, ToolResult(snapshot("https://a.example/", '- button "Next" [ref=e7]')))
+    show(ctx, "https://a.example/", '- button "Next" [ref=e7]')
     assert browser.check_targets("browser_click", {"target": "e7"}, ctx) is None
-    annotate(ctx, ToolResult(snapshot("https://b.example/", '- link "Home" [ref=e2]')))  # the page changed
+    show(ctx, "https://b.example/", '- link "Home" [ref=e2]')  # the page changed
     assert browser.check_targets("browser_click", {"target": "e7"}, ctx) is not None
 
 

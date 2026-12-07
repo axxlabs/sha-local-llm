@@ -24,9 +24,9 @@ from .. import messages
 from ..approvals import Field
 from ..policy import chats
 from ..policy.gate import Action, explain
-from . import guard, signins
+from . import guard
 from .browser import SIGNED_NOTE
-from .browser_page import current_site, screenshot
+from .browser_page import code_result, page_facts, place, screenshot
 from .registry import Tool, ToolContext, ToolResult, params, string
 
 log = logging.getLogger("sha.whatsapp")
@@ -219,7 +219,7 @@ def send_code(chat: str, text: str) -> str:
 
 
 async def _run(session, code: str):
-    return signins.code_result(await session.call("browser_run_code_unsafe", {"code": code}, timeout=TIMEOUT))
+    return code_result(await session.call("browser_run_code_unsafe", {"code": code}, timeout=TIMEOUT))
 
 
 async def opened(session, chat: str, wait_ms: int = OPEN_WAIT_MS) -> str:
@@ -242,12 +242,14 @@ async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str
     if not name:
         return ToolResult("Give the chat's name as WhatsApp shows it, e.g. 'Sam Smith'.", error=True)
     try:
-        if await current_site(session) != SITE:
+        if place((await page_facts(session)).url)[0] != SITE:  # the page facts (SPEC 5.2.50-52)
             _, _, refused = await guard.open_address(ctx, HOME, tool)  # a home page (SPEC §5.2.24-32)
             if refused:
                 return refused
             await session.call("browser_navigate", {"url": HOME})
             guard.opened(ctx, HOME)
+            if place((await page_facts(session)).url)[0] != SITE:
+                return ToolResult(FAILED.format(what="the browser isn't on it"), error=True)
         state = json.loads(await _run(session, LOAD)).get("state")
         if state == "qr":
             return ToolResult(NOT_LINKED, error=True)

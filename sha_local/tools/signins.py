@@ -15,8 +15,6 @@ from __future__ import annotations
 import json
 import logging
 
-import mcp.types as mt
-
 from ..accounts import Account
 from ..policy.urls import site_of
 
@@ -25,7 +23,6 @@ log = logging.getLogger("sha.signins")
 FILE = "browser.json"
 VERSION = 3  # the notes' shape (1 and 2 were development versions)
 TIMEOUT = 30  # seconds for the harness's own browser code
-GET_URL = "async (page) => page.url()"
 COOKIE_DOMAINS = "async (page) => JSON.stringify([...new Set((await page.context().cookies()).map((c) => c.domain))])"
 # ---- sha's notes
 
@@ -62,8 +59,10 @@ def last_page(account: Account) -> str:
 
 async def remember_page(account: Account, session) -> None:
     """After a task: note the page that's open (a blank one keeps the last)."""
-    url = code_result(await session.call("browser_run_code_unsafe", {"code": GET_URL}, timeout=TIMEOUT))
-    if isinstance(url, str) and url.startswith(("https://", "http://")):
+    from .browser_page import page_facts
+
+    url = (await page_facts(session)).url
+    if url.startswith(("https://", "http://")):
         data = load(account)
         data["page"] = url[:2000]
         save(account, data)
@@ -83,6 +82,8 @@ async def sites(account: Account, session) -> list[str]:
     """The sites the browser keeps cookies for, sorted."""
     names: set[str] = set()
     if session is not None:
+        from .browser_page import code_result
+
         domains = code_result(await session.call("browser_run_code_unsafe", {"code": COOKIE_DOMAINS}, timeout=TIMEOUT))
         names = {site_of(str(d).lstrip(".")) for d in json.loads(domains)} if isinstance(domains, str) else set()
     return sorted(names - {""})
@@ -112,6 +113,8 @@ async def forget(account: Account, session, site: str) -> bool:
         return False
     known = name in await sites(account, session)
     if session is not None:
+        from .browser_page import code_result
+
         code_result(await session.call("browser_run_code_unsafe", {"code": forget_code(name)}, timeout=TIMEOUT))
     data = load(account)
     host = data.get("page", "").split("://", 1)[-1].split("/", 1)[0]
@@ -119,12 +122,3 @@ async def forget(account: Account, session, site: str) -> bool:
         data.pop("page")
     save(account, data)
     return known
-
-
-def code_result(r: mt.CallToolResult):
-    """The value a `browser_run_code_unsafe` call returned: '### Result' then a JSON value."""
-    text = "\n".join(c.text for c in r.content if isinstance(c, mt.TextContent))
-    if r.isError or "### Result" not in text:
-        raise RuntimeError("the browser didn't run the harness code")
-    body = text.split("### Result", 1)[1].split("\n### ", 1)[0].strip()
-    return json.loads(body)

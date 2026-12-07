@@ -100,7 +100,11 @@ class Session:
     def __init__(self, text: str) -> None:
         self.text = text
 
-    async def call(self, name: str, args: dict) -> mt.CallToolResult:
+    async def call(self, name: str, args: dict, timeout: float = 90) -> mt.CallToolResult:
+        if name == "browser_run_code_unsafe":  # the page facts
+            return mt.CallToolResult(
+                content=[mt.TextContent(type="text", text='### Result\n"https://shop.example/foil"')]
+            )
         return mt.CallToolResult(content=[mt.TextContent(type="text", text=self.text)])
 
 

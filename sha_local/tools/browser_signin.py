@@ -19,7 +19,15 @@ from ..approvals import Field
 from ..items import Image
 from ..policy.urls import check_url
 from . import guard, human, signins
-from .browser_page import call_with_snapshot, current_url, human_type, is_sign_in_form, run_code, screenshot
+from .browser_page import (
+    NO_FACTS,
+    call_with_snapshot,
+    human_type,
+    is_sign_in_form,
+    read_page,
+    run_code,
+    screenshot,
+)
 from .registry import ToolContext, ToolResult, redact
 
 log = logging.getLogger("sha.browser")
@@ -79,7 +87,11 @@ async def browser_login(args: dict, ctx: ToolContext) -> ToolResult:
     if session is None:
         return ToolResult("The browser isn't available right now.", error=True)
     ctx.task.login_tried = True
-    url = await current_url(session) if session.is_open() else ""
+    if not session.is_open():
+        return guard.blocked("no page is open")
+    url = await read_page(session, ctx)  # the page facts: the card names this host (SPEC 5.8.3)
+    if not url:
+        return ToolResult(NO_FACTS, error=True)
     site, why = check_url(url)
     if why or not site:
         return guard.blocked(why or "no page is open")
@@ -132,7 +144,7 @@ async def browser_login(args: dict, ctx: ToolContext) -> ToolResult:
         if not await type_secret(session, fields.code, code, submit=True):
             return ToolResult("Typing into the sign-in form failed. Take a snapshot and try again.", error=True)
         page, fields = await look(session, ctx)
-    signed = not is_sign_in_form(ctx.task.last_snapshot, await current_url(session))
+    signed = not is_sign_in_form(ctx.task.last_snapshot, ctx.task.page_url)
     ctx.task.last_snapshot = redact(ctx.task.last_snapshot, ctx.task.secrets)
     said = f"Signed in on {host}." if signed else f"Not signed in on {host}: look at the page for why."
     page.text = said + " The page now:\n\n" + page.text  # the registry hides what they typed (SPEC §5.8)
@@ -189,7 +201,7 @@ async def browser_human_check(args: dict, ctx: ToolContext) -> ToolResult:
     session = ctx.browser
     if session is None:
         return ToolResult("The browser isn't available right now.", error=True)
-    url = await current_url(session) if session.is_open() else ""
+    url = await read_page(session, ctx) if session.is_open() else ""
     if not url.startswith("http"):
         return ToolResult("No page is open in the browser: open one with browser_navigate first.", error=True)
     site, why = check_url(url)

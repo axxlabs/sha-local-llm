@@ -16,7 +16,7 @@ from sha_local.policy import chats
 from sha_local.tools import human, signins
 
 from .conftest import person, settle
-from .test_signin import PASSWORD, setup, start_sign_in  # noqa: F401
+from .test_signin import LOOKALIKE, PASSWORD, FakeContext, setup, start_sign_in  # noqa: F401
 
 
 def tool_results(llm) -> list[str]:
@@ -483,3 +483,29 @@ def test_the_mouse_bends_inside_the_element_so_a_hover_button_stays():
         code = human.move_code("f66e2346", random.Random(seed))
         first = re.search(r"page\.mouse\.move\(x \+ b\.width \* (-?[\d.]+), y \+ b\.height \* (-?[\d.]+)", code)
         assert first and all(abs(float(v)) <= 0.35 for v in first.groups()), code
+
+
+async def test_trust_for_a_site_never_follows_a_page_title_that_names_it(setup, llm, chat, accounts, monkeypatch):
+    """A page on evil.example titled with a trusted site's address: typing there asks, as on any untrusted site
+    (SPEC 5.2.50-51)."""
+    from sha_local.tools import trust
+
+    monkeypatch.setattr(FakeContext, "title", LOOKALIKE)
+    agent, _, fake = setup
+    fe = person(accounts)
+    trust.seen(fe, [("site:accounts.google.com", "write")])
+    assert trust.set_level(fe, "site:accounts.google.com", "write")
+    llm.call("browser_navigate", url="https://evil.example/")
+    llm.call("browser_type", element="Email", target="e1", text="fe@example.com")
+    llm.answer("Typed.")
+    await agent.inbound(fe, "type my email")
+    card = await chat.next()
+    if card.card["title"].startswith("Open"):  # a site new to the topic
+        await agent.approval_reply(fe, card.card["id"], "approve", [card.card["fields"][0]["value"]])
+        card = await chat.next()
+    assert card.card["kind"] == "action" and "evil.example" in json.dumps(card.card)
+    assert "accounts.google.com" not in json.dumps(card.card)
+    assert fake.contexts[-1].fields == {}
+    await agent.approval_reply(fe, card.card["id"], "decline")
+    await settle(agent)
+    assert fake.contexts[-1].fields == {}

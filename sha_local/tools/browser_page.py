@@ -1,13 +1,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The page as the harness reads it (SPEC §3.4): snapshots, the current address, element labels, cookie
-banners, sign-in forms and "are you human?" checks, and the notes the model gets about them."""
+"""The page as the harness reads it (SPEC §3.4): snapshots, the page facts, element labels, cookie banners,
+sign-in forms and "are you human?" checks, and the notes the model gets about them.
+
+The page's address comes only from `page_facts`: fixed code in the browser, never the title or text of a page
+(SPEC 5.2.50-52)."""
 
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import re
+from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
 import mcp.types as mt
@@ -21,7 +26,6 @@ from .registry import ToolContext, ToolResult
 log = logging.getLogger("sha.browser")
 
 HTTP_STATUS = re.compile(r"^- HTTP status: (\d{3})", re.M)
-PAGE_URL = re.compile(r"^- Page URL: (\S+)", re.M)
 # A sign-in form on the page, from the page's own snapshot (SPEC §3.4.91-92): a password field, or an email
 # or username field with a "Sign in" / "Log in" button or heading, or on a sign-in address.
 PASSWORD_FIELD = re.compile(
@@ -72,25 +76,50 @@ def http_status(text: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-async def current_url(session) -> str:
-    """The address of the page the browser is on, read from the browser itself (not from the model)."""
-    r = await session.call("browser_tabs", {"action": "list"})
-    for c in r.content:
-        if isinstance(c, mt.TextContent):
-            for line in c.text.splitlines():
-                if "(current)" in line and "http" in line:
-                    return line[line.index("http") :].split()[0].strip("()[]")
-    return ""
+FACTS = "async (page) => page.url()"  # fixed harness code: the page's address, as the browser has it
+FACTS_TIMEOUT = 30  # seconds
+NO_FACTS = "Not done: the page's address couldn't be read."
 
 
-async def current_site(session) -> str:
-    """The site of the page the browser is on, read from the browser itself (not from the model)."""
-    return (await current_place(session))[0]
+@dataclass(frozen=True)
+class PageFacts:
+    url: str
 
 
-async def current_place(session) -> tuple[str, str]:
-    """(site, host) of the page the browser is on, from the browser itself: whatsapp.com, web.whatsapp.com."""
-    url = await current_url(session)
+def code_result(r: mt.CallToolResult):
+    """The value a `browser_run_code_unsafe` call returned: '### Result' then a JSON value."""
+    text = "\n".join(c.text for c in r.content if isinstance(c, mt.TextContent))
+    if r.isError or "### Result" not in text:
+        raise RuntimeError("the browser didn't run the harness code")
+    body = text.split("### Result", 1)[1].split("\n### ", 1)[0].strip()
+    return json.loads(body)
+
+
+async def page_facts(session) -> PageFacts:
+    """The page's facts, read by fixed code in the browser (SPEC 5.2.50-51): the one reader of its address. Raises
+    when the browser doesn't run the code; nothing falls back to text."""
+    url = code_result(await session.call("browser_run_code_unsafe", {"code": FACTS}, timeout=FACTS_TIMEOUT))
+    if not isinstance(url, str):
+        raise RuntimeError("the page facts aren't an address")
+    return PageFacts(url)
+
+
+async def read_page(session, ctx: ToolContext) -> str:
+    """The page's address now, from `page_facts`, kept on the account's page state; "" when it can't be read
+    (whoever needs it then refuses: SPEC 5.2.52). Another page: its elements and banners are forgotten."""
+    try:
+        url = (await page_facts(session)).url
+    except Exception:
+        log.warning("couldn't read the page facts")
+        url = ""
+    if url != ctx.task.page_url:
+        ctx.task.page_url, ctx.task.ref_lines = url, {}
+        ctx.task.banners_tried = {b for b in ctx.task.banners_tried if b[0] == url}  # another page's
+    return url
+
+
+def place(url: str) -> tuple[str, str]:
+    """(site, host) of an address: whatsapp.com, web.whatsapp.com; ("", "") with no host."""
     host = urlsplit(url).hostname or ""
     return (site_of(host), host_of(url)) if host else ("", "")
 
@@ -139,14 +168,12 @@ LANDED_PRIVATELY = (
 )
 
 
-async def landed_privately(session, result: ToolResult) -> ToolResult | None:
+async def landed_privately(session, url: str) -> ToolResult | None:
     """Where the browser actually is, after any click, redirect or script: a page on a local or private address (a
     router, this computer), however it got there, is left at once and never read (SPEC §5.2). Its address is
     checked as written and as its name resolves now."""
     from ..policy.urls import check_url, resolves_privately
 
-    m = PAGE_URL.search(result.full or result.text)
-    url = m.group(1) if m else ""
     if not url.lower().startswith(("http://", "https://")):
         return None
     host = urlsplit(url).hostname or ""
@@ -161,7 +188,8 @@ async def landed_privately(session, result: ToolResult) -> ToolResult | None:
 async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext) -> ToolResult:
     """Run a browser tool; when the result only links to its snapshot file, fetch the snapshot inline."""
     result = to_result(await session.call(name, args))
-    if name != "browser_navigate" and (last := blank_window(ctx, result)):
+    url = await read_page(session, ctx)  # once after each browser call (SPEC 5.2.50)
+    if name != "browser_navigate" and (last := blank_window(ctx, url)):
         # A new window starts blank (the browser restarted): the page that was open goes back, in code (SPEC §3.4).
         from . import guard
 
@@ -170,7 +198,7 @@ async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext) -
             guard.opened(ctx, last)
             reopened.text = f"The browser had restarted, so sha opened the page that was open last.\n\n{reopened.text}"
             return reopened
-    if refused := await landed_privately(session, result):
+    if refused := await landed_privately(session, url):
         return refused
     if SNAPSHOT_LINK.search(result.text):
         snap = to_result(await session.call("browser_snapshot", {}))
@@ -210,7 +238,7 @@ async def close_cookie_banner(session, ctx: ToolContext, result: ToolResult) -> 
     if found is None:
         return
     ref, label = found
-    url = (u.group(1) if (u := PAGE_URL.search(result.text)) else "") or ctx.task.page_url
+    url = ctx.task.page_url
     if (url, ref) in ctx.task.banners_tried:
         return
     ctx.task.banners_tried.add((url, ref))
@@ -261,10 +289,6 @@ def link_address(ctx: ToolContext, ref: str) -> str | None:
 
 def remember_refs(ctx: ToolContext, text: str) -> None:
     """The elements seen on the current page (snapshots and finds), so a card is never shown for one that isn't."""
-    m = PAGE_URL.search(text)
-    if m and m.group(1) != ctx.task.page_url:
-        ctx.task.page_url, ctx.task.ref_lines = m.group(1), {}
-        ctx.task.banners_tried = {b for b in ctx.task.banners_tried if b[0] == m.group(1)}  # another page's
     for line in text.splitlines():
         for ref in REF_IN_LINE.findall(line):
             ctx.task.ref_lines[ref] = line
@@ -280,18 +304,16 @@ def annotate(ctx: ToolContext, result: ToolResult) -> None:
         note_challenge(ctx, result, m.group(1))
 
 
-def blank_window(ctx: ToolContext, result: ToolResult) -> str:
-    """The page that was open last, when this result is a new window's blank page; "" otherwise."""
-    m = PAGE_URL.search(result.text)
-    if not m or m.group(1) != "about:blank" or ctx.account is None:
+def blank_window(ctx: ToolContext, url: str) -> str:
+    """The page that was open last, when the browser shows a new window's blank page; "" otherwise."""
+    if url != "about:blank" or ctx.account is None:
         return ""
     return signins.last_page(ctx.account)
 
 
 def note_challenge(ctx: ToolContext, result: ToolResult, snapshot: str) -> None:
     """An "are you human?" check on the page: noted for the end-of-request check (SPEC §3.5.13-18)."""
-    m = PAGE_URL.search(result.text)
-    host = urlsplit(m.group(1)).hostname or "" if m else ""
+    host = urlsplit(ctx.task.page_url).hostname or ""
     if not host or not CHALLENGE.search(snapshot):
         ctx.task.challenge_page = ""
         return
@@ -312,8 +334,7 @@ def is_sign_in_form(snapshot: str, url: str) -> bool:
 def note_sign_in_form(ctx: ToolContext, result: ToolResult, snapshot: str) -> None:
     """A sign-in form on the page: noted for the end-of-request check (SPEC §3.5.13-18). The page is what counts,
     not an earlier sign-in: a session the browser remembered can have ended."""
-    m = PAGE_URL.search(result.text)
-    url = m.group(1) if m else ""
+    url = ctx.task.page_url
     host = urlsplit(url).hostname or ""
     ctx.task.sign_in_page = site_of(host) if host and is_sign_in_form(snapshot, url) else ""
 

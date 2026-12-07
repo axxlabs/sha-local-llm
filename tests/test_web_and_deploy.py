@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from sha_local.tools import web
+from sha_local.tools.browser_page import FACTS
 from sha_local.tools.registry import TaskState
 
 
@@ -70,14 +71,20 @@ class FakeBrowser:
     def __init__(self, status: int | None) -> None:
         self.status = status
         self.calls: list[tuple] = []
+        self.url = "https://www.google.com/search?q=x"
 
     async def call(self, name, args, timeout=90):
         import mcp.types as mt
 
         self.calls.append((name, args))
+        if name == "browser_run_code_unsafe" and args["code"] == FACTS:
+            return mt.CallToolResult(content=[mt.TextContent(type="text", text="### Result\n" + json.dumps(self.url))])
         if name == "browser_tabs":
+            if args["action"] == "select":
+                self.url = "https://www.google.com/search?q=x"
             listing = "- 0: (current) [Results](https://www.google.com/search?q=x)" if args["action"] == "list" else ""
             return mt.CallToolResult(content=[mt.TextContent(type="text", text=listing)], isError=False)
+        self.url = args["url"]
         line = f"- HTTP status: {self.status}\n" if self.status else ""
         text = f"### Page\n- Page URL: {args['url']}\n{line}- Page Title: Laptop 13\n### Snapshot\nLaptop 13 Pro"
         return mt.CallToolResult(content=[mt.TextContent(type="text", text=text)], isError=False)
@@ -108,7 +115,7 @@ async def test_refused_or_timed_out_pages_are_read_with_the_browser(ctx, monkeyp
     assert not r.error and "Laptop 13 Pro" in r.text and f"HTTP {status}" in r.text
     # In a tab of its own, closed after: the page in view and its refs as they were (2026-12-04: a batch of
     # fetch_url refs on Google's results broke once one of them was read with the browser)
-    assert [(n, a.get("action")) for n, a in bctx.browser.calls] == [
+    assert [(n, a.get("action")) for n, a in bctx.browser.calls if n != "browser_run_code_unsafe"] == [
         ("browser_tabs", "list"),
         ("browser_tabs", "new"),
         ("browser_navigate", None),
@@ -700,12 +707,10 @@ async def test_a_page_that_lands_on_a_private_address_is_left_unread(monkeypatch
     monkeypatch.setattr(urls, "resolves_privately", private)
     for url in ("http://192.168.1.1/admin", "http://127.1/", "https://router.example/"):
         s = Session()
-        page = browser_page.ToolResult(f"### Page\n- Page URL: {url}\n### Snapshot\n- text: admin password")
-        refused = await browser_page.landed_privately(s, page)
+        refused = await browser_page.landed_privately(s, url)
         assert refused and refused.error and "admin" not in refused.text, url
         assert ("browser_navigate", {"url": "about:blank"}) in s.calls
-    fine = browser_page.ToolResult("### Page\n- Page URL: https://news.example/\n### Snapshot\n- text: hi")
-    assert await browser_page.landed_privately(Session(), fine) is None
+    assert await browser_page.landed_privately(Session(), "https://news.example/") is None
 
 
 async def test_a_long_fetched_page_comes_in_parts_the_model_reads_on():

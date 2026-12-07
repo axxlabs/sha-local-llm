@@ -16,7 +16,6 @@ from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
 from ..context import CHARS_PER_TOKEN
-from ..policy.addresses import PAGE_URL
 from .registry import ToolContext, ToolResult
 
 PART_TOKENS = 8_000  # one part of a long page
@@ -203,9 +202,8 @@ def for_model(ctx: ToolContext, result: ToolResult) -> None:
     short: dict[str, str] = {}
     text, parts = view(result.text, short)
     result.text = text
-    page = PAGE_URL.search(result.full or result.text)
+    base = ctx.task.page_url  # the page facts (browser_page.read_page)
     for cut, url in short.items():  # an address copied from the view opens the page's own (guard.open_address)
-        base = page.group(1) if page else ""
         ctx.task.short_urls[urljoin(base, cut)] = urljoin(base, url)
     if parts:  # a page with no snapshot (a tab list, a find) leaves the parts of the last page as they were
         ctx.task.page_parts, ctx.task.parts_url, ctx.task.parts_fence = parts, ctx.task.page_url, "yaml"

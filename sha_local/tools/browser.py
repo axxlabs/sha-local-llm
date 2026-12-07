@@ -24,15 +24,17 @@ from ..policy import chats
 from ..policy.browser import TYPING, classify, form_for, is_message_box, offered, open_action, opens
 from ..policy.gate import explain
 from ..policy.urls import site_of
-from . import guard, human, signins
+from . import guard, human
 from .browser_page import (
+    NO_FACTS,
     SECRET_FIELD,
     call_with_snapshot,
-    current_place,
-    current_url,
+    code_result,
     element_label,
     human_type,
     normalise_targets,
+    place,
+    read_page,
     run_code,
     screenshot,
     to_result,
@@ -125,7 +127,7 @@ async def open_chat(session, site: str, ref: str = "") -> tuple[str, str]:
         return "", ""
     try:
         r = await session.call("browser_run_code_unsafe", {"code": code})
-        return chats.named(json.loads(signins.code_result(r)))
+        return chats.named(json.loads(code_result(r)))
     except Exception:
         log.warning("couldn't read the open chat")
         return "", ""
@@ -180,10 +182,10 @@ def make_handler(name: str):
             return result
         site = host = ""
         if classify(name, args, "", labels_of(name, args, ctx)).kind in ("type", "other", "send"):
-            try:
-                site, host = await current_place(session)  # the browser's own address, never the model's
-            except Exception:
-                log.warning("couldn't read the current site")
+            url = await read_page(session, ctx)  # the page facts, never the model's words or the page's title
+            if not url:
+                return ToolResult(NO_FACTS, error=True)
+            site, host = place(url)
         labels = labels_of(name, args, ctx)
         action = replace(classify(name, args, site, labels), host=host)
         if action.kind == "send" and action.what == "post":  # everyone: a destination of its own
@@ -280,7 +282,7 @@ async def show_screenshot(args: dict, ctx: ToolContext) -> ToolResult:
     """Send the person a screenshot of their browser's current page (SPEC §3.4)."""
     if ctx.browser is None or ctx.send is None:
         return ToolResult("The browser isn't available right now.", error=True)
-    if not ctx.browser.is_open() or not (await current_url(ctx.browser)).startswith("http"):
+    if not ctx.browser.is_open() or not (await read_page(ctx.browser, ctx)).startswith("http"):
         return ToolResult("No page is open in the browser: open one with browser_navigate first.", error=True)
     shot = await screenshot(ctx.browser)
     if shot is None:

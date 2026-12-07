@@ -13,7 +13,6 @@ import trafilatura
 
 from .. import RELEASE_NUMBER
 from ..approvals import Field
-from ..policy.addresses import PAGE_URL
 from ..policy.gate import Action, explain
 from ..policy.urls import check_url, host_of, public_address
 from . import guard
@@ -170,7 +169,7 @@ async def read_with_browser(url: str, ctx: ToolContext, why: str) -> ToolResult:
     await ctx.browser.call("browser_tabs", {"action": "new"})
     result = await call_with_snapshot(ctx.browser, "browser_navigate", {"url": url}, ctx)
     status = http_status(result.text)
-    landed = (m.group(1) if (m := PAGE_URL.search(result.full or result.text)) else "") or url  # after redirects
+    landed = task.page_url or url  # after redirects: the page facts (browser_page.read_page)
     if task.challenge_page:  # an "are you human?" check: the person does it on a card, in this tab (SPEC §3.4)
         task.opened_hosts.add(host_of(landed))
         return result

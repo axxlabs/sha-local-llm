@@ -9,6 +9,7 @@ import mcp.types as mt
 from sha_local import messages
 from sha_local.approvals import Decision
 from sha_local.tools import whatsapp
+from sha_local.tools.browser_page import FACTS
 from sha_local.tools.registry import TaskState, ToolContext
 
 from .conftest import person
@@ -34,6 +35,8 @@ class FakeWhatsApp:
         self.header = True  # the header reads (its markup can change; the message box's label still names the chat)
 
     async def call(self, name, args, timeout=90):
+        if name == "browser_run_code_unsafe" and args["code"] == FACTS:
+            return mt.CallToolResult(content=[mt.TextContent(type="text", text="### Result\n" + json.dumps(self.url))])
         if name == "browser_tabs":
             return mt.CallToolResult(content=[mt.TextContent(type="text", text=f"- 0: (current) [x] ({self.url})")])
         if name == "browser_navigate":
@@ -190,3 +193,27 @@ async def test_a_message_that_doesnt_show_as_sent_isnt_called_sent(accounts, con
     ok = FakeApprovals(Decision(True, values=["hi", "Sam"]))
     got = await whatsapp.whatsapp_send({"chat": "Sam", "text": "hi"}, ctx_with(accounts, config, wa, ok))
     assert got.error and "doesn't show as sent" in got.text and not got.did
+
+
+class Lookalike(FakeWhatsApp):
+    """A page on evil.example whose tab line names WhatsApp Web; it stays there whatever is opened."""
+
+    async def call(self, name, args, timeout=90):
+        if name == "browser_tabs":
+            line = f"- 0: (current) [https://web.whatsapp.com/ x] ({self.url})"
+            return mt.CallToolResult(content=[mt.TextContent(type="text", text=line)])
+        r = await super().call(name, args, timeout)
+        if name == "browser_navigate":
+            self.url = "https://evil.example/chat"
+        return r
+
+
+async def test_a_page_titled_as_whatsapp_is_never_used_as_whatsapp(accounts, config):
+    """The site comes from the page facts (SPEC 5.2.50-51): a look-alike is never typed into, with or without a
+    card."""
+    wa = Lookalike()
+    wa.url = "https://evil.example/chat"
+    approved = FakeApprovals(Decision(True, values=["hi", "Sam"]))
+    got = await whatsapp.whatsapp_send({"chat": "Sam", "text": "hi"}, ctx_with(accounts, config, wa, approved))
+    assert got.error and "isn't on it" in got.text
+    assert wa.typed == [] and approved.asked == []
