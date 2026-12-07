@@ -71,9 +71,9 @@ class ToolContext:
     task: TaskState
     browser: Any = None  # tools.browser.AccountBrowser: this account's own browser context, if available
     send: Callable[..., Awaitable[None]] | None = None  # message the person now (text, image=None), mid-task
-    # Run each item as a sub-task of this run (tools/each.py `for_each`); None inside a sub-task: they don't nest
+    # Run each item as a sub-task of this run (tools/each.py `for_each`); None two sub-tasks deep (scopes.MAX_DEPTH)
     each: Callable[[list[str], str], Awaitable[ToolResult]] | None = None
-    # Run one instruction as a sub-task of this run (tools/each.py `delegate`); None inside a sub-task
+    # Run one instruction as a sub-task of this run (tools/each.py `delegate`); None two sub-tasks deep
     delegate: Callable[[str], Awaitable[ToolResult]] | None = None
 
 

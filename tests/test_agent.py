@@ -739,3 +739,68 @@ async def test_topic_11_replay_with_a_notes_reply_that_calls_a_tool_cuts_and_say
     cuts = [e for e in chat.events if e.get("kind") == "cut"]
     assert cuts and all(c["notes"] == "" and c["results"] for c in cuts)
     assert chat.bars[-1]["unnoted"] == len(cuts) == chat.bars[-1]["cuts"]
+
+
+async def test_topic_11_as_a_wakeup_with_for_each_fits_and_nests_two_deep(agent, llm, registry, chat, accounts):
+    """The topic 11 shape after the fix (SPEC §3.3.41, §4.1): a scheduled run starts its wakeup; the wakeup runs a
+    for_each over 14 holdings, each item one search; an item that tries a third level is refused; the scheduled run
+    reads the wakeup's result with the topic's turns and ends with check_result. On a 40,960 window that refuses any
+    larger request: no refusal, and the records carry the path."""
+    import json
+    import time
+
+    from sha_local import dates
+    from sha_local.agent import Job
+    from sha_local.llm import ContextOverflow, Reply, ToolCall
+    from sha_local.tools import background, each
+
+    topic11(agent, llm, registry, 40_960, Reply("kept"))
+    background.register(registry)
+    each.register(registry)
+    fe = person(accounts)
+    n = topics.new(fe, title="Holdings")
+    s = {"title": "Holdings prices", "prompt": "Search each holding's price.", "done_when": "never", "every": 1440}
+    topics.update(fe, n, lambda e: {**e, "schedule": {**s, "next": time.time() - 1, "created": 1, "checks": 0}})
+    context.record_turn(fe, n, "Check my 14 holdings each morning", "I'll check them each morning.")
+    window, seen = 40_960, {"refused": 0, "largest": 0}
+
+    async def server(messages, tools=None, max_tokens=4096, who=None, tool_choice="auto", thinking=True):
+        tokens = int((context.estimate(messages) + len(json.dumps(tools or [])) / context.CHARS_PER_TOKEN) * 1.1)
+        if tokens > window:
+            seen["refused"] += 1
+            raise ContextOverflow(f"request ({tokens} tokens) exceeds the available context size", tokens, window)
+        seen["largest"] = max(seen["largest"], tokens)
+        llm.requests.append({"messages": messages})
+        last, brief = str(messages[-1].get("content")), str(messages[3].get("content"))
+        done = any(m.get("role") == "tool" for m in messages[4:])
+        if "TITLE:" in last:
+            return Reply("Holdings")
+        if "one item of a for_each" in brief:
+            item = brief.rsplit("Item: ", 1)[-1]
+            if not done and item == "holding 0":  # the first item tries a third level first
+                return Reply("", [ToolCall("x", "for_each", json.dumps({"items": ["a"], "instruction": "x"}))])
+            if not any(m.get("role") == "tool" and "price line" in str(m.get("content")) for m in messages):
+                return Reply("", [ToolCall("s", "web_search", json.dumps({"query": item}))], prompt_tokens=tokens)
+            return Reply(f"{item}: 101.5", prompt_tokens=tokens)
+        if brief.startswith("[This topic woke up on its own"):
+            if not done:
+                args = {"items": [f"holding {k}" for k in range(14)], "instruction": "Search its price. Reply: price."}
+                return Reply("", [ToolCall("e", "for_each", json.dumps(args))], prompt_tokens=tokens)
+            return Reply("14 prices read, none moved more than 2%.", prompt_tokens=tokens)
+        if "Its wakeup replied" in last:
+            outcome = {"outcome": "notify", "message": "No holding moved more than 2%."}
+            return Reply("", [ToolCall("c", "check_result", json.dumps(outcome))], prompt_tokens=tokens)
+        return Reply("(unexpected)")
+
+    llm.chat = server
+    brief = background.wake_prompt(topics.get(fe, n)["schedule"], time.time(), dates.tz("UTC"))
+    await agent.run(fe, brief, n, Job(n))
+    await settle(agent, timeout=10)
+    assert seen["refused"] == 0 and seen["largest"] <= window - 4_096
+    assert chat.texts()[-1] == "No holding moved more than 2%."
+    refused = [m["content"] for r in llm.requests for m in r["messages"][-1:] if m.get("role") == "tool"]
+    assert "for_each can't be used this deep in sub-tasks. Do the work here." in refused
+    paths = [e["sub"] for e in chat.events if e.get("sub")]
+    assert all(p["name"] == "wakeup" for p in paths)
+    assert {p["sub"]["n"] for p in paths if "sub" in p} == set(range(1, 15)) and paths[-1].get("sub") is None
+    assert len(llm.requests) < 200 and topics.get(fe, n)["schedule"]["checks"] == 1

@@ -96,12 +96,12 @@ async def test_a_wakeup_has_what_its_topic_was_shown_opened_and_allowed_after_a_
     llm.call("open", url=SHOWN)
     llm.answer("opened")
     llm.call("open", url=OTHER)  # never shown: the model put it together
+    llm.answer("in transit")  # the wakeup's reply; its scheduled run reports it
     llm.call("check_result", outcome="waiting", message="in transit")
-    llm.answer("OK")
     await wake(agent, runner)
     assert len([m for m in chat.sent if m.card]) == cards_before  # nobody was asked
     first, wakeup, item, made_up = states[0], states[1], states[2], states[3]
-    assert wakeup.grants is not first.grants and wakeup.kind == "wake"  # read from disk, not handed over
+    assert wakeup.grants is not first.grants and wakeup.kind == "wakeup"  # read from disk, not handed over
     assert wakeup.allowed == {"open:parcel.example"} and "parcel.example" in wakeup.opened_hosts
     assert addresses.key(SHOWN) in wakeup.seen_urls
     assert item.grants is wakeup.grants and item.kind == "item" and made_up.grants is wakeup.grants
@@ -111,8 +111,8 @@ async def test_a_wakeup_has_what_its_topic_was_shown_opened_and_allowed_after_a_
 
 
 @pytest.mark.made_up_rule
-async def test_the_run_after_a_wakeup_can_put_what_the_wakeup_found_in_the_schedule(rig, agent, llm, chat, accounts):
-    """The wakeup is shown the tracking page's address; the topic's run after it rewrites the schedule with it. The
+async def test_the_scheduled_run_can_put_what_its_wakeup_found_in_the_schedule(rig, agent, llm, chat, accounts):
+    """The wakeup is shown the tracking page's address; its scheduled run rewrites the schedule with it. The
     address is the topic's, so it isn't refused as made up, and the next wakeup may open it."""
     runner, _ = rig
     fe = person(accounts)
@@ -120,7 +120,7 @@ async def test_the_run_after_a_wakeup_can_put_what_the_wakeup_found_in_the_sched
     scheduled(fe, n)
     context.record_turn(fe, n, "Tell me when my parcel arrives", "I'll watch for it.")
     llm.call("show", url=SHOWN)
-    llm.call("check_result", outcome="waiting", message="found its tracking page")
+    llm.answer(f"Its tracking page is {SHOWN}")  # the wakeup's reply
     llm.call(
         "create_scheduled_topic",
         waiting_for="Parcel",
@@ -128,7 +128,7 @@ async def test_the_run_after_a_wakeup_can_put_what_the_wakeup_found_in_the_sched
         done_when="delivered",
         every_minutes=60,
     )
-    llm.answer("OK")
+    llm.call("check_result", outcome="waiting", message="found its tracking page")
     await wake(agent, runner)
     assert SHOWN in topics.get(fe, n)["schedule"]["prompt"]
     restart()
@@ -150,6 +150,7 @@ async def test_always_allow_never_lapses(rig, agent, llm, chat, accounts):
     llm.call("for_each", items=["1"], instruction="Do it.")
     llm.call("show", url=SHOWN)
     llm.answer("done")
+    llm.answer("Sam replied.")  # the wakeup's reply, after its item
     llm.call("check_result", outcome="done", message="Sam replied.")
     await wake(agent, runner)
     entry = topics.get(fe, n)

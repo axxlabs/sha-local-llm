@@ -66,16 +66,17 @@ def test_a_shared_cell_is_really_shared():
                 assert not (cell == COPIED and hints[name] not in PLAIN), f"{scope}.{name} for {kind}"
 
 
-def test_a_delegate_gets_what_an_item_gets():
-    """One column for every sub-task: `delegate` has no state-handoff path of its own."""
-    assert scopes.CHILDREN == ("item", "delegate") and set(scopes.CHILDREN) <= set(KINDS)
+def test_a_delegate_and_a_wakeup_get_what_an_item_gets():
+    """One column for every sub-task: `delegate` and a wakeup have no state-handoff path of their own."""
+    assert KINDS == ("request", "scheduled", "item", "delegate", "wakeup")
+    assert scopes.CHILDREN == ("item", "delegate", "wakeup") and set(scopes.CHILDREN) <= set(KINDS)
     for name, row in TABLE.items():
-        assert row["delegate"] == row["item"], name
+        assert row["delegate"] == row["item"] == row["wakeup"], name
 
 
-@pytest.mark.parametrize("kind", ["item", "delegate", "after_wake"])
+@pytest.mark.parametrize("kind", ["item", "delegate", "wakeup"])
 def test_spawn_follows_the_table(kind):
-    parent = spawn("wake", topic=7, root="wake")
+    parent = spawn("scheduled", topic=7, root="scheduled")
     child = spawn(kind, parent)
     for _, f in fields():
         cell, mine, theirs = TABLE[f.name][kind], getattr(child, f.name), getattr(parent, f.name)

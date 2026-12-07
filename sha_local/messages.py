@@ -26,6 +26,7 @@ WRONG_VERSION = (
     "sha on the computer and its gateway were on different releases, so this stopped. Ask again once they match."
 )
 TOO_MANY_STEPS = "I couldn't finish that within my step limit."
+TREE_LIMIT = "I couldn't finish that: its sub-tasks used all the steps it had."  # the tree's budget (SPEC §3.3)
 
 # Quick replies (SPEC §7.4.30-33): the model ends an answer with the replies the person may want to tap,
 # one per line in <replies>…</replies>; the app shows them as buttons and a tap sends that text.
@@ -243,6 +244,7 @@ CHECK_WHY = {
     "model_failed": "the model didn't load",
     "too_long": "it didn't fit the model's window",
     "step_limit": "it ran out of steps",
+    "tree_limit": "its sub-tasks used all its steps",
     "no_report": "it didn't say what it found",
 }
 

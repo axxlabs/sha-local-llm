@@ -193,10 +193,10 @@ async def test_a_link_the_person_sent_is_theirs_but_a_checks_own_instructions_ar
     url = "https://track.example.invalid/parcel?n=1"  # never resolves: an error after the gate
     # The check's own instructions: the model wrote that address, so it's refused, with no card.
     llm.call("fetch_url", url=url)
-    llm.answer("WAITING: no")
+    llm.answer("no")  # the wakeup's reply; then its scheduled run
     await agent.run(fe, f"Check {url}", n, Job(n))
     await settle(agent)
-    result = [m["content"] for m in llm.requests[-2]["messages"] if m.get("role") == "tool"][-1]
+    result = [m["content"] for m in llm.requests[1]["messages"] if m.get("role") == "tool"][-1]
     assert result.startswith("URL blocked:") and not any(getattr(m, "card", None) for m in chat.sent)
     # The person sent it: theirs, so it opens with no card, and fails only because it doesn't resolve.
     llm.call("fetch_url", url=url)

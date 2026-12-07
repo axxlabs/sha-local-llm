@@ -231,15 +231,21 @@ async def test_a_link_ref_item_keeps_its_query_and_shown_addresses_pass():
     assert started == [[full, full, "https://shop.example/", "order 12"]]
 
 
-async def test_an_item_cant_call_for_each(agent, llm, chat, items):
+async def test_sub_tasks_nest_two_deep_and_a_third_level_is_refused(agent, llm, chat, items):
+    """SPEC §3.3.41: an item may run its own for_each; an item of that one may not."""
     llm.call("for_each", items=["1"], instruction="Read the order.")
-    llm.call("for_each", items=["a", "b"], instruction="nested")
+    llm.call("for_each", items=["a"], instruction="Read its line.")  # the item, one deep: allowed
+    llm.call("for_each", items=["x"], instruction="nested")  # its item, two deep: refused
+    llm.answer("a read")
     llm.answer("1 read")
     llm.answer("Done.")
     await say(agent, "read my order")
     await settle(agent)
-    refused = item_requests(llm)[-1]["messages"][-1]["content"]
-    assert refused == "for_each can't be used inside a sub-task. Do the work here."
+    assert chat.texts()[-1] == "Done."
+    tool_results = [m["content"] for r in llm.requests for m in r["messages"][-1:] if m.get("role") == "tool"]
+    assert tool_results.count("for_each can't be used this deep in sub-tasks. Do the work here.") == 1
+    paths = [e["sub"] for e in chat.events if e.get("sub")]
+    assert {"n": 1, "of": 1, "item": "a"} in [p.get("sub") for p in paths]  # the path: the item, then its own
 
 
 async def test_an_items_card_shows_in_the_parents_topic_and_always_allow_carries_over(
@@ -469,7 +475,7 @@ async def test_one_budget_for_the_tree(agent, llm, chat, items, monkeypatch):
     llm.call("order", id="3")  # 7: the last the tree has
     await say(agent, "read my orders")
     await settle(agent)
-    assert chat.texts()[-1] == messages.TOO_MANY_STEPS and len(llm.requests) == 7
+    assert chat.texts()[-1] == messages.TREE_LIMIT and len(llm.requests) == 7  # said as the tree's limit
     assert chat.lines[-1]["text"] == messages.each_stopped(0, 2)
 
 

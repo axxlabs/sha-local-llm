@@ -12,7 +12,8 @@ one is stored whole under a handle (tools/results.py) and cut, the cut naming th
 the call.
 
 `delegate` is the same run without the list (`agent._child` runs both): one instruction, more steps
-(`DELEGATE_STEPS`), a longer result (`DELEGATE_CHARS`), stored and cut the same way. Neither nests.
+(`DELEGATE_STEPS`), a longer result (`DELEGATE_CHARS`), stored and cut the same way. Sub-tasks nest to a depth of
+two (`scopes.MAX_DEPTH`): a request's `delegate`, or a scheduled run's wakeup, may run a `for_each`.
 """
 
 from __future__ import annotations
@@ -29,11 +30,11 @@ MAX_ITEM = 500  # characters of one item as given
 DELEGATE = "delegate"
 DELEGATE_STEPS = 20  # model calls a delegated sub-task may take, the last answering: half a request's own
 DELEGATE_CHARS = 4_000  # of its result: about a thousand tokens
-NESTED = "{name} can't be used inside a sub-task. Do the work here."
+NESTED = "{name} can't be used this deep in sub-tasks. Do the work here."
 
 
 def tree_calls(own: int) -> int:
-    """The model calls a request or wakeup has for everything under it (SPEC §3.3.26-31): its own steps
+    """The model calls a request or scheduled run has for everything under it (SPEC §3.3.26-31): its own steps
     and one full `for_each`. Every call at any depth takes one: a `delegate`'s too, and a second `for_each` has
     what the first left."""
     return own + MAX_ITEMS * ITEM_STEPS

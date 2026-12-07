@@ -2,13 +2,13 @@
 # Copyright (C) 2026 Axxlabs Limited
 """What a run knows, by who owns it (SPEC §3.3.21-25).
 
-A run is one model loop: a person's request, a topic's wakeup, the topic's own run after a wakeup, or a sub-task
-(one item of a `for_each`, or a `delegate`). Its tools read and write one object, `TaskState` (`ctx.task`), which is
-four owned parts:
+A run is one model loop: a person's request, a topic's scheduled run, or a sub-task (a topic's wakeup under its
+scheduled run, one item of a `for_each`, or a `delegate`). Sub-tasks nest to a depth of two. Its tools read and
+write one object, `TaskState` (`ctx.task`), which is four owned parts:
 
 - `Page`: what the harness knows of the page the browser shows. The browser's: one per account.
 - `Grants`: what a topic may do without asking. The topic's, kept on disk (`grants.py`).
-- `Tree`: what a request or wakeup and everything under it share.
+- `Tree`: what a request or scheduled run and everything under it share.
 - `Own`: one model loop's own.
 
 `TABLE` says, for every field and every kind of run, what the run gets: the owner's or the parent's own object
@@ -60,8 +60,8 @@ class Page:
 
 @dataclass
 class Grants:
-    """What a topic may do without asking (SPEC §5.2, §5.3): the same in its requests, its wakeups and their items,
-    and kept from one run to the next (`grants.py`)."""
+    """What a topic may do without asking (SPEC §5.2, §5.3): the same in its requests, its scheduled runs and their
+    sub-tasks, and kept from one run to the next (`grants.py`)."""
 
     # What the person ticked "Always allow for this topic" on (tools/guard.allow_key): no card for it again in the
     # topic. It never lapses.
@@ -94,9 +94,9 @@ def _no_message() -> bool:
 
 @dataclass
 class Tree:
-    """What a request or a wakeup shares with everything under it."""
+    """What a request or a scheduled run shares with everything under it."""
 
-    root: str = "request"  # the run at its top: request | wake | after_wake
+    root: str = "request"  # the run at its top: request | scheduled
     # What it changed, one line per action that worked, set by the registry from each result's `did`: kept with
     # the request's answer, so a later request knows, even when this one stopped before saying so (SPEC §4).
     record: list[str] = field(default_factory=list)
@@ -126,32 +126,34 @@ class Own:
     """One model loop's own."""
 
     topic: int = 0  # the topic it works in (SPEC §4.1)
-    kind: str = "request"  # request | wake | after_wake | item | delegate
+    kind: str = "request"  # request | scheduled | item | delegate | wakeup
     item: int = 0  # an item of a `for_each`: its place, from 1
-    # A wakeup (SPEC §4.1): where its check_result call puts {"outcome", "message"}. None: this isn't one, and
-    # check_result refuses.
+    # A scheduled run (SPEC §4.1): where its check_result call puts {"outcome", "message"}. None: this isn't one,
+    # and check_result refuses.
     report: dict | None = None
     skills: set[str] = field(default_factory=set)  # skills read or added in this run (sha_local/skills.py)
 
 
 SCOPES: dict[str, type] = {"page": Page, "grants": Grants, "tree": Tree, "own": Own}
-KINDS = ("request", "wake", "after_wake", "item", "delegate")
-CHILDREN = ("item", "delegate")  # sub-tasks (tools/each.py): a `for_each`'s item, a `delegate`
+KINDS = ("request", "scheduled", "item", "delegate", "wakeup")
+# Sub-tasks (tools/each.py): a `for_each`'s item, a `delegate`, a scheduled run's wakeup
+CHILDREN = ("item", "delegate", "wakeup")
+MAX_DEPTH = 2  # sub-tasks nest this deep: a request or scheduled run, a `delegate` or wakeup, a `for_each`'s items
 SHARED, COPIED, FRESH = "shared", "copied", "fresh"
 
 
-def _row(request: str, wake: str, after_wake: str, child: str) -> dict[str, str]:
-    """`child`: what a sub-task gets, an item and a `delegate` alike: one column, so they can't differ."""
-    return dict(zip(KINDS, (request, wake, after_wake, *[child] * len(CHILDREN)), strict=True))
+def _row(request: str, scheduled: str, child: str) -> dict[str, str]:
+    """`child`: what a sub-task gets, an item, a `delegate` and a wakeup alike: one column, so they can't
+    differ."""
+    return dict(zip(KINDS, (request, scheduled, *[child] * len(CHILDREN)), strict=True))
 
 
-_ALL = _row(SHARED, SHARED, SHARED, SHARED)  # the owner's one object, whoever runs
-_TREE = _row(FRESH, FRESH, FRESH, SHARED)  # one per request or wakeup; its sub-tasks join it
-_AFTER = _row(FRESH, FRESH, SHARED, SHARED)  # the run after a wakeup goes on with the wakeup's
-_OWN = _row(FRESH, FRESH, FRESH, FRESH)
+_ALL = _row(SHARED, SHARED, SHARED)  # the owner's one object, whoever runs
+_TREE = _row(FRESH, FRESH, SHARED)  # one per request or scheduled run; its sub-tasks join it
+_OWN = _row(FRESH, FRESH, FRESH)
 
-# Field → what each kind of run gets. A request and a wakeup have no parent: SHARED is the owner's object (the
-# browser's page, the topic's grants).
+# Field → what each kind of run gets. A request and a scheduled run have no parent: SHARED is the owner's object
+# (the browser's page, the topic's grants).
 TABLE: dict[str, dict[str, str]] = {
     # Page
     "last_snapshot": _ALL,
@@ -170,9 +172,9 @@ TABLE: dict[str, dict[str, str]] = {
     "opened_hosts": _ALL,
     # Tree
     "root": _TREE,
-    "record": _AFTER,  # what a wakeup and the run after it changed is one record
-    "secrets": _AFTER,
-    "budget": _AFTER,  # the run after a wakeup has what the wakeup left
+    "record": _TREE,
+    "secrets": _TREE,
+    "budget": _TREE,
     "photos": _TREE,
     "message": _TREE,
     "login_tried": _TREE,
@@ -183,10 +185,10 @@ TABLE: dict[str, dict[str, str]] = {
     "cuts": _TREE,
     "unnoted": _TREE,
     # Own
-    "topic": _row(FRESH, FRESH, COPIED, COPIED),
+    "topic": _row(FRESH, FRESH, COPIED),
     "kind": _OWN,
     "item": _OWN,
-    "report": _OWN,  # only the wakeup itself ends the check
+    "report": _OWN,  # only the scheduled run itself ends the check
     "skills": _OWN,  # a loop's own reading (the person's call for items)
 }
 
@@ -195,7 +197,7 @@ OWNER: dict[str, str] = {f.name: scope for scope, cls in SCOPES.items() for f in
 
 class TaskState:
     """What tools may remember (`ctx.task`): the page, the topic's grants, the tree and the run's own, read and
-    written by field name whoever owns it. "Task" alone, elsewhere, means a request or a wakeup."""
+    written by field name whoever owns it. "Task" alone, elsewhere, means a request or a scheduled run."""
 
     __slots__ = tuple(SCOPES)
 
@@ -229,9 +231,9 @@ class TaskState:
 def spawn(
     kind: str, parent: TaskState | None = None, *, page: Page | None = None, grants: Grants | None = None, **given
 ) -> TaskState:
-    """The state of a new run, by the table. `parent`: the run it's under (a sub-task's), or goes on from (the run
-    after a wakeup). `page`, `grants`: the owners' objects, for a run with no parent. `given`: what the caller
-    sets as it starts (its topic, its place, its budget)."""
+    """The state of a new run, by the table. `parent`: the run it's under (a sub-task's). `page`, `grants`: the
+    owners' objects, for a run with no parent. `given`: what the caller sets as it starts (its topic, its place,
+    its budget)."""
     assert kind in KINDS, kind
     source = parent or TaskState(page, grants)
     state = TaskState.__new__(TaskState)
@@ -257,7 +259,7 @@ def spawn(
 
 def brief(template: str, **parts) -> str:
     """A child's first words: the harness's template around what a model or the person wrote (an instruction and
-    its item, a schedule, a wakeup's message). Every part is neutralised here, once."""
+    its item, a schedule, a wakeup's result). Every part is neutralised here, once."""
     return template.format(**{k: neutralise(str(v)) for k, v in parts.items()})
 
 
@@ -267,7 +269,7 @@ OK, ERROR, STOPPED = "ok", "error", "stopped"
 @dataclass(frozen=True)
 class ChildResult:
     """What every child gives back to whoever started it. `outcome`: ok; error (it didn't finish: `reason` says
-    why); stopped (Stop, or the person wrote: `reason` "message"); or a wakeup's own report (waiting, notify,
+    why); stopped (Stop, or the person wrote: `reason` "message"); or a scheduled run's report (waiting, notify,
     needs_you, done, failed). `text`: its answer or message, safe to put in a prompt. `changed`: its record."""
 
     outcome: str

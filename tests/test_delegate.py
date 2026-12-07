@@ -139,7 +139,7 @@ async def test_the_tree_has_one_budget_and_a_delegate_draws_from_it(agent, llm, 
     llm.call("order", id="3")  # 4: the last the tree has
     await say(agent, "read my orders")
     await settle(agent)
-    assert chat.texts()[-1] == messages.TOO_MANY_STEPS and len(llm.requests) == 4
+    assert chat.texts()[-1] == messages.TREE_LIMIT and len(llm.requests) == 4
     assert chat.lines[-1] == {"state": chat.lines[0]["id"], "text": messages.DELEGATE_STOPPED, "failed": True}
 
 
@@ -170,24 +170,21 @@ async def test_a_reply_over_the_limit_is_stored_whole_once_and_its_cut_names_the
     assert [s.get("handle") for s in steps if s["kind"] == "tool"] == ["r1", "r2", "r1"]
 
 
-async def test_a_sub_task_cant_delegate_or_for_each(agent, llm, chat, tools):
-    llm.call("delegate", instruction="Read the order.")
-    llm.call("delegate", instruction="nested")
-    llm.call("for_each", items=["a", "b"], instruction="nested")
-    llm.answer("read")
-    llm.call("for_each", items=["1"], instruction="Read the order.")
-    llm.call("delegate", instruction="nested")  # an item can't either
+async def test_a_delegate_runs_a_for_each_and_its_items_start_no_sub_task(agent, llm, chat, tools):
+    """SPEC §3.3.41: sub-tasks nest two deep. The for_each's line goes under the delegate's line."""
+    llm.call("delegate", instruction="Read the orders.")
+    llm.call("for_each", items=["1"], instruction="Read the order.")  # one deep: allowed
+    llm.call("delegate", instruction="nested")  # two deep: refused
     llm.answer("1 read")
+    llm.answer("read")
     llm.answer("Done.")
     await say(agent, "read my order")
     await settle(agent)
-    sub = sub_requests(llm)
-    assert len(sub) == 3
-    assert sub[1]["messages"][-1]["content"] == "delegate can't be used inside a sub-task. Do the work here."
-    assert sub[2]["messages"][-1]["content"] == "for_each can't be used inside a sub-task. Do the work here."
-    item = [r for r in llm.requests if "one item of a for_each" in str(r["messages"][3].get("content"))]
-    assert item[-1]["messages"][-1]["content"] == "delegate can't be used inside a sub-task. Do the work here."
     assert chat.texts()[-1] == "Done."
+    item = [r for r in llm.requests if "one item of a for_each" in str(r["messages"][3].get("content"))]
+    assert item[-1]["messages"][-1]["content"] == "delegate can't be used this deep in sub-tasks. Do the work here."
+    delegate_line, each_line = chat.lines[0], chat.lines[1]
+    assert each_line["under"] == delegate_line["id"] and each_line["id"].startswith("each-")
 
 
 async def test_the_calls_limits():

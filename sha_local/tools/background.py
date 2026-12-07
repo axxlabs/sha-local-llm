@@ -6,11 +6,13 @@ When the work has to wait (a reply, a delivery, a page changing, a time), the mo
 in (`create_scheduled_topic`, no card): what it waits for, how each wakeup checks, when (every so many minutes,
 at least 5; or at given times: once, daily, weekly or monthly) and what ends it (or never). The model moves its own
 next check with `topic_next_check`. The schedule is the topic's own (topics.json).
-Wakeups run only when the household is idle (nobody typed or answered a card for 5 minutes, no request running), one
-at a time, in the topic, fresh: its schedule alone, none of the topic's turns (what the person writes in the topic
-reaches it by sha rewriting the schedule, create_scheduled_topic again). A wakeup ends
-with check_result: waiting (only its ✓ action lines show), notify (news; it goes on), needs_you (a question; the
-topic waits on the person, its wakeups paused until they answer), done or failed (the schedule ends).
+Scheduled runs start only when the household is idle (nobody typed or answered a card for 5 minutes, no request
+running), one at a time, in the topic. A scheduled run first starts its wakeup, a sub-task that is fresh: its
+schedule alone, none of the topic's turns (what the person writes in the topic reaches it by sha rewriting the
+schedule, create_scheduled_topic again). The wakeup replies with what it found; the scheduled run reads that with the
+topic's turns and ends with check_result: waiting (only its ✓ action lines show), notify (news; it goes on),
+needs_you (a question; the topic waits on the person, its wakeups paused until they answer), done or failed (the
+schedule ends).
 """
 
 from __future__ import annotations
@@ -52,12 +54,18 @@ WAKE = (
     "[This topic woke up on its own{late}; the user isn't looking]\n"
     "Waiting for: {title}\n\nHow to check: {prompt}\n\nDone when: {done_when}\n\n"
     "Open and read it now; never answer from memory. "
-    "Then call check_result with one outcome:\n"
-    "waiting: one line on what you found; not shown. {again}\n"
+    'Reply with what was found, and whether "Done when" happened.'
+)
+# The scheduled run's first message: its wakeup's result, with the topic's turns above it (SPEC §4.1)
+SCHEDULED = (
+    "[sha: this topic's check ran. Its wakeup replied:]\n{result}\n\n"
+    "Call check_result with one outcome:\n"
+    "waiting: one line on what was found; not shown. {again}\n"
     "notify: news for the user; checks go on.\n"
-    "needs_you: a question only the user can answer; checks pause until they do.\n"
-    'done: "Done when" happened, and anything due then is done. {never}\n'
-    "failed: it can't happen any more (cancelled, sold out). A page that didn't load is waiting."
+    "needs_you: a question only the user can answer; checks pause until answered.\n"
+    "done: {done_when} happened, and anything due then is done. {never}\n"
+    "failed: it can't happen any more (cancelled, sold out). A page that didn't load is waiting.\n"
+    "To change the schedule, first rewrite it with create_scheduled_topic."
 )
 REPORT_RETRY = "[sha check] Call check_result now with the outcome and message. Don't mention this."
 NEVER_DONE = "It never ends: never report done."
@@ -338,8 +346,8 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
     n = ctx.task.topic
     if not n or topics.get(ctx.account, n) is None:
         return ToolResult("There's no topic to defer here.", error=True)
-    if ctx.task.root == "wake":
-        return ToolResult("This topic already wakes up on its own: report with check_result.", error=True)
+    if ctx.task.root == "scheduled" and ctx.task.kind != "scheduled":  # its wakeup, or a sub-task under it
+        return ToolResult("This topic already wakes up on its own: reply with what was found.", error=True)
     tz, now = dates.tz(ctx), time.time()
     when = _schedule(args.get("every_minutes"), args.get("repeat"), args.get("at"), tz, now)
     got, why = _validate(args.get("waiting_for"), args.get("prompt"), when, args.get("done_when"))
@@ -424,9 +432,10 @@ async def topic_next_check(args: dict, ctx: ToolContext) -> ToolResult:
 
 
 async def check_result(args: dict, ctx: ToolContext) -> ToolResult:
-    """How a wakeup reports what it found (SPEC §4.1): a tool call, not a word at the start of its answer."""
+    """How a scheduled run reports what its wakeup found (SPEC §4.1): a tool call, not a word at the start of its
+    answer."""
     if ctx.task.report is None:
-        return ToolResult("Only a topic's wakeup reports with check_result: answer the person.", error=True)
+        return ToolResult("check_result ends a scheduled run only. Reply instead.", error=True)
     outcome = str(args.get("outcome", "")).strip().lower()
     if outcome not in OUTCOMES:
         return ToolResult(f"outcome must be one of: {', '.join(OUTCOMES)}.", error=True)
@@ -630,25 +639,35 @@ def edit(account: Account, n: int, changes: dict) -> str:
     return ""
 
 
-def wake_prompt(s: dict, now: float, tz: ZoneInfo) -> str:
-    late = now - s["next"] > s["every"] * 60
+def _again(s: dict, now: float, tz: ZoneInfo) -> str:
     nxt = next_check(s, now)
-    again = (
-        f"The next check is {dates.for_model(dt.datetime.fromtimestamp(nxt, tz))}."
-        if nxt
-        else "Last check: call topic_next_check to check again."
-    )
-    done_when = s["done_when"]
-    # What the model or the person wrote (the title, the prompt, what ends it) goes under sha's own header:
-    # neutralised like any brief (scopes.brief)
+    if nxt:
+        return f"The next check is {dates.for_model(dt.datetime.fromtimestamp(nxt, tz))}."
+    return "Last check: call topic_next_check to check again."
+
+
+def wake_prompt(s: dict, now: float, tz: ZoneInfo) -> str:
+    """The wakeup's brief: the schedule alone. What the model or the person wrote (the title, the prompt, what ends
+    it) goes under sha's own header: neutralised like any brief (scopes.brief)."""
+    late = now - s["next"] > s["every"] * 60
     return brief(
         WAKE,
-        done_when=done_when,
-        never=NEVER_DONE if done_when == NEVER else "",
+        done_when=s["done_when"],
         late=", later than planned: sha was busy" if late else "",
         title=s["title"],
         prompt=s["prompt"],
-        again=again,
+    )
+
+
+def scheduled_prompt(s: dict, now: float, tz: ZoneInfo, result: str) -> str:
+    """The scheduled run's first message: what its wakeup replied, and how to end the check."""
+    done_when = s["done_when"]
+    return brief(
+        SCHEDULED,
+        result=result,
+        again=_again(s, now, tz),
+        done_when=f'"{done_when}"',
+        never=NEVER_DONE if done_when == NEVER else "",
     )
 
 

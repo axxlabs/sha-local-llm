@@ -720,8 +720,8 @@ def cmd_status(a) -> None:
             f"\ncomputer {st.get('fingerprint', '?')}  (fingerprint: compare with the app's Settings)"
         )
         if cache := st.get("cache"):  # the model server's cache hits since the agent started (SPEC §3.2)
-            order = ["request first", "request step", "wake first", "wake step", "after_wake first", "after_wake step"]
-            order += ["item first", "item step", "delegate first", "delegate step"]  # the sub-tasks
+            order = ["request first", "request step", "scheduled first", "scheduled step"]
+            order += ["wakeup first", "wakeup step", "item first", "item step", "delegate first", "delegate step"]
             order += ["title", "notes"]  # the harness's questions
             got = [(k, v) for k in order if (v := cache.get(k))]
             parts = [f"{k} {v['rate']}% {v.get('read_ms', 0) / 1000:.1f}s ({v['calls']})" for k, v in got]
