@@ -677,6 +677,18 @@ async def test_a_scheduled_run_left_by_a_restart_moves_to_its_next_time_and_says
     assert chat.texts() == [f"Check stopped: sha restarted. Next: {when}."] and chat.sent[-1].topic == n
 
 
+async def test_a_stopped_once_ends_and_says_so_with_no_next_time(agent, chat, accounts):
+    fe = person(accounts)
+    past = dt.datetime.now(LONDON) - dt.timedelta(hours=1)
+    n = waiting_topic(
+        fe, repeat="once", at=[past.strftime("%Y-%m-%d %H:%M")], tz="Europe/London", next=time.time() - 60
+    )
+    topics.update(fe, n, lambda e: {**e, "run": {"task": "t1", "by": "schedule", "since": 1, "waits": ""}})
+    assert await agent.recover(fe) == 1
+    assert "schedule" not in topics.get(fe, n)  # it doesn't run again
+    assert chat.texts() == ["Check stopped: sha restarted."]
+
+
 def test_next_words():
     now = dt.datetime(2026, 12, 7, 9, 0, tzinfo=LONDON).timestamp()
     at = lambda d, h: dt.datetime(2026, 12, d, h, 0, tzinfo=LONDON).timestamp()  # noqa: E731

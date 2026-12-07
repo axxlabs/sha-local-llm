@@ -582,15 +582,22 @@ def finish(account: Account, n: int, done: ChildResult) -> str:
 def interrupted(account: Account, n: int) -> float | None:
     """A scheduled run stopped before it ended (Stop, a restart): it ended early, and the next planned one tries
     again (SPEC §4.1): a next already past moves to the next planned time, so it doesn't run again at once. A once
-    has no next planned time: it keeps its own. Its next time; None when it has no schedule."""
+    has no next planned time: its schedule ends. Its next time; None when it has no schedule (any more)."""
     now = time.time()
+    ended = False
 
-    def stopped(s: dict) -> dict:
+    def stopped(s: dict) -> dict | None:
+        nonlocal ended
         later = s["next"] if s["next"] > now else next_check(s, now)
+        if later is None:  # a once, stopped: it doesn't run again
+            ended = True
+            return None
         kept = {k: v for k, v in s.items() if k != "now"}
-        return {**kept, "last_how": "ended_early", "last_at": now, **({"next": later} if later else {})}
+        return {**kept, "last_how": "ended_early", "last_at": now, "next": later}
 
     entry = change(account, n, stopped)
+    if ended:
+        account.audit({"topic_schedule_closed": n, "outcome": "stopped"})
     s = (entry or {}).get("schedule")
     return s["next"] if s else None
 
