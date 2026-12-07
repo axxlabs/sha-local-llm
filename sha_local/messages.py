@@ -240,6 +240,13 @@ def call_line(name: str, args: dict, failed: bool) -> str:
 CHECK_FAILED = "This topic's check didn't finish: {why}."
 CHECK_AGAIN = " It tries again at its next time."
 CHECK_WORKS = "This topic's checks work again."
+
+
+def check_stopped(when: str, restarted: bool = False) -> str:
+    """A scheduled run stopped before it ended (SPEC §4.1.20): said in its topic, with its next planned time."""
+    return f"Check stopped{': sha restarted' if restarted else ''}." + (f" Next: {when}." if when else "")
+
+
 CHECK_WHY = {
     "model_down": "the model wasn't running",
     "model_failed": "the model didn't load",

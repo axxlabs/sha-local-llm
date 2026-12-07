@@ -579,13 +579,32 @@ def finish(account: Account, n: int, done: ChildResult) -> str:
     return kind
 
 
-def interrupted(account: Account, n: int) -> None:
-    """A wakeup stopped by someone's input or Stop: it ended early, and the next planned one tries again."""
-    change(
-        account,
-        n,
-        lambda s: {**{k: v for k, v in s.items() if k != "now"}, "last_how": "ended_early", "last_at": time.time()},
-    )
+def interrupted(account: Account, n: int) -> float | None:
+    """A scheduled run stopped before it ended (Stop, a restart): it ended early, and the next planned one tries
+    again (SPEC §4.1): a next already past moves to the next planned time, so it doesn't run again at once. A once
+    has no next planned time: it keeps its own. Its next time; None when it has no schedule."""
+    now = time.time()
+
+    def stopped(s: dict) -> dict:
+        later = s["next"] if s["next"] > now else next_check(s, now)
+        kept = {k: v for k, v in s.items() if k != "now"}
+        return {**kept, "last_how": "ended_early", "last_at": now, **({"next": later} if later else {})}
+
+    entry = change(account, n, stopped)
+    s = (entry or {}).get("schedule")
+    return s["next"] if s else None
+
+
+def next_words(when: float, tz: ZoneInfo, now: float | None = None) -> str:
+    """A next check for the person: "08:00 today", "08:00 tomorrow", or "Mon 14 Dec 08:00"."""
+    at = dt.datetime.fromtimestamp(when, tz)
+    today = dt.datetime.fromtimestamp(time.time() if now is None else now, tz).date()
+    clock = at.strftime("%H:%M")
+    if at.date() == today:
+        return f"{clock} today"
+    if at.date() == today + dt.timedelta(days=1):
+        return f"{clock} tomorrow"
+    return at.strftime("%a %d %b ") + clock
 
 
 EDITABLE = ("title", "prompt", "done_when", "every", "when", "at", "next")  # what the topic's strip sends

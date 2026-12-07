@@ -173,6 +173,13 @@ class Service:
         nothing running)."""
         running = self.agent.running
         for account in self.accounts.all():
+            live = self.agent.session(account)
+            if live.task is not None and live.wake:  # a scheduled run: in its topic, with its next time (§4.1.20)
+                try:
+                    await self.agent.say_in(account, live.topic, self.agent.check_stopped(account, live.topic, True))
+                except Exception:
+                    log.warning("couldn't tell a topic its check stopped")
+                continue
             if account.address not in running:
                 continue
             try:

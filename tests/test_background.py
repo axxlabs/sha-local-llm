@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from sha_local import actions, context, grants, messages, topics
+from sha_local import actions, context, dates, grants, messages, topics
 from sha_local.policy import addresses
 from sha_local.tools import background, guard, scopes
 from sha_local.tools.background import Runner
@@ -658,7 +658,31 @@ async def test_stop_in_the_topic_ends_its_scheduled_run_and_its_wakeup(runner, a
     await agent.stop(fe, topic=n)
     await settle(agent)
     assert "run" not in topics.get(fe, n) and not agent.is_running(fe)
-    assert chat.texts() == [messages.STOPPED]
+    s = topics.get(fe, n)["schedule"]
+    assert s["next"] > time.time() + 14 * 60 and s["last_how"] == "ended_early"  # its next planned time (D4)
+    when = background.next_words(s["next"], dates.tz("Europe/London"))
+    assert chat.texts() == [f"Check stopped. Next: {when}."] and chat.sent[-1].topic == n  # one line, in the topic
+    await runner.tick()  # stopped: it doesn't run again at once
+    assert not agent.is_running(fe)
+
+
+async def test_a_scheduled_run_left_by_a_restart_moves_to_its_next_time_and_says_so(agent, chat, accounts):
+    fe = person(accounts)
+    n = waiting_topic(fe, next=time.time() - 60)
+    topics.update(fe, n, lambda e: {**e, "run": {"task": "t1", "by": "schedule", "since": 1, "waits": ""}})
+    assert await agent.recover(fe) == 1
+    s = topics.get(fe, n)["schedule"]
+    assert s["next"] > time.time() + 14 * 60  # not due again at once (D4)
+    when = background.next_words(s["next"], dates.tz("Europe/London"))
+    assert chat.texts() == [f"Check stopped: sha restarted. Next: {when}."] and chat.sent[-1].topic == n
+
+
+def test_next_words():
+    now = dt.datetime(2026, 12, 7, 9, 0, tzinfo=LONDON).timestamp()
+    at = lambda d, h: dt.datetime(2026, 12, d, h, 0, tzinfo=LONDON).timestamp()  # noqa: E731
+    assert background.next_words(at(7, 18), LONDON, now) == "18:00 today"
+    assert background.next_words(at(8, 8), LONDON, now) == "08:00 tomorrow"
+    assert background.next_words(at(10, 8), LONDON, now) == "Thu 10 Dec 08:00"
 
 
 async def test_a_run_left_on_a_topic_is_cleared_at_start_and_said(agent, chat, accounts):

@@ -471,20 +471,23 @@ class Agent:
         live = self.session(account)
         task = live.task
         where = topics.TOPIC.get() or (live.topic if task is not None else 0) or topic
+        scheduled = task is not None and live.wake  # a scheduled run: its next planned time is said (SPEC §4.1.20)
         queued = bool(live.queue)
         live.reset()  # what was waiting for the task goes too: nothing of it reaches a later one
         if queued:
             await self._waiting_frame(account)
         if task is not None:
             task.cancel()
-            if quiet:
+            if quiet or scheduled:  # wound down: a scheduled run has moved its next time by then
                 await asyncio.wait({task}, timeout=10)
+            if quiet:
                 return
         if quiet or not where:
             return
+        stopped = self.check_stopped(account, where) if scheduled else messages.STOPPED
         token = topics.TOPIC.set(where)
         try:
-            await self.send(account, said or (messages.STOPPED if task is not None else messages.NOTHING_TO_STOP))
+            await self.send(account, said or (stopped if task is not None else messages.NOTHING_TO_STOP))
         finally:
             topics.TOPIC.reset(token)
 
@@ -527,18 +530,30 @@ class Agent:
         if live.task is not None:
             self.run_change(account, live.topic, waits=waits)
 
+    def check_stopped(self, account: Account, topic: int, restarted: bool = False) -> str:
+        """What a topic says when its scheduled run stopped before it ended: with its next planned time, which
+        `background.interrupted` moved past now (SPEC §4.1.20)."""
+        nxt = background.interrupted(account, topic)
+        when = background.next_words(nxt, dates.tz(self.config.timezone)) if nxt else ""
+        return messages.check_stopped(when, restarted)
+
     async def recover(self, account: Account) -> int:
         """At start: no run works. Each topic's `run` left by a process that ended goes, and the topic says the run
-        didn't complete (SPEC §3.3). How many there were."""
-        left = [e["n"] for e in topics.all_topics(account) if e.get("run")]
-        for n in left:
+        didn't complete (SPEC §3.3): a scheduled one with its next planned time. How many there were."""
+        left = [e for e in topics.all_topics(account) if e.get("run")]
+        for e in left:
+            n = e["n"]
             self.run_mark(account, n, None)
-            token = topics.TOPIC.set(n)
-            try:
-                await self.send(account, messages.RUN_LOST)
-            finally:
-                topics.TOPIC.reset(token)
+            said = self.check_stopped(account, n, True) if e["run"].get("by") == "schedule" else messages.RUN_LOST
+            await self.say_in(account, n, said)
         return len(left)
+
+    async def say_in(self, account: Account, topic: int, text: str) -> None:
+        token = topics.TOPIC.set(topic)
+        try:
+            await self.send(account, text)
+        finally:
+            topics.TOPIC.reset(token)
 
     async def warm(self) -> None:
         """Load the chosen model and read the fixed start of every request (the system prompt and the tool

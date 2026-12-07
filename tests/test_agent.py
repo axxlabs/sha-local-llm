@@ -343,9 +343,20 @@ async def test_whoever_has_a_task_running_hears_when_sha_restarts(accounts):
         sent.append((account.name, text))
 
     running = {fe.address: object(), hb.address: object()}  # Idle has nothing running
-    service = SimpleNamespace(accounts=accounts, agent=SimpleNamespace(send=send, running=running))
+    checking = accounts.create("Checks")  # a scheduled run: its topic says so, with its next time
+
+    def session(account):
+        return SimpleNamespace(task=object(), wake=True, topic=7) if account is checking else SimpleNamespace(task=None)
+
+    async def say_in(account, topic, text):
+        sent.append((account.name, topic, text))
+
+    agent = SimpleNamespace(
+        send=send, running=running, session=session, say_in=say_in, check_stopped=lambda a, n, r: f"stopped {n} {r}"
+    )
+    service = SimpleNamespace(accounts=accounts, agent=agent)
     await Service.announce_restart(service)
-    assert sent == [(fe.name, messages.RESTARTING)]
+    assert sent == [(fe.name, messages.RESTARTING), ("Checks", 7, "stopped 7 True")]
 
 
 async def test_the_model_is_one_at_a_time_and_a_waiting_person_is_told_they_are_queued():
