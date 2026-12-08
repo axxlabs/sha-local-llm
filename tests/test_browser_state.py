@@ -384,7 +384,7 @@ async def test_on_whatsapp_web_the_message_box_is_always_a_card_and_the_page_is_
     await agent.inbound(fe, "tell Sam on WhatsApp I'm on my way")
     search = await chat.next()  # its search box: ordinary typing, with a tick (2026-12-01)
     assert search.card["title"] == "Type into Search input textbox on whatsapp.com?" and search.card.get("always")
-    assert search.card["why"].startswith("Whatever sha types into whatsapp.com")
+    assert search.card["why"].startswith("Text typed into whatsapp.com")
     await agent.approval_reply(fe, search.card["id"], "approve")
     card = await chat.next()
     assert card.card["title"] == "Send this message to Sam on whatsapp.com?" and card.card.get("always")
@@ -393,7 +393,7 @@ async def test_on_whatsapp_web_the_message_box_is_always_a_card_and_the_page_is_
         ("Text", signed, "longtext"),
         ("To", "Sam", "info"),
     ]
-    assert card.card["why"].startswith("Nothing goes out in your name without your OK")  # the card's (i)
+    assert card.card["why"].startswith("This sends a message. Check the chat")  # the card's (i)
     assert any(c == chats.WHATSAPP for c in fake.contexts[-1].codes)  # the harness read the chat
     await agent.approval_reply(fe, card.card["id"], "approve")
     await settle(agent)

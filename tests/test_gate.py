@@ -29,7 +29,7 @@ def test_every_card_says_why_in_code():
         assert "{site}" not in explain(why, action.site)
     assert set(WHY) == {why for _, _, why in cases}
     assert "No page or message" in explain("address")
-    assert "types into waitrose.com" in explain("type", "waitrose.com") and "in Security" in explain("open")
+    assert "typed into waitrose.com" in explain("type", "waitrose.com") and "in Security" in explain("open")
     assert explain("trusted") == ""  # a run: no card, no reason
     for kind in (
         "email",

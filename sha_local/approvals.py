@@ -90,66 +90,64 @@ KINDS = {
     "email": Kind(
         "✉️",
         ("Send", "Edit", "Don't send"),
-        "Every email asks first, always: nothing is sent in your name without your OK. It's signed as written by "
-        "sha, and you can change any of it before it goes.",
+        "An email goes out, signed as written by sha. Check the recipients and the text: nothing private goes out.",
     ),
     "draft": Kind(
         "✉️",
         ("Save draft", "Edit", "Don't save"),
-        "A draft is saved into your mailbox, so it's shown to you first. It isn't sent.",
+        "This saves a draft in the mailbox; nothing is sent. Check the recipients and the text.",
     ),
     "calendar": Kind(
         "📅",
         ("Save", "Edit", "Don't"),
-        "Adding or changing a calendar event always asks first: invitations can go out to the people in it, and "
-        "your calendar is yours. You can change it before it's saved.",
+        "Saving an event can send invitations to its guests. Check the guests and the details: nothing private "
+        "goes out.",
     ),
     "calendar_delete": Kind(
         "📅",
         ("Delete it", "Edit", "Keep it"),
-        "Deleting a calendar event always asks first: it can't be undone, and the people invited may be told.",
+        "Deleting an event cannot be undone, and its guests may get a message. Check that it is the right event.",
     ),
     "email_change": Kind(
         "✉️",
         ("Do it", "Edit", "Don't"),
-        "Changing your emails (archiving, labels, read or not, spam, the trash) always asks first, with the emails "
-        "it changes.",
+        "This changes the listed emails: archive, labels, read, spam or trash. Check the list.",
     ),
     "drive": Kind(
         "📄",
         ("Save", "Edit", "Don't"),
-        "Changing your Drive always asks first: sha shows exactly what it will write and where, and whether others "
-        "can see the file. You can change it before it's saved.",
+        "This writes a file to Drive. Check the text, the folder and who can see the file.",
     ),
     "drive_trash": Kind(
         "📄",
         ("Move to trash", "Edit", "Keep it"),
-        "Moving a file to the trash asks first. Drive keeps it in the trash for 30 days, then it's gone.",
+        "This moves the file to the trash, and Drive deletes it after 30 days. Check that it is the right file.",
     ),
     "task": Kind(
         "⏳",
         ("Start", "Edit", "Don't"),
-        "Runs later, unattended. Asks first, every time.",
+        "This runs later, with nobody watching. Check what it does and when.",
     ),
     "memory": Kind(
         "🧠",
         ("Save", "Edit", "Don't"),
-        "sha keeps something in its memory for future chats only with your OK, so you always see what it remembers.",
+        "sha keeps this text for future chats. Check that it is correct and fine to keep.",
     ),
-    "forget": Kind("🧠", ("Forget it", "Edit", "Keep it"), "Forgetting a fact can't be undone, so it asks first."),
+    "forget": Kind(
+        "🧠", ("Forget it", "Edit", "Keep it"), "Forgetting cannot be undone. Check that it is the right fact."
+    ),
     "signin": Kind(
         "🔑",
         ("Sign in", "Edit", "Don't"),
-        "A site wants you to sign in. What you type here goes straight into the site's sign-in form: the model "
-        "never sees it, and it isn't kept in the chat. Tick save and sha signs you in on this site by itself next "
-        "time.",
+        "Text typed here goes into the sign-in form of the site: the model never sees it, and the chat does not "
+        "keep it. Check that it is the expected site. With save ticked, sha signs in on this site by itself next time.",
         open_inputs=True,
     ),
     "check": Kind(
         "🧩",
         ("Send taps", "Edit", "Give up"),
-        "The site wants to check that a person is there (a puzzle or a tap). Only you can answer it: sha taps "
-        "where you tap.",
+        "The site checks for a person (a puzzle or a tap). Only a person can answer: sha taps where the "
+        "screenshot gets tapped.",
         open_inputs=True,
     ),
 }

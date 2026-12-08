@@ -100,21 +100,22 @@ def opening(a: Action, f: Facts) -> Verdict:
 
 # Why a card is shown: the rule that asked, for the person (the (i) on the card, SPEC §7.4). Code decides cards
 # (SPEC §5.2), so code says why. `{site}`: the action's site.
-TRUST_HINT = " Tick it as trusted in Security and it won't ask again."
+TRUST_HINT = " To stop asking: trust it in Security."
 WHY = {
-    "send": "Nothing goes out in your name without your OK. You can change the text before it goes." + TRUST_HINT,
-    "message": "Nothing goes out in your name without your OK. The card names the chat it goes to, as the page "
-    'shows it; "Always allow" covers only that chat. You can change the text before it goes.' + TRUST_HINT,
-    "chat": "Everything typed on {site}, but in its search box, is shown to you first, every time: on a chat "
-    "site, what sha types is yours to decide.",
-    "type": "Whatever sha types into {site} (a search, a form, an answer) is shown to you first." + TRUST_HINT,
-    "search": "A web search sends its words to the search engine, so each search is shown to you first." + TRUST_HINT,
-    "open": "sha wants to open a site it hasn't opened in this topic, so it's shown to you first. Links on pages it "
-    "read, and sites already opened in this topic, don't ask." + TRUST_HINT,
-    "address": "No page or message in this topic showed this address. Its path and query can carry data." + TRUST_HINT,
-    "commit": "This button pays, books, sends, deletes or grants something in your name on {site}, so it's shown "
-    "to you first." + TRUST_HINT,
-    "other": "sha doesn't know yet whether this action sends anything out, so it asks first.",
+    "send": "This sends text to the internet. Check the recipients and the text: nothing private goes out."
+    + TRUST_HINT,
+    "message": "This sends a message. Check the chat and the text: nothing private goes out. "
+    '"Always allow" covers only this chat.' + TRUST_HINT,
+    "chat": "Text typed on {site} goes to other people, so it asks every time. Check the text: nothing private "
+    "goes out.",
+    "type": "Text typed into {site} goes to that site. Check the text and the field: nothing private goes out."
+    + TRUST_HINT,
+    "search": "A search sends its words to the search engine. Check the words: nothing private goes out." + TRUST_HINT,
+    "open": "This opens {site}, a site new to this topic. Check that it is the expected site." + TRUST_HINT,
+    "address": "No page or message in this topic showed this address. Its path and query go to the site and can "
+    "carry data: check them for private text." + TRUST_HINT,
+    "commit": "This button can buy, book, send, delete or confirm on {site}. Check what it does." + TRUST_HINT,
+    "other": "sha does not know yet what this action sends out. Check the details: nothing private goes out.",
 }
 
 
