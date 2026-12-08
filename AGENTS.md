@@ -18,7 +18,9 @@ Rules:
 - The system prompt (`sha_local/prompts/core.md` and `chat.md`, the skills' list, and
   `prompts/models/<model id>.md` for the model in use) and tool definitions must stay byte-identical across
   requests and accounts on one model (that's what keeps the model's prompt cache warm): no dates, names or
-  variables in them. Per-request data goes in the `<context>` message (`context.context_block`).
+  variables in them. Per-request data goes in the `<context>` message (`context.context_block`). The one
+  per-person part is the person's own rules (`Account.rules`, set in the app, at most 2,000 characters), added
+  after the system prompt by `context.system_message`: the same on each of their requests.
   `tests/test_agent.py::test_prefix_is_identical_across_accounts_and_days` and `tests/test_skills.py` guard this.
   A run's tool list is by its kind (`Agent.tool_list`): a request and a scheduled run share one; a wakeup adds
   `report` at the end and has no `create_scheduled_topic`; a sub-task at the depth limit has no `for_each` or

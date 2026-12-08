@@ -17,9 +17,11 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import time
+import unicodedata
 import zipfile
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
@@ -34,6 +36,19 @@ from .vault import Vault
 TASK: ContextVar[str | None] = ContextVar("sha_task", default=None)
 
 VERSION = 2
+# The person's own rules for sha (SPEC §3.5.19-28): at the end of their system message. 2,000 characters (~600 tokens)
+# is room for a dozen rules while every request still reads it, and a small model still follows a list that short.
+RULES_CHARS = 2_000
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def clean_rules(value: object) -> str | None:
+    """The rules as they're kept: NFC, line ends as \\n, no control characters, trimmed. None: not text, or over
+    `RULES_CHARS` (refused, never cut: a cut rule could say the opposite of what was written)."""
+    if not isinstance(value, str):
+        return None
+    text = _CONTROL.sub("", unicodedata.normalize("NFC", value).replace("\r\n", "\n").replace("\r", "\n")).strip()
+    return text if len(text) <= RULES_CHARS else None
 
 
 def _log_line(entry: dict) -> bytes:
@@ -104,6 +119,7 @@ class Account:
     seq: int = 0
     devices: dict[str, Device] = field(default_factory=dict)
     history_days: int | None = None  # how long the computer keeps this person's history; None: forever (§3.8.10-15)
+    rules: str = ""  # their own rules, at the end of their system message (SPEC §3.5.19-28); in rules.json
 
     @property
     def address(self) -> str:
@@ -130,6 +146,15 @@ class Account:
                 **({"history_days": self.history_days} if self.history_days else {}),
             },
         )
+
+    def set_rules(self, text: str) -> None:
+        """Keep the person's rules (already `clean_rules`), encrypted like every file here; none: the file goes."""
+        path = self.dir / "rules.json"
+        if text:
+            self.vault.write_json(path, {"text": text})
+        elif path.exists():
+            path.unlink()
+        self.rules = text
 
     def next_seq(self) -> int:
         self.seq += 1
@@ -286,6 +311,7 @@ class Accounts:
             )
             days = raw.get("history_days")
             acct.history_days = days if isinstance(days, int) and days > 0 else None
+            acct.rules = clean_rules((vault.read_json(d / "rules.json", None) or {}).get("text")) or ""
             for df in sorted((d / "devices").glob("*.json")) if (d / "devices").exists() else []:
                 device = Device(**vault.read_json(df))
                 acct.devices[device.dev] = device

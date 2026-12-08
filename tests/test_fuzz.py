@@ -93,6 +93,7 @@ async def test_channel_survives_hostile_messages_from_a_paired_device(tmp_path):
         "hello",
         "revoke_device",
         "memories_request",
+        "rules_set",
         "zzz",
     ]
     for _ in range(300):

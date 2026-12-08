@@ -40,6 +40,9 @@
     "memory_forget": [
       "id"
     ],
+    "rules_set": [
+      "text"
+    ],
     "trace_request": [
       "seq"
     ],
@@ -185,7 +188,11 @@
     ],
     "memories": [
       "items",
-      "topics"
+      "topics",
+      "rules?"
+    ],
+    "rules": [
+      "text"
     ],
     "trace": [
       "seq",

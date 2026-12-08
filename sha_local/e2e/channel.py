@@ -41,7 +41,7 @@ from .. import (
     titles,
     topics,
 )
-from ..accounts import TASK, Account, Accounts, Device
+from ..accounts import TASK, Account, Accounts, Device, clean_rules
 from ..certs import needs_renewal
 from ..items import Image
 from ..protocol import (
@@ -731,10 +731,28 @@ class Channel:
             await r.reply({"t": "trace", "seq": seq, "events": trace(r.account.read_transcript(), seq)})
 
     async def _memories(self, r: Request) -> None:
-        """Settings → What sha remembers; Forget is the person's own action, so no card (SPEC §5.4)."""
+        """The Prompt pane: the person's rules, then what sha remembers; Forget is the person's own action, so no card
+        (SPEC §5.4)."""
         if r.msg.get("t") == "memory_forget":
             actions.forget_memory(r.account, clean_text(r.msg.get("id"), 64) or "", via="settings")
-        await r.reply({"t": "memories", "items": actions.memories(r.account), "topics": actions.topics(r.account)})
+        await r.reply(
+            {
+                "t": "memories",
+                "items": actions.memories(r.account),
+                "topics": actions.topics(r.account),
+                "rules": r.account.rules,
+            }
+        )
+
+    async def _rules_set(self, r: Request) -> None:
+        """The person's own rules (SPEC §3.5.19-28): kept on this computer, in their next run's system message.
+        Over the limit is refused, never cut. Each of their devices gets the rules as kept."""
+        text = clean_rules(r.msg.get("text"))
+        if text is None:
+            await r.reply({"t": "error", "code": "bad_value"})
+            return
+        r.account.set_rules(text)
+        await self.to_devices(r.account, {"t": "rules", "text": text})
 
     async def _topic(self, r: Request) -> None:
         """A topic's strip (SPEC §7.4.10-25): Run now, Edit its schedule, Stop; and Delete topic. The
@@ -1065,6 +1083,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "memories_request": Channel._memories,
     "search": Channel._search,
     "memory_forget": Channel._memories,
+    "rules_set": Channel._rules_set,
     "stats_watch": Channel._stats_watch,
     "topic_idle": Channel._topic,
     "topic_stop": Channel._topic,

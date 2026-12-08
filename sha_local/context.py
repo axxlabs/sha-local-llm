@@ -3,7 +3,8 @@
 """The model's context for one continuous chat (SPEC §4): what a prompt holds, and how it's kept within the window.
 
 Layers, in this order:
-  1. system prompt (static, byte-identical for every request and account) + tool definitions
+  1. system prompt (static, byte-identical for every request and account), then the person's own rules when they
+     wrote some (the same on each of their requests), + tool definitions
   2. a <context> message: today's date, the person and their profile (approved facts)
   3. the turns of the topic going on now: the person's messages and sha's final answers, each with its request's
      details (thinking, tool calls, stubs of their results, its notes)
@@ -71,6 +72,13 @@ TURN_NOTES = "[sha's notes from this request:\n{text}]"
 SHOT_CUT = "[an earlier screenshot, cut]"
 
 
+# The person's own rules, after the system prompt (SPEC §3.5.19-28): last, so they're read after sha's, and still
+# before anything that changes per request, so each person's prompt cache holds. Safety is code anyway (the gate,
+# the cards): the rules can't turn it off.
+RULES_HEAD = "# The user's own rules"
+RULES = RULES_HEAD + "\n\nWritten by the user. Safety above comes first.\n\n{text}"
+
+
 class TooLong(Exception):
     """The prompt doesn't fit the window and nothing more can be cut from it."""
 
@@ -89,6 +97,12 @@ def system_prompt(model: str = "") -> str:
     if model and own.is_file():
         parts.append(own.read_text().strip())
     return "\n\n".join(parts)
+
+
+def system_message(account: Account, model: str = "") -> str:
+    """The system message of the person's requests: the system prompt, then their rules when they wrote some."""
+    base = system_prompt(model)
+    return base + "\n\n" + RULES.format(text=account.rules) if account.rules else base
 
 
 def estimate(messages: list[dict]) -> int:
@@ -257,9 +271,10 @@ def build(
 def head(
     account: Account, timezone: str, household: str, now: dt.datetime | None = None, model: str = ""
 ) -> list[dict]:
-    """What every prompt of a person starts with on a day: the system prompt, their <context> block."""
+    """What every prompt of a person starts with on a day: the system prompt with their rules, their <context>
+    block. A wakeup and a sub-task start with it too."""
     return [
-        {"role": "system", "content": system_prompt(model)},
+        {"role": "system", "content": system_message(account, model)},
         {"role": "user", "content": context_block(account, timezone, household, now)},
         {"role": "assistant", "content": "Understood."},
     ]
@@ -491,7 +506,10 @@ def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:
     for i, m in enumerate(msgs):
         text, role = _text(m), m.get("role")
         if i == 0 and role == "system":
-            parts.append({"label": "System prompt (the same on every request)", "chars": len(text), "text": ""})
+            base, sep, rules = text.partition("\n\n" + RULES_HEAD)
+            parts.append({"label": "System prompt (the same on every request)", "chars": len(base), "text": ""})
+            if sep:
+                parts.append({"label": "The person's own rules", "text": (RULES_HEAD + rules).strip()})
             continue
         if i == 1 and text.startswith("<context>"):
             parts.append({"label": "Context: today, the person, what sha remembers", "text": text})
@@ -520,12 +538,13 @@ def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:
     return {"kind": "prompt", "messages": _sections(parts), "tools": tools, "tokens": estimate(msgs)}
 
 
-_ALONE = ("System prompt", "Context", "Cut here", "sha's notes on this topic", "This message")
+_ALONE = ("System prompt", "The person's own rules", "Context", "Cut here", "sha's notes on this topic", "This message")
 
 # The prompt bar's parts (SPEC §7.4.40-42), in its order, from the full record's sections.
-PARTS = ("system", "tools", "context", "topic", "notes", "request")
+PARTS = ("system", "rules", "tools", "context", "topic", "notes", "request")
 _PART_OF = (
     ("System prompt", "system"),
+    ("The person's own rules", "rules"),
     ("Context", "context"),
     ("The topic", "topic"),
     ("Cut here", "topic"),
