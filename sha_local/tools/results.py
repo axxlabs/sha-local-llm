@@ -70,7 +70,8 @@ class Store:
         self.count += 1
         record = {"h": handle, "t": int(time.time()), "name": name, "args": args[:2000], "text": text}
         if outside:  # its outside parts, so read again it shows the same addresses and no others (SPEC 5.2.47)
-            record["outside"] = [{"text": o.text, "base": o.base} for o in outside]
+            parts = [{"text": o.text, "base": o.base} | ({"origin": o.origin} if o.origin else {}) for o in outside]
+            record["outside"] = parts
         self.account.vault.append(path(self.account, self.topic), json.dumps(record, ensure_ascii=False).encode())
         return handle
 
@@ -175,7 +176,7 @@ async def result_read(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult(f"{handle} isn't kept. Get it again with the tool that made it.", error=True)
     text = str(record.get("text", ""))
     parts = [p for p in record.get("outside") or [] if isinstance(p, dict)]
-    outside = [Outside(str(p.get("text", "")), str(p.get("base", ""))) for p in parts]
+    outside = [Outside(str(p.get("text", "")), str(p.get("base", "")), str(p.get("origin", ""))) for p in parts]
     find = str(args.get("find", "")).strip()
     if find:
         found = _matching(text, find)

@@ -52,6 +52,8 @@ def load(account, topic: int) -> Grants:
         grants.opened_hosts.add(str(host))
     for url in data.get("shown") or []:
         grants.seen_urls.note(str(url))
+    for url in data.get("mail") or []:
+        grants.mail_urls.note(str(url))
     grants.short_urls.update(data.get("short") or {})
     _LIVE[(account.id, topic)] = grants
     return grants
@@ -63,11 +65,14 @@ def save(account, topic: int, grants: Grants) -> None:
         return
     seen = grants.seen_urls
     shown = list(seen.urls.values())[-MAX_SHOWN:] if isinstance(seen, addresses.Seen) else []
+    mail = grants.mail_urls
+    from_mail = list(mail.urls.values())[-MAX_SHOWN:] if isinstance(mail, addresses.Seen) else []
     hosts = grants.opened_hosts
     opened = hosts.newest(MAX_OPENED) if isinstance(hosts, Hosts) else sorted(hosts)
     data = {
         "allowed": sorted(grants.allowed),
         "shown": shown,
+        "mail": from_mail,
         "short": dict(list(grants.short_urls.items())[-MAX_SHORT:]),
         "opened": opened[-MAX_OPENED:],
     }

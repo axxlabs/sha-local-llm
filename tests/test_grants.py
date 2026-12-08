@@ -461,3 +461,15 @@ def test_opened_hosts_keep_the_newest_in_the_order_opened(accounts):
     assert len(kept) == grants.MAX_OPENED and kept[-1] == "h000.example" and kept[0] == "h002.example"
     restart()
     assert list(grants.load(fe, n).opened_hosts.order) == kept
+
+
+def test_addresses_from_emails_are_kept_apart_from_run_to_run(accounts):
+    """An email's address asks in every run of its topic, not only the one that read it (SPEC §5.2)."""
+    fe = person(accounts)
+    n = topics.new(fe)
+    held = grants.load(fe, n)
+    held.mail_urls.note(SHOWN)
+    grants.save(fe, n, held)
+    restart()
+    again = grants.load(fe, n)
+    assert addresses.key(SHOWN) in again.mail_urls and addresses.key(SHOWN) not in again.seen_urls

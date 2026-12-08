@@ -20,6 +20,7 @@ def test_every_card_says_why_in_code():
         (Action("search", "google.com", "https://www.google.com/search?q=x"), plain, "search"),
         (Action("open", "x.com", "https://x.com/"), plain, "open"),
         (Action("open", "x.com", "https://x.com/a?d=1"), plain, "address"),  # nothing showed it: the person's
+        (Action("open", "x.com", "https://x.com/c?t=1"), Facts(mail={("x.com", "/c", (("t", "1"),), ())}), "mail"),
         (Action("other", "x.com"), plain, "other"),
         (Action("other", "x.com", what="commit"), plain, "commit"),
     ]
@@ -47,15 +48,17 @@ def test_every_card_says_why_in_code():
 
 def test_an_html_emails_links_keep_their_addresses():
     """Seen: a cancel button in an HTML-only email lost its address, and the model made one up."""
-    from sha_local.tools.mail import _html_text
+    from sha_local.tools.mail import _html_text, links
 
     html = (
         '<p>Need to change plans? <a class="btn" href="https://www.sevenrooms.com/direct/cancel-reservation/ah'
         'NzfX?lang=en&amp;x=1"><span>Cancel reservation</span></a></p><p><a href="mailto:a@b.com">Email us</a></p>'
     )
     text = _html_text(html)
-    assert "Cancel reservation (https://www.sevenrooms.com/direct/cancel-reservation/ahNzfX?lang=en&x=1)" in text
-    assert "Email us" in text and "mailto" not in text
+    assert "Cancel reservation" in text and "Email us" in text and "mailto" not in text and "https" not in text
+    assert links([html]) == [
+        ("Cancel reservation", "https://www.sevenrooms.com/direct/cancel-reservation/ahNzfX?lang=en&x=1")
+    ]
 
 
 @pytest.mark.made_up_rule

@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..approvals import MAX_VALUE, Decision, Field
 from ..items import Image
@@ -29,7 +30,7 @@ from ..policy.chats import user_driven
 from ..policy.gate import Action, Facts, Verdict, decide, explain
 from ..policy.urls import check_url, host_of
 from . import trust
-from .registry import ToolContext, ToolResult
+from .registry import MAIL, ToolContext, ToolResult
 
 STOPPED = "This wasn't done: the user stopped it."
 STOPPED_FOR_MESSAGE = "This wasn't done: the user didn't allow it."
@@ -38,7 +39,7 @@ MESSAGE_FOLLOWS = "They sent a new message instead: read it before you go on."
 
 def facts(ctx: ToolContext) -> Facts:
     open_any = ctx.account is not None and trust.opens_any(ctx.account)
-    return Facts(shown=ctx.task.seen_urls, opened=ctx.task.opened_hosts, open_any=open_any)
+    return Facts(shown=ctx.task.seen_urls, opened=ctx.task.opened_hosts, mail=ctx.task.mail_urls, open_any=open_any)
 
 
 def allow_key(action: Action) -> str:
@@ -73,7 +74,8 @@ def check(ctx: ToolContext, action: Action, tool: str, card: bool = False) -> Ve
     """The gate's verdict, then the person's choices: where it goes trusted enough in Security (SPEC §5.7), or
     "always" in this topic, runs without asking. Every card that comes up is counted for Security, shown or not.
     A run because of trust or an "always" is audited (the tool and what it covers, never the values). `card`:
-    the action always shows its card, whatever the trust and the grants (text a reader could not read)."""
+    the action always shows its card, whatever the trust and the grants (text a reader could not read). An address
+    only an email showed always shows its card too (SPEC §5.2)."""
     verdict = decide(action, facts(ctx))
     if verdict.why == "open_any" and ctx.account is not None:
         ctx.account.audit({"open_any": action.site or "", "tool": tool})
@@ -83,7 +85,7 @@ def check(ctx: ToolContext, action: Action, tool: str, card: bool = False) -> Ve
     places = trust.dests(action)
     if ctx.account is not None and places:
         trust.seen(ctx.account, places)
-    if card:
+    if card or verdict.why == MAIL:
         return verdict
     key = allow_key(action)
     if ctx.account is not None and trust.trusted(ctx.account, places):
@@ -253,6 +255,11 @@ async def open_address(
         if len(url) > MAX_VALUE:  # a card shows the whole address, or none
             return url, verdict, ToolResult(TOO_LONG, error=True)
         action = decided(action, verdict)
+        if verdict.why == MAIL:  # no tick: a link from an email asks every time
+            fields = [Field("Address", url, "info"), Field("Site", urlsplit(url).hostname or "", "info")]
+            why = explain(MAIL, action.site)
+            _, refused = await ask(ctx, "action", FROM_MAIL, fields, why=why)
+            return url, verdict, refused
         title, fields = f"Open {action.site}?", [Field("Address", url, "info")]
         why = explain(verdict.why, action.site)
         covers = THIS_ADDRESS if action.what == "address" else action.site  # named on the tick
@@ -262,6 +269,7 @@ async def open_address(
     return url, verdict, None
 
 
+FROM_MAIL = "Open link from email?"
 SEARCH_INSTEAD = "Not opened: that's a search engine's results page. Search with web_search instead."
 TOO_LONG = f"Not opened: address over {MAX_VALUE:,} characters."
 THIS_ADDRESS = "this address"

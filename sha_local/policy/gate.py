@@ -46,6 +46,7 @@ class Facts:
 
     shown: set[tuple] = field(default_factory=set)  # addresses shown in the topic (addresses.key)
     opened: set[str] = field(default_factory=set)  # hosts opened in the topic, "www." left off
+    mail: set[tuple] = field(default_factory=set)  # addresses an email showed (addresses.key)
     open_any: bool = False  # Security's "Open websites to read without asking" (SPEC §5.7.8)
 
 
@@ -83,7 +84,8 @@ def decide(a: Action, f: Facts) -> Verdict:
 
 def opening(a: Action, f: Facts) -> Verdict:
     """Opening an address (SPEC §5.2.24-32, §5.2.61-66), one rule: a search engine's results page is a search, done
-    with web_search; an address the task was shown opens; for a bare address (no query, no fragment) of a page
+    with web_search; an address the task was shown opens; one only an email showed is the person's to open, every
+    time (card "mail": an email can lead to a fake site); for a bare address (no query, no fragment) of a page
     shown with one, the latest shown address of that page opens instead, as a click on its link would; a home page
     opens on a host already opened in the task. Past those, Security's "Open websites to read without asking"
     opens any address up to a card field's length: an open is a GET, never a form. Otherwise one nothing showed,
@@ -93,6 +95,8 @@ def opening(a: Action, f: Facts) -> Verdict:
         return Verdict("refuse", "search")
     if addresses.key(a.url) in f.shown:
         return Verdict("run")
+    if addresses.key(a.url) in f.mail:
+        return Verdict("card", "mail")
     made_up = addresses.made_up(a.url, f.shown)
     if made_up and (shown := addresses.shown_for(a.url, f.shown)):
         return Verdict("run", url=shown)
@@ -120,6 +124,8 @@ WHY = {
     "open": "This opens {site}, a site new to this topic. Check that it is the expected site." + OPEN_HINT,
     "address": "No page or message in this topic showed this address. Its path and query go to the site and can "
     "carry data: check them for private text." + OPEN_HINT,
+    "mail": "This address came from an email. Emails can lead to fake sites: check the site is the expected one. "
+    "Links from emails always ask.",
     "commit": "This button can buy, book, send, delete or confirm on {site}. Check what it does." + TRUST_HINT,
     "other": "sha does not know yet what this action sends out. Check the details: nothing private goes out.",
 }

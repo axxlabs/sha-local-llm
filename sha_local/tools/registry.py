@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .. import logs
@@ -25,6 +25,7 @@ from ..policy import addresses
 from .scopes import TaskState, redact
 
 __all__ = [
+    "MAIL",
     "Outside",
     "Registry",
     "TaskState",
@@ -40,6 +41,9 @@ __all__ = [
 log = logging.getLogger("sha.tools")
 
 
+MAIL = "mail"  # an Outside part's origin: an email
+
+
 @dataclass(frozen=True)
 class Outside:
     """Text a tool got from outside (a page, a search, an email, a file, an event), as it came, and the page address
@@ -48,6 +52,9 @@ class Outside:
 
     text: str
     base: str = ""
+    # "mail": from an email (its text, its links). Its addresses are never shown ones: opening one always asks
+    # (SPEC §5.2). "": a page, a search, a file, an event, a chat.
+    origin: str = ""
 
 
 @dataclass
@@ -201,11 +208,12 @@ class Registry:
         if ctx.task.secrets:
             result.text = redact(result.text, ctx.task.secrets)
             result.why = redact(result.why, ctx.task.secrets)
-            result.outside = [Outside(redact(o.text, ctx.task.secrets), o.base) for o in result.outside]
+            result.outside = [replace(o, text=redact(o.text, ctx.task.secrets)) for o in result.outside]
         if not result.error:
             # The one place that records shown addresses: from outside parts only (SPEC 5.2.27, 5.2.46-49)
             for part in result.outside:
-                addresses.remember(ctx.task.seen_urls, part.text, base=part.base)
+                seen = ctx.task.mail_urls if part.origin == MAIL else ctx.task.seen_urls
+                addresses.remember(seen, part.text, base=part.base)
             if line := " ".join(result.did.split()):
                 ctx.task.record.append(redact(f"{name}: {line}", ctx.task.secrets)[:MAX_DID])
         return result

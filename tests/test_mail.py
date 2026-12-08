@@ -96,7 +96,11 @@ class FakeGoogle:
             m = box.get(path.split("/")[2])
             if m is None:
                 return httpx.Response(404)
-            body = base64.urlsafe_b64encode(m["text"].encode()).decode()
+            parts = [
+                {"mimeType": mime, "body": {"data": base64.urlsafe_b64encode(m[k].encode()).decode()}}
+                for k, mime in (("text", "text/plain"), ("html", "text/html"))
+                if k in m
+            ]
             return httpx.Response(
                 200,
                 json={
@@ -108,7 +112,7 @@ class FakeGoogle:
                         "mimeType": "multipart/mixed",
                         "headers": [{"name": k, "value": v} for k, v in m["headers"].items()],
                         "parts": [
-                            {"mimeType": "text/plain", "body": {"data": body}},
+                            {"mimeType": "multipart/alternative", "parts": parts},
                             {"mimeType": "application/pdf", "filename": "menu.pdf", "body": {}},
                         ],
                     },
@@ -512,3 +516,122 @@ async def test_each_tool_uses_only_the_permissions_given_and_says_which_is_missi
     draft = await mail.email_draft({"to": "a@example.com", "body": "hi"}, ctx)
     assert draft.error and "draft and send email" in draft.text and "Gmail ticked" in draft.text
     assert gapi.services(gapi.connections(fe)[0]) == ["gmail"]
+
+
+# ---- links in emails: listed, and opening one always asks (SPEC §5.2, §5.5)
+
+CANCEL = "https://bookings.example/manage/cancel?booking=FB1234&token=" + "a" * 60
+
+
+def mail_with(monkeypatch, html: str, text: str | None = "Your booking is confirmed. Manage it online.") -> None:
+    m = {
+        "threadId": "t9",
+        "snippet": "Booking",
+        "headers": {"From": "Bistro <hello@bistro.example>", "To": "fe@example.com", "Subject": "Booked"},
+        "html": html,
+        **({"text": text} if text is not None else {}),
+    }
+    monkeypatch.setitem(MAILBOXES["at-fe"], "m9fe0009", m)
+
+
+def listed(text: str) -> list[str]:
+    return text.split("\nLinks:\n", 1)[1].splitlines() if "\nLinks:\n" in text else []
+
+
+async def test_a_two_part_emails_links_are_listed_from_its_html(google, two, config, monkeypatch):
+    """Seen: the plain part had no addresses, the cancel button's was only in the HTML part, and it was lost."""
+    mail_with(monkeypatch, f'<p>Booked.</p><a href="{CANCEL.replace("&", "&amp;")}"><b>Cancel booking</b></a>')
+    ctx = ctx_for(two[0], config)
+    read = await call("email_read", {"id": "m9fe0009"}, ctx)
+    assert "Your booking is confirmed" in read.text and "Booked." not in read.text  # the plain part's words
+    (line,) = listed(read.text)
+    short = line.removeprefix("[1] Cancel booking: ")
+    assert short.startswith("https://bookings.example/manage/cancel?booking=FB1234") and len(short) < len(CANCEL)
+    assert ctx.task.short_urls[short] == CANCEL
+    assert addresses_key(CANCEL) in ctx.task.mail_urls and addresses_key(CANCEL) not in ctx.task.seen_urls
+
+
+def addresses_key(url: str):
+    from sha_local.policy.addresses import key
+
+    return key(url)
+
+
+async def test_an_html_only_emails_links_are_listed_not_inline(google, two, config, monkeypatch):
+    mail_with(monkeypatch, '<p>Hi</p><a href="https://bistro.example/menu">See the menu</a>', text=None)
+    read = await call("email_read", {"id": "m9fe0009"}, ctx_for(two[0], config))
+    assert "See the menu" in read.text.split("\nLinks:\n")[0] and "(https://" not in read.text
+    assert listed(read.text) == ["[1] See the menu: https://bistro.example/menu"]
+
+
+async def test_the_link_list_drops_mailto_tel_images_and_repeats_and_stops_at_30(google, two, config, monkeypatch):
+    html = (
+        '<a href="mailto:a@bistro.example">Write</a><a href="tel:+441234">Call</a>'
+        '<a href="https://track.example/open"><img src="https://track.example/p.gif" width="1"></a>'
+        '<a href="https://bistro.example/a">A</a><a href="https://BISTRO.example/a/">A again</a>'
+        + "".join(f'<a href="https://bistro.example/p{n}">Page {n}</a>' for n in range(40))
+    )
+    mail_with(monkeypatch, html)
+    read = await call("email_read", {"id": "m9fe0009"}, ctx_for(two[0], config))
+    lines = listed(read.text)
+    assert lines[0] == "[1] A: https://bistro.example/a" and len(lines) == 31
+    assert lines[-1] == "(11 more links not listed)"
+    assert not any(w in read.text for w in ("mailto", "tel:", "track.example", "A again"))
+
+
+async def test_a_link_past_the_cut_is_still_listed(google, two, config, monkeypatch):
+    far = "x " * (mail.MAX_READ // 2 + 100)
+    mail_with(monkeypatch, f'<p>{far}</p><a href="https://bistro.example/late">Late link</a>', text=far)
+    read = await call("email_read", {"id": "m9fe0009"}, ctx_for(two[0], config))
+    assert "email cut to fit" in read.text and listed(read.text) == ["[1] Late link: https://bistro.example/late"]
+
+
+async def read_then_open(two, config, monkeypatch, answer: Decision, url: str | None = None):
+    from sha_local.tools import guard
+
+    mail_with(
+        monkeypatch, f'<a href="{CANCEL.replace("&", "&amp;")}">Cancel booking</a>', "See https://bistro.example/x"
+    )
+    approvals = FakeApprovals(answer)
+    ctx = ctx_for(two[0], config, approvals)
+    read = await call("email_read", {"id": "m9fe0009"}, ctx)
+    short = listed(read.text)[0].removeprefix("[1] Cancel booking: ")
+    got = await guard.open_address(ctx, url or short, "fetch_url")
+    return ctx, approvals, got
+
+
+async def test_opening_a_link_from_an_email_always_asks(google, two, config, monkeypatch):
+    """Open any on and the site trusted: a link from an email still asks, with its whole address and real host,
+    and the shortened address opens the real one."""
+    from sha_local import actions
+    from sha_local.tools import trust
+
+    fe = two[0]
+    _, approvals, (opened, verdict, refused) = await read_then_open(two, config, monkeypatch, Decision(True, []))
+    assert refused is None and opened == CANCEL and verdict.why == "mail"
+    card = approvals.asked[0]
+    assert card.title == "Open link from email?" and "email" in card.why
+    assert card.fields == [("Address", CANCEL, "info"), ("Site", "bookings.example", "info")]
+    actions.set_opens_any(fe, True, via="security")
+    assert trust.set_level(fe, "site:bookings.example", "post")
+    for url in (None, "https://bistro.example/x"):  # a listed link, and an address in the email's text
+        _, approvals, (_, verdict, refused) = await read_then_open(two, config, monkeypatch, Decision(True, []), url)
+        assert refused is None and verdict.why == "mail" and len(approvals.asked) == 1, url
+
+
+async def test_a_link_from_an_email_has_no_always_tick(google, two, config, monkeypatch):
+    from sha_local.tools import guard
+
+    ctx, approvals, (_, _, refused) = await read_then_open(two, config, monkeypatch, Decision(True, [], always=True))
+    assert refused is None and approvals.asked and not approvals.asked[0].always_for and not ctx.task.allowed
+    _, _, refused = await guard.open_address(ctx, CANCEL, "fetch_url")  # asks again: declined by the fake
+    assert refused is not None and len(approvals.asked) == 2
+
+
+async def test_a_link_a_page_showed_too_opens_as_any_shown_one(google, two, config, monkeypatch):
+    from sha_local.tools import guard
+
+    ctx, approvals, _ = await read_then_open(two, config, monkeypatch, Decision(False, reason="declined"))
+    ctx.task.seen_urls.note(CANCEL)  # a page showed it as well
+    _, verdict, refused = await guard.open_address(ctx, CANCEL, "fetch_url")
+    assert refused is None and verdict.outcome == "run" and len(approvals.asked) == 1
