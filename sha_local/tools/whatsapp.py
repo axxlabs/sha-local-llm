@@ -37,8 +37,9 @@ MAX_SCREENS = 15  # of the chat list, looking for a chat
 READ_SCREENS = 10  # of a chat, scrolling up for older messages
 DEFAULT_COUNT, MAX_COUNT = 20, 50
 MAX_TEXT = 4000
-OPEN_WAIT_MS = 10000  # for a clicked chat to open
-TIMEOUT = 120  # seconds for one piece of harness code: the list is scrolled at a person's pace
+OPEN_WAIT_MS = 500  # for a clicked chat to name itself (SPEC §3.4.121)
+OPEN_POLL_MS = 80
+TIMEOUT = 120  # seconds for one piece of harness code
 
 NOT_LINKED = (
     "WhatsApp Web isn't linked to the user's phone in this browser. Follow the whatsapp skill's linking steps with "
@@ -67,14 +68,14 @@ LOAD = (
     "return JSON.stringify({ state: 'loading' }); }"
 )
 
-# Mouse to a point in steps, as a person moves it (tools/human.py does the same for elements).
+# Mouse to a point in steps, as a fast person moves it (tools/human.py does the same for elements, SPEC §3.4.123).
 _MOVE = (
     "const move = async (x, y) => { "
     "await page.mouse.move(x + (Math.random() - 0.5) * 30, y + (Math.random() - 0.5) * 12, "
-    "{ steps: 8 + Math.floor(Math.random() * 10) }); "
-    "await page.waitForTimeout(40 + Math.floor(Math.random() * 80)); "
-    "await page.mouse.move(x, y, { steps: 4 + Math.floor(Math.random() * 5) }); "
-    "await page.waitForTimeout(60 + Math.floor(Math.random() * 160)); }; "
+    "{ steps: 5 + Math.floor(Math.random() * 5) }); "
+    "await page.waitForTimeout(20 + Math.floor(Math.random() * 40)); "
+    "await page.mouse.move(x, y, { steps: 2 + Math.floor(Math.random() * 3) }); "
+    "await page.waitForTimeout(30 + Math.floor(Math.random() * 60)); }; "
 )
 
 
@@ -91,7 +92,13 @@ def find_code(chat: str, screens: int = MAX_SCREENS) -> str:
         + _MOVE
         + "const box = await pane.boundingBox(); if (!box) return JSON.stringify({ error: 'no chat list' }); "
         "await move(box.x + box.width / 2, box.y + box.height / 2); "
-        "await pane.evaluate((el) => { el.scrollTop = 0; }); await page.waitForTimeout(500); "
+        # A wheel turn scrolls after it returns: wait until the list has moved and stopped (SPEC §3.4.122)
+        "const settled = async (before) => { let last = before; "
+        "for (const until = Date.now() + 600; Date.now() < until; ) { await page.waitForTimeout(40); "
+        "const t = await pane.evaluate((el) => el.scrollTop); if (t !== before && t === last) return t; "
+        "last = t; } return last; }; "
+        "await pane.evaluate((el) => { el.scrollTop = 0; }); "
+        "await page.waitForTimeout(60 + Math.floor(Math.random() * 80)); "
         "const near = new Set(); "
         f"for (let i = 0; i < {int(screens)}; i++) {{ "
         "const rows = await pane.evaluate((el) => { const top = el.getBoundingClientRect(); "
@@ -108,16 +115,16 @@ def find_code(chat: str, screens: int = MAX_SCREENS) -> str:
         "return JSON.stringify({ title: hit.title }); } "
         "const before = await pane.evaluate((el) => el.scrollTop); "
         "await page.mouse.wheel(0, Math.floor(box.height * (0.7 + Math.random() * 0.2))); "
-        "await page.waitForTimeout(400 + Math.floor(Math.random() * 500)); "
-        "if ((await pane.evaluate((el) => el.scrollTop)) === before) break; } "
+        "if ((await settled(before)) === before) break; "
+        "await page.waitForTimeout(60 + Math.floor(Math.random() * 100)); } "
         "await pane.evaluate((el) => { el.scrollTop = 0; }); "
         "return JSON.stringify({ near: Array.from(near).slice(0, 10) }); }"
     )
 
 
 def opened_code(chat: str, wait_ms: int = OPEN_WAIT_MS) -> str:
-    """The open chat's names: its header's and its message box's label ("Type a message to Sam"), waited for until
-    either names the chat wanted (a chat opens slowly while WhatsApp Web is still loading its messages)."""
+    """The open chat's names: its header's and its message box's label ("Type a message to Sam"), read again until
+    either names the chat wanted, for `wait_ms` at most."""
     return (
         "async (page) => { "
         f"const want = JSON.parse({_literal(chat)}); "
@@ -132,7 +139,7 @@ def opened_code(chat: str, wait_ms: int = OPEN_WAIT_MS) -> str:
         "const named = (n) => { const m = n.box.match(/^\\s*type a message to (.+?)\\s*$/i); "
         "return norm(n.header) === norm(want) || (m && norm(m[1]) === norm(want)); }; "
         f"const until = Date.now() + {int(wait_ms)}; let n = await read(); "
-        "while (!named(n) && Date.now() < until) { await page.waitForTimeout(400); n = await read(); } "
+        f"while (!named(n) && Date.now() < until) {{ await page.waitForTimeout({OPEN_POLL_MS}); n = await read(); }} "
         "return JSON.stringify(n); }"
     )
 
@@ -279,7 +286,10 @@ async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str
     now = await opened(session, found["title"])
     if _norm(now) != _norm(found["title"]):
         return ToolResult(
-            FAILED.format(what=f"the chat that opened is “{now or 'none'}”, not “{chats.clean(found['title'])}”"),
+            FAILED.format(
+                what=f"half a second after the click the chat shown is “{now or 'none'}”, not "
+                f"“{chats.clean(found['title'])}”"
+            ),
             error=True,
         )
     return session, now

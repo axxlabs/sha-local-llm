@@ -50,10 +50,10 @@ def _move(target: str, rng: random.Random) -> str:
         f"{{ const b = await {target}.boundingBox({{ timeout: 3000 }}).catch(() => null); "
         "if (b) { const x = b.x + b.width / 2, y = b.y + b.height / 2; "
         f"await page.mouse.move(x + b.width * {rng.uniform(-0.3, 0.3):.3f}, "
-        f"y + b.height * {rng.uniform(-0.3, 0.3):.3f}, {{ steps: {rng.randint(8, 18)} }}); "
-        f"await page.waitForTimeout({rng.randint(40, 120)}); "
-        f"await page.mouse.move(x, y, {{ steps: {rng.randint(4, 9)} }}); "
-        f"await page.waitForTimeout({rng.randint(60, 220)}); }} }} "
+        f"y + b.height * {rng.uniform(-0.3, 0.3):.3f}, {{ steps: {rng.randint(5, 9)} }}); "
+        f"await page.waitForTimeout({rng.randint(20, 60)}); "
+        f"await page.mouse.move(x, y, {{ steps: {rng.randint(2, 4)} }}); "
+        f"await page.waitForTimeout({rng.randint(30, 90)}); }} }} "
     )
 
 
@@ -76,14 +76,15 @@ def code(site: str, box: str, text: str, check: str = "", rng: random.Random | N
         + "await box.click({ timeout: 5000 }); "
         "const clear = async () => { await box.focus(); await page.keyboard.press('ControlOrMeta+A'); "
         "await page.keyboard.press('Backspace'); }; " + "await clear(); "
-        f"await page.waitForTimeout({rng.randint(200, 500)}); "
+        f"await page.waitForTimeout({rng.randint(40, 120)}); "
         "await box.evaluate((el, t) => { el.focus(); const data = new DataTransfer(); "
         "data.setData('text/plain', t); el.dispatchEvent(new ClipboardEvent('paste', "
         "{ clipboardData: data, bubbles: true, cancelable: true })); }, text); "
-        "await page.waitForTimeout(300); "
+        # The Send button shows once the box has text: waited for, 1 s at most
         f"const send = {SEND_BUTTON[site]}; "
+        "await send.waitFor({ state: 'visible', timeout: 1000 }).catch(() => null); "
         "if (!(await send.count())) { await clear(); return JSON.stringify({ error: 'no send button' }); } "
-        f"await page.waitForTimeout({rng.randint(200, 500)}); "
+        f"await page.waitForTimeout({rng.randint(40, 120)}); "
         + _move("send", rng)
         + "await send.click({ timeout: 5000 }); "
         "return JSON.stringify({ clicked: true }); }"

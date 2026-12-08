@@ -297,3 +297,27 @@ async def test_a_page_titled_as_whatsapp_is_never_used_as_whatsapp(accounts, con
     got = await whatsapp.whatsapp_send({"chat": "Sam", "text": "hi"}, ctx_with(accounts, config, wa, approved))
     assert got.error and "isn't on it" in got.text
     assert wa.typed == [] and approved.asked == []
+
+
+async def test_a_chat_that_doesnt_name_itself_in_half_a_second_is_not_used(accounts, config):
+    """The click is waited on for half a second, read several times, and never tried again (SPEC §3.4.121)."""
+
+    class Slow(FakeWhatsApp):
+        async def call(self, name, args, timeout=90):
+            r = await super().call(name, args, timeout)
+            if "const named" in args.get("code", "") and self.open:
+                return result({"header": "Meta AI", "box": ""})  # the chat before, still shown
+            return r
+
+    wa = Slow()
+    got = await whatsapp.whatsapp_send({"chat": "Sam", "text": "hi"}, ctx_with(accounts, config, wa))
+    assert got.error and "half a second" in got.text and "“Meta AI”" in got.text and wa.typed == []
+    waits = [c for c in wa.codes if "const named" in c]
+    assert "Date.now() + 500;" in waits[-1] and whatsapp.OPEN_WAIT_MS // whatsapp.OPEN_POLL_MS >= 4
+    assert sum("await settled(" in c for c in wa.codes) == 1  # found and clicked once, not again
+
+
+def test_the_chat_list_is_read_once_it_has_stopped_moving_after_a_wheel_turn():
+    """A wheel turn scrolls after it returns: the list is read when it has moved and stopped (SPEC §3.4.122)."""
+    code = whatsapp.find_code("Sam")
+    assert "page.mouse.wheel(" in code and "await settled(before)" in code
