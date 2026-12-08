@@ -497,27 +497,25 @@ async def test_a_chat_message_with_new_lines_goes_as_one_message(setup, llm, cha
     assert sent.startswith("Hi Sam\nline two\nline three\n\nafter a blank\nend") and "\r" not in sent
     assert "browser_type" not in ctx.calls  # never the browser's own typing, where each new line is Enter
     pasted = next(c for c in ctx.codes if "ClipboardEvent('paste'" in c)
-    assert "insertText" in pasted and not re.search(r"press\('(?:Shift\+)?Enter'\)", pasted)
+    assert "insertText" not in pasted and not re.search(r"press\('(?:Shift\+)?Enter'\)", pasted)
 
 
-async def test_a_paste_the_editor_ignores_goes_in_as_inserted_text(setup, llm, chat, accounts, monkeypatch):
-    monkeypatch.setattr(FakeContext, "editor", {"paste": False, "insert": True, "button": True})
+async def test_a_list_shaped_chat_message_is_pasted_and_sent(setup, llm, chat, accounts):
+    """The editor shows a leading "- " as a bullet; the pasted text goes to Send as it is, with no error."""
     agent, _, fake = setup
     fe = person(accounts)
-    await chat_message(agent, llm, chat, fe, "one\ntwo")
-    assert len(fake.contexts[-1].chat_sent) == 1 and fake.contexts[-1].chat_sent[0].startswith("one\ntwo")
+    await chat_message(agent, llm, chat, fe, "Shopping:\n\n- milk\n- eggs")
+    ctx = fake.contexts[-1]
+    [sent] = ctx.chat_sent
+    assert sent.startswith("Shopping:\n\n- milk\n- eggs")
+    assert any(r.startswith("Sent to ") for r in tool_results(llm))
 
 
 @pytest.mark.parametrize(
     ("editor", "said"),
-    [
-        ({"paste": False, "insert": False, "button": True}, "Not typed: the message box took neither"),
-        ({"paste": True, "insert": True, "button": False}, "Not sent: no Send button"),
-    ],
+    [({"button": False}, "Not sent: no Send button")],
 )
-async def test_a_chat_message_that_cant_be_put_in_or_sent_is_an_error(
-    setup, llm, chat, accounts, monkeypatch, editor, said
-):
+async def test_a_chat_message_with_no_send_button_is_an_error(setup, llm, chat, accounts, monkeypatch, editor, said):
     """Nothing falls back to typing key by key, or to Enter."""
     monkeypatch.setattr(FakeContext, "editor", editor)
     agent, _, fake = setup

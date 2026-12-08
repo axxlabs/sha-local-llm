@@ -52,9 +52,9 @@ SUBMITTED = "await page.keyboard.press('Enter'); return 'ok'; }"
 class FakeContext:
     open_chat = "Sam"  # the chat open on WhatsApp Web (policy/chats.py)
     linkedin_chat = ""  # the conversation around LinkedIn's message box ("": none read)
-    # A chat's message box (tools/chat_send.py): whether it takes a paste, an inserted text, and has a Send button.
-    # Enter there sends: every Enter typed is one message.
-    editor: ClassVar[dict] = {"paste": True, "insert": True, "button": True}
+    # A chat's message box (tools/chat_send.py): whether it has a Send button. Enter there sends: every Enter typed
+    # is one message.
+    editor: ClassVar[dict] = {"button": True}
     title = ""  # the page's title, in its tab line and its result text: the page writes it
 
     def __init__(self) -> None:
@@ -122,13 +122,11 @@ class FakeContext:
         if re.search(r"press\('(?:Shift\+)?Enter'\)|insertLineBreak", code):  # Enter sends here
             self.chat_sent.extend(text.split("\n"))
             return {"error": "a key pressed"}
-        if not (self.editor["paste"] or (self.editor["insert"] and "execCommand('insertText'" in code)):
-            return {"error": "not typed"}
         if not self.editor["button"]:
             return {"error": "no send button"}
         self.fields[ref] = text
         self.chat_sent.append(text)
-        return {"sent": text, "how": "paste" if self.editor["paste"] else "insertText"}
+        return {"sent": text}
 
     def submitted(self, ref: str) -> None:
         """A sign-in form sent: the next step, or the site's home page signed in."""

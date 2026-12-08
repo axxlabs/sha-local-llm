@@ -276,7 +276,7 @@ async def send_chat(session, args: dict, action, ctx: ToolContext) -> ToolResult
         log.warning("chat send: %s", type(e).__name__)
         return ToolResult(NO_PASTE, error=True)
     if err := str(got.get("error") or ""):
-        return ToolResult(f"{'Not typed' if err == 'not typed' else 'Not sent'}: {chat_send.why(err)}.", error=True)
+        return ToolResult(f"Not sent: {chat_send.why(err)}.", error=True)
     if not chat_send.shown_as_sent(str(got.get("sent") or ""), text):
         return ToolResult(
             f"Put in and Send clicked, but it doesn't show as sent on {action.site} yet. Check the chat before saying "

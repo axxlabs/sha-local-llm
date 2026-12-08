@@ -196,24 +196,22 @@ def test_a_message_is_pasted_whole_and_sent_by_the_send_button():
     code = whatsapp.send_code("Sam", "a\r\nb\rc\u2029d")
     text = json.loads(json.loads(code.split("const text = JSON.parse(", 1)[1].split("); ", 1)[0]))
     assert text == "a\nb\nc\nd"
-    assert "ClipboardEvent('paste'" in code and "execCommand('insertText'" in code
+    assert "ClipboardEvent('paste'" in code and "insertText" not in code and "innerText ||" not in code
     assert "Enter" not in code and "keyboard.type" not in code
     assert 'data-icon=\\"send\\"' in json.dumps(code) and "await send.click(" in code
     assert "type a message to" in code  # the box must be the chat's
 
 
-async def test_a_message_the_box_doesnt_take_is_not_sent(accounts, config):
-    class Refusing(FakeWhatsApp):
-        async def call(self, name, args, timeout=90):
-            if name == "browser_run_code_unsafe" and "ClipboardEvent" in args["code"]:
-                self.codes.append(args["code"])
-                return result({"error": "not typed"})
-            return await super().call(name, args, timeout)
-
-    wa = Refusing()
-    ok = FakeApprovals(Decision(True, values=["hi\nthere", "Sam"]))
-    got = await whatsapp.whatsapp_send({"chat": "Sam", "text": "hi"}, ctx_with(accounts, config, wa, ok))
-    assert got.error and "took neither the paste nor the inserted text; nothing was sent" in got.text and not got.did
+async def test_a_list_shaped_message_is_pasted_and_sent_as_it_is(accounts, config):
+    """The editor shows a leading "- " as a bullet; the text pasted is the text sent, with no other way in."""
+    fe = person(accounts)
+    text = "Shopping:\n\n- milk\n- eggs\n" + messages.signature(fe.label, "chat")
+    wa = FakeWhatsApp()
+    ok = FakeApprovals(Decision(True, values=[text, "Sam"]))
+    got = await whatsapp.whatsapp_send({"chat": "Sam", "text": "list"}, ctx_with(accounts, config, wa, ok))
+    assert not got.error and wa.typed == [text] and got.did.startswith("Sent a WhatsApp message to Sam")
+    [code] = [c for c in wa.codes if "ClipboardEvent('paste'" in c]
+    assert "insertText" not in code and "await send.click(" in code
 
 
 async def test_a_message_that_doesnt_show_as_sent_isnt_called_sent(accounts, config):

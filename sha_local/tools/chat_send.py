@@ -4,10 +4,9 @@
 Send button clicked. No Enter key, for a new line or to send: on WhatsApp Web Enter sends or makes a new line by the
 person's own setting, so a message typed key by key went as one message per line (seen 2026-12-08).
 
-The paste is one synthetic `paste` event holding the text. If the editor ignores it, the text goes in as one
-`insertText` edit; if that fails too, nothing is sent and the box is emptied. The box is read back after each.
-Fixed code, run through `browser_run_code_unsafe` (a tool the model can't call): only the text, as a JSON string
-literal, and harness-made values go in. Used by `whatsapp_send` and by `browser_type` into a chat's message box.
+The box is emptied, then the text goes in as one synthetic `paste` event; nothing else puts text in. Fixed code,
+run through `browser_run_code_unsafe` (a tool the model can't call): only the text, as a JSON string literal, and
+harness-made values go in. Used by `whatsapp_send` and by `browser_type` into a chat's message box.
 """
 
 from __future__ import annotations
@@ -84,8 +83,6 @@ def code(site: str, box: str, text: str, check: str = "", rng: random.Random | N
         + check
         + _move("box", rng)
         + "await box.click({ timeout: 5000 }); "
-        "const read = () => box.evaluate((el) => (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') ? el.value "
-        ": (el.innerText || el.textContent || '')); "
         "const clear = async () => { await box.focus(); await page.keyboard.press('ControlOrMeta+A'); "
         "await page.keyboard.press('Backspace'); }; "
         + (_ROWS + "const before = like(await rows()).length; " if whatsapp else "")
@@ -95,14 +92,8 @@ def code(site: str, box: str, text: str, check: str = "", rng: random.Random | N
         "data.setData('text/plain', t); el.dispatchEvent(new ClipboardEvent('paste', "
         "{ clipboardData: data, bubbles: true, cancelable: true })); }, text); "
         "await page.waitForTimeout(300); "
-        "let how = 'paste'; "
-        "if (norm(await read()) !== norm(text)) { how = 'insertText'; await clear(); "
-        "await box.evaluate((el, t) => { el.focus(); document.execCommand('insertText', false, t); }, text); "
-        "await page.waitForTimeout(300); "
-        "if (norm(await read()) !== norm(text)) { await clear(); "
-        "return JSON.stringify({ error: 'not typed' }); } } "
         f"const send = {SEND_BUTTON[site]}; "
-        "if (!(await send.count())) { await clear(); return JSON.stringify({ error: 'no send button', how }); } "
+        "if (!(await send.count())) { await clear(); return JSON.stringify({ error: 'no send button' }); } "
         f"await page.waitForTimeout({rng.randint(200, 500)}); "
         + _move("send", rng)
         + "await send.click({ timeout: 5000 }); "
@@ -111,10 +102,12 @@ def code(site: str, box: str, text: str, check: str = "", rng: random.Random | N
             "let now = like(await rows()); "
             "while (now.length <= before && Date.now() < until) { await page.waitForTimeout(500); "
             "now = like(await rows()); } "
-            "return JSON.stringify({ sent: now.length > before ? now[now.length - 1] : '', how }); }"
+            "return JSON.stringify({ sent: now.length > before ? now[now.length - 1] : '' }); }"
             if whatsapp
-            else "while (norm(await read()) && Date.now() < until) await page.waitForTimeout(500); "
-            "return JSON.stringify({ sent: norm(await read()) ? '' : text, how }); }"
+            else "const read = () => box.evaluate((el) => (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') "
+            "? el.value : (el.innerText || el.textContent || '')); "
+            "while (norm(await read()) && Date.now() < until) await page.waitForTimeout(500); "
+            "return JSON.stringify({ sent: norm(await read()) ? '' : text }); }"
         )
     )
 
@@ -133,7 +126,6 @@ def shown_as_sent(shown: str, text: str) -> bool:
 
 
 WHY = {
-    "not typed": "the message box took neither the paste nor the inserted text; nothing was sent",
     "no send button": "no Send button next to the message box; nothing was sent",
 }
 
