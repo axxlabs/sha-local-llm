@@ -5,21 +5,19 @@ sha offers these models in the app's **Settings → Model** (SPEC §3.2):
 | Model | Files | Least card and RAM | Why |
 |---|---|---|---|
 | **Qwen3.8-27B-UD-IQ3_S** (`qwen3.8-27b`) | 12.0 GB + vision `mmproj-F16` (0.9 GB) | 16 GB, 16 GB | Dense, all 27B per token: most capable (first in our browsing tests), fast only all on the card. 8-bit KV cache (2.3 GB at 64k); ~25 tok/s |
-| **Qwen3.6-35B-A3B-UD-Q4_K_XL** (`qwen3.6-35b`) | 22.4 GB + vision (0.9 GB) | 12 GB, 16 GB | Mixture of experts, 3B active. f16 KV cache (2.7 GB at 128k). `--fit` keeps what fits on the card; on 12 GB ~16 GB of experts run from RAM, mapped from the file |
-| **Qwen3.6-35B-A3B-UD-IQ3_XXS** (`qwen3.6-35b-8gb`) | 13.2 GB + the same vision file | 8 GB, 16 GB | The same model at 3 bits. 8-bit KV cache (0.7 GB at 64k); on 8 GB `--fit` keeps ~2.5 GB of experts on the card, ~8-9 GB in RAM; a 12 GB card keeps ~6.5 GB. Less careful than 4 bits in our browsing tests |
-| **Ternary-Bonsai-2.5-27B-PTQ1_0** (`bonsai-2.5-27b-ptq1`) | 6.0 GB + vision `mmproj-BF16` (0.9 GB) | 12 GB, 16 GB | Prism ML's Qwen3.8 27B retrained to ternary weights. 4-bit KV cache (`q4_0` K and V), 3 GB of the card left free (`fit-target`); on 12 GB all on the card at 64k, 55 of 65 layers at 128k. Offered in the app; `sha init` never picks it |
-| **Qwen3.5-4B-Q4_K_M** (`qwen3.5-4b`) | 2.7 GB + vision `mmproj-F16` (0.7 GB) | 8 GB, 8 GB | Small dense model (unsloth, Apache-2.0), thinks by default. 8-bit KV cache; on 8 GB at 128k `llama-fit-params` gives 5,463 MiB on the card + 865 vision + 1,024 `fit-target`. Loads on Prism ML's llama.cpp (load only checked, 2026-12-08). Offered in the app; `sha init` never picks it |
+| **Ternary-Bonsai-2.5-27B-PTQ1_0** (`bonsai-2.5-27b-ptq1`) | 6.0 GB + vision `mmproj-BF16` (0.9 GB) | 12 GB, 16 GB | Best for very long tasks and coding; most people won't need it. A bit slow on 12 GB, fast with 16 GB. Prism ML's Qwen3.8 27B retrained to ternary weights. 4-bit KV cache (`q4_0` K and V), 3 GB of the card left free (`fit-target`); on 12 GB all on the card at 64k, 55 of 65 layers at 128k. Offered in the app |
+| **Qwen3.5-4B-Q4_K_M** (`qwen3.5-4b`) | 2.7 GB + vision `mmproj-F16` (0.7 GB) | 8 GB, 8 GB | Good all-round model that fits almost any computer; sha is built around it; fast on strong hardware. Small dense model (unsloth, Apache-2.0), thinks by default. 8-bit KV cache; on 8 GB at 128k `llama-fit-params` gives 5,463 MiB on the card + 865 vision + 1,024 `fit-target`. Loads on Prism ML's llama.cpp (load only checked, 2026-12-08). What `sha preflight` and `sha init` pick, on every card |
 
 The context is the household's (Settings → Model → Context, SPEC §3.2.40-47): 64k or 128k for every model,
 one slot, so one request holds all of it. `sha install` writes each preset at both (`<id>` and `<id>-128k`); a
 change loads the other preset when no task runs. `fit` decides what stays on the card: at 128k a smaller card
 keeps fewer layers, and those in RAM are slow.
 
-The app names each model after its file. `sha preflight` and `sha init` pick the first of these (best first) the
-card and RAM allow (`TIERS`, `MODEL_NEEDS` in `sha_local/models.py`). A bigger card needs no other preset: `--fit`
-puts more on it. `sha install` gives the model server every preset, the household's loaded on start; Settings →
-Model offers what the server lists once its files are here. The
-12 GB preset `qwen3.6-35b-12gb` (2026-12-05) became `qwen3.6-35b`: a saved choice of it means that one.
+The app names each model after its file. `sha preflight` and `sha init` pick Qwen3.5 4B (`TIERS` in
+`sha_local/models.py`); a household with a bigger card picks another in Settings. `sha install` gives the model
+server every preset, the household's loaded on start; Settings → Model offers what the server lists once its files
+are here. A saved choice of a removed preset (`qwen3.6-35b`, `qwen3.6-35b-8gb`, `qwen3.6-35b-12gb`) means
+`qwen3.5-4b` (`RENAMED` in `sha_local/config.py`).
 
 The least card and RAM above are a label, not a block (2026-12-05): Settings → Model says "May be slow on this
 computer" (a smaller card, or the CPU) or "Probably won't fit" (less RAM, or the files bigger than card and RAM
@@ -27,11 +25,6 @@ less 4 GB), and any model may be downloaded. A model chosen is loaded on trial a
 that fails to load, is killed for memory (the model server's `MemoryMax`, RAM less 1 GB) or takes over 4 minutes
 leaves the model before, with "<model> couldn't load on this computer. Back on <model>." `sha models use <id>`
 does the same from the terminal.
-
-Sizing (from the GGUF files): the 35B's experts are 19.7 GB at 4 bits, 11.1 GB at 3 bits; the rest (attention,
-shared expert, embeddings) 2.7 and 2.1 GB. Only 10 of its 40 layers have a KV cache (2 KV heads of 256): ~20 KB
-per token in f16, ~10.6 KB in q8_0. Guessed: compute buffers ~1 GB on the card, ~4 GB of RAM for the desktop, the
-browser and the agent.
 
 Bonsai (`bonsai-2.5-27b-ptq1`), 2026-12-06:
 
@@ -68,6 +61,17 @@ Bonsai (`bonsai-2.5-27b-ptq1`), 2026-12-06:
 Measured on the reference host (RTX 5080 16 GB, 125 GB RAM, Ryzen 7 5700X3D), llama.cpp with `--fit on` and a
 128k context: ~65-80 tok/s generation, ~590 tok/s prompt processing. Qwen overthinks unless `reasoning-budget` is
 capped (1024).
+
+## Qwen3.6 35B-A3B, removed (2026-12-08)
+
+`qwen3.6-35b` (UD-Q4_K_XL, 22.4 GB) and `qwen3.6-35b-8gb` (UD-IQ3_XXS, 13.2 GB), each with a 0.9 GB vision file:
+mixture of experts, 3B active, from 12 GB and 8 GB cards with 16 GB RAM. Removed; Qwen3.5 4B took their place as the
+pick.
+
+Sizing (from the GGUF files): the 35B's experts are 19.7 GB at 4 bits, 11.1 GB at 3 bits; the rest (attention,
+shared expert, embeddings) 2.7 and 2.1 GB. Only 10 of its 40 layers have a KV cache (2 KV heads of 256): ~20 KB
+per token in f16, ~10.6 KB in q8_0. Guessed: compute buffers ~1 GB on the card, ~4 GB of RAM for the desktop, the
+browser and the agent.
 
 Real use on a 12 GB laptop (RTX 5070 Ti Laptop 12 GB, 15 GiB RAM, zram swap), 2026-12-05, from the model server's
 log:

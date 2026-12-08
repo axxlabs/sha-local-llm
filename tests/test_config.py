@@ -18,7 +18,7 @@ def test_every_setting_has_one_default_the_template_the_loader_and_config_agree(
         language="en-GB",
         models_dir="/m",
         device="gpu",
-        model="qwen3.6-35b",
+        model="qwen3.5-4b",
         settings=settings_toml(),
     )
     path = tmp_path / "config.toml"
@@ -207,30 +207,29 @@ def test_the_models_the_household_starts_on_comes_from_the_config(tmp_path, monk
         (tmp_path / "config.toml").write_text(text)
         return Config.load(tmp_path / "config.toml")
 
-    assert load("qwen3.6-35b").llm_model == "qwen3.6-35b"
-    assert load("qwen3.6-35b-12gb").llm_model == "qwen3.6-35b"  # merged into it (2026-12-05): no step on update
-    small = load("qwen3.6-35b-8gb")
-    assert small.llm_model == "qwen3.6-35b-8gb"
-    assert [f.name for f in cli.model_files(small)] == list(cli.MODEL_FILES["qwen3.6-35b-8gb"])  # install, doctor
+    assert load("qwen3.8-27b").llm_model == "qwen3.8-27b"
+    for gone in ("qwen3.6-35b", "qwen3.6-35b-8gb", "qwen3.6-35b-12gb", "qwen3.6-35b-128k", "qwen3.6-35b-8gb-128k"):
+        assert load(gone).llm_model == "qwen3.5-4b", gone  # removed (2026-12-08): no step on update
+    small = load("qwen3.5-4b")
+    assert small.llm_model == "qwen3.5-4b"
+    assert [f.name for f in cli.model_files(small)] == list(cli.MODEL_FILES["qwen3.5-4b"])  # install, doctor
+    assert Config(gateway_url="g", gateway_pin="p").llm_model == "qwen3.5-4b"  # no `[models] model`: the default
 
 
 def test_preflight_picks_the_model_by_card_and_ram(tmp_path, monkeypatch):
-    """SPEC §3.9: the most capable preset the card and RAM allow; a named model is checked as named."""
+    """SPEC §3.9: Qwen3.5 4B when the card and RAM allow it; a named model is checked as named."""
     from sha_local import cli
 
     machine = {"vram": 8188, "ram": 15}  # what an 8 GB card and 16 GB of RAM report
     monkeypatch.setattr(cli, "machine", lambda: (machine["vram"], machine["ram"]))
     for vram, ram, want in (
-        (24564, 125, "qwen3.8-27b"),
-        (16303, 125, "qwen3.8-27b"),
-        (16303, 15, "qwen3.8-27b"),  # all on the card
-        (12282, 125, "qwen3.6-35b"),
-        (12282, 31, "qwen3.6-35b"),
-        (12282, 15, "qwen3.6-35b"),  # 12 GB and 16 GB: the 4-bit runs (measured)
-        (8188, 64, "qwen3.6-35b-8gb"),
-        (8188, 15, "qwen3.6-35b-8gb"),
+        (24564, 125, "qwen3.5-4b"),  # a bigger card too: another is chosen in Settings
+        (16303, 15, "qwen3.5-4b"),
+        (12282, 15, "qwen3.5-4b"),
+        (8188, 15, "qwen3.5-4b"),
+        (8188, 7, "qwen3.5-4b"),
         (6144, 64, None),
-        (8188, 7, None),
+        (8188, 5, None),
     ):
         assert cli.pick_model(vram, ram) == want, (vram, ram)
 
@@ -238,17 +237,17 @@ def test_preflight_picks_the_model_by_card_and_ram(tmp_path, monkeypatch):
         return {label.split(",")[0]: (ok, hard) for label, ok, _, hard in cli.preflight_checks(tmp_path, model, device)}
 
     got = check()
-    assert got["model qwen3.6-35b-8gb"][0] and got["NVIDIA GPU with 8 GB"][0] and got["16 GB of RAM"][0]
-    got = check("qwen3.6-35b")  # named: its card and RAM only warn (it's tried, and falls back)
-    assert got["NVIDIA GPU with 12 GB"] == (False, False) and got["16 GB of RAM"] == (True, False)
+    assert got["model qwen3.5-4b"][0] and got["NVIDIA GPU with 8 GB"][0] and got["8 GB of RAM"][0]
+    got = check("qwen3.8-27b")  # named: its card and RAM only warn (it's tried, and falls back)
+    assert got["NVIDIA GPU with 16 GB"] == (False, False) and got["16 GB of RAM"] == (True, False)
     machine.update(vram=4096, ram=8)  # below the smallest: blocks unless a model is named
     got = check()
     assert got["a model that fits"] == (False, True) and got["NVIDIA GPU with 8 GB"] == (False, False)
-    got = check("qwen3.6-35b-8gb")
-    assert got["model qwen3.6-35b-8gb"] == (True, True) and got["16 GB of RAM"] == (False, False)
+    got = check("bonsai-2.5-27b-ptq1")
+    assert got["model bonsai-2.5-27b-ptq1"] == (True, True) and got["16 GB of RAM"] == (False, False)
     machine.update(vram=0, ram=64)  # no NVIDIA card blocks, unless it runs on the CPU
-    assert check("qwen3.6-35b-8gb")["NVIDIA GPU"] == (False, True)
-    cpu = check("qwen3.6-35b-8gb", "cpu")
+    assert check("qwen3.5-4b")["NVIDIA GPU"] == (False, True)
+    cpu = check("qwen3.5-4b", "cpu")
     assert "NVIDIA GPU" not in cpu and "GPU for containers (CDI)" not in cpu
     disk = next(v for k, v in check().items() if "GB free for the models" in k)
     assert disk[1]  # free disk space blocks
@@ -260,12 +259,11 @@ def test_each_model_is_labelled_for_the_machine_never_blocked():
     from sha_local.models import fit
 
     for vram, ram, device, want in (
-        (16303, 125, "gpu", {"qwen3.8-27b": "fits", "qwen3.6-35b": "fits", "qwen3.6-35b-8gb": "fits"}),
-        (12282, 15, "gpu", {"qwen3.8-27b": "slow", "qwen3.6-35b": "fits", "qwen3.6-35b-8gb": "fits"}),
-        (8188, 15, "gpu", {"qwen3.8-27b": "slow", "qwen3.6-35b": "wont_fit", "qwen3.6-35b-8gb": "fits"}),
-        (8188, 7, "gpu", {"qwen3.8-27b": "wont_fit", "qwen3.6-35b": "wont_fit", "qwen3.6-35b-8gb": "wont_fit"}),
-        (0, 64, "cpu", {"qwen3.8-27b": "slow", "qwen3.6-35b": "slow", "qwen3.6-35b-8gb": "slow"}),
-        (0, 15, "cpu", {"qwen3.8-27b": "wont_fit", "qwen3.6-35b": "wont_fit", "qwen3.6-35b-8gb": "wont_fit"}),
+        (16303, 125, "gpu", {"qwen3.8-27b": "fits"}),
+        (12282, 15, "gpu", {"qwen3.8-27b": "slow"}),
+        (8188, 7, "gpu", {"qwen3.8-27b": "wont_fit"}),
+        (0, 64, "cpu", {"qwen3.8-27b": "slow"}),
+        (0, 15, "cpu", {"qwen3.8-27b": "wont_fit"}),
         (16303, 125, "gpu", {"bonsai-2.5-27b-ptq1": "fits"}),  # 12 GB VRAM + 16 GB RAM
         (12282, 15, "gpu", {"bonsai-2.5-27b-ptq1": "fits"}),
         (8188, 15, "gpu", {"bonsai-2.5-27b-ptq1": "slow"}),

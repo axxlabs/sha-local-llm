@@ -34,7 +34,7 @@ def test_the_model_file_loads_only_for_its_model(accounts, tmp_path, monkeypatch
     monkeypatch.setattr(context, "PROMPTS", prompts)
     context.system_prompt.cache_clear()
     try:
-        base, own = context.system_prompt("qwen3.6-35b"), context.system_prompt("small-model")
+        base, own = context.system_prompt("qwen3.5-4b"), context.system_prompt("small-model")
         assert own.startswith(base) and own.endswith("Copy codes and references exactly.")
         assert "Copy codes" not in base
         a = context.build(

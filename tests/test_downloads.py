@@ -86,14 +86,14 @@ async def test_a_download_resumes_from_its_part_file_and_is_checked(tmp_path, sm
     server = Server()
     d = make(tmp_path, server)
     m = tmp_path / "models"
-    big, vision = models.MODEL_FILES["qwen3.6-35b-8gb"]
+    big, vision = models.MODEL_FILES["qwen3.5-4b"]
     (m / f"{big}.part").write_bytes(body(big)[:400])  # left from before
-    assert await d.start("qwen3.6-35b-8gb") is None
+    assert await d.start("qwen3.5-4b") is None
     assert d.status()["total"] == 2 * SIZE and d.status()["done"] == 400
     await finish(d)
     assert server.asked == [(big, "bytes=400-"), (vision, "")]
     assert (m / big).read_bytes() == body(big) and not (m / f"{big}.part").exists()
-    assert models.files_ready(m, "qwen3.6-35b-8gb") and d.status() is None
+    assert models.files_ready(m, "qwen3.5-4b") and d.status() is None
     assert not (tmp_path / "data" / downloads.FILE).exists()
     assert "checking" in [s and s["state"] for s in d.sent] and d.sent[-1] is None  # done: ready, no state
 
@@ -101,29 +101,29 @@ async def test_a_download_resumes_from_its_part_file_and_is_checked(tmp_path, sm
 async def test_a_server_ignoring_the_range_starts_the_file_again(tmp_path, small):
     server = Server(ranges=False)
     d = make(tmp_path, server)
-    big, _ = models.MODEL_FILES["qwen3.6-35b-8gb"]
+    big, _ = models.MODEL_FILES["qwen3.5-4b"]
     (tmp_path / "models" / f"{big}.part").write_bytes(body(big)[:400])
-    await d.start("qwen3.6-35b-8gb")
+    await d.start("qwen3.5-4b")
     await finish(d)
     assert (tmp_path / "models" / big).read_bytes() == body(big)
 
 
 async def test_a_file_that_isnt_the_releases_is_deleted(tmp_path, small):
-    big, _ = models.MODEL_FILES["qwen3.6-35b-8gb"]
+    big, _ = models.MODEL_FILES["qwen3.5-4b"]
     d = make(tmp_path, Server(wrong={big}))
-    await d.start("qwen3.6-35b-8gb")
+    await d.start("qwen3.5-4b")
     await finish(d)
-    assert d.status() == {"model": "qwen3.6-35b-8gb", "done": SIZE, "total": 2 * SIZE, "state": "error",
+    assert d.status() == {"model": "qwen3.5-4b", "done": SIZE, "total": 2 * SIZE, "state": "error",
                           "code": "bad_file"}  # fmt: skip
     assert not any((tmp_path / "models").glob("*.gguf*"))
 
 
 async def test_not_enough_space_says_how_much(tmp_path, small, monkeypatch):
     monkeypatch.setattr(downloads.shutil, "disk_usage", lambda p: type("U", (), {"free": 5 * 1024**3})())
-    monkeypatch.setitem(models.FILE_SIZE, next(iter(models.MODEL_FILES["qwen3.6-35b"])), 22 * 1024**3)
+    monkeypatch.setitem(models.FILE_SIZE, next(iter(models.MODEL_FILES["bonsai-2.5-27b-ptq1"])), 22 * 1024**3)
     server = Server()
     d = make(tmp_path, server)
-    await d.start("qwen3.6-35b")
+    await d.start("bonsai-2.5-27b-ptq1")
     await finish(d)
     st = d.status()
     assert st["state"] == "error" and st["code"] == "no_space" and server.asked == []
@@ -135,14 +135,14 @@ async def test_one_download_at_a_time_and_cancel_deletes_it(tmp_path, small):
     server.hold = asyncio.Event()
     d = make(tmp_path, server)
     m = tmp_path / "models"
-    big, _ = models.MODEL_FILES["qwen3.6-35b-8gb"]
-    assert await d.start("qwen3.6-35b-8gb") is None
+    big, _ = models.MODEL_FILES["qwen3.5-4b"]
+    assert await d.start("qwen3.5-4b") is None
     while d.status()["done"] < 100:  # mid-file
         await asyncio.sleep(0.005)
     assert await d.start("qwen3.8-27b") == "download_busy"
-    assert await d.start("qwen3.6-35b-8gb") is None  # the same one: nothing new
+    assert await d.start("qwen3.5-4b") is None  # the same one: nothing new
     assert (tmp_path / "data" / downloads.FILE).exists()
-    assert await d.cancel() == "qwen3.6-35b-8gb"
+    assert await d.cancel() == "qwen3.5-4b"
     assert not (m / f"{big}.part").exists() and not (tmp_path / "data" / downloads.FILE).exists()
     assert d.status() is None and d.sent[-1] is None
     assert await d.cancel() is None
@@ -152,7 +152,7 @@ async def test_another_download_holding_the_folder_is_busy(tmp_path, small):
     (tmp_path / "models").mkdir()
     held = downloads.lock(tmp_path / "models")  # `sha models download` running
     d = make(tmp_path, Server())
-    await d.start("qwen3.6-35b-8gb")
+    await d.start("qwen3.5-4b")
     await finish(d)
     held.close()
     assert d.status()["code"] == "download_busy"
@@ -164,8 +164,8 @@ async def test_a_restart_resumes_the_download(tmp_path, small):
     vault = Vault(tmp_path / "data", os.urandom(32))
     d = make(tmp_path, server, vault=vault)
     m = tmp_path / "models"
-    big, _ = models.MODEL_FILES["qwen3.6-35b-8gb"]
-    await d.start("qwen3.6-35b-8gb")
+    big, _ = models.MODEL_FILES["qwen3.5-4b"]
+    await d.start("qwen3.5-4b")
     while d.status()["done"] < 100:  # mid-file
         await asyncio.sleep(0.005)
     d.task.cancel()  # the agent stops: the part file and the state stay
@@ -175,23 +175,23 @@ async def test_a_restart_resumes_the_download(tmp_path, small):
 
     server.hold = None
     again = make(tmp_path, server, vault=vault)
-    assert again.status()["model"] == "qwen3.6-35b-8gb"
+    assert again.status()["model"] == "qwen3.5-4b"
     again.resume()
     await finish(again)
-    assert (big, "bytes=100-") in server.asked and models.files_ready(m, "qwen3.6-35b-8gb")
+    assert (big, "bytes=100-") in server.asked and models.files_ready(m, "qwen3.5-4b")
 
 
 async def test_a_vision_file_already_here_is_kept(tmp_path, small):
     server = Server()
     d = make(tmp_path, server)
     m = tmp_path / "models"
-    big, vision = models.MODEL_FILES["qwen3.6-35b"]
-    (m / vision).write_bytes(body(vision))  # from the other Qwen3.6 preset, not stamped yet
-    await d.start("qwen3.6-35b")
+    big, vision = models.MODEL_FILES["bonsai-2.5-27b-ptq1"]
+    (m / vision).write_bytes(body(vision))  # not stamped yet
+    await d.start("bonsai-2.5-27b-ptq1")
     await finish(d)
-    assert server.asked == [(big, "")] and models.files_ready(m, "qwen3.6-35b")
+    assert server.asked == [(big, "")] and models.files_ready(m, "bonsai-2.5-27b-ptq1")
     server.asked.clear()
-    assert await d.start("qwen3.6-35b") is None and not d.running() and server.asked == []  # here already
+    assert await d.start("bonsai-2.5-27b-ptq1") is None and not d.running() and server.asked == []  # here already
 
 
 async def test_any_model_may_be_downloaded_and_only_a_known_one(tmp_path, small):
@@ -209,7 +209,7 @@ async def test_a_failing_host_is_tried_again_then_fails(tmp_path, small):
     server = Server()
     server.fail = 2
     d = make(tmp_path, server)
-    await d.start("qwen3.6-35b-8gb")
+    await d.start("qwen3.5-4b")
     await finish(d)
     assert d.status() is None  # two failures, then it went on
     server.fail = 100
@@ -222,11 +222,11 @@ async def test_a_failing_host_is_tried_again_then_fails(tmp_path, small):
 async def test_files_put_here_by_hand_are_checked_at_start(tmp_path, small):
     d = make(tmp_path, Server())
     m = tmp_path / "models"
-    for name in models.MODEL_FILES["qwen3.6-35b-8gb"]:
+    for name in models.MODEL_FILES["qwen3.5-4b"]:
         (m / name).write_bytes(body(name))
     (m / next(iter(models.MODEL_FILES["qwen3.8-27b"]))).write_bytes(b"not it")
-    assert not models.files_ready(m, "qwen3.6-35b-8gb")
+    assert not models.files_ready(m, "qwen3.5-4b")
     d.resume()
     await d.checking
-    assert models.files_ready(m, "qwen3.6-35b-8gb") and not models.files_ready(m, "qwen3.8-27b")
+    assert models.files_ready(m, "qwen3.5-4b") and not models.files_ready(m, "qwen3.8-27b")
     assert d.sent == [None] and not d.running()

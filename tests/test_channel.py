@@ -343,11 +343,11 @@ class FakeModelServer:
     url = "http://llm/v1"
 
     def __init__(self, ids, loads=None) -> None:
-        self.ids, self.model, self.client = ids, "qwen3.6-35b", self
+        self.ids, self.model, self.client = ids, "qwen3.5-4b", self
         self.preset: str | None = None
         self.lock = asyncio.Lock()
         self.loads = loads or {}
-        self.state = {i: {"value": "loaded" if i == "qwen3.6-35b" else "unloaded"} for i in ids}
+        self.state = {i: {"value": "loaded" if i == "qwen3.5-4b" else "unloaded"} for i in ids}
         self.calls: list[tuple[str, str]] = []
 
     @property
@@ -389,14 +389,14 @@ async def test_settings_show_the_households_model(tmp_path):
     from sha_local.models import FILE, ModelChoice
 
     rig = Rig(tmp_path)
-    llm = FakeModelServer(["qwen3.6-35b"])
-    rig.channel.models = ModelChoice(rig.accounts.vault, tmp_path / "data", llm, "qwen3.6-35b")
+    llm = FakeModelServer(["qwen3.5-4b"])
+    rig.channel.models = ModelChoice(rig.accounts.vault, tmp_path / "data", llm, "qwen3.5-4b")
     _, phone = await rig.pair()
     await phone.send({"t": "hello", "name": "P"})
     phone.inbox()
     await phone.send({"t": "model_request"})
     listing = phone.inbox()[0]
-    assert listing["current"] == "qwen3.6-35b"
+    assert listing["current"] == "qwen3.5-4b"
     assert listing["choices"] == [
         # listed, but the model server doesn't offer it (not this computer's preset): the app can't choose it
         {
@@ -409,29 +409,10 @@ async def test_settings_show_the_households_model(tmp_path):
             "fit": "fits",
         },
         {
-            "id": "qwen3.6-35b",
-            "name": "Qwen3.6-35B-A3B-UD-Q4_K_XL",
-            "note": "Mixture of experts, 3B active per token. Fits from 12 GB VRAM + 16 GB RAM up; experts that don't"
-            " fit run from RAM.",
-            "ready": True,
-            "size": 23_259_739_840,
-            "fits": True,
-            "fit": "fits",
-        },
-        {
-            "id": "qwen3.6-35b-8gb",
-            "name": "Qwen3.6-35B-A3B-UD-IQ3_XXS",
-            "note": "Smaller quant of the same model. Fits from 8 GB VRAM + 16 GB RAM up; experts that don't fit run"
-            " from RAM.",
-            "ready": False,
-            "size": 14_110_439_104,
-            "fits": True,
-            "fit": "fits",
-        },
-        {
             "id": "bonsai-2.5-27b-ptq1",
             "name": "Ternary-Bonsai-2.5-27B-PTQ1_0",
-            "note": "Qwen3.8 27B retrained to ternary weights: 6 GB. Needs 12 GB VRAM + 16 GB RAM.",
+            "note": "Best for very long tasks and coding; most people won't need it. Needs 12 GB of video memory and is"
+            " a bit slow there; fast with 16 GB.",
             "ready": False,
             "size": 6_924_980_704,
             "fits": True,
@@ -440,28 +421,32 @@ async def test_settings_show_the_households_model(tmp_path):
         {
             "id": "qwen3.5-4b",
             "name": "Qwen3.5-4B-Q4_K_M",
-            "note": "Small dense model, 4B: 3.4 GB. Fits 8 GB VRAM + 8 GB RAM.",
-            "ready": False,
+            "note": "Good all-round model that fits almost any computer. sha is built around it. Fast on strong"
+            " hardware.",
+            "ready": True,
             "size": 3_413_361_504,
             "fits": True,
             "fit": "fits",
         },
     ]
-    await phone.send({"t": "model_set", "model": "qwen3.6-35b-8gb"})
+    await phone.send({"t": "model_set", "model": "bonsai-2.5-27b-ptq1"})
+    assert phone.inbox() == [{"t": "error", "code": "bad_model"}]
+    await phone.send({"t": "model_set", "model": "qwen3.6-35b-8gb"})  # removed (2026-12-08)
     assert phone.inbox() == [{"t": "error", "code": "bad_model"}]
     await phone.send({"t": "model_set", "model": "qwen3-vl-2b"})  # removed (2026-12-02)
     assert phone.inbox() == [{"t": "error", "code": "bad_model"}]
     await phone.send({"t": "model_set", "model": "qwen3.5-9b"})  # removed (2026-12-01)
     assert phone.inbox() == [{"t": "error", "code": "bad_model"}]
-    await phone.send({"t": "model_set", "model": "qwen3.6-35b"})  # the one in use: nothing to try
+    await phone.send({"t": "model_set", "model": "qwen3.5-4b"})  # the one in use: nothing to try
     await asyncio.sleep(0)
-    assert phone.inbox()[0]["current"] == "qwen3.6-35b" and "load" not in phone.inbox()
+    assert phone.inbox()[0]["current"] == "qwen3.5-4b" and "load" not in phone.inbox()
     rig.accounts.vault.write_json(tmp_path / "data" / FILE, {"model": "gemma-4-12b"})  # chosen before the removal
-    again = ModelChoice(rig.accounts.vault, tmp_path / "data", FakeModelServer([]), "qwen3.6-35b")
-    assert again.current == "qwen3.6-35b"
-    rig.accounts.vault.write_json(tmp_path / "data" / FILE, {"model": "qwen3.6-35b-12gb"})  # merged (2026-12-05)
-    again = ModelChoice(rig.accounts.vault, tmp_path / "data", FakeModelServer([]), "qwen3.6-35b-8gb")
-    assert again.current == "qwen3.6-35b"
+    again = ModelChoice(rig.accounts.vault, tmp_path / "data", FakeModelServer([]), "qwen3.5-4b")
+    assert again.current == "qwen3.5-4b"
+    for gone in ("qwen3.6-35b", "qwen3.6-35b-8gb", "qwen3.6-35b-12gb"):  # removed (2026-12-08): the 4B, kept
+        rig.accounts.vault.write_json(tmp_path / "data" / FILE, {"model": gone, "context": "128k"})
+        again = ModelChoice(rig.accounts.vault, tmp_path / "data", FakeModelServer([]), "bonsai-2.5-27b-ptq1")
+        assert (again.current, again.context) == ("qwen3.5-4b", "128k")
 
 
 async def test_the_context_is_the_households_and_changes_only_when_nothing_runs(tmp_path, monkeypatch):
@@ -475,7 +460,7 @@ async def test_the_context_is_the_households_and_changes_only_when_nothing_runs(
     monkeypatch.setattr(models, "IDLE_POLL", 0.001)
     rig = Rig(tmp_path)
     llm = FakeModelServer([*models.MODELS, *(f"{m}-128k" for m in models.MODELS)])
-    choice = ModelChoice(rig.accounts.vault, tmp_path / "data", llm, "qwen3.6-35b")
+    choice = ModelChoice(rig.accounts.vault, tmp_path / "data", llm, "qwen3.5-4b")
     rig.channel.models = choice
     running = [True]
     choice.busy = lambda: running[0]
@@ -489,22 +474,22 @@ async def test_the_context_is_the_households_and_changes_only_when_nothing_runs(
     await ana.send({"t": "model_context", "context": "128k"})  # a task runs: it waits
     assert ana.inbox()[-1]["context"] == {"value": "64k", "tokens": 65536, "want": "128k"}
     await asyncio.sleep(0.02)
-    assert not llm.calls and llm.served == "qwen3.6-35b"
+    assert not llm.calls and llm.served == "qwen3.5-4b"
     running[0] = False  # nothing runs: the model server starts the 128k preset
     for _ in range(200):
         if choice.context == "128k" and ana.inbox():
             break
         await asyncio.sleep(0.005)
-    assert llm.calls == [("load", "qwen3.6-35b-128k")] and llm.served == "qwen3.6-35b-128k"
-    assert llm.model == "qwen3.6-35b"  # the model's own prompt and records
+    assert llm.calls == [("load", "qwen3.5-4b-128k")] and llm.served == "qwen3.5-4b-128k"
+    assert llm.model == "qwen3.5-4b"  # the model's own prompt and records
     assert (await choice.listing())["context"] == {"value": "128k", "tokens": 131072}
-    assert rig.accounts.vault.read_json(tmp_path / "data" / FILE, None) == {"model": "qwen3.6-35b", "context": "128k"}
+    assert rig.accounts.vault.read_json(tmp_path / "data" / FILE, None) == {"model": "qwen3.5-4b", "context": "128k"}
     await ana.send({"t": "model_context", "context": "256k"})
     assert ana.inbox() == [{"t": "error", "code": "bad_context"}]
 
     llm.loads["qwen3.8-27b-128k"] = "ok"  # a model chosen now loads at the household's context
     assert await choice.trial("qwen3.8-27b") == "loaded" and llm.calls[-1] == ("load", "qwen3.8-27b-128k")
-    restarted = ModelChoice(rig.accounts.vault, tmp_path / "data", llm, "qwen3.6-35b")
+    restarted = ModelChoice(rig.accounts.vault, tmp_path / "data", llm, "qwen3.5-4b")
     await restarted.start()  # the server starts the default at 64k; the household's comes back
     assert restarted.context == "128k" and llm.calls[-1] == ("load", "qwen3.8-27b-128k")
 
@@ -532,8 +517,8 @@ async def test_a_model_is_tried_and_saved_only_once_it_loads(tmp_path, monkeypat
 
     monkeypatch.setattr(models, "LOAD_POLL", 0.001)
     rig = Rig(tmp_path)
-    llm = FakeModelServer(list(models.MODELS), {"qwen3.8-27b": "fail", "qwen3.6-35b-8gb": "hang"})
-    choice = ModelChoice(rig.accounts.vault, tmp_path / "data", llm, "qwen3.6-35b")
+    llm = FakeModelServer(list(models.MODELS), {"qwen3.8-27b": "fail", "bonsai-2.5-27b-ptq1": "hang"})
+    choice = ModelChoice(rig.accounts.vault, tmp_path / "data", llm, "qwen3.5-4b")
     rig.channel.models = choice
     _, ana = await rig.pair("Ana")
     await ana.send({"t": "hello", "name": "A"})
@@ -543,32 +528,32 @@ async def test_a_model_is_tried_and_saved_only_once_it_loads(tmp_path, monkeypat
     await ana.send({"t": "model_set", "model": "qwen3.8-27b"})  # its process ends: back on the one before
     trying = ana.inbox()
     assert trying[0]["load"] == {"model": "qwen3.8-27b", "state": "loading"}
-    assert trying[0]["current"] == "qwen3.6-35b"
+    assert trying[0]["current"] == "qwen3.5-4b"
     await until_tried(choice)
     done = ana.inbox()[-1]
-    assert done["current"] == "qwen3.6-35b" and choice.current == "qwen3.6-35b" and not saved.exists()
-    assert done["load"] == {"model": "qwen3.8-27b", "back": "qwen3.6-35b", "state": "failed"}
-    assert llm.calls[-2:] == [("unload", "qwen3.8-27b"), ("load", "qwen3.6-35b")]
-    assert llm.state["qwen3.6-35b"]["value"] == "loaded"
+    assert done["current"] == "qwen3.5-4b" and choice.current == "qwen3.5-4b" and not saved.exists()
+    assert done["load"] == {"model": "qwen3.8-27b", "back": "qwen3.5-4b", "state": "failed"}
+    assert llm.calls[-2:] == [("unload", "qwen3.8-27b"), ("load", "qwen3.5-4b")]
+    assert llm.state["qwen3.5-4b"]["value"] == "loaded"
     await ana.send({"t": "model_request"})  # a device asking later hears it too
     assert ana.inbox()[0]["load"]["state"] == "failed"
 
     monkeypatch.setattr(models, "LOAD_TIMEOUT", 0.05)  # still loading after the timeout: the same
-    await ana.send({"t": "model_set", "model": "qwen3.6-35b-8gb"})
+    await ana.send({"t": "model_set", "model": "bonsai-2.5-27b-ptq1"})
     await until_tried(choice)
     done = ana.inbox()[-1]
-    assert done["load"] == {"model": "qwen3.6-35b-8gb", "back": "qwen3.6-35b", "state": "failed"}
-    assert choice.current == "qwen3.6-35b" and not saved.exists()
+    assert done["load"] == {"model": "bonsai-2.5-27b-ptq1", "back": "qwen3.5-4b", "state": "failed"}
+    assert choice.current == "qwen3.5-4b" and not saved.exists()
 
     monkeypatch.setattr(models, "LOAD_TIMEOUT", 60)  # Cancel while it loads: back, nothing said
-    await ana.send({"t": "model_set", "model": "qwen3.6-35b-8gb"})
-    assert choice.trying == "qwen3.6-35b-8gb"
+    await ana.send({"t": "model_set", "model": "bonsai-2.5-27b-ptq1"})
+    assert choice.trying == "bonsai-2.5-27b-ptq1"
     ana.inbox()
     await ana.send({"t": "model_set_cancel"})
     await until_tried(choice)
     done = ana.inbox()[-1]
-    assert "load" not in done and done["current"] == "qwen3.6-35b" and not saved.exists()
-    assert llm.calls[-2:] == [("unload", "qwen3.6-35b-8gb"), ("load", "qwen3.6-35b")]
+    assert "load" not in done and done["current"] == "qwen3.5-4b" and not saved.exists()
+    assert llm.calls[-2:] == [("unload", "bonsai-2.5-27b-ptq1"), ("load", "qwen3.5-4b")]
 
     llm.loads["qwen3.8-27b"] = "ok"  # it loads: now the household's, saved, audited
     await ana.send({"t": "model_set", "model": "qwen3.8-27b"})
@@ -588,13 +573,13 @@ async def test_a_trial_waits_for_the_task_holding_the_model(tmp_path, monkeypatc
 
     monkeypatch.setattr(models, "LOAD_POLL", 0.001)
     llm = FakeModelServer(list(models.MODELS))
-    choice = ModelChoice(Rig(tmp_path).accounts.vault, tmp_path / "data", llm, "qwen3.6-35b")
+    choice = ModelChoice(Rig(tmp_path).accounts.vault, tmp_path / "data", llm, "qwen3.5-4b")
     await llm.lock.acquire()  # a task holds the model
     trial = asyncio.create_task(choice.trial("qwen3.8-27b"))
     await asyncio.sleep(0.01)
-    assert choice.trying == "qwen3.8-27b" and llm.calls == [] and await choice.trial("qwen3.6-35b-8gb") == "busy"
+    assert choice.trying == "qwen3.8-27b" and llm.calls == [] and await choice.trial("bonsai-2.5-27b-ptq1") == "busy"
     await choice.cancel()
-    assert await trial == "cancelled" and choice.current == "qwen3.6-35b" and llm.calls == []
+    assert await trial == "cancelled" and choice.current == "qwen3.5-4b" and llm.calls == []
     llm.lock.release()
 
 
@@ -610,21 +595,21 @@ async def test_a_saved_choice_that_cannot_load_goes_back_to_the_default_once(tmp
     saved.parent.mkdir(exist_ok=True)
     vault.write_json(saved, {"model": "qwen3.8-27b"})
     llm = FakeModelServer(list(models.MODELS), {"qwen3.8-27b": "fail"})
-    choice = ModelChoice(vault, tmp_path / "data", llm, "qwen3.6-35b")
+    choice = ModelChoice(vault, tmp_path / "data", llm, "qwen3.5-4b")
     assert choice.current == "qwen3.8-27b"
     await choice.start()
-    assert choice.current == "qwen3.6-35b" and not saved.exists()
-    assert llm.calls == [("load", "qwen3.8-27b"), ("unload", "qwen3.8-27b"), ("load", "qwen3.6-35b")]
+    assert choice.current == "qwen3.5-4b" and not saved.exists()
+    assert llm.calls == [("load", "qwen3.8-27b"), ("unload", "qwen3.8-27b"), ("load", "qwen3.5-4b")]
     listing = await choice.listing()
-    assert listing["load"] == {"model": "qwen3.8-27b", "back": "qwen3.6-35b", "state": "failed"}
+    assert listing["load"] == {"model": "qwen3.8-27b", "back": "qwen3.5-4b", "state": "failed"}
     llm.calls.clear()
-    again = ModelChoice(vault, tmp_path / "data", llm, "qwen3.6-35b")  # the next start: nothing to try
+    again = ModelChoice(vault, tmp_path / "data", llm, "qwen3.5-4b")  # the next start: nothing to try
     await again.start()
-    assert again.current == "qwen3.6-35b" and llm.calls == []
-    vault.write_json(saved, {"model": "qwen3.6-35b-8gb"})  # one that loads stays, as saved
-    ok = ModelChoice(vault, tmp_path / "data", llm, "qwen3.6-35b")
+    assert again.current == "qwen3.5-4b" and llm.calls == []
+    vault.write_json(saved, {"model": "bonsai-2.5-27b-ptq1"})  # one that loads stays, as saved
+    ok = ModelChoice(vault, tmp_path / "data", llm, "qwen3.5-4b")
     await ok.start()
-    assert ok.current == "qwen3.6-35b-8gb" and saved.exists()
+    assert ok.current == "bonsai-2.5-27b-ptq1" and saved.exists()
 
 
 async def test_a_download_from_settings_reaches_the_household_and_switches_nobody(tmp_path, monkeypatch):
@@ -648,13 +633,13 @@ async def test_a_download_from_settings_reaches_the_household_and_switches_nobod
     transport = httpx.MockTransport(lambda r: httpx.Response(200, content=content(urls[str(r.url)])))
     folder = tmp_path / "models"
     folder.mkdir()
-    for name in models.MODEL_FILES["qwen3.6-35b"]:  # the household's, here and checked
+    for name in models.MODEL_FILES["qwen3.5-4b"]:  # the household's, here and checked
         (folder / name).write_bytes(content(name))
         models.write_stamp(folder / name)
 
     rig = Rig(tmp_path)
     llm = FakeModelServer(list(models.MODELS))  # the server lists every preset this machine runs
-    choice = ModelChoice(rig.accounts.vault, tmp_path / "data", llm, "qwen3.6-35b", folder, (16303, 125))
+    choice = ModelChoice(rig.accounts.vault, tmp_path / "data", llm, "qwen3.5-4b", folder, (16303, 125))
     choice.downloads = downloads.Downloads(
         rig.accounts.vault, tmp_path / "data", folder, rig.channel.download_progress, transport
     )
@@ -670,10 +655,8 @@ async def test_a_download_from_settings_reaches_the_household_and_switches_nobod
     ready = {c["id"]: c["ready"] for c in ana.inbox()[0]["choices"]}
     assert ready == {  # listed, no files
         "qwen3.8-27b": False,
-        "qwen3.6-35b": True,
-        "qwen3.6-35b-8gb": False,
         "bonsai-2.5-27b-ptq1": False,
-        "qwen3.5-4b": False,
+        "qwen3.5-4b": True,
     }
     await ana.send({"t": "model_set", "model": "qwen3.8-27b"})
     assert ana.inbox() == [{"t": "error", "code": "bad_model"}]
@@ -687,7 +670,7 @@ async def test_a_download_from_settings_reaches_the_household_and_switches_nobod
     assert [f["t"] for f in frames] == ["model"] * len(frames) and len(seen) == len(frames)  # both heard it all
     assert seen[0]["download"]["model"] == "qwen3.8-27b" and seen[0]["download"]["total"] == 2000
     assert "download" not in seen[-1] and {c["id"]: c["ready"] for c in seen[-1]["choices"]}["qwen3.8-27b"]
-    assert all(f["current"] == "qwen3.6-35b" for f in seen) and choice.current == "qwen3.6-35b"  # nobody switched
+    assert all(f["current"] == "qwen3.5-4b" for f in seen) and choice.current == "qwen3.5-4b"  # nobody switched
     audit = [json.loads(x) for x in rig.accounts.vault.records(ana.acct.dir / "audit.jsonl")]
     assert {"model_download": "qwen3.8-27b", "via": "settings"} in [{k: a[k] for k in a if k != "ts"} for a in audit]
 
@@ -698,7 +681,7 @@ async def test_a_download_from_settings_reaches_the_household_and_switches_nobod
     assert ben.inbox()[-1]["current"] == "qwen3.8-27b" and ana.inbox()[-1]["current"] == "qwen3.8-27b"
 
     choice.machine = (4096, 5)  # too small for any: each may still be downloaded and tried
-    await ana.send({"t": "model_download", "model": "qwen3.6-35b-8gb"})
+    await ana.send({"t": "model_download", "model": "bonsai-2.5-27b-ptq1"})
     while choice.downloads.running():
         await asyncio.sleep(0.005)
     await asyncio.sleep(0)
@@ -1196,18 +1179,18 @@ async def test_hot_staging_offers_its_local_presets_and_a_release_ignores_them(t
     for t in ("trial", "trial-128k"):
         llm.state[t]["args"] = ["/app/llama-server", "--model", "/models/Trial-Q1.gguf"]
     vault = Rig(tmp_path).accounts.vault
-    choice = ModelChoice(vault, tmp_path / "data", llm, "qwen3.6-35b", tmp_path, (16303, 125))
+    choice = ModelChoice(vault, tmp_path / "data", llm, "qwen3.5-4b", tmp_path, (16303, 125))
     trial = (await choice.listing())["choices"][-1]  # its 128k preset isn't another choice
     assert trial["id"] == "trial" and trial["name"] == "Trial-Q1" and trial["ready"] and trial["fit"] == "fits"
     assert await choice.trial("trial") == "loaded" and choice.current == "trial"
-    restarted = ModelChoice(vault, tmp_path / "data", llm, "qwen3.6-35b")
+    restarted = ModelChoice(vault, tmp_path / "data", llm, "qwen3.5-4b")
     await restarted.start()
     assert restarted.current == "trial"  # kept across a restart
     for module in (sha_local, models):
         monkeypatch.setattr(module, "RELEASE_NUMBER", 7)
     assert "[trial]" not in cli.render_models_ini(config)
-    released = ModelChoice(vault, tmp_path / "data", llm, "qwen3.6-35b")
-    assert released.current == "qwen3.6-35b" and not await released.choosable("trial")
+    released = ModelChoice(vault, tmp_path / "data", llm, "qwen3.5-4b")
+    assert released.current == "qwen3.5-4b" and not await released.choosable("trial")
     assert "trial" not in [c["id"] for c in (await released.listing())["choices"]]
 
 

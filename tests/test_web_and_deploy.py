@@ -274,30 +274,31 @@ def test_every_model_has_a_preset_and_files_and_the_server_gets_every_preset(tmp
     config = Config(gateway_url="wss://g.example/v1/tunnel", gateway_pin="x", models_dir=tmp_path)
     big = cli.render_models_ini(config)  # no files here: every preset all the same
     assert "fit = on" in big  # the shared settings stay
-    order = ["[qwen3.8-27b]", "[qwen3.6-35b]", "[qwen3.6-35b-8gb]"]
+    order = ["[qwen3.8-27b]", "[bonsai-2.5-27b-ptq1]", "[qwen3.5-4b]"]
     assert [big.index(x) for x in order] == sorted(big.index(x) for x in order) and "reasoning-budget = 1024" in big
-    assert big.count("load-on-startup = true") == 1 and "[qwen3.6-35b]\nc = 65536\nparallel = 1\nload-on-startup" in big
+    assert big.count("load-on-startup = true") == 1 and "[qwen3.5-4b]\nc = 65536\nparallel = 1\nload-on-startup" in big
     for model in models.MODEL_FILES:
         for f in cli.model_files(config, model):
             f.write_text("x")
     assert cli.render_models_ini(config) == big  # files don't change it
     for vram, ram, device in ((12282, 15, "gpu"), (4096, 8, "gpu"), (0, 64, "cpu")):  # any machine: every preset
         machine.update(vram=vram, ram=ram)
-        small = cli.render_models_ini(dataclasses.replace(config, llm_model="qwen3.6-35b-8gb", models_device=device))
+        small = cli.render_models_ini(dataclasses.replace(config, llm_model="qwen3.8-27b", models_device=device))
         assert all(x in small for x in order) and small.count("load-on-startup = true") == 1
-        assert "[qwen3.6-35b-8gb]\nc = 65536\nparallel = 1\nload-on-startup = true" in small
-        assert "[qwen3.6-35b-8gb-128k]\nc = 131072\nparallel = 1\n" in small and "; The same model at 3 bits" in small
+        assert "[qwen3.8-27b]\nc = 65536\nparallel = 1\nload-on-startup = true" in small
+        assert "[qwen3.8-27b-128k]\nc = 131072\nparallel = 1\n" in small and "; Qwen3.8 27B, dense, 3-bit" in small
         made = configparser.ConfigParser(interpolation=None)
         made.read_string(small.split("\n", 1)[1])
         for model in models.MODEL_FILES:  # the prompt cache in RAM: each preset's, for this machine
             want = models.cache_ram(models.model_size(model), vram, ram, device)
             assert made[model]["cache-ram"] == str(want) and 2048 <= want <= 16384
-    # Best first, as the app lists; then Bonsai, offered but never picked by preflight or init.
-    offered = ("bonsai-2.5-27b-ptq1", "qwen3.5-4b")
-    assert set(models.MODEL_NEEDS) == set(MODELS) and tuple(MODELS) == (*models.TIERS, *offered)
-    assert models.TIERS == ("qwen3.8-27b", "qwen3.6-35b", "qwen3.6-35b-8gb")
-    for vram, ram in ((16303, 125), (12282, 15), (8188, 15), (8188, 8), (4096, 8)):
-        assert cli.pick_model(vram, ram) not in offered
+    # Most capable first, as the app lists; preflight and init pick the 4B on every card, the rest are offered.
+    assert set(models.MODEL_NEEDS) == set(MODELS)
+    assert tuple(MODELS) == ("qwen3.8-27b", "bonsai-2.5-27b-ptq1", "qwen3.5-4b")
+    assert models.TIERS == ("qwen3.5-4b",)
+    for vram, ram in ((16303, 125), (12282, 15), (8188, 15), (8188, 8)):
+        assert cli.pick_model(vram, ram) == "qwen3.5-4b"
+    assert cli.pick_model(4096, 8) is None
     bonsai = dict(made["bonsai-2.5-27b-ptq1"])  # the settings it was seen to run with; cache-ram is the machine's
     assert bonsai.pop("cache-ram") and bonsai == {
         "model": "/models/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
@@ -339,7 +340,7 @@ def test_every_model_has_a_preset_and_files_and_the_server_gets_every_preset(tmp
         "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
     ]
     assert models.model_size("qwen3.5-4b") == 2_740_937_888 + 672_423_616
-    assert "fit-target" not in "".join(str(dict(made[m])) for m in (*models.TIERS, "qwen3.5-4b"))  # the server's own
+    assert "fit-target" not in "".join(str(dict(made[m])) for m in ("qwen3.8-27b", "qwen3.5-4b"))  # the server's own
     assert cli.MODEL_FILES is models.MODEL_FILES and cli.file_ok is models.file_ok  # one copy, shared
 
 
@@ -354,10 +355,10 @@ def test_the_prompt_cache_in_ram_is_as_large_as_the_machine_allows(tmp_path, mon
     size = {m: models.model_size(m) for m in models.MODEL_FILES}
     assert models.cache_ram(size["qwen3.8-27b"], 16303, 125, "gpu") == 16384  # plenty of RAM: the most
     assert models.cache_ram(size["qwen3.8-27b"], 16303, 15, "gpu") == 10 * 1024  # all on the card: 15 - 4 - 1
-    small = models.cache_ram(size["qwen3.6-35b-8gb"], 8192, 15, "gpu")  # ~9 GB of experts in RAM
-    assert small == 2048 and models.cache_ram(size["qwen3.6-35b"], 12282, 15, "gpu") == 2048  # never under an entry
+    small = models.cache_ram(size["qwen3.8-27b"], 8192, 8, "gpu")  # ~5 GB of layers in RAM
+    assert small == 2048 and models.cache_ram(size["bonsai-2.5-27b-ptq1"], 4096, 8, "gpu") == 2048  # never under
     assert (
-        models.cache_ram(size["qwen3.6-35b"], 0, 64, "cpu") == 16384 and models.cache_ram(gib, 16303, 0, "gpu") is None
+        models.cache_ram(size["qwen3.8-27b"], 0, 64, "cpu") == 16384 and models.cache_ram(gib, 16303, 0, "gpu") is None
     )
     for bytes_ in size.values():
         for vram, ram in ((16303, 31), (12282, 31), (8192, 15), (16303, 15)):
@@ -445,15 +446,18 @@ def test_models_download_gets_the_named_models_files(tmp_path, monkeypatch, caps
 
     real = downloads.new_client
     monkeypatch.setattr(downloads, "new_client", lambda transport=None: real(httpx.MockTransport(serve)))
-    cli.cmd_models(SimpleNamespace(action="download", model="qwen3.6-35b-8gb"))
-    assert got == ["Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf", "mmproj-F16.gguf"]
+    cli.cmd_models(SimpleNamespace(action="download", model="qwen3.8-27b"))
+    assert got == ["Qwen3.8-27B-UD-IQ3_S.gguf", "mmproj-F16.gguf"]
     assert "sha install" in capsys.readouterr().out  # no models.ini yet: the server offers it after that
     cli.MODELS_INI.write_text(cli.render_models_ini(config))
     got.clear()
-    cli.cmd_models(SimpleNamespace(action="download", model=None))  # the default model's: shares the vision file
+    cli.cmd_models(SimpleNamespace(action="download", model=None))  # the default model's
     out = capsys.readouterr().out
-    assert got == ["Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"] and out.count("have ") == 2 and "sha install" not in out
-    assert models.files_ready(config.models_dir, "qwen3.6-35b")
+    assert got == ["Qwen3.5-4B-Q4_K_M.gguf", "mmproj-F16.gguf"] and "sha install" not in out
+    assert models.files_ready(config.models_dir, "qwen3.5-4b")
+    got.clear()
+    cli.cmd_models(SimpleNamespace(action="download", model=None))  # here already: nothing fetched
+    assert got == [] and capsys.readouterr().out.count("have ") == 2
     with pytest.raises(SystemExit):
         cli.cmd_models(SimpleNamespace(action="download", model="nope"))
 
@@ -537,7 +541,7 @@ def test_the_model_runs_on_the_gpu_or_the_cpu(tmp_path, monkeypatch):
         language="en-GB",
         models_dir=tmp_path,
         device="cpu",
-        model="qwen3.6-35b",
+        model="qwen3.5-4b",
         settings=settings_toml(),
     )
     path = tmp_path / "config.toml"

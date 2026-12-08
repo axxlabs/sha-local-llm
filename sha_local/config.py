@@ -109,7 +109,13 @@ def host_language() -> str:
 
 
 # Model presets merged into another (SPEC §3.2): a saved choice of the old id means the new one.
-RENAMED = {"qwen3.6-35b-12gb": "qwen3.6-35b"}  # 2026-12-05: one 4-bit preset, sized to the card by --fit
+# Presets no release ships any more, to the one a saved choice (`[models] model`, model.json) now means. Saved ids are
+# a model's own, never a `-128k` copy (the context is saved apart); those are here for a hand-written `model =`.
+RENAMED = {
+    old: "qwen3.5-4b"  # 2026-12-08: the Qwen3.6 35B presets removed; the 4B runs on every card
+    for base in ("qwen3.6-35b-12gb", "qwen3.6-35b", "qwen3.6-35b-8gb")
+    for old in (base, f"{base}-128k")
+}
 
 DEVICES = ("gpu", "cpu")
 
@@ -140,7 +146,7 @@ class Config:
     # Service addresses (inside the containers' networks; overridable for development and tests).
     data_dir: Path = field(default_factory=lambda: Path(os.environ.get("SHA_DATA_DIR", "/data")))
     llm_url: str = field(default_factory=lambda: os.environ.get("SHA_LLM_URL", "http://sha-llm:8081/v1"))
-    llm_model: str = field(default_factory=lambda: os.environ.get("SHA_LLM_MODEL", "qwen3.6-35b"))
+    llm_model: str = field(default_factory=lambda: os.environ.get("SHA_LLM_MODEL", "qwen3.5-4b"))
     browser_url: str = field(default_factory=lambda: os.environ.get("SHA_BROWSER_URL", "http://sha-browser:8930"))
     data_key_file: Path = field(default_factory=lambda: Path(os.environ.get("SHA_DATA_KEY_FILE", "/run/sha/data-key")))
     context_tokens: int = field(default_factory=lambda: int(os.environ.get("SHA_CONTEXT_TOKENS", "131072")))

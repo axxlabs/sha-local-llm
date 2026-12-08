@@ -203,26 +203,26 @@ def test_every_call_has_its_line_and_reads_never_show_what_they_found():
 
 
 def _listed(value="loaded", **extra):
-    args = ["/app/llama-server", "--alias", "qwen3.6-35b", "--ctx-size", "65536", "--cache-ram", "16384"]
-    args += ["--fit", "on", "--model", "/models/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"]
-    args += ["--mmproj", "/models/Qwen3.6-35B-A3B-mmproj-F16.gguf", "--parallel", "1"]
+    args = ["/app/llama-server", "--alias", "qwen3.5-4b", "--ctx-size", "65536", "--cache-ram", "16384"]
+    args += ["--fit", "on", "--model", "/models/Qwen3.5-4B-Q4_K_M.gguf"]
+    args += ["--mmproj", "/models/Qwen3.5-4B-mmproj-F16.gguf", "--parallel", "1"]
     for k, v in extra.items():
         args += [f"--{k.replace('_', '-')}", v]
-    return {"id": "qwen3.6-35b", "status": {"value": value, "args": args}}
+    return {"id": "qwen3.5-4b", "status": {"value": value, "args": args}}
 
 
 def test_the_model_load_comes_from_the_servers_listing_and_the_files(tmp_path):
     """What the model server holds, for the tip of the computer's state (SPEC §7.4.129-135)."""
     from sha_local.models import load_info
 
-    (tmp_path / "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf").write_bytes(b"\0" * (3 * 1024**2))
-    (tmp_path / "Qwen3.6-35B-A3B-mmproj-F16.gguf").write_bytes(b"\0" * 1024**2)
+    (tmp_path / "Qwen3.5-4B-Q4_K_M.gguf").write_bytes(b"\0" * (3 * 1024**2))
+    (tmp_path / "Qwen3.5-4B-mmproj-F16.gguf").write_bytes(b"\0" * 1024**2)
     info = load_info(_listed(cache_type_k="q8_0", cache_type_v="q4_0", fit_target="3072"), tmp_path, "gpu")
     assert info == {
-        "id": "qwen3.6-35b",
+        "id": "qwen3.5-4b",
         "state": "loaded",
         "device": "gpu",
-        "name": "Qwen3.6-35B-A3B-UD-Q4_K_XL",
+        "name": "Qwen3.5-4B-Q4_K_M",
         "ctx": 65536,
         "slots": 1,
         "cache_ram": 16384,
@@ -261,8 +261,8 @@ def test_the_load_names_the_loaded_preset_else_the_households(tmp_path):
     from sha_local.vault import Vault
 
     class Server:
-        url, model, preset = "http://llm/v1", "qwen3.6-35b", None
-        served = "qwen3.6-35b"
+        url, model, preset = "http://llm/v1", "qwen3.5-4b", None
+        served = "qwen3.5-4b"
 
         def __init__(self, data):
             self.data, self.client = data, self
@@ -274,24 +274,24 @@ def test_the_load_names_the_loaded_preset_else_the_households(tmp_path):
 
     vault = Vault(tmp_path / "data", os.urandom(32))
     other = {**_listed("loaded"), "id": "bonsai-2.5-27b-ptq1"}
-    choice = ModelChoice(vault, tmp_path / "data", Server([_listed("unloaded"), other]), "qwen3.6-35b")
+    choice = ModelChoice(vault, tmp_path / "data", Server([_listed("unloaded"), other]), "qwen3.5-4b")
     assert asyncio.run(choice.load_info())["id"] == "bonsai-2.5-27b-ptq1"  # what the server holds, not the choice
-    choice = ModelChoice(vault, tmp_path / "data", Server([_listed("unloaded")]), "qwen3.6-35b")
+    choice = ModelChoice(vault, tmp_path / "data", Server([_listed("unloaded")]), "qwen3.5-4b")
     assert asyncio.run(choice.load_info())["state"] == "unloaded"
-    choice = ModelChoice(vault, tmp_path / "data", Server(None), "qwen3.6-35b")
+    choice = ModelChoice(vault, tmp_path / "data", Server(None), "qwen3.5-4b")
     assert asyncio.run(choice.load_info()) is None
 
 
 def test_a_reading_carries_the_model_load(tmp_path):
     async def model():
-        return {"id": "qwen3.6-35b", "state": "loaded"}
+        return {"id": "qwen3.5-4b", "state": "loaded"}
 
     async def none():
         return None
 
     reader = Reader(tmp_path / "none", tmp_path / "none", model=model)
     reader._gpu = False
-    assert asyncio.run(reader.read()) == {"t": "stats", "model": {"id": "qwen3.6-35b", "state": "loaded"}}
+    assert asyncio.run(reader.read()) == {"t": "stats", "model": {"id": "qwen3.5-4b", "state": "loaded"}}
     reader = Reader(tmp_path / "none", tmp_path / "none", model=none)
     reader._gpu = False
     assert asyncio.run(reader.read()) == {"t": "stats"}

@@ -1450,7 +1450,7 @@ Then each person: Settings → Connections → Add in the app, or sha mail conne
     s.set_defaults(fn=cmd_restore)
     s = sub.add_parser("models", help="download a model's files (the default model's, unless one is named)")
     s.add_argument("action", choices=["download", "use"], help="use: try the model and switch to it once it loads")
-    s.add_argument("model", nargs="?", help="e.g. qwen3.6-35b")
+    s.add_argument("model", nargs="?", help="e.g. qwen3.5-4b")
     s.set_defaults(fn=cmd_models)
     sub.add_parser("run", help="run the agent (used inside its container)").set_defaults(fn=cmd_run)
 

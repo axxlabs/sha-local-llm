@@ -34,16 +34,12 @@ FILE = "model.json"
 
 # Model files at a fixed revision of their repository, never a moving branch, and checked against these hashes
 # after download: the release that names them is signed, so the files are as good as signed too.
-QWEN36 = "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/a483e9e6cbd595906af30beda3187c2663a1118c"
 QWEN38 = "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/4af51b3542f775b0a8e4b310bfb3f17e01c306c9"
 BONSAI25 = (
     "https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/28a7093cc25bc151cc2b284c5570f12ce343fdcf"
 )
 QWEN35 = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523"
 FILE_SHA256 = {
-    "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf": "707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450",
-    "Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf": "9c964e657212fea1f24905dd7b0a89b82fd807d19fab0b41da14251b07b88fbe",
-    "Qwen3.6-35B-A3B-mmproj-F16.gguf": "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f",
     "Qwen3.8-27B-UD-IQ3_S.gguf": "d847e2c1e4aa276e4b7b8e9ad7628050e61e165d49ab995407bc36677a6f3864",
     "Qwen3.8-27B-mmproj-F16.gguf": "cbb841a9ee0636b2ec172f5bb8df2ea8dfeb01e90fe7c6126581d662a0b4e43e",
     "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
@@ -52,9 +48,6 @@ FILE_SHA256 = {
     "Qwen3.5-4B-mmproj-F16.gguf": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
 }
 FILE_SIZE = {  # bytes, at the same revisions: progress, and the disk check before a download
-    "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf": 22_360_456_160,
-    "Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf": 13_211_155_424,
-    "Qwen3.6-35B-A3B-mmproj-F16.gguf": 899_283_680,
     "Qwen3.8-27B-UD-IQ3_S.gguf": 12_040_883_104,
     "Qwen3.8-27B-mmproj-F16.gguf": 927_607_488,
     "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": 5_993_834_848,
@@ -66,14 +59,6 @@ MODEL_FILES = {  # per model (the ids of MODELS): the model, then its vision pro
     "qwen3.8-27b": {
         "Qwen3.8-27B-UD-IQ3_S.gguf": f"{QWEN38}/Qwen3.8-27B-UD-IQ3_S.gguf",
         "Qwen3.8-27B-mmproj-F16.gguf": f"{QWEN38}/mmproj-F16.gguf",
-    },
-    "qwen3.6-35b": {
-        "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf": f"{QWEN36}/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf",
-        "Qwen3.6-35B-A3B-mmproj-F16.gguf": f"{QWEN36}/mmproj-F16.gguf",
-    },
-    "qwen3.6-35b-8gb": {  # the same model at 3 bits
-        "Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf": f"{QWEN36}/Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf",
-        "Qwen3.6-35B-A3B-mmproj-F16.gguf": f"{QWEN36}/mmproj-F16.gguf",
     },
     "bonsai-2.5-27b-ptq1": {  # ternary weights: a file type only Prism ML's llama.cpp reads (deploy/llm)
         "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": f"{BONSAI25}/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
@@ -98,8 +83,6 @@ class Needs:
 # system, the browser and the agent.
 MODEL_NEEDS = {
     "qwen3.8-27b": Needs(16, 16, 15),  # all on the card; RAM for the prompt cache
-    "qwen3.6-35b": Needs(12, 16, 30),  # on 12 GB: ~16 GB of experts mapped from the file; runs on 12 GB + 16 GB
-    "qwen3.6-35b-8gb": Needs(8, 16, 16),  # on 8 GB: ~9 GB of experts in RAM, the rest for the prompt cache
     # Fast all on the card: 9.95 GB once loaded, 12.3 GB at most while decoding (measured on a 16 GB card, 64k
     # context, 8-bit KV); `fit` leaves what a smaller card doesn't hold in RAM.
     "bonsai-2.5-27b-ptq1": Needs(12, 16, 8),
@@ -107,9 +90,8 @@ MODEL_NEEDS = {
     # system, the server and the smallest prompt cache.
     "qwen3.5-4b": Needs(8, 8, 4),
 }
-# What preflight and init pick: the first that fits, best first. Bonsai and Qwen3.5 4B are offered in the app, never
-# picked.
-TIERS = ("qwen3.8-27b", "qwen3.6-35b", "qwen3.6-35b-8gb")
+# What preflight and init pick: the first that fits. The others are offered in the app.
+TIERS = ("qwen3.5-4b",)
 
 
 def fits(model: str, vram: int, ram: int) -> tuple[bool, bool]:
@@ -223,24 +205,19 @@ class Model:
     note: str
 
 
-# In the order the app shows them (TIERS first); the ids are the presets of deploy/models.ini (SPEC §3.2).
+# In the order the app shows them, most capable first; the ids are the presets of deploy/models.ini (SPEC §3.2).
 # Each named after its model file.
 MODELS: dict[str, Model] = {
     "qwen3.8-27b": Model("Qwen3.8-27B-UD-IQ3_S", "Dense, all 27B used per token. Most capable. Needs 16 GB VRAM."),
-    "qwen3.6-35b": Model(
-        "Qwen3.6-35B-A3B-UD-Q4_K_XL",
-        "Mixture of experts, 3B active per token. Fits from 12 GB VRAM + 16 GB RAM up; experts that don't fit run from"
-        " RAM.",
-    ),
-    "qwen3.6-35b-8gb": Model(
-        "Qwen3.6-35B-A3B-UD-IQ3_XXS",
-        "Smaller quant of the same model. Fits from 8 GB VRAM + 16 GB RAM up; experts that don't fit run from RAM.",
-    ),
     "bonsai-2.5-27b-ptq1": Model(
         "Ternary-Bonsai-2.5-27B-PTQ1_0",
-        "Qwen3.8 27B retrained to ternary weights: 6 GB. Needs 12 GB VRAM + 16 GB RAM.",
+        "Best for very long tasks and coding; most people won't need it. Needs 12 GB of video memory and is a bit"
+        " slow there; fast with 16 GB.",
     ),
-    "qwen3.5-4b": Model("Qwen3.5-4B-Q4_K_M", "Small dense model, 4B: 3.4 GB. Fits 8 GB VRAM + 8 GB RAM."),
+    "qwen3.5-4b": Model(
+        "Qwen3.5-4B-Q4_K_M",
+        "Good all-round model that fits almost any computer. sha is built around it. Fast on strong hardware.",
+    ),
 }
 
 
