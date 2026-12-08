@@ -13,6 +13,7 @@ import difflib
 import fcntl
 import getpass
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -442,9 +443,8 @@ def memory_limits(ram: int) -> dict[str, str]:
 def render_models_ini(config: Config) -> str:
     """deploy/models.ini with every preset, whether their files are here yet or not (SPEC §3.2): the model server
     lists them all and loads one once its files are here, so a model downloaded from the app needs no restart. Any
-    may be tried: one that doesn't load falls back. The household's loads on start. Each preset gets its prompt
-    cache's size for this machine (`cache_ram`), and one that must be all on the card, a size this card holds
-    (`card_sizing`)."""
+    may be tried: one that doesn't load falls back. The household's loads on start. Each preset is there at each
+    context (`contexts`), with its prompt cache's size for this machine (`cache_ram`)."""
     ours = f"[{config.llm_model}]"
     lines = [
         x + ("\nload-on-startup = true" if x.strip() == ours else "")
@@ -454,7 +454,7 @@ def render_models_ini(config: Config) -> str:
 
     if RELEASE_NUMBER is None and LOCAL_PRESETS.exists():
         lines += ["", *local_presets(LOCAL_PRESETS.read_text())]
-    return cache_ram(card_sizing("\n".join(lines).rstrip("\n") + "\n", config), config)
+    return cache_ram(contexts("\n".join(lines).rstrip("\n") + "\n"), config)
 
 
 def local_presets(text: str) -> list[str]:
@@ -492,32 +492,47 @@ def sections(text: str) -> list[list[str]]:
     return out
 
 
-def card_sizing(text: str, config: Config) -> str:
-    """The context and the slots of each preset that must be all on the card (SPEC §3.2.40-47), for this machine's
-    card: its own where they fit, else the smaller ones of `models.card_sizing`, which reads the preset's own
-    context (`c`, or the shared one) and the room it keeps free (`fit-target`)."""
+CONTEXT_SETTING = re.compile(r"^(?:c|ctx-size|parallel)\s*=")
+COPY_TITLE = "; {} at {} (Settings → Model → Context)."
+COPY_NOTE = re.compile(r"^; \S+ at \d+k \(Settings → Model → Context\)\.$")
+
+
+def contexts(text: str) -> str:
+    """Each preset once for each context of `models.CONTEXTS` (SPEC §3.2): its own name at 64k, `<name>-128k` at
+    128k, each `parallel = 1` so one request holds the whole context; a context or slots of the preset's own are
+    dropped. The household's setting picks which one loads (`ModelChoice`); `fit` decides what stays on the card.
+    The copy follows its preset, without its notes or `load-on-startup`; the comments after a preset are the next
+    one's."""
     from . import models
 
-    vram, _ = machine()
+    out: list[str] = []
     parts = sections(text)
-    read = [
-        {m.group(1): (i, m.group(2)) for i, x in enumerate(part) if (m := PRESET_SETTING.match(x.strip()))}
-        for part in parts
-    ]
-    shared = next((r for p, r in zip(parts, read, strict=True) if p and p[0].strip() == "[*]"), {})
-    for section, own in zip(parts, read, strict=True):
+    names = {m.group(1) for part in parts if part and (m := PRESET.match(part[0].strip()))}
+    copies = {models.preset_id(n, c) for n in names for c in models.CONTEXTS if c != models.CONTEXT_DEFAULT}
+    for section in parts:
         name = PRESET.match(section[0].strip()) if section else None
-        if not name or "parallel" in own or not (own.get("c") or shared.get("c")):
+        if not name:
+            out += section
             continue
-        context = int((own.get("c") or shared["c"])[1])
-        target = own.get("fit-target") or shared.get("fit-target")
-        margin = int(target[1]) if target else models.FIT_TARGET_MIB
-        size = models.card_sizing(name.group(1), vram, config.models_device, context, margin)
-        if size is None:
+        body = [x for x in section[1:] if not CONTEXT_SETTING.match(x.strip())]
+        end = len(body)
+        while end and (not body[end - 1].strip() or body[end - 1].lstrip().startswith((";", "#"))):
+            end -= 1
+        own, rest = body[:end], [*body[end:], ""]
+        after = [x for x, nxt in itertools.pairwise(rest) if not COPY_NOTE.match(x) and not COPY_NOTE.match(nxt)]
+        if name.group(1) in copies:  # written already (a second pass): written again from its preset
+            out += after
             continue
-        at = own["c"][0] if "c" in own else max(i for i, _ in own.values()) + 1  # in place of its own, or last
-        section[at : at + ("c" in own)] = [f"c = {size[0]}", f"parallel = {size[1]}"]
-    return "\n".join(x for section in parts for x in section).rstrip("\n") + "\n"
+        for context, tokens in models.CONTEXTS.items():
+            preset = models.preset_id(name.group(1), context)
+            if preset == name.group(1):
+                out += [f"[{preset}]", f"c = {tokens}", "parallel = 1", *own]
+            else:  # the same settings, without the notes
+                copy = [x for x in own if x.strip() and not x.lstrip().startswith((";", "#", "load-on-startup"))]
+                out += ["", COPY_TITLE.format(name.group(1), context), f"[{preset}]"]
+                out += [f"c = {tokens}", "parallel = 1", *copy]
+        out += after
+    return "\n".join(out).rstrip("\n") + "\n"
 
 
 def cache_ram(text: str, config: Config) -> str:
@@ -533,8 +548,9 @@ def cache_ram(text: str, config: Config) -> str:
         settings = [i for i, x in enumerate(section) if "=" in x and not x.lstrip().startswith((";", "#"))]
         if not name or not settings or any(section[i].strip().startswith("cache-ram") for i in settings):
             continue
-        if name.group(1) in MODEL_FILES:
-            size = models.model_size(name.group(1))
+        at = {models.preset_id(m, c): m for m in MODEL_FILES for c in models.CONTEXTS}  # a shipped one, either context
+        if shipped := at.get(name.group(1)):
+            size = models.model_size(shipped)
         else:
             files = [config.models_dir / Path(m.group(1)).name for x in section if (m := PRESET_FILE.match(x.strip()))]
             size = sum(f.stat().st_size for f in files) if files and all(f.is_file() for f in files) else 0

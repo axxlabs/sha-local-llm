@@ -48,6 +48,9 @@
       "model"
     ],
     "model_set_cancel": [],
+    "model_context": [
+      "context"
+    ],
     "model_download": [
       "model"
     ],
@@ -192,7 +195,8 @@
       "current",
       "choices",
       "download?",
-      "load?"
+      "load?",
+      "context?"
     ],
     "browser": [
       "sites"

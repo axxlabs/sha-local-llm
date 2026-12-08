@@ -344,10 +344,18 @@ class FakeModelServer:
 
     def __init__(self, ids, loads=None) -> None:
         self.ids, self.model, self.client = ids, "qwen3.6-35b", self
+        self.preset: str | None = None
         self.lock = asyncio.Lock()
         self.loads = loads or {}
         self.state = {i: {"value": "loaded" if i == "qwen3.6-35b" else "unloaded"} for i in ids}
         self.calls: list[tuple[str, str]] = []
+
+    @property
+    def served(self) -> str:
+        return self.preset or self.model
+
+    async def context_tokens(self, cap: int) -> int:  # the preset's own `c` (`sha install`)
+        return min(cap, 131072 if self.served.endswith("-128k") else 65536)
 
     async def get(self, url, timeout=None):
         import httpx
@@ -423,8 +431,7 @@ async def test_settings_show_the_households_model(tmp_path):
         {
             "id": "bonsai-2.5-27b-ptq1",
             "name": "Ternary-Bonsai-2.5-27B-PTQ1_0",
-            "note": "Qwen3.8 27B retrained to ternary weights: 6 GB. Needs 12 GB VRAM + 16 GB RAM; 16 GB VRAM for its"
-            " full context.",
+            "note": "Qwen3.8 27B retrained to ternary weights: 6 GB. Needs 12 GB VRAM + 16 GB RAM.",
             "ready": False,
             "size": 6_924_980_704,
             "fits": True,
@@ -446,6 +453,57 @@ async def test_settings_show_the_households_model(tmp_path):
     rig.accounts.vault.write_json(tmp_path / "data" / FILE, {"model": "qwen3.6-35b-12gb"})  # merged (2026-12-05)
     again = ModelChoice(rig.accounts.vault, tmp_path / "data", FakeModelServer([]), "qwen3.6-35b-8gb")
     assert again.current == "qwen3.6-35b"
+
+
+async def test_the_context_is_the_households_and_changes_only_when_nothing_runs(tmp_path, monkeypatch):
+    """SPEC §3.2: Settings → Model → Context, 64k or 128k for every request. A change waits until no task runs
+    ("Changes when sha is idle" on every device), then the model server starts the model's preset at that context;
+    the window is the one the server gives. Kept across a restart; one that doesn't load leaves the one before."""
+    from sha_local import models
+    from sha_local.models import FILE, ModelChoice
+
+    monkeypatch.setattr(models, "LOAD_POLL", 0.001)
+    monkeypatch.setattr(models, "IDLE_POLL", 0.001)
+    rig = Rig(tmp_path)
+    llm = FakeModelServer([*models.MODELS, *(f"{m}-128k" for m in models.MODELS)])
+    choice = ModelChoice(rig.accounts.vault, tmp_path / "data", llm, "qwen3.6-35b")
+    rig.channel.models = choice
+    running = [True]
+    choice.busy = lambda: running[0]
+    _, ana = await rig.pair("Ana")
+    await ana.send({"t": "hello", "name": "A"})
+    ana.inbox()
+    await ana.send({"t": "model_request"})
+    assert ana.inbox()[0]["context"] == {"value": "64k", "tokens": 65536}
+    assert [c["id"] for c in (await choice.listing())["choices"]] == list(models.MODELS)  # no 128k ones among them
+
+    await ana.send({"t": "model_context", "context": "128k"})  # a task runs: it waits
+    assert ana.inbox()[-1]["context"] == {"value": "64k", "tokens": 65536, "want": "128k"}
+    await asyncio.sleep(0.02)
+    assert not llm.calls and llm.served == "qwen3.6-35b"
+    running[0] = False  # nothing runs: the model server starts the 128k preset
+    for _ in range(200):
+        if choice.context == "128k" and ana.inbox():
+            break
+        await asyncio.sleep(0.005)
+    assert llm.calls == [("load", "qwen3.6-35b-128k")] and llm.served == "qwen3.6-35b-128k"
+    assert llm.model == "qwen3.6-35b"  # the model's own prompt and records
+    assert (await choice.listing())["context"] == {"value": "128k", "tokens": 131072}
+    assert rig.accounts.vault.read_json(tmp_path / "data" / FILE, None) == {"model": "qwen3.6-35b", "context": "128k"}
+    await ana.send({"t": "model_context", "context": "256k"})
+    assert ana.inbox() == [{"t": "error", "code": "bad_context"}]
+
+    llm.loads["qwen3.8-27b-128k"] = "ok"  # a model chosen now loads at the household's context
+    assert await choice.trial("qwen3.8-27b") == "loaded" and llm.calls[-1] == ("load", "qwen3.8-27b-128k")
+    restarted = ModelChoice(rig.accounts.vault, tmp_path / "data", llm, "qwen3.6-35b")
+    await restarted.start()  # the server starts the default at 64k; the household's comes back
+    assert restarted.context == "128k" and llm.calls[-1] == ("load", "qwen3.8-27b-128k")
+
+    llm.loads["qwen3.8-27b"] = "fail"  # one that doesn't load: back on the one before
+    restarted.busy = lambda: False
+    assert restarted.choose_context("64k") and await restarted.change_context() is False
+    assert restarted.context == "128k" and llm.served == "qwen3.8-27b-128k" and restarted.want is None
+    assert llm.calls[-2:] == [("unload", "qwen3.8-27b"), ("load", "qwen3.8-27b-128k")]
 
 
 async def until_tried(choice) -> None:
@@ -508,7 +566,7 @@ async def test_a_model_is_tried_and_saved_only_once_it_loads(tmp_path, monkeypat
     await until_tried(choice)
     done = ana.inbox()[-1]
     assert done["current"] == "qwen3.8-27b" and "load" not in done and choice.current == "qwen3.8-27b"
-    assert rig.accounts.vault.read_json(saved, None) == {"model": "qwen3.8-27b"}
+    assert rig.accounts.vault.read_json(saved, None) == {"model": "qwen3.8-27b", "context": "64k"}
     audit = [json.loads(x) for x in rig.accounts.vault.records(ana.acct.dir / "audit.jsonl")]
     assert [a.get("model_set") for a in audit if "model_set" in a] == ["qwen3.8-27b"]
 
@@ -1102,6 +1160,13 @@ async def test_every_sync_carries_each_topics_open_card_last_and_news(tmp_path):
     assert next(t for t in sync["topics"] if t["topic"] == n)["open_card"] is None
 
 
+# A local preset as `sha install` writes it: at each context (SPEC §3.2)
+TRIAL = (
+    "\n[trial]\nc = 65536\nparallel = 1\nmodel = /models/Trial-Q1.gguf\n\n; trial at 128k (Settings → Model → Context)."
+    "\n[trial-128k]\nc = 131072\nparallel = 1\nmodel = /models/Trial-Q1.gguf\n"
+)
+
+
 async def test_hot_staging_offers_its_local_presets_and_a_release_ignores_them(tmp_path, monkeypatch):
     """models.local.ini (hot-staging): install adds its presets to models.ini; the app lists those the model server
     lists, named after their model file, and they load like any. A release ignores both."""
@@ -1116,12 +1181,13 @@ async def test_hot_staging_offers_its_local_presets_and_a_release_ignores_them(t
     monkeypatch.setattr(cli, "LOCAL_PRESETS", tmp_path / "models.local.ini")
     cli.LOCAL_PRESETS.write_text("[trial]\nmodel = /models/Trial-Q1.gguf\n")
     config = Config(gateway_url="wss://g.example/v1/tunnel", gateway_pin="x", models_dir=tmp_path)
-    assert cli.render_models_ini(config).endswith("\n[trial]\nmodel = /models/Trial-Q1.gguf\n")
-    llm = FakeModelServer([*models.MODELS, "trial"])
-    llm.state["trial"]["args"] = ["/app/llama-server", "--model", "/models/Trial-Q1.gguf"]
+    assert cli.render_models_ini(config).endswith(TRIAL)
+    llm = FakeModelServer([*models.MODELS, "trial", "trial-128k"])
+    for t in ("trial", "trial-128k"):
+        llm.state[t]["args"] = ["/app/llama-server", "--model", "/models/Trial-Q1.gguf"]
     vault = Rig(tmp_path).accounts.vault
     choice = ModelChoice(vault, tmp_path / "data", llm, "qwen3.6-35b", tmp_path, (16303, 125))
-    trial = (await choice.listing())["choices"][-1]
+    trial = (await choice.listing())["choices"][-1]  # its 128k preset isn't another choice
     assert trial["id"] == "trial" and trial["name"] == "Trial-Q1" and trial["ready"] and trial["fit"] == "fits"
     assert await choice.trial("trial") == "loaded" and choice.current == "trial"
     restarted = ModelChoice(vault, tmp_path / "data", llm, "qwen3.6-35b")
@@ -1154,7 +1220,7 @@ def test_a_local_preset_named_like_a_shipped_one_is_left_out(tmp_path, monkeypat
     config = Config(gateway_url="wss://g.example/v1/tunnel", gateway_pin="x", models_dir=tmp_path)
     text = cli.render_models_ini(config)
     assert text.count("[bonsai-2.5-27b-ptq1]") == 1 and "Other.gguf" not in text and "Hot-staging only" not in text
-    assert text.endswith("\n; a trial\n[trial]\nmodel = /models/Trial-Q1.gguf\n")
+    assert text.endswith("\n; a trial" + TRIAL) and text.count("[bonsai-2.5-27b-ptq1-128k]") == 1
     ini = configparser.ConfigParser(interpolation=None)  # strict: a preset named twice wouldn't parse
     ini.read_string(text.split("\n", 1)[1])
     assert ini["bonsai-2.5-27b-ptq1"]["c"] == "65536" and ini["trial"]["model"] == "/models/Trial-Q1.gguf"

@@ -674,6 +674,28 @@ class Channel:
             await self.to_household(await self.models.listing())
         return outcome
 
+    async def _model_context(self, r: Request) -> None:
+        """Settings → Model → Context (SPEC §3.2): 64k or 128k for every request of the household. Every device hears
+        it waiting, and again once the model server has it, when no task runs."""
+        if self.models is None:
+            await r.reply({"t": "error", "code": "unknown_type"})
+            return
+        if not self.models.choose_context(clean_text(r.msg.get("context"), 8) or ""):
+            await r.reply({"t": "error", "code": "bad_context"})
+            return
+        if self.models.want:
+            self._spawn(self.change_context(r.account))
+            await asyncio.sleep(0)
+        await self.to_household(await self.models.listing())
+
+    async def change_context(self, account) -> None:
+        if await self.models.change_context():
+            if account is not None:
+                account.audit({"context_set": self.models.context, "via": "settings"})
+            if self.agent is not None:
+                self._spawn(self.agent.warm())
+        await self.to_household(await self.models.listing())
+
     async def _model_download(self, r: Request) -> None:
         """Settings → Model → Download (SPEC §3.2): anyone in the household may start one; one at a time. Its
         progress goes to every connected device with the `model` listing; the model in use never changes."""
@@ -1035,6 +1057,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "history_clear": Channel._history_clear,
     "model_request": Channel._model,
     "model_set": Channel._model,
+    "model_context": Channel._model_context,
     "model_set_cancel": Channel._model,
     "model_download": Channel._model_download,
     "model_download_cancel": Channel._model_download,

@@ -4,10 +4,15 @@ sha offers these models in the app's **Settings → Model** (SPEC §3.2):
 
 | Model | Files | Least card and RAM | Why |
 |---|---|---|---|
-| **Qwen3.8-27B-UD-IQ3_S** (`qwen3.8-27b`) | 12.0 GB + vision `mmproj-F16` (0.9 GB) | 16 GB, 16 GB | Dense, all 27B per token: most capable (first in our browsing tests), fast only all on the card. 64k context, 8-bit KV cache (2.3 GB); ~25 tok/s |
-| **Qwen3.6-35B-A3B-UD-Q4_K_XL** (`qwen3.6-35b`) | 22.4 GB + vision (0.9 GB) | 12 GB, 16 GB | Mixture of experts, 3B active. 128k context, f16 KV cache (2.7 GB). `--fit` keeps what fits on the card; on 12 GB ~16 GB of experts run from RAM, mapped from the file |
-| **Qwen3.6-35B-A3B-UD-IQ3_XXS** (`qwen3.6-35b-8gb`) | 13.2 GB + the same vision file | 8 GB, 16 GB | The same model at 3 bits. 64k context, 8-bit KV cache (0.7 GB); on 8 GB `--fit` keeps ~2.5 GB of experts on the card, ~8-9 GB in RAM; a 12 GB card keeps ~6.5 GB. Less careful than 4 bits in our browsing tests |
-| **Ternary-Bonsai-2.5-27B-PTQ1_0** (`bonsai-2.5-27b-ptq1`) | 6.0 GB + vision `mmproj-BF16` (0.9 GB) | 12 GB, 16 GB | Prism ML's Qwen3.8 27B retrained to ternary weights. 64k context and four slots on a 16 GB card, 40k and one slot on 12 GB (`sha install` sizes it to the card), 8-bit KV cache, 3 GB of the card left free (`fit-target`). Offered in the app; `sha init` never picks it |
+| **Qwen3.8-27B-UD-IQ3_S** (`qwen3.8-27b`) | 12.0 GB + vision `mmproj-F16` (0.9 GB) | 16 GB, 16 GB | Dense, all 27B per token: most capable (first in our browsing tests), fast only all on the card. 8-bit KV cache (2.3 GB at 64k); ~25 tok/s |
+| **Qwen3.6-35B-A3B-UD-Q4_K_XL** (`qwen3.6-35b`) | 22.4 GB + vision (0.9 GB) | 12 GB, 16 GB | Mixture of experts, 3B active. f16 KV cache (2.7 GB at 128k). `--fit` keeps what fits on the card; on 12 GB ~16 GB of experts run from RAM, mapped from the file |
+| **Qwen3.6-35B-A3B-UD-IQ3_XXS** (`qwen3.6-35b-8gb`) | 13.2 GB + the same vision file | 8 GB, 16 GB | The same model at 3 bits. 8-bit KV cache (0.7 GB at 64k); on 8 GB `--fit` keeps ~2.5 GB of experts on the card, ~8-9 GB in RAM; a 12 GB card keeps ~6.5 GB. Less careful than 4 bits in our browsing tests |
+| **Ternary-Bonsai-2.5-27B-PTQ1_0** (`bonsai-2.5-27b-ptq1`) | 6.0 GB + vision `mmproj-BF16` (0.9 GB) | 12 GB, 16 GB | Prism ML's Qwen3.8 27B retrained to ternary weights. 4-bit KV cache (`q4_0` K and V), 3 GB of the card left free (`fit-target`); on 12 GB all on the card at 64k, 55 of 65 layers at 128k. Offered in the app; `sha init` never picks it |
+
+The context is the household's (Settings → Model → Context, SPEC §3.2.40-47): 64k or 128k for every model,
+one slot, so one request holds all of it. `sha install` writes each preset at both (`<id>` and `<id>-128k`); a
+change loads the other preset when no task runs. `fit` decides what stays on the card: at 128k a smaller card
+keeps fewer layers, and those in RAM are slow.
 
 The app names each model after its file. `sha preflight` and `sha init` pick the first of these (best first) the
 card and RAM allow (`TIERS`, `MODEL_NEEDS` in `sha_local/models.py`). A bigger card needs no other preset: `--fit`
@@ -43,15 +48,17 @@ Bonsai (`bonsai-2.5-27b-ptq1`), 2026-12-06:
   slots `fit` left layers in RAM and it wrote 6.2 tokens a second. The same room made on the RTX 5080
   (`fit-target` raised by the difference): "need to reduce device memory by 1079 MiB" at 64k and four slots;
   65 of 65 layers on the card at 32k and one slot, 489 MiB to spare.
-- So `sha install` sizes the preset to the card (`card_sizing` in `sha_local/models.py`): the preset's own where
-  it, the vision file and `fit-target` are within the card less 768 MiB (16 GB and up); else `parallel = 1` and
-  the biggest context that is, in steps of 4,096 down to 32,768 (12 GB: `c = 40960`). `fit` stays on: on a smaller
-  card it leaves what's over in RAM. One slot costs nothing with one model call at a time: what a person or a
-  topic comes back to is in the prompt cache in RAM, where the other slots' state already went with this hybrid
-  model.
-- The vision file stays on the card: screenshots are every browsing step, and its encoder on the CPU is slow
-  (worked out, not measured). A 64k context on 12 GB needs it off the card, or `fit-target` under the 2.35 GB seen
-  used while decoding: neither is done.
+- `sha install` sized the preset to the card from these (`card_sizing`, 2026-12-07 to 12-08: 40k and one slot on
+  12 GB). Removed 2026-12-08: the context is the household's setting (64k or 128k) and `fit` decides the rest.
+- 4-bit KV cache (2026-12-08): 18 KiB a token against 34 at 8 bits (`llama-fit-params`: 1,301 MiB of context at
+  64k and one slot, 2,453 at 128k, the slot's 150 in each). `q4_0` for K and V is a pair this build's CUDA flash
+  attention compiles, with its own kernel for head size 256; a mixed pair (`q8_0` K, `q4_0` V) converts to f16
+  each step. Quality at 4 bits over long prompts: not measured.
+- `llama-fit-params` dry runs for a 12,227 MiB card (11,826 free when empty, less the server's 266; `fit-target`
+  3,072 plus the vision file's 1,136), one slot: `q4_0` at 64k all 65 layers on the card; at 128k 55 of 65 (1.2 GB
+  in RAM). `q8_0` would keep 56 at 64k and 42 at 128k.
+- The vision file stays on the card. Images reach the model only from tool results that carry one
+  (`browser_take_screenshot`, Drive files) and the person's photos (`agent.py`); a page read is text.
 - Worked out, not measured: 16 GB RAM; 8 GB of card doesn't hold it. Not measured on 12 GB: the most used while
   decoding. What the 2.35 GB used while decoding is made of isn't known.
 - Its file type (PTQ1_0) needs Prism ML's llama.cpp, which is the model server's build for every model

@@ -156,7 +156,8 @@ class LLM:
 
     def __init__(self, url: str, model: str, timeout: float = 600) -> None:
         self.url = url.rstrip("/")
-        self.model = model
+        self.model = model  # the household's model (its prompt file, its records)
+        self.preset: str | None = None  # the model server's preset of it at the household's context (`ModelChoice`)
         self.client = httpx.AsyncClient(timeout=timeout)
         self.lock = asyncio.Lock()
         # Who's using the model and who's waiting for it: one request at a time on the GPU (SPEC §3.3).
@@ -168,19 +169,24 @@ class LLM:
         self.contexts: dict[str, int] = {}  # model → its context size, from its preset (SPEC §3.2)
         self.windows: dict[str, int] = {}  # model → what one request may hold, as the server itself says
 
+    @property
+    def served(self) -> str:
+        """The preset every request names: the model at the household's context."""
+        return self.preset or self.model
+
     async def _slots(self) -> Slots:
         """The server's slots, asked once; until it answers (the model still loading), the server chooses."""
         if self.slots is not None:
             return self.slots
         try:
-            r = await self.client.get(self.url.removesuffix("/v1") + "/props", params={"model": self.model})
+            r = await self.client.get(self.url.removesuffix("/v1") + "/props", params={"model": self.served})
             props = r.json() if r.status_code == 200 else None
             count = int(props.get("total_slots", 0)) if props is not None else None
             # One slot's own window: smaller than the preset's when the server splits its context between slots
             # (seen 2026-12-02: 34,655 tokens refused by a 32,768 slot of a 131,072 context)
             n_ctx = ((props or {}).get("default_generation_settings") or {}).get("n_ctx")
             if isinstance(n_ctx, int) and not isinstance(n_ctx, bool) and n_ctx > 0:
-                self.windows[self.model] = n_ctx
+                self.windows[self.served] = n_ctx
         except (httpx.HTTPError, ValueError, AttributeError):
             count = None
         if count is None:
@@ -198,17 +204,17 @@ class LLM:
         (a model that only fits on the card with a shorter one). Read from the server's preset list, which names
         every preset loaded or not; until it answers, `cap`. Never more than what the server says one request may
         hold (its slot's window from `/props`, or the size it gave when it refused a prompt)."""
-        if self.model not in self.contexts:
+        if self.served not in self.contexts:
             try:
                 r = await self.client.get(f"{self.url}/models", timeout=10)
                 for m in r.json().get("data", []):
-                    if isinstance(m, dict) and m.get("id") == self.model:
+                    if isinstance(m, dict) and m.get("id") == self.served:
                         found = re.search(r"^ctx-size = (\d+)$", (m.get("status") or {}).get("preset", ""), re.M)
                         if found:
-                            self.contexts[self.model] = int(found.group(1))
+                            self.contexts[self.served] = int(found.group(1))
             except (httpx.HTTPError, ValueError, AttributeError):
                 pass
-        return min(cap, self.contexts.get(self.model, cap), self.windows.get(self.model, cap))
+        return min(cap, self.contexts.get(self.served, cap), self.windows.get(self.served, cap))
 
     def forget_slots(self) -> None:
         """Another model is loaded: its slots start empty, and may be a different number."""
@@ -271,7 +277,7 @@ class LLM:
         tool_choice: str = "auto",
         thinking: bool = True,
     ) -> Reply:
-        body = {"model": self.model, "messages": messages, "max_tokens": max_tokens}
+        body = {"model": self.served, "messages": messages, "max_tokens": max_tokens}
         if tools:
             body["tools"] = tools
             body["tool_choice"] = tool_choice
@@ -324,7 +330,7 @@ class LLM:
         try:
             r = await self.client.get(f"{self.url}/models", timeout=10)
             for m in r.json().get("data", []):
-                if isinstance(m, dict) and m.get("id") == self.model:
+                if isinstance(m, dict) and m.get("id") == self.served:
                     return bool((m.get("status") or {}).get("failed"))
         except (httpx.HTTPError, ValueError, AttributeError):
             pass
@@ -348,7 +354,7 @@ class LLM:
                 continue
             if too_long := overflow(r.status_code, r.text):
                 if too_long.window:
-                    self.windows[self.model] = too_long.window
+                    self.windows[self.served] = too_long.window
                 raise too_long
             if r.status_code >= 400:
                 raise ModelUnavailable(f"HTTP {r.status_code}: {r.text[:300]}")

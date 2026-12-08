@@ -114,10 +114,40 @@ class Tool:
     handler: Handler
 
     def spec(self) -> dict:
+        """What the model reads of the tool (SPEC §4.2): its parameters less JSON Schema's own words (`lean`)."""
         return {
             "type": "function",
-            "function": {"name": self.name, "description": self.description, "parameters": self.parameters},
+            "function": {"name": self.name, "description": self.description, "parameters": lean(self.parameters)},
         }
+
+
+# JSON Schema's own words, with nothing for the model: the dialect, closed objects (the model sees only the
+# names it may send), defaults (the tool applies its own), names and notes for schema tools.
+SCHEMA_ONLY = {"$schema", "$id", "$comment", "title", "default", "examples"}
+SCHEMA_MAPS = {"properties", "$defs", "definitions", "patternProperties"}  # name -> schema: a name is never dropped
+SCHEMA_LISTS = {"anyOf", "oneOf", "allOf", "prefixItems"}
+
+
+def lean(schema: Any) -> Any:
+    """A tool's parameters as the model reads them: names, types, required lists, enums, descriptions and limits,
+    without SCHEMA_ONLY, a closed object's `additionalProperties: false`, an empty description or required list. A
+    tool's own `parameters` stay whole. Each part of the tool text is a token in every prompt."""
+    if not isinstance(schema, dict):
+        return schema
+    out: dict = {}
+    for key, value in schema.items():
+        if key in SCHEMA_ONLY or (key == "additionalProperties" and isinstance(value, bool)):
+            continue
+        if key in ("description", "required") and not value:
+            continue
+        if key in SCHEMA_MAPS and isinstance(value, dict):
+            value = {name: lean(s) for name, s in value.items()}
+        elif key in SCHEMA_LISTS and isinstance(value, list):
+            value = [lean(s) for s in value]
+        elif key in ("items", "additionalProperties", "not", "contains"):
+            value = [lean(s) for s in value] if isinstance(value, list) else lean(value)
+        out[key] = value
+    return out
 
 
 def params(required: list[str] | None = None, **props: dict) -> dict:

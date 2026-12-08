@@ -819,3 +819,85 @@ async def test_topic_11_as_a_wakeup_with_for_each_fits_and_nests_two_deep(agent,
     assert all(p["name"] == "wakeup" for p in paths)
     assert {p["sub"]["n"] for p in paths if "sub" in p} == set(range(1, 15)) and paths[-1].get("sub") is None
     assert len(llm.requests) < 200 and topics.get(fe, n)["schedule"]["checks"] == 1
+
+
+FULL_SCHEMA = {  # as a browser's own tool defines it: JSON Schema's own words around the parameters
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Fill",
+    "type": "object",
+    "properties": {
+        "title": {"type": "string", "description": "The page's title", "default": ""},  # a parameter named title
+        "kind": {"type": "string", "enum": ["png", "jpeg"], "description": "", "default": "png"},
+        "fields": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"ref": {"type": "string", "description": "Exact target", "examples": ["e1"]}},
+                "required": ["ref"],
+                "additionalProperties": False,
+            },
+        },
+        "extra": {"type": "object", "additionalProperties": {"type": "string", "title": "Value"}},
+        "count": {"type": "integer", "minimum": 1, "$comment": "for schema tools"},
+    },
+    "required": ["title"],
+    "additionalProperties": False,
+}
+
+
+def test_the_model_reads_a_tools_parameters_without_json_schemas_own_words():
+    """SPEC §4.2: names, types, required lists, enums, descriptions and limits reach the model; the dialect, closed
+    objects, defaults, titles, examples, empty descriptions and empty required lists don't. The tool keeps its whole
+    schema; each is a token of every prompt (measured: 9,060 → 8,576 tokens for the 55 tools of a request)."""
+    from sha_local.tools.registry import lean
+
+    tool = Tool("fill", "Fill a form.", FULL_SCHEMA, lambda a, c: None)
+    assert tool.spec() == {
+        "type": "function",
+        "function": {
+            "name": "fill",
+            "description": "Fill a form.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "The page's title"},
+                    "kind": {"type": "string", "enum": ["png", "jpeg"]},
+                    "fields": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {"ref": {"type": "string", "description": "Exact target"}},
+                            "required": ["ref"],
+                        },
+                    },
+                    "extra": {"type": "object", "additionalProperties": {"type": "string"}},  # a map: its values
+                    "count": {"type": "integer", "minimum": 1},
+                },
+                "required": ["title"],
+            },
+        },
+    }
+    assert tool.parameters is FULL_SCHEMA and FULL_SCHEMA["additionalProperties"] is False  # untouched
+    assert lean(params()) == {"type": "object", "properties": {}}
+    assert lean({"anyOf": [{"type": "string", "default": "a"}, {"type": "null"}]}) == {
+        "anyOf": [{"type": "string"}, {"type": "null"}]
+    }
+
+
+async def test_a_call_to_a_tool_with_a_full_schema_runs_as_before(agent, llm, registry, chat):
+    """The model reads the lean parameters; its call is parsed and run with its arguments as before."""
+    got: list[dict] = []
+
+    async def fill(args, ctx):
+        got.append(args)
+        return ToolResult("Filled.")
+
+    registry.add(Tool("fill", "Fill a form.", FULL_SCHEMA, fill))
+    llm.call("fill", title="Home", kind="png", fields=[{"ref": "e1"}])
+    llm.answer("Done.")
+    await say(agent, "fill it")
+    await settle(agent)
+    assert got == [{"title": "Home", "kind": "png", "fields": [{"ref": "e1"}]}]
+    offered = next(t for t in llm.requests[0]["tools"] if t["function"]["name"] == "fill")
+    assert offered == registry._tools["fill"].spec() and "$schema" not in str(offered)
+    assert chat.texts()[-1] == "Done."

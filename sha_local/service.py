@@ -70,7 +70,14 @@ class Service:
         self.browser = browser_pool.BrowserPool(config.browser_url)
         self.llm = LLM(config.llm_url, config.llm_model)
         self.models = ModelChoice(
-            self.vault, data, self.llm, config.llm_model, config.models_dir, machine_facts(), config.models_device
+            self.vault,
+            data,
+            self.llm,
+            config.llm_model,
+            config.models_dir,
+            machine_facts(),
+            config.models_device,
+            config.context_tokens,
         )
         self.channel = Channel(
             self.accounts,
@@ -97,6 +104,7 @@ class Service:
         self.channel.wrong_version = self.follower.wrong_version
         self.agent = Agent(config, self.accounts, self.llm, self.registry, self.channel, self.browser)
         self.channel.agent = self.agent
+        self.models.busy = self.agent.working
         self.background = background.Runner(self.accounts, self.agent, config.timezone)
         self.background.paused = lambda: self.follower.mismatch() is not None  # wrong-version mode (SPEC §3.9)
         topics.WATCHERS.append(self.channel.topic_changed)
