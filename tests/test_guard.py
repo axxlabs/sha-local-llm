@@ -103,10 +103,9 @@ def test_an_always_tick_names_what_it_covers():
 @pytest.mark.open_rule
 @pytest.mark.made_up_rule
 async def test_security_can_open_any_site_to_read_without_asking(accounts):
-    """SPEC §5.7, 2026-12-03: "Open websites to read without asking" in Security: no "Open site?" card, audited;
-    an address sha put together with data in it still asks; the person's choice survives other Security changes."""
+    """SPEC §5.7.8, §5.2.61: "Open websites to read without asking" in Security: no "Open site?" card for any
+    address, audited; the person's choice survives other Security changes."""
     from sha_local import actions
-    from sha_local.policy.gate import Action
     from sha_local.tools import trust
 
     acct = accounts.create("Test Person")
@@ -120,21 +119,12 @@ async def test_security_can_open_any_site_to_read_without_asking(accounts):
     c.account = acct
     _, verdict, refused = await guard.open_address(c, "https://www.another-example.com/", "fetch_url")
     assert refused is None and verdict.outcome == "run" and verdict.why == "open_any" and c.approvals.asked == []
-    # Extra host labels or a path sha wrote can carry data: the switch doesn't cover them
-    for url in ("https://d4t4.another-example.org/", "https://x.github.io/"):
+    # An address nothing showed, invented or not, opens too: an open is a GET, never a form (SPEC §5.2.61)
+    for url in ("https://d4t4.another-example.org/", "https://x.github.io/", "https://another-example.net/d4t4"):
         c = ctx(Decision(False, []))
         c.account = acct
-        _, verdict, _ = await guard.open_address(c, url, "fetch_url")
-        assert verdict.why != "open_any" and len(c.approvals.asked) == 1, url
-    c = ctx(Decision(False, []))
-    c.account = acct
-    _, verdict, refused = await guard.open_address(c, "https://another-example.net/d4t4", "fetch_url")
-    assert verdict.why == "address" and refused.error and len(c.approvals.asked) == 1
-    c = ctx(Decision(True, ["x"]))
-    c.account = acct
-    made_up = Action("open", site="example.org", url="https://example.org/find?name=Ana")
-    verdict = guard.check(c, made_up, "fetch_url")
-    assert verdict.why != "open_any"  # sha's own address with data in it: still its own rule
+        _, verdict, refused = await guard.open_address(c, url, "fetch_url")
+        assert refused is None and verdict.why == "open_any" and c.approvals.asked == [], url
 
     trust.set_level(acct, "site:example.com", "read")  # another Security change keeps the switch
     assert trust.opens_any(acct)

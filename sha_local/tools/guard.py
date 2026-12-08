@@ -37,7 +37,8 @@ MESSAGE_FOLLOWS = "They sent a new message instead: read it before you go on."
 
 
 def facts(ctx: ToolContext) -> Facts:
-    return Facts(shown=ctx.task.seen_urls, opened=ctx.task.opened_hosts)
+    open_any = ctx.account is not None and trust.opens_any(ctx.account)
+    return Facts(shown=ctx.task.seen_urls, opened=ctx.task.opened_hosts, open_any=open_any)
 
 
 def allow_key(action: Action) -> str:
@@ -74,6 +75,8 @@ def check(ctx: ToolContext, action: Action, tool: str, card: bool = False) -> Ve
     A run because of trust or an "always" is audited (the tool and what it covers, never the values). `card`:
     the action always shows its card, whatever the trust and the grants (text a reader could not read)."""
     verdict = decide(action, facts(ctx))
+    if verdict.why == "open_any" and ctx.account is not None:
+        ctx.account.audit({"open_any": action.site or "", "tool": tool})
     if verdict.outcome != "card":
         return verdict
     action = decided(action, verdict)
@@ -87,13 +90,6 @@ def check(ctx: ToolContext, action: Action, tool: str, card: bool = False) -> Ve
         verdict, covered = Verdict("run", "trusted"), ",".join(d for d, _ in places)
     elif key and key in ctx.task.allowed:
         verdict, covered = Verdict("run", "allowed"), key
-    elif (
-        ctx.account is not None
-        and verdict.why == "open"
-        and addresses.plain_home(action.url)
-        and trust.opens_any(ctx.account)
-    ):
-        verdict, covered = Verdict("run", "open_any"), action.site or ""
     else:
         return verdict
     if ctx.account is not None:
@@ -243,7 +239,8 @@ async def open_address(
     schedule's prompt): only one nothing showed asks now; a home page asks when it opens."""
     url = ctx.task.short_urls.get(url, url)  # copied from the view, shortened: the address the page had
     action = open_action(url)
-    if later and decide(action, facts(ctx)).why == "open":
+    # Later, with "open any" on: no address card now; the schedule's own card shows every address (SPEC §5.2.66)
+    if later and decide(action, facts(ctx)).why in ("open", "open_any"):
         return url, Verdict("run"), None
     verdict = check(ctx, action, tool)
     if verdict.outcome == "block":

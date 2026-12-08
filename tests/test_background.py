@@ -366,6 +366,30 @@ async def test_a_deferral_asks_for_an_address_nothing_showed(runner, agent, llm,
     assert addresses.key(sent) in grants.load(fe, entry["n"]).seen_urls
 
 
+@pytest.mark.made_up_rule
+async def test_with_open_any_a_deferral_asks_for_its_address_on_its_own_card_only(runner, agent, llm, chat, accounts):
+    """SPEC §5.2.66: with "Open websites to read without asking" on, an address nothing showed gets no "Open
+    site?" card; the schedule's card shows it, and approved, it is shown in every later run."""
+    from sha_local import actions
+
+    fe = person(accounts)
+    actions.set_opens_any(fe, True, via="security")
+    guessed = "https://www.fedex.com/en-gb/tracking?track-numbers=385413566727"
+    llm.call(
+        "create_scheduled_topic",
+        done_when="it happened",
+        waiting_for="Parcel",
+        prompt=f"Open {guessed} and read the status.",
+        every_minutes=60,
+    )
+    llm.answer("Watching it.")
+    await agent.inbound(fe, "tell me when my parcel is delivered")
+    [only] = await answer_cards(agent, chat, fe, "approve")
+    assert only.card["kind"] == "task" and guessed in str(only.card["fields"])
+    [entry] = [e for e in topics.all_topics(fe) if e.get("schedule")]
+    assert entry["schedule"]["addresses"] == [guessed]
+
+
 async def test_always_allow_in_a_topic_is_kept_for_its_later_runs(runner, agent, llm, chat, accounts):
     """SPEC §4.1, §5.3: "Always allow for this topic" is kept on the topic, for every later run in it."""
     fe = person(accounts)

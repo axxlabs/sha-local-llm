@@ -5,6 +5,7 @@ requests, its wakeups and their items, and kept from run to run."""
 
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
@@ -336,9 +337,9 @@ async def test_an_items_open_of_an_address_nothing_showed_asks(rig, agent, llm, 
 
 @pytest.mark.made_up_rule
 @pytest.mark.open_rule
-async def test_write_privately_skips_the_address_card_and_read_only_or_open_any_does_not(accounts):
-    """SPEC §5.7.12: an address nothing showed carries what sha wrote, so only Write Privately or higher skips
-    its card; "open any site" covers plain home pages only."""
+async def test_write_privately_or_open_any_skips_the_address_card_and_read_only_does_not(accounts):
+    """SPEC §5.7.12, §5.2.61: an address nothing showed opens with no card at Write Privately or higher, or with
+    "Open websites to read without asking" on; Read Only skips only its home page's card."""
     from sha_local import actions
     from sha_local.tools import trust
 
@@ -346,13 +347,89 @@ async def test_write_privately_skips_the_address_card_and_read_only_or_open_any_
     ctx = ToolContext(fe, None, None, scopes.spawn("request"))
     action = guard.open_action(OTHER)
     assert guard.check(ctx, action, "open").why == "address"
-    actions.set_opens_any(fe, True, via="security")
-    assert guard.check(ctx, action, "open").why == "address"
     trust.set_level(fe, "site:parcel.example", "read")
     assert guard.check(ctx, action, "open").outcome == "card"
     assert guard.check(ctx, guard.open_action(HOME), "open").outcome == "run"  # Read Only: its home page
     trust.set_level(fe, "site:parcel.example", "write")
     assert guard.check(ctx, action, "open") == guard.Verdict("run", "trusted")
+    trust.set_level(fe, "site:parcel.example", "ask")
+    actions.set_opens_any(fe, True, via="security")
+    assert guard.check(ctx, action, "open") == guard.Verdict("run", "open_any")
+
+
+@pytest.mark.made_up_rule
+@pytest.mark.open_rule
+async def test_open_any_opens_an_address_nothing_showed_with_no_card_in_a_request_and_a_wakeup(
+    rig, agent, llm, chat, accounts
+):
+    """SPEC §5.2.61-62: with "Open websites to read without asking" on, an address nothing showed opens with no
+    card in a request, a for_each item and a wakeup; turned off, the card is back."""
+    import asyncio
+
+    from sha_local import actions
+
+    runner, _ = rig
+    fe = person(accounts)
+    actions.set_opens_any(fe, True, via="security")
+    n = topics.new(fe, title="Parcel")
+    llm.call("open", url=OTHER)
+    llm.answer("ok")
+    await agent.inbound(fe, "check the parcel", topic=n)
+    await settle(agent)
+    llm.call("for_each", items=[OTHER], instruction="Open it.")
+    llm.call("open", url=OTHER + "?item=1")
+    llm.answer("opened")
+    llm.answer("Done.")
+    await agent.inbound(fe, "open each parcel page", topic=n)
+    await settle(agent)
+    scheduled(fe, n)
+    llm.call("open", url=OTHER + "?wakeup=1")
+    llm.call("report", message="in transit", done="no")  # the wakeup's report
+    llm.answer("NONE")  # the scheduled run: no follow-up
+    await wake(agent, runner)
+    assert not [m for m in chat.sent if m.card]
+    assert opens(fe) == [f"opened {u} (run)" for u in (OTHER, OTHER + "?item=1", OTHER + "?wakeup=1")]
+    audited = [json.loads(r) for r in fe.vault.records(fe.dir / "audit.jsonl")]
+    assert [e["tool"] for e in audited if e.get("open_any") == "parcel.example"] == ["open"] * 3
+
+    actions.set_opens_any(fe, False, via="security")
+    llm.call("open", url=OTHER + "?off=1")
+    llm.answer("ok")
+    asking = asyncio.create_task(agent.inbound(fe, "check it again", topic=n))
+    card = await card_of(chat)
+    assert card.card["title"] == "Open parcel.example?" and "Open websites to read without asking" in str(card.card)
+    await agent.approval_reply(fe, card.card["id"], "decline")
+    await asking
+    await settle(agent)
+    assert opens(fe)[-1].startswith(guard.STOPPED)
+
+
+@pytest.mark.made_up_rule
+@pytest.mark.open_rule
+async def test_open_any_keeps_the_other_rules(accounts):
+    """SPEC §5.2.63-64: the switch on, a private or local address is still blocked, a search engine's results
+    page is still refused, an address over a card field still is too, and typing, sends and commits still ask."""
+    from sha_local import actions
+    from sha_local.policy.browser import classify
+    from sha_local.policy.gate import Action
+
+    fe = person(accounts)
+    actions.set_opens_any(fe, True, via="security")
+    ctx = ToolContext(fe, None, None, scopes.spawn("request"))
+    for url in ("http://192.168.1.1/admin", "http://localhost:8080/", "http://router.local/", "file:///etc/passwd"):
+        assert guard.check(ctx, guard.open_action(url), "open").outcome == "block", url
+    assert guard.check(ctx, guard.open_action("https://www.google.com/search?q=ana"), "open").outcome == "refuse"
+    long = OTHER + "?q=" + "x" * 2000
+    assert guard.check(ctx, guard.open_action(long), "open").why == "address"
+    url, _, refused = await guard.open_address(ctx, long, "open")
+    assert refused is not None and refused.text == guard.TOO_LONG
+    typed = classify("browser_type", {"target": "e1", "text": "Ana"}, "parcel.example", ["Name"])
+    assert guard.check(ctx, typed, "browser_type") == guard.Verdict("card", "type")
+    form = classify("browser_fill_form", {"fields": [{"target": "e1", "value": "Ana"}]}, "parcel.example", ["Name"])
+    assert guard.check(ctx, form, "browser_fill_form").outcome == "card"
+    commit = classify("browser_click", {"target": "e2"}, "parcel.example", ["Place order"])
+    assert guard.check(ctx, commit, "browser_click") == guard.Verdict("card", "commit")
+    assert guard.check(ctx, Action("send", what="email", to=("ana@x.example",)), "send").outcome == "card"
 
 
 @pytest.mark.made_up_rule
