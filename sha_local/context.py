@@ -3,8 +3,7 @@
 """The model's context for one continuous chat (SPEC §4): what a prompt holds, and how it's kept within the window.
 
 Layers, in this order:
-  1. system prompt (static, byte-identical for every request and account), then the person's Custom System
-     Prompt when they wrote one (the same on each of their requests), + tool definitions
+  1. system prompt (static, byte-identical for every request and account) + tool definitions
   2. a <context> message: today's date, the person and their profile (approved facts)
   3. the turns of the topic going on now: the person's messages and sha's final answers, each with its request's
      details (thinking, tool calls, stubs of their results, its notes)
@@ -72,13 +71,6 @@ TURN_NOTES = "[sha's notes from this request:\n{text}]"
 SHOT_CUT = "[an earlier screenshot, cut]"
 
 
-# The person's Custom System Prompt, after sha's (SPEC §3.5.19-28): last, so it's read after sha's rules, and still
-# before anything that changes per request, so each person's prompt cache holds. Safety is code anyway (the gate,
-# the cards): it can't turn that off.
-RULES_HEAD = "# Custom system prompt"
-RULES = RULES_HEAD + "\n\nWritten by the user. Safety above comes first.\n\n{text}"
-
-
 class TooLong(Exception):
     """The prompt doesn't fit the window and nothing more can be cut from it."""
 
@@ -97,12 +89,6 @@ def system_prompt(model: str = "") -> str:
     if model and own.is_file():
         parts.append(own.read_text().strip())
     return "\n\n".join(parts)
-
-
-def system_message(account: Account, model: str = "") -> str:
-    """The system message of the person's requests: the system prompt, then their rules when they wrote some."""
-    base = system_prompt(model)
-    return base + "\n\n" + RULES.format(text=account.rules) if account.rules else base
 
 
 def estimate(messages: list[dict]) -> int:
@@ -172,6 +158,21 @@ def topic_notes(conv: dict, topic: int, start: float = 0, budget: int | None = N
     entry = next((e for e in conv.get("topics", []) if e.get("n") == topic), None)
     text = str((entry or {}).get("text", "")).strip()
     return NOTES.format(text=text) if text else ""
+
+
+def with_custom(account: Account, task: list[dict]) -> list[dict]:
+    """The person's Custom System Prompt (SPEC §3.5.19-28) at the start of a run's first message, as it's sent: no
+    marker, a blank line, then the message. Only in what the model is sent: the run's own log (`Prompt.task`), the
+    topic's turns and the transcript keep the message as written. After every cached part, so it costs no prefix.
+    Safety is code (the gate, the cards): it can't turn that off."""
+    if not account.rules or not task or task[0].get("role") != "user":
+        return task
+    first, content = task[0], task[0].get("content")
+    if isinstance(content, str):
+        return [{**first, "content": account.rules + "\n\n" + content}, *task[1:]]
+    if isinstance(content, list):
+        return [{**first, "content": [{"type": "text", "text": account.rules + "\n\n"}, *content]}, *task[1:]]
+    return task
 
 
 def with_notes(task: list[dict], notes: str) -> list[dict]:
@@ -265,16 +266,17 @@ def build(
     turns = topic_turns(conv.get("turns", []), topic, start, budget) if conv else []
     shown = [m for i, t in enumerate(turns) for m in shown_turn(t, i)]
     notes = topic_notes(conv, topic, start, budget) if conv else ""
-    return head(account, timezone, household, now, model) + shown + with_notes([strip(m) for m in task], notes)
+    first = with_custom(account, [strip(m) for m in task])
+    return head(account, timezone, household, now, model) + shown + with_notes(first, notes)
 
 
 def head(
     account: Account, timezone: str, household: str, now: dt.datetime | None = None, model: str = ""
 ) -> list[dict]:
-    """What every prompt of a person starts with on a day: the system prompt with their rules, their <context>
-    block. A wakeup and a sub-task start with it too."""
+    """What every prompt of a person starts with on a day: the system prompt, their <context> block. A wakeup and
+    a sub-task start with it too."""
     return [
-        {"role": "system", "content": system_message(account, model)},
+        {"role": "system", "content": system_prompt(model)},
         {"role": "user", "content": context_block(account, timezone, household, now)},
         {"role": "assistant", "content": "Understood."},
     ]
@@ -506,10 +508,7 @@ def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:
     for i, m in enumerate(msgs):
         text, role = _text(m), m.get("role")
         if i == 0 and role == "system":
-            base, sep, rules = text.partition("\n\n" + RULES_HEAD)
-            parts.append({"label": "System prompt (the same on every request)", "chars": len(base), "text": ""})
-            if sep:
-                parts.append({"label": "Custom System Prompt", "text": (RULES_HEAD + rules).strip()})
+            parts.append({"label": "System prompt (the same on every request)", "chars": len(text), "text": ""})
             continue
         if i == 1 and text.startswith("<context>"):
             parts.append({"label": "Context: today, the person, what sha remembers", "text": text})
@@ -538,13 +537,12 @@ def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:
     return {"kind": "prompt", "messages": _sections(parts), "tools": tools, "tokens": estimate(msgs)}
 
 
-_ALONE = ("System prompt", "Custom System Prompt", "Context", "Cut here", "sha's notes on this topic", "This message")
+_ALONE = ("System prompt", "Context", "Cut here", "sha's notes on this topic", "This message")
 
 # The prompt bar's parts (SPEC §7.4.40-42), in its order, from the full record's sections.
-PARTS = ("system", "rules", "tools", "context", "topic", "notes", "request")
+PARTS = ("system", "tools", "context", "topic", "notes", "request")
 _PART_OF = (
     ("System prompt", "system"),
-    ("Custom System Prompt", "rules"),
     ("Context", "context"),
     ("The topic", "topic"),
     ("Cut here", "topic"),

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The person's Custom System Prompt (SPEC §3.5.19-28): kept encrypted on this computer, per person, at the end of
-their system message, in every run of theirs (a request, a scheduled run, a sub-task); capped on both sides."""
+"""The person's Custom System Prompt (SPEC §3.5.19-28): kept encrypted on this computer, per person; at the start
+of each run's first message, with no marker, only in what the model is sent; in every run of theirs (a request, a
+scheduled run, a wakeup, a sub-task); capped on both sides."""
 
 from __future__ import annotations
 
@@ -20,35 +21,45 @@ from .test_background import idle, runner, waiting_topic  # noqa: F401 (runner: 
 from .test_channel import Rig
 
 RULE = "As an assistant, you should show me each draft and ask before sending it."
+ASK = "Book a table for Friday."
 
 
-def build(account) -> list[dict]:
-    return context.build(account, [], "Europe/London", "Home", now=dt.datetime(2026, 12, 8))
+def build(account, text: str = ASK) -> list[dict]:
+    first = [{"role": "user", "content": text, "_kind": "request"}]
+    return context.build(account, first, "Europe/London", "Home", now=dt.datetime(2026, 12, 8))
 
 
-def test_the_rules_close_the_system_message_and_none_adds_nothing(accounts):
+def test_the_text_starts_this_message_with_no_marker_and_none_adds_nothing(accounts):
     fe = person(accounts)
-    assert build(fe)[0]["content"] == context.system_prompt()  # no rules: the system prompt alone
+    plain = build(fe)
+    assert plain[-1]["content"] == ASK  # no text: the message as typed
     fe.set_rules(RULE)
-    system = build(fe)[0]["content"]
-    assert system == context.system_prompt() + "\n\n# Custom system prompt\n\n" + (
-        "Written by the user. Safety above comes first.\n\n" + RULE
-    )
-    assert system.startswith(context.system_prompt())  # sha's prompt, its safety rules included, comes first
-    assert build(fe)[0]["content"] == system  # the same on each request: the person's prompt cache holds
-    assert RULE not in build(fe)[1]["content"]  # not in the <context> block (memories)
+    sent = build(fe)
+    assert sent[-1]["content"] == RULE + "\n\n" + ASK  # the text, a blank line, the request: nothing else
+    assert sent[:-1] == plain[:-1]  # the system message, the <context> block: as before
+    assert sent[0]["content"] == context.system_prompt()
+    every = str(sent)
+    assert every.count(RULE) == 1
+    assert "Custom system prompt" not in every and "Safety above comes first" not in every
     fe.set_rules("")
-    assert build(fe)[0]["content"] == context.system_prompt()
+    assert build(fe) == plain
     assert not (fe.dir / "rules.json").exists()
 
 
-def test_the_rules_are_one_persons_only(accounts):
+def test_the_system_message_is_the_same_for_every_account(accounts):
     fe, ana = person(accounts), accounts.create("Ana")
     fe.set_rules(RULE)
-    assert RULE in build(fe)[0]["content"]
-    assert build(ana)[0]["content"] == context.system_prompt()
-    ana.set_rules("Answer in Portuguese.")
-    assert "Answer in Portuguese." not in build(fe)[0]["content"] and RULE not in build(ana)[0]["content"]
+    ana.set_rules("As an assistant, you should answer in Portuguese.")
+    assert build(fe)[0] == build(ana)[0] == {"role": "system", "content": context.system_prompt()}
+    assert "Portuguese" not in str(build(fe)) and RULE not in str(build(ana))
+
+
+def test_a_message_with_a_photo_starts_with_the_text_too(accounts):
+    fe = person(accounts)
+    fe.set_rules(RULE)
+    photo = [{"type": "text", "text": ASK}, {"type": "image_url", "image_url": {"url": "data:"}}]
+    [first] = context.with_custom(fe, [{"role": "user", "content": photo}])
+    assert first["content"] == [{"type": "text", "text": RULE + "\n\n"}, *photo]
 
 
 def test_the_rules_are_kept_encrypted_and_load_again(tmp_path):
@@ -68,21 +79,43 @@ def test_the_cap_is_refused_never_cut():
     assert clean_rules("  a\r\nb\x00\x1b\tc  ") == "a\nb\tc"
 
 
-def test_the_context_bar_counts_the_rules_as_their_own_part(accounts):
+def test_the_context_bar_counts_the_text_in_this_message(accounts):
     fe = person(accounts)
     fe.set_rules(RULE)
-    msgs = [*build(fe), {"role": "user", "content": "hi"}]
+    msgs = build(fe)
     kinds = [k for k, _ in context.prompt_parts(msgs, 1, [], 1000)]
-    assert kinds[:2] == ["system", "rules"]
+    assert "rules" not in kinds and kinds[0] == "system" and kinds[-1] == "request"
     record = context.prompt_record(msgs, 1, [])["messages"]
     assert record[0]["chars"] == len(context.system_prompt())
-    assert record[1]["label"] == "Custom System Prompt" and record[1]["text"].endswith(RULE)
-    fe.set_rules("")
-    kinds = [k for k, _ in context.prompt_parts([*build(fe), {"role": "user", "content": "hi"}], 1, [], 1000)]
-    assert "rules" not in kinds
+    assert record[-1]["label"] == "This message" and record[-1]["text"] == RULE + "\n\n" + ASK
 
 
-async def test_a_sub_task_has_the_rules_too(agent, llm, chat, accounts, registry):
+def mine(request: dict) -> list[str]:
+    """The messages of a model call that carry the text."""
+    return [str(m.get("content")) for m in request["messages"] if RULE in str(m.get("content"))]
+
+
+async def test_only_the_current_message_carries_it_never_the_turns_or_the_chat(agent, llm, chat, accounts):
+    fe = person(accounts)
+    fe.set_rules(RULE)
+    llm.answer("Which time?")
+    await say(agent, ASK)
+    await settle(agent)
+    llm.answer("Booked.")
+    await say(agent, "8pm")
+    await settle(agent)
+    first, second = llm.requests
+    assert mine(first) == [RULE + "\n\n" + ASK]
+    assert mine(second) == [RULE + "\n\n8pm"]  # once, in the current message
+    assert ASK in str(second["messages"])  # the earlier turn, as typed
+    assert [t["content"] for t in fe.load_context()["turns"]] == [ASK, "Which time?", "8pm", "Booked."]
+    log = fe.read_transcript()
+    assert [e["text"] for e in log if e["kind"] == "user"] == [ASK, "8pm"]  # what the person typed, as typed
+    assert {e["kind"] for e in log if RULE in str(e)} == {"prompt"}  # only the record of what the model was sent
+    assert RULE not in str(chat.sent) and RULE not in str(fe.load_context())
+
+
+async def test_a_sub_task_starts_its_brief_with_it(agent, llm, chat, accounts, registry):
     each.register(registry)
     results.register(registry)
     person(accounts).set_rules(RULE)
@@ -91,12 +124,13 @@ async def test_a_sub_task_has_the_rules_too(agent, llm, chat, accounts, registry
     llm.answer("It's £11.50.")
     await say(agent, "what did the order cost?")
     await settle(agent)
-    assert len(llm.requests) >= 3
-    for request in llm.requests:
-        assert request["messages"][0]["content"].endswith(RULE)
+    parent, child, back = llm.requests
+    assert child["messages"][3]["content"].startswith(RULE + "\n\n[sha: a delegated sub-task.")
+    for request in (parent, child, back):
+        assert len(mine(request)) == 1 and request["messages"][0]["content"] == context.system_prompt()
 
 
-async def test_a_scheduled_run_and_its_wakeup_have_the_rules(runner, agent, llm, chat, accounts):  # noqa: F811
+async def test_a_scheduled_run_and_its_wakeup_have_it(runner, agent, llm, chat, accounts):  # noqa: F811
     fe = person(accounts)
     fe.set_rules(RULE)
     waiting_topic(fe)
@@ -105,7 +139,9 @@ async def test_a_scheduled_run_and_its_wakeup_have_the_rules(runner, agent, llm,
     llm.answer("NONE")
     await runner.tick()
     await settle(agent)
-    assert llm.requests and all(r["messages"][0]["content"].endswith(RULE) for r in llm.requests)
+    assert len(llm.requests) >= 2 and all(len(mine(r)) == 1 for r in llm.requests)
+    wake = llm.requests[0]["messages"]
+    assert wake[3]["content"].startswith(RULE + "\n\n[This topic woke up on its own")
 
 
 @pytest.mark.parametrize("text", ["x" * (RULES_CHARS + 1), 5, None])

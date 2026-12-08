@@ -745,8 +745,8 @@ class Channel:
         )
 
     async def _rules_set(self, r: Request) -> None:
-        """The person's Custom System Prompt (SPEC §3.5.19-28): kept on this computer, in their next run's
-        system message. Over the limit is refused, never cut. Each of their devices gets the rules as kept."""
+        """The person's Custom System Prompt (SPEC §3.5.19-28): kept on this computer, at the start of their
+        next run's message. Over the limit is refused, never cut. Each of their devices gets the rules as kept."""
         text = clean_rules(r.msg.get("text"))
         if text is None:
             await r.reply({"t": "error", "code": "bad_value"})

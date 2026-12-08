@@ -1480,7 +1480,7 @@ class Agent:
         tool's name and what it was given) and cut there, the cut naming the handle, which is returned too."""
         head = parent.prompt.opening[: context.HEAD]
         prompt = context.Prompt(
-            lambda start: head + [context.strip(m) for m in start],
+            lambda start: head + context.with_custom(parent.account, [context.strip(m) for m in start]),
             [{"role": "user", "content": ask}],
             parent.prompt.window,
             tool_tokens=parent.prompt.tool_tokens,
