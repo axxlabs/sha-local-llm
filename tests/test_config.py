@@ -271,6 +271,11 @@ def test_each_model_is_labelled_for_the_machine_never_blocked():
         (8188, 15, "gpu", {"bonsai-2.5-27b-ptq1": "slow"}),
         (12282, 7, "gpu", {"bonsai-2.5-27b-ptq1": "wont_fit"}),
         (0, 64, "cpu", {"bonsai-2.5-27b-ptq1": "slow"}),
+        (8188, 15, "gpu", {"qwen3.5-4b": "fits"}),  # 8 GB VRAM + 8 GB RAM
+        (8188, 7, "gpu", {"qwen3.5-4b": "fits"}),
+        (6144, 15, "gpu", {"qwen3.5-4b": "slow"}),
+        (8188, 5, "gpu", {"qwen3.5-4b": "wont_fit"}),
+        (0, 15, "cpu", {"qwen3.5-4b": "slow"}),
     ):
         assert {m: fit(m, vram, ram, device) for m in want} == want, (vram, ram, device)
 

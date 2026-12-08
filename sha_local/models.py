@@ -38,6 +38,7 @@ QWEN38 = "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/4af51b3542f775
 BONSAI25 = (
     "https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/28a7093cc25bc151cc2b284c5570f12ce343fdcf"
 )
+QWEN35 = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523"
 FILE_SHA256 = {
     "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf": "707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450",
     "Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf": "9c964e657212fea1f24905dd7b0a89b82fd807d19fab0b41da14251b07b88fbe",
@@ -46,6 +47,8 @@ FILE_SHA256 = {
     "Qwen3.8-27B-mmproj-F16.gguf": "cbb841a9ee0636b2ec172f5bb8df2ea8dfeb01e90fe7c6126581d662a0b4e43e",
     "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
     "Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf": "e287342d92332fa3577ed1d42e921dac9370c08da58ba9337fa450f6cc76cfd7",
+    "Qwen3.5-4B-Q4_K_M.gguf": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+    "Qwen3.5-4B-mmproj-F16.gguf": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
 }
 FILE_SIZE = {  # bytes, at the same revisions: progress, and the disk check before a download
     "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf": 22_360_456_160,
@@ -55,6 +58,8 @@ FILE_SIZE = {  # bytes, at the same revisions: progress, and the disk check befo
     "Qwen3.8-27B-mmproj-F16.gguf": 927_607_488,
     "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": 5_993_834_848,
     "Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf": 931_145_856,
+    "Qwen3.5-4B-Q4_K_M.gguf": 2_740_937_888,
+    "Qwen3.5-4B-mmproj-F16.gguf": 672_423_616,
 }
 MODEL_FILES = {  # per model (the ids of MODELS): the model, then its vision projector (SPEC §3.2)
     "qwen3.8-27b": {
@@ -72,6 +77,10 @@ MODEL_FILES = {  # per model (the ids of MODELS): the model, then its vision pro
     "bonsai-2.5-27b-ptq1": {  # ternary weights: a file type only Prism ML's llama.cpp reads (deploy/llm)
         "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": f"{BONSAI25}/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
         "Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf": f"{BONSAI25}/Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf",
+    },
+    "qwen3.5-4b": {
+        "Qwen3.5-4B-Q4_K_M.gguf": f"{QWEN35}/Qwen3.5-4B-Q4_K_M.gguf",
+        "Qwen3.5-4B-mmproj-F16.gguf": f"{QWEN35}/mmproj-F16.gguf",
     },
 }
 
@@ -93,8 +102,12 @@ MODEL_NEEDS = {
     # Fast all on the card: 9.95 GB once loaded, 12.3 GB at most while decoding (measured on a 16 GB card, 64k
     # context, 8-bit KV); `fit` leaves what a smaller card doesn't hold in RAM.
     "bonsai-2.5-27b-ptq1": Needs(12, 16, 8),
+    # All on an 8 GB card at 128k (`llama-fit-params`: 7.2 GB with the vision file and fit-target); RAM for the
+    # system, the server and the smallest prompt cache.
+    "qwen3.5-4b": Needs(8, 8, 4),
 }
-# What preflight and init pick: the first that fits, best first. Bonsai is offered in the app, never picked.
+# What preflight and init pick: the first that fits, best first. Bonsai and Qwen3.5 4B are offered in the app, never
+# picked.
 TIERS = ("qwen3.8-27b", "qwen3.6-35b", "qwen3.6-35b-8gb")
 
 
@@ -226,6 +239,7 @@ MODELS: dict[str, Model] = {
         "Ternary-Bonsai-2.5-27B-PTQ1_0",
         "Qwen3.8 27B retrained to ternary weights: 6 GB. Needs 12 GB VRAM + 16 GB RAM.",
     ),
+    "qwen3.5-4b": Model("Qwen3.5-4B-Q4_K_M", "Small dense model, 4B: 3.4 GB. Fits 8 GB VRAM + 8 GB RAM."),
 }
 
 

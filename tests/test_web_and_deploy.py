@@ -293,10 +293,11 @@ def test_every_model_has_a_preset_and_files_and_the_server_gets_every_preset(tmp
             want = models.cache_ram(models.model_size(model), vram, ram, device)
             assert made[model]["cache-ram"] == str(want) and 2048 <= want <= 16384
     # Best first, as the app lists; then Bonsai, offered but never picked by preflight or init.
-    assert set(models.MODEL_NEEDS) == set(MODELS) and tuple(MODELS) == (*models.TIERS, "bonsai-2.5-27b-ptq1")
+    offered = ("bonsai-2.5-27b-ptq1", "qwen3.5-4b")
+    assert set(models.MODEL_NEEDS) == set(MODELS) and tuple(MODELS) == (*models.TIERS, *offered)
     assert models.TIERS == ("qwen3.8-27b", "qwen3.6-35b", "qwen3.6-35b-8gb")
-    for vram, ram in ((16303, 125), (12282, 15), (8188, 15), (4096, 8)):
-        assert cli.pick_model(vram, ram) != "bonsai-2.5-27b-ptq1"
+    for vram, ram in ((16303, 125), (12282, 15), (8188, 15), (8188, 8), (4096, 8)):
+        assert cli.pick_model(vram, ram) not in offered
     bonsai = dict(made["bonsai-2.5-27b-ptq1"])  # the settings it was seen to run with; cache-ram is the machine's
     assert bonsai.pop("cache-ram") and bonsai == {
         "model": "/models/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
@@ -317,7 +318,28 @@ def test_every_model_has_a_preset_and_files_and_the_server_gets_every_preset(tmp
         "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
         "e287342d92332fa3577ed1d42e921dac9370c08da58ba9337fa450f6cc76cfd7",
     ]
-    assert "fit-target" not in "".join(str(dict(made[m])) for m in models.TIERS)  # the others: as they were
+    small = dict(made["qwen3.5-4b"])  # as the staging trial loaded it; `fit` decides what stays on the card
+    assert small.pop("cache-ram") and small == {
+        "model": "/models/Qwen3.5-4B-Q4_K_M.gguf",
+        "mmproj": "/models/Qwen3.5-4B-mmproj-F16.gguf",
+        "c": "65536",
+        "parallel": "1",
+        "cache-type-k": "q8_0",
+        "cache-type-v": "q8_0",
+        "reasoning-budget": "1024",
+    }
+    assert models.MODEL_NEEDS["qwen3.5-4b"] == models.Needs(8, 8, 4)
+    pinned = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/"
+    assert list(models.MODEL_FILES["qwen3.5-4b"].values()) == [
+        pinned + "Qwen3.5-4B-Q4_K_M.gguf",
+        pinned + "mmproj-F16.gguf",
+    ]
+    assert [models.FILE_SHA256[n] for n in models.MODEL_FILES["qwen3.5-4b"]] == [
+        "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+        "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
+    ]
+    assert models.model_size("qwen3.5-4b") == 2_740_937_888 + 672_423_616
+    assert "fit-target" not in "".join(str(dict(made[m])) for m in (*models.TIERS, "qwen3.5-4b"))  # the server's own
     assert cli.MODEL_FILES is models.MODEL_FILES and cli.file_ok is models.file_ok  # one copy, shared
 
 
@@ -385,6 +407,10 @@ def test_every_preset_is_there_at_each_context_with_one_slot(tmp_path, monkeypat
             assert preset["c"] == str(tokens) and preset["parallel"] == "1" and "offload" not in str(dict(preset))
             same = {k: v for k, v in preset.items() if k not in ("c", "load-on-startup")}
             assert same == {k: v for k, v in made[model].items() if k not in ("c", "load-on-startup")}
+    small = made["qwen3.5-4b-128k"]  # Qwen3.5 4B at 128k: the same settings, one slot
+    assert (
+        small["c"] == "131072" and small["parallel"] == "1" and small["cache-type-k"] == small["cache-type-v"] == "q8_0"
+    )
     bonsai = made["bonsai-2.5-27b-ptq1-128k"]  # a 4-bit KV cache, K and V the same: a pair the build compiles
     assert bonsai["cache-type-k"] == bonsai["cache-type-v"] == "q4_0" and bonsai["fit-target"] == "3072"
     assert made["*"]["fit"] == "on"

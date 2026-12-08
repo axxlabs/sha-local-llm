@@ -437,6 +437,15 @@ async def test_settings_show_the_households_model(tmp_path):
             "fits": True,
             "fit": "fits",
         },
+        {
+            "id": "qwen3.5-4b",
+            "name": "Qwen3.5-4B-Q4_K_M",
+            "note": "Small dense model, 4B: 3.4 GB. Fits 8 GB VRAM + 8 GB RAM.",
+            "ready": False,
+            "size": 3_413_361_504,
+            "fits": True,
+            "fit": "fits",
+        },
     ]
     await phone.send({"t": "model_set", "model": "qwen3.6-35b-8gb"})
     assert phone.inbox() == [{"t": "error", "code": "bad_model"}]
@@ -664,6 +673,7 @@ async def test_a_download_from_settings_reaches_the_household_and_switches_nobod
         "qwen3.6-35b": True,
         "qwen3.6-35b-8gb": False,
         "bonsai-2.5-27b-ptq1": False,
+        "qwen3.5-4b": False,
     }
     await ana.send({"t": "model_set", "model": "qwen3.8-27b"})
     assert ana.inbox() == [{"t": "error", "code": "bad_model"}]
@@ -687,7 +697,7 @@ async def test_a_download_from_settings_reaches_the_household_and_switches_nobod
     await asyncio.sleep(0)
     assert ben.inbox()[-1]["current"] == "qwen3.8-27b" and ana.inbox()[-1]["current"] == "qwen3.8-27b"
 
-    choice.machine = (4096, 7)  # too small for any: each may still be downloaded and tried
+    choice.machine = (4096, 5)  # too small for any: each may still be downloaded and tried
     await ana.send({"t": "model_download", "model": "qwen3.6-35b-8gb"})
     while choice.downloads.running():
         await asyncio.sleep(0.005)
