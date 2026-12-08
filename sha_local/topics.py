@@ -146,10 +146,15 @@ def set_title(account, n: int, title: str, named: bool = False) -> dict | None:
     return update(account, n, lambda e: {**e, "title": title, **({"named": True} if named else {})})
 
 
-def set_prompt(account, n: int, parts: list[list], window: int) -> dict | None:
-    """What the topic's latest request's last model call held, by part, and the window it fits in (SPEC
-    §7.4.40-42)."""
-    prompt = {"window": int(window), "parts": parts}
+def set_prompt(account, n: int, parts: list[list], window: int, cache: dict | None = None) -> dict | None:
+    """What the topic's latest request's last model call held, by part, the window it fits in, and its prompt
+    tokens cached and read anew (`cache`: `cached`, `new`), for the bar's tip after a restart (SPEC §7.4.40-42,
+    §7.4.128)."""
+    prompt: dict = {"window": int(window), "parts": parts}
+    for k in ("cached", "new"):
+        v = (cache or {}).get(k)
+        if isinstance(v, int) and v >= 0:
+            prompt[k] = v
     return update(account, n, lambda e: {**{k: v for k, v in e.items() if k != "used"}, "prompt": prompt})
 
 

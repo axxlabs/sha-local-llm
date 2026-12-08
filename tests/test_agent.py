@@ -488,6 +488,20 @@ async def test_a_topic_keeps_what_its_latest_request_held_by_part(agent, llm, ch
     assert "used" not in topics.get(fe, n)
 
 
+async def test_a_topic_keeps_its_latest_requests_cache_numbers(agent, llm, chat, accounts):
+    """SPEC §7.4.42, §7.4.128: the last model call's tokens cached and read anew stay with the topic, so the bar's tip
+    has them when no `context` came since the computer started."""
+    from sha_local.llm import Reply
+
+    fe = person(accounts)
+    llm.script.append(Reply("Hi.", prompt_tokens=1000, cached_tokens=900, timings={"prompt_n": 100}))
+    await agent.inbound(fe, "hello", topic=topics.new(fe))
+    await settle(agent)
+    n = max(int(k) for k in topics.load(fe)["topics"])
+    prompt = topics.for_app(topics.get(fe, n))["prompt"]
+    assert (prompt["cached"], prompt["new"]) == (900, 100)
+
+
 async def test_the_topic_memory_is_asked_at_the_end_of_the_persons_cached_prompt(agent, llm, chat, accounts):
     """SPEC §3.2, §5.4: the task's prompt is already read in the person's slot; a prompt of its own re-reads it."""
     acct = person(accounts)

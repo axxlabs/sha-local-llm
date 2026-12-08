@@ -29,6 +29,7 @@ from .accounts import TASK, Account, Accounts
 from .approvals import Approvals
 from .config import Config
 from .items import Image
+from .live import call_numbers
 from .llm import ContextOverflow, Model, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
 from .tools import background, each, results, scopes, signins
@@ -120,6 +121,7 @@ class Session:
     last_prompt: list[dict] | None = None  # the task's latest model request: its title is asked at the end
     last_tokens: int = 0  # that request's prompt tokens (SPEC §7.4.40-42)
     last_task_len: int = 0  # its task's messages then: where the request's own part starts
+    last_cache: dict = field(default_factory=dict)  # that request's tokens cached and read anew (SPEC §7.4.128)
 
     def reset(self) -> None:
         """Drop what's waiting (Stop, Clear history, the account deleted)."""
@@ -759,7 +761,8 @@ class Agent:
                 parts = context.prompt_parts(
                     session.last_prompt, session.last_task_len, self.registry.specs(), session.last_tokens
                 )
-                topics.set_prompt(account, topic, parts, await self.llm.context_tokens(self.config.context_tokens))
+                window = await self.llm.context_tokens(self.config.context_tokens)
+                topics.set_prompt(account, topic, parts, window, session.last_cache)
             # The task's last request, still cached in the person's slot: the topic's title and memory entry are
             # asked at its end, so they cost only their own words (SPEC §3.2.35-38, §5.4, §7.4).
             prompt, self.session(account).last_prompt = self.session(account).last_prompt, None
@@ -955,6 +958,8 @@ class Agent:
             self.session(account).last_tokens = reply.prompt_tokens
             self.session(account).last_prompt = msgs  # the title is asked at its end (SPEC §4.1, §7.4)
             self.session(account).last_task_len = len(msgs) - len(prompt.opening) + 1
+            numbers = call_numbers(reply)  # `live` is the session here
+            self.session(account).last_cache = {k: numbers[k] for k in ("cached", "new")}
             if not reply.tool_calls:
                 answer = reply.content or ""
                 if not quiet and self.session(account).inbox:
@@ -1445,7 +1450,8 @@ class Agent:
         told = said or check.get("shown", "")  # sha's own words about a check name no topic
         if told and topic and prompt and not check.get("skip"):
             parts = context.prompt_parts(prompt, session.last_task_len, self.registry.specs(), session.last_tokens)
-            topics.set_prompt(account, topic, parts, await self.llm.context_tokens(self.config.context_tokens))
+            window = await self.llm.context_tokens(self.config.context_tokens)
+            topics.set_prompt(account, topic, parts, window, session.last_cache)
             await self._topic(account, topic, told, prompt, asked, waits=False)
         return scopes.result(scopes.ERROR if why else scopes.OK, said, why.get("ended", ""), record)
 
