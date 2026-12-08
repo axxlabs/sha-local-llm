@@ -172,20 +172,22 @@ async def test_sending_is_always_a_card_signed_for_the_chat_the_page_named(accou
     assert card.fields == [("Text", signed, "longtext"), ("To", "Sam", "info")]
     assert got.error and wa.typed == []
 
-    approved = FakeApprovals(Decision(True, values=["See you at 7 " + messages.signature(fe.label, "chat"), "Sam"]))
+    approved = FakeApprovals(Decision(True, values=["See you at 7\n" + messages.signature(fe.label, "chat"), "Sam"]))
     sent = await whatsapp.whatsapp_send(
         {"chat": "Sam", "text": "See you at 6"}, ctx_with(accounts, config, wa, approved)
     )
-    assert not sent.error and wa.typed == ["See you at 7 " + messages.signature(fe.label, "chat")]  # what the card held
+    assert not sent.error and wa.typed == ["See you at 7\n" + messages.signature(fe.label, "chat")]  # the card's text
     assert sent.did.startswith("Sent a WhatsApp message to Sam: “See you at 7")
     assert "signature at its end was added by sha on purpose" in sent.text
 
 
-def test_a_chat_signature_follows_the_message_on_the_same_line():
-    """On WhatsApp Web a new line before the signature sent the text alone (2026-12-04)."""
+def test_a_pasted_chat_message_has_its_signature_on_a_new_line_and_a_typed_one_after_a_space():
+    """A pasted message is sent by the Send button, so a new line in it sends nothing early (tools/chat_send.py)."""
     signed = messages.signed("Hi", "Fe", medium="chat")
-    assert signed == "Hi (Written by sha, Fe's Private AI Assistant)" and "\n" not in signed
+    assert signed == "Hi\n(Written by sha, Fe's Private AI Assistant)"
     assert messages.signed(signed, "Fe", medium="chat") == signed  # never twice
+    typed = messages.signed("Hi", "Fe", medium="typed")  # typed key by key: a new line is Enter
+    assert typed == "Hi (Written by sha, Fe's Private AI Assistant)"
 
 
 def test_a_message_is_pasted_whole_and_sent_by_the_send_button():

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from .. import messages
 from ..approvals import Field
+from ..tools import chat_send
 from .gate import Action
 from .urls import check_url, host_of
 
@@ -289,9 +290,10 @@ def form_for(name: str, args: dict, site: str, signer: str = "", chat: str = "",
             form.title = f"Make a public post on {site}?"
         elif signer:
             form.title = f"Send this message to {chat} on {site}?" if chat else f"Send this message on {site}?"
+            pasted = bool(chat) and chat_send.handles(site)  # tools/browser.py's chat_message
             for f in form.fields:
                 if f.label == "Text" or MESSAGE_BOX.search(f.label):
-                    f.value = messages.signed(f.value, signer, medium="chat")
+                    f.value = messages.signed(f.value, signer, medium="chat" if pasted else "typed")
             if chat and not post:  # last, so the edited values still map to the call's fields in order
                 form.fields.append(Field("To", chat, "info"))
         return form

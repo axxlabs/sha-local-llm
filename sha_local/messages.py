@@ -71,13 +71,15 @@ Open source (AGPL-3.0): {source}"""
 # change it. One signature per medium, and one way to tell it's already there.
 SIGNATURES = {
     "email": "Written by sha\n- {name}'s Private AI Assistant",
-    # A message typed on a site: one line, plain (WhatsApp's italics showed as underscores elsewhere)
+    # A message on a site: plain (WhatsApp's italics showed as underscores elsewhere)
     "chat": "(Written by sha, {name}'s Private AI Assistant)",
+    "typed": "(Written by sha, {name}'s Private AI Assistant)",
     "event": "Created by sha (A Private AI Assistant)",  # read by guests too: no one's name
 }
-# Chat: a space, not a new line. On WhatsApp Web the new line ended the message, so the signature was left
-# behind or sent as a second message (2026-12-04); on one line there is nothing to send early.
-SEPARATORS = {"email": "\n\n", "chat": " ", "event": "\n\n"}
+# "chat": a message pasted whole and sent by the site's Send button (tools/chat_send.py), so the signature goes on
+# its own line. "typed": a message box typed key by key, where a new line is Enter and sends the text early
+# (2026-12-04), so the signature follows a space.
+SEPARATORS = {"email": "\n\n", "chat": "\n", "typed": " ", "event": "\n\n"}
 # Not \b at the start: an older chat signature opens with "(_Written", and "_" is a word character.
 ALREADY_SIGNED = re.compile(r"(?<![a-z])(?:written|created) by sha\b", re.I)
 
@@ -88,7 +90,7 @@ def signature(name: str, medium: str = "email") -> str:
 
 def signed(text: str, name: str = "", medium: str = "email", limit: int | None = None) -> str:
     """Text for someone else, ending with the signature (never twice), within `limit` characters with the
-    signature kept whole. A chat message is pasted whole, so a new line never sends it early (tools/chat_send.py)."""
+    signature kept whole."""
     text = text.strip()
     if ALREADY_SIGNED.search(text):
         return text[:limit] if limit else text
