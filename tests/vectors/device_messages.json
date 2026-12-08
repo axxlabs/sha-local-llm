@@ -41,7 +41,8 @@
       "id"
     ],
     "rules_set": [
-      "text"
+      "text?",
+      "wakeups?"
     ],
     "trace_request": [
       "seq"
@@ -189,10 +190,12 @@
     "memories": [
       "items",
       "topics",
-      "rules?"
+      "rules?",
+      "wakeups?"
     ],
     "rules": [
-      "text"
+      "text",
+      "wakeups?"
     ],
     "trace": [
       "seq",

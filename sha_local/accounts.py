@@ -36,7 +36,7 @@ from .vault import Vault
 TASK: ContextVar[str | None] = ContextVar("sha_task", default=None)
 
 VERSION = 2
-# The person's Your Prompt text (SPEC §3.5.19-33): once, at the start of the first user message the model sees.
+# The person's texts (SPEC §3.5.19-33), Your Prompt and Wakeups: each once, at the start of a run's first user message.
 # 2,000 characters (~600 tokens) is room for a dozen rules while every request still reads it, and a small model
 # still follows a list that short.
 RULES_CHARS = 2_000
@@ -120,7 +120,8 @@ class Account:
     seq: int = 0
     devices: dict[str, Device] = field(default_factory=dict)
     history_days: int | None = None  # how long the computer keeps this person's history; None: forever (§3.8.10-15)
-    rules: str = ""  # their Your Prompt text, at the start of the first user message (SPEC §3.5.19-33); in rules.json
+    rules: str = ""  # their Your Prompt text, at the start of a topic's first user message (SPEC §3.5.19-33)
+    wakeup_rules: str = ""  # their Wakeups text, at the start of each wakeup's brief (SPEC §3.5.19-33); in rules.json
 
     @property
     def address(self) -> str:
@@ -148,14 +149,16 @@ class Account:
             },
         )
 
-    def set_rules(self, text: str) -> None:
-        """Keep the person's rules (already `clean_rules`), encrypted like every file here; none: the file goes."""
+    def set_rules(self, text: str | None = None, wakeups: str | None = None) -> None:
+        """Keep the person's texts (already `clean_rules`), encrypted like every file here: Your Prompt (`text`) and
+        Wakeups (`wakeups`); None leaves that one as it is. Both empty: the file goes."""
+        self.rules = self.rules if text is None else text
+        self.wakeup_rules = self.wakeup_rules if wakeups is None else wakeups
         path = self.dir / "rules.json"
-        if text:
-            self.vault.write_json(path, {"text": text})
+        if self.rules or self.wakeup_rules:
+            self.vault.write_json(path, {"text": self.rules, "wakeups": self.wakeup_rules})
         elif path.exists():
             path.unlink()
-        self.rules = text
 
     def next_seq(self) -> int:
         self.seq += 1
@@ -312,7 +315,9 @@ class Accounts:
             )
             days = raw.get("history_days")
             acct.history_days = days if isinstance(days, int) and days > 0 else None
-            acct.rules = clean_rules((vault.read_json(d / "rules.json", None) or {}).get("text")) or ""
+            kept = vault.read_json(d / "rules.json", None) or {}
+            acct.rules = clean_rules(kept.get("text")) or ""
+            acct.wakeup_rules = clean_rules(kept.get("wakeups")) or ""
             for df in sorted((d / "devices").glob("*.json")) if (d / "devices").exists() else []:
                 device = Device(**vault.read_json(df))
                 acct.devices[device.dev] = device

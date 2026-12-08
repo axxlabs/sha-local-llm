@@ -100,6 +100,7 @@ async def test_channel_survives_hostile_messages_from_a_paired_device(tmp_path):
         msg = {"t": RNG.choice(types)}
         for key in (
             "text",
+            "wakeups",
             "cid",
             "id",
             "decision",

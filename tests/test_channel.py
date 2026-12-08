@@ -744,7 +744,13 @@ async def test_security_lists_cards_by_use_and_trusts_and_settings_forget_memori
     keep, drop = memory.add_fact(acct, "Prefers window seats"), memory.add_fact(acct, "Lives in Leeds")
     await phone.send({"t": "memory_forget", "id": drop["id"]})
     assert phone.inbox() == [
-        {"t": "memories", "items": [{"id": keep["id"], "text": "Prefers window seats"}], "topics": [], "rules": ""}
+        {
+            "t": "memories",
+            "items": [{"id": keep["id"], "text": "Prefers window seats"}],
+            "topics": [],
+            "rules": "",
+            "wakeups": "",
+        }
     ]
 
 

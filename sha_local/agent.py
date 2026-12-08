@@ -1479,8 +1479,11 @@ class Agent:
         call. Its result (`scopes.ChildResult`): a text over `chars` is stored whole under a handle (as `kept`: the
         tool's name and what it was given) and cut there, the cut naming the handle, which is returned too."""
         head = parent.prompt.opening[: context.HEAD]
+        # A wakeup's brief opens with the person's Wakeups text; a sub-task's with neither text: its parent, which
+        # wrote its brief, read Your Prompt (SPEC §3.5.19-33)
+        own = parent.account.wakeup_rules if kind == WAKEUP else ""
         prompt = context.Prompt(
-            lambda start: head + context.with_custom(parent.account, [context.strip(m) for m in start]),
+            lambda start: head + context.with_custom(own, [context.strip(m) for m in start]),
             [{"role": "user", "content": ask}],
             parent.prompt.window,
             tool_tokens=parent.prompt.tool_tokens,

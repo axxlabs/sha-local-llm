@@ -741,19 +741,21 @@ class Channel:
                 "items": actions.memories(r.account),
                 "topics": actions.topics(r.account),
                 "rules": r.account.rules,
+                "wakeups": r.account.wakeup_rules,
             }
         )
 
     async def _rules_set(self, r: Request) -> None:
-        """The person's Your Prompt text (SPEC §3.5.19-33): kept on this computer, at the start of the
-        first user message of their next run's prompt. Over the limit is refused, never cut. Each of their devices
-        gets the rules as kept."""
-        text = clean_rules(r.msg.get("text"))
-        if text is None:
+        """The person's texts (SPEC §3.5.19-33): Your Prompt (`text`) and Wakeups (`wakeups`), each optional, so an
+        app from before Wakeups, which sends `text` alone, leaves Wakeups as it is. Kept on this computer, for their
+        next run. Over the limit is refused, never cut, and then neither changes. Each of their devices gets both."""
+        given = {k: r.msg[k] for k in ("text", "wakeups") if k in r.msg}
+        clean = {k: clean_rules(v) for k, v in given.items()}
+        if not clean or any(v is None for v in clean.values()):
             await r.reply({"t": "error", "code": "bad_value"})
             return
-        r.account.set_rules(text)
-        await self.to_devices(r.account, {"t": "rules", "text": text})
+        r.account.set_rules(clean.get("text"), clean.get("wakeups"))
+        await self.to_devices(r.account, {"t": "rules", "text": r.account.rules, "wakeups": r.account.wakeup_rules})
 
     async def _topic(self, r: Request) -> None:
         """A topic's strip (SPEC §7.4.10-25): Run now, Edit its schedule, Stop; and Delete topic. The

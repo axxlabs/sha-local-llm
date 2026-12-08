@@ -160,24 +160,24 @@ def topic_notes(conv: dict, topic: int, start: float = 0, budget: int | None = N
     return NOTES.format(text=text) if text else ""
 
 
-def with_custom(account: Account, msgs: list[dict]) -> list[dict]:
-    """The person's prompt (Your Prompt, SPEC §3.5.19-29) once, at the start of the first user message after the head:
-    the topic's first turn, or the run's own first message when nothing comes before it (a sub-task's or a wakeup's
-    brief). No marker, a blank line, then the message. A topic's first exchange is never cut (`_fit`), so it's the
-    same message on every request of the topic: the newest message is only what was typed, and the prompt's start
-    stays the same from one request to the next. Only in what the model is sent: the turns, the run's log and the
-    transcript keep each message as written. Safety is code (the gate, the cards): it can't turn that off."""
+def with_custom(text: str, msgs: list[dict]) -> list[dict]:
+    """One of the person's texts (SPEC §3.5.19-33) once, at the start of the first user message after the head, with
+    no marker, a blank line, then the message. Your Prompt in a topic's run: its first turn, never cut (`_fit`), so
+    it's the same message on every request of the topic, the newest message is only what was typed and the prompt's
+    start stays the same from one request to the next. Wakeups in a wakeup: its brief. Only in what the model is
+    sent: the turns, the run's log and the transcript keep each message as written. Safety is code (the gate, the
+    cards): neither can turn that off."""
     at = next((i for i, m in enumerate(msgs) if m.get("role") == "user"), None)
-    if not account.rules or at is None:
+    if not text or at is None:
         return msgs
     first, content = msgs[at], msgs[at].get("content")
     if isinstance(content, str):
-        text = account.rules + "\n\n" + content if content.strip() else account.rules
+        said: str | list = text + "\n\n" + content if content.strip() else text
     elif isinstance(content, list):
-        text = [{"type": "text", "text": account.rules + "\n\n"}, *content] if content else account.rules
+        said = [{"type": "text", "text": text + "\n\n"}, *content] if content else text
     else:
         return msgs
-    return [*msgs[:at], {**first, "content": text}, *msgs[at + 1 :]]
+    return [*msgs[:at], {**first, "content": said}, *msgs[at + 1 :]]
 
 
 def with_notes(task: list[dict], notes: str) -> list[dict]:
@@ -271,7 +271,7 @@ def build(
     turns = topic_turns(conv.get("turns", []), topic, start, budget) if conv else []
     shown = [m for i, t in enumerate(turns) for m in shown_turn(t, i)]
     notes = topic_notes(conv, topic, start, budget) if conv else ""
-    rest = with_custom(account, shown + with_notes([strip(m) for m in task], notes))
+    rest = with_custom(account.rules, shown + with_notes([strip(m) for m in task], notes))
     return head(account, timezone, household, now, model) + rest
 
 

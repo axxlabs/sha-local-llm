@@ -13,7 +13,7 @@ import pytest
 
 from sha_local import context, topics
 from sha_local.accounts import RULES_CHARS, Accounts, clean_rules
-from sha_local.tools import each, results
+from sha_local.tools import background, each, results
 from sha_local.vault import Vault
 
 from .conftest import person, say, settle
@@ -21,6 +21,7 @@ from .test_background import idle, runner, waiting_topic  # noqa: F401 (runner: 
 from .test_channel import Rig
 
 RULE = "As an assistant, you should show me each draft and ask before sending it."
+WAKE_RULE = "On a check, never ask: note what's unclear in the report."
 ASK = "Book a table for Friday."
 
 
@@ -58,7 +59,7 @@ def test_a_message_with_a_photo_starts_with_the_text_too(accounts):
     fe = person(accounts)
     fe.set_rules(RULE)
     photo = [{"type": "text", "text": ASK}, {"type": "image_url", "image_url": {"url": "data:"}}]
-    [first] = context.with_custom(fe, [{"role": "user", "content": photo}])
+    [first] = context.with_custom(fe.rules, [{"role": "user", "content": photo}])
     assert first["content"] == [{"type": "text", "text": RULE + "\n\n"}, *photo]
 
 
@@ -161,63 +162,106 @@ def test_the_text_as_saved_now_and_none_adds_nothing(accounts):
 def test_an_empty_first_message_is_the_text_alone(accounts):
     fe = person(accounts)
     fe.set_rules(RULE)
-    assert context.with_custom(fe, [{"role": "user", "content": ""}]) == [{"role": "user", "content": RULE}]
+    assert context.with_custom(fe.rules, [{"role": "user", "content": ""}]) == [{"role": "user", "content": RULE}]
 
 
-async def test_a_sub_task_starts_its_brief_with_it(agent, llm, chat, accounts, registry):
+async def test_a_sub_task_has_neither_text(agent, llm, chat, accounts, registry):
+    """Its brief is its parent's, which read Your Prompt (SPEC §3.5.19-33)."""
     each.register(registry)
     results.register(registry)
-    person(accounts).set_rules(RULE)
+    person(accounts).set_rules(RULE, WAKE_RULE)
     llm.call("delegate", instruction="Read the order. Reply: its total.")
     llm.answer("£11.50")
     llm.answer("It's £11.50.")
     await say(agent, "what did the order cost?")
     await settle(agent)
     parent, child, back = llm.requests
-    assert child["messages"][3]["content"].startswith(RULE + "\n\n[sha: a delegated sub-task.")
-    for request in (parent, child, back):
-        assert len(mine(request)) == 1 and request["messages"][0]["content"] == context.system_prompt()
+    assert child["messages"][3]["content"].startswith("[sha: a delegated sub-task.")
+    assert RULE not in str(child) and WAKE_RULE not in str(child)
+    for request in (parent, back):
+        assert len(mine(request)) == 1 and WAKE_RULE not in str(request)
 
 
-async def test_a_scheduled_run_and_its_wakeup_have_it(runner, agent, llm, chat, accounts):  # noqa: F811
+async def test_a_wakeup_has_wakeups_and_the_topic_s_run_your_prompt(runner, agent, llm, chat, accounts):  # noqa: F811
     fe = person(accounts)
-    fe.set_rules(RULE)
+    fe.set_rules(RULE, WAKE_RULE)
     waiting_topic(fe)
     idle(agent)
     llm.call("report", message="no reply from Sam yet", done="no")
     llm.answer("NONE")
     await runner.tick()
     await settle(agent)
-    assert len(llm.requests) >= 2 and all(len(mine(r)) == 1 for r in llm.requests)
+    wake, *legs = (r["messages"] for r in llm.requests)
+    assert wake[3]["content"].startswith(WAKE_RULE + "\n\n[This topic woke up on its own")
+    assert str(wake).count(WAKE_RULE) == 1 and RULE not in str(wake)
+    assert legs
+    for leg in legs:  # the topic's run on the wakeup's report: Your Prompt at the top of the topic, once
+        assert leg[3]["content"] == RULE + "\n\nTell me when Sam answers about Saturday"
+        assert str(leg).count(RULE) == 1 and WAKE_RULE not in str(leg)
+    newest = legs[0][-1]["content"]
+    assert newest.startswith("[") and not newest.startswith(RULE)  # sha's own words, untouched
+    assert newest == background.scheduled_prompt(
+        {"message": "no reply from Sam yet", "found": [], "done": "no", "question": ""}, 1
+    )
+
+
+async def test_both_empty_leave_every_prompt_as_it_was(runner, agent, llm, chat, accounts):  # noqa: F811
+    fe = person(accounts)
+    fe.set_rules("", "")
+    waiting_topic(fe)
+    idle(agent)
+    llm.call("report", message="no reply from Sam yet", done="no")
+    llm.answer("NONE")
+    await runner.tick()
+    await settle(agent)
     wake = llm.requests[0]["messages"]
-    assert wake[3]["content"].startswith(RULE + "\n\n[This topic woke up on its own")
+    assert wake[3]["content"].startswith("[This topic woke up on its own")
+    assert llm.requests[1]["messages"][3]["content"] == "Tell me when Sam answers about Saturday"
+
+
+def test_saving_one_leaves_the_other(tmp_path):
+    key = os.urandom(32)
+    fe = Accounts(Vault(tmp_path, key)).create("Fe")
+    fe.set_rules(RULE, WAKE_RULE)
+    fe.set_rules(text="")
+    assert (fe.rules, fe.wakeup_rules) == ("", WAKE_RULE)
+    fe.set_rules(wakeups="")
+    assert not (fe.dir / "rules.json").exists()
+    fe.set_rules(wakeups=WAKE_RULE)
+    again = Accounts(Vault(tmp_path, key)).get(fe.id)
+    assert again is not None and (again.rules, again.wakeup_rules) == ("", WAKE_RULE)
 
 
 @pytest.mark.parametrize("text", ["x" * (RULES_CHARS + 1), 5, None])
-async def test_the_computer_refuses_rules_over_the_cap(tmp_path, text):
+async def test_the_computer_refuses_a_text_over_the_cap_and_changes_neither(tmp_path, text):
     rig = Rig(tmp_path)
     _, phone = await rig.pair()
     await phone.send({"t": "hello", "name": "P"})
     phone.inbox()
-    await phone.send({"t": "rules_set", "text": RULE})
-    assert phone.inbox() == [{"t": "rules", "text": RULE}]
-    await phone.send({"t": "rules_set", "text": text})
-    assert phone.inbox() == [{"t": "error", "code": "bad_value"}]
-    assert rig.accounts.find("Ana").rules == RULE  # unchanged
+    await phone.send({"t": "rules_set", "text": RULE, "wakeups": WAKE_RULE})
+    assert phone.inbox() == [{"t": "rules", "text": RULE, "wakeups": WAKE_RULE}]
+    for bad in ({"text": text}, {"wakeups": text}, {"text": "fine", "wakeups": text}, {}):
+        await phone.send({"t": "rules_set", **bad})
+        assert phone.inbox() == [{"t": "error", "code": "bad_value"}]
+    ana = rig.accounts.find("Ana")
+    assert (ana.rules, ana.wakeup_rules) == (RULE, WAKE_RULE)  # unchanged
 
 
-async def test_the_rules_reach_each_device_of_the_person_and_only_theirs(tmp_path):
+async def test_each_save_changes_only_its_own_and_reaches_each_device_of_the_person(tmp_path):
     rig = Rig(tmp_path)
     _, phone = await rig.pair("Ana")
     _, other = await rig.pair("Bea")
     for d in (phone, other):
         await d.send({"t": "hello", "name": "P"})
         d.inbox()
-    await phone.send({"t": "rules_set", "text": "  " + RULE + "\n"})
-    assert phone.inbox() == [{"t": "rules", "text": RULE}]
+    await phone.send({"t": "rules_set", "wakeups": WAKE_RULE})
+    assert phone.inbox() == [{"t": "rules", "text": "", "wakeups": WAKE_RULE}]
+    await phone.send({"t": "rules_set", "text": "  " + RULE + "\n"})  # an app from before Wakeups: `text` alone
+    assert phone.inbox() == [{"t": "rules", "text": RULE, "wakeups": WAKE_RULE}]  # Wakeups kept
     assert other.inbox() == []
     await phone.send({"t": "memories_request"})
-    assert phone.inbox()[0]["rules"] == RULE
+    got = phone.inbox()[0]
+    assert (got["rules"], got["wakeups"]) == (RULE, WAKE_RULE)
     await other.send({"t": "memories_request"})
-    assert other.inbox()[0]["rules"] == ""
-    assert rig.accounts.find("Bea").rules == ""
+    got = other.inbox()[0]
+    assert (got["rules"], got["wakeups"]) == ("", "")
