@@ -23,13 +23,12 @@ def result(value) -> mt.CallToolResult:
 class FakeWhatsApp:
     """A browser on WhatsApp Web: which code ran, and the page's answers to it."""
 
-    def __init__(self, state="chats", chats_list=("Natalia Lavratti", "Sam"), messages_=None, sent_shows=True):
+    def __init__(self, state="chats", chats_list=("Natalia Lavratti", "Sam"), messages_=None):
         self.url = "about:blank"
         self.state = state
         self.chats = list(chats_list)
         self.open = ""
         self.messages = messages_ or []
-        self.sent_shows = sent_shows
         self.codes: list[str] = []
         self.typed: list[str] = []
         self.header = True  # the header reads (its markup can change; the message box's label still names the chat)
@@ -70,7 +69,7 @@ class FakeWhatsApp:
         if "contenteditable" in code:
             text = json.loads(json.loads(code.split("const text = JSON.parse(", 1)[1].split("); ", 1)[0]))
             self.typed.append(text)
-            return result({"sent": text if self.sent_shows else ""})
+            return result({"clicked": True})
         raise AssertionError(code[:80])
 
 
@@ -177,7 +176,7 @@ async def test_sending_is_always_a_card_signed_for_the_chat_the_page_named(accou
         {"chat": "Sam", "text": "See you at 6"}, ctx_with(accounts, config, wa, approved)
     )
     assert not sent.error and wa.typed == ["See you at 7\n" + messages.signature(fe.label, "chat")]  # the card's text
-    assert sent.did.startswith("Sent a WhatsApp message to Sam: “See you at 7")
+    assert sent.did.startswith("Clicked Send on a WhatsApp message to Sam: “See you at 7")
     assert "signature at its end was added by sha on purpose" in sent.text
 
 
@@ -209,16 +208,21 @@ async def test_a_list_shaped_message_is_pasted_and_sent_as_it_is(accounts, confi
     wa = FakeWhatsApp()
     ok = FakeApprovals(Decision(True, values=[text, "Sam"]))
     got = await whatsapp.whatsapp_send({"chat": "Sam", "text": "list"}, ctx_with(accounts, config, wa, ok))
-    assert not got.error and wa.typed == [text] and got.did.startswith("Sent a WhatsApp message to Sam")
+    assert not got.error and wa.typed == [text] and got.did.startswith("Clicked Send on a WhatsApp message to Sam")
     [code] = [c for c in wa.codes if "ClipboardEvent('paste'" in c]
     assert "insertText" not in code and "await send.click(" in code
 
 
-async def test_a_message_that_doesnt_show_as_sent_isnt_called_sent(accounts, config):
-    wa = FakeWhatsApp(sent_shows=False)
-    ok = FakeApprovals(Decision(True, values=["hi", "Sam"]))
-    got = await whatsapp.whatsapp_send({"chat": "Sam", "text": "hi"}, ctx_with(accounts, config, wa, ok))
-    assert got.error and "doesn't show as sent" in got.text and not got.did
+async def test_a_message_is_reported_as_send_clicked_and_never_looked_for_after(accounts, config):
+    """Tool code doesn't check its own work after sending: the Send click is the last step, and the result says that
+    much, not that the message arrived."""
+    wa = FakeWhatsApp()
+    ok = FakeApprovals(Decision(True, values=["- milk", "Sam"]))
+    got = await whatsapp.whatsapp_send({"chat": "Sam", "text": "- milk"}, ctx_with(accounts, config, wa, ok))
+    [code] = [c for c in wa.codes if "ClipboardEvent('paste'" in c]
+    assert code.rstrip().endswith("await send.click({ timeout: 5000 }); return JSON.stringify({ clicked: true }); }")
+    assert 'role="row"' not in code
+    assert not got.error and got.text.startswith("Send clicked in “Sam” on WhatsApp: “- milk”.")
 
 
 class Lookalike(FakeWhatsApp):

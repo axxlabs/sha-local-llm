@@ -126,7 +126,7 @@ class FakeContext:
             return {"error": "no send button"}
         self.fields[ref] = text
         self.chat_sent.append(text)
-        return {"sent": text}
+        return {"clicked": True}
 
     def submitted(self, ref: str) -> None:
         """A sign-in form sent: the next step, or the site's home page signed in."""

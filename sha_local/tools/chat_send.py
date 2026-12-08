@@ -31,14 +31,6 @@ SEND_BUTTON = {
     ),
 }
 
-# WhatsApp Web: the texts of the chat's rows, to see a new one of the person's own show (tools/whatsapp.py's check).
-_ROWS = (
-    "const rows = () => page.evaluate(() => Array.from(document.querySelectorAll('#main [role=\"row\"]'))"
-    ".map((r) => { const t = r.querySelector('span.selectable-text'); return t ? t.innerText : ''; })); "
-    "const head = norm(text).slice(0, 40); const like = (all) => all.filter((t) => norm(t).startsWith(head)); "
-)
-SENT_WAIT_MS = 10000  # for a sent message to show
-
 LINE_BREAKS = re.compile(r"\r\n|\r| | ")
 
 
@@ -68,12 +60,11 @@ def _move(target: str, rng: random.Random) -> str:
 def code(site: str, box: str, text: str, check: str = "", rng: random.Random | None = None) -> str:
     """Paste `text` into the message box `box` (a Playwright locator expression made by the harness) and click the
     site's Send button. `check`: fixed JS run once the box is found, that may return an error. Returns JSON:
-    {sent: the message as the chat shows it} or {error}."""
+    {clicked: true} or {error}. Nothing looks for the message afterwards."""
     if site not in SEND_BUTTON:
         raise ValueError("no Send button known for this site")
     rng = rng or random.Random()
     literal = json.dumps(json.dumps(normalise(text)))
-    whatsapp = site == "whatsapp.com"
     return (
         "async (page) => { "
         f"const text = JSON.parse({literal}); "
@@ -84,9 +75,7 @@ def code(site: str, box: str, text: str, check: str = "", rng: random.Random | N
         + _move("box", rng)
         + "await box.click({ timeout: 5000 }); "
         "const clear = async () => { await box.focus(); await page.keyboard.press('ControlOrMeta+A'); "
-        "await page.keyboard.press('Backspace'); }; "
-        + (_ROWS + "const before = like(await rows()).length; " if whatsapp else "")
-        + "await clear(); "
+        "await page.keyboard.press('Backspace'); }; " + "await clear(); "
         f"await page.waitForTimeout({rng.randint(200, 500)}); "
         "await box.evaluate((el, t) => { el.focus(); const data = new DataTransfer(); "
         "data.setData('text/plain', t); el.dispatchEvent(new ClipboardEvent('paste', "
@@ -97,18 +86,7 @@ def code(site: str, box: str, text: str, check: str = "", rng: random.Random | N
         f"await page.waitForTimeout({rng.randint(200, 500)}); "
         + _move("send", rng)
         + "await send.click({ timeout: 5000 }); "
-        f"const until = Date.now() + {SENT_WAIT_MS}; "
-        + (
-            "let now = like(await rows()); "
-            "while (now.length <= before && Date.now() < until) { await page.waitForTimeout(500); "
-            "now = like(await rows()); } "
-            "return JSON.stringify({ sent: now.length > before ? now[now.length - 1] : '' }); }"
-            if whatsapp
-            else "const read = () => box.evaluate((el) => (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') "
-            "? el.value : (el.innerText || el.textContent || '')); "
-            "while (norm(await read()) && Date.now() < until) await page.waitForTimeout(500); "
-            "return JSON.stringify({ sent: norm(await read()) ? '' : text }); }"
-        )
+        "return JSON.stringify({ clicked: true }); }"
     )
 
 
@@ -117,12 +95,6 @@ def ref_box(ref: str) -> str:
     if not re.fullmatch(r"(?:f\d+)?e\d+", ref or ""):
         raise ValueError("not an element reference")
     return f"page.locator({json.dumps(f'aria-ref={ref}')})"
-
-
-def shown_as_sent(shown: str, text: str) -> bool:
-    """The chat shows the message: its start, white space aside."""
-    shown, text = " ".join(str(shown or "").split()), " ".join(normalise(text).split())
-    return bool(shown) and shown.startswith(text[:40])
 
 
 WHY = {

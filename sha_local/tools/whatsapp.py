@@ -6,8 +6,8 @@ The model names a chat; this code opens WhatsApp Web if it isn't open, finds the
 screen at a time, never typed into the search box: on a chat site everything typed is the person's, SPEC §5.2
 rule 2), clicks it with the mouse brought there first, and waits for the chat's header and message box to name it.
 Reading gives the latest messages; sending is a card like any message typed on a site, then the text pasted in one
-piece, the Send button clicked and the message checked as sent (tools/chat_send.py). Seen 2026-11-29: opening one
-chat through the page took a request's 40 steps.
+piece and the Send button clicked (tools/chat_send.py); nothing looks for the message after. Seen 2026-11-29:
+opening one chat through the page took a request's 40 steps.
 
 The code runs through `browser_run_code_unsafe`, a tool the model can't call. Only validated values go into it:
 the chat's name and the text as JSON string literals, numbers made here. Its results echo the code, so they're
@@ -188,7 +188,7 @@ BOX = "page.locator('#main footer div[contenteditable=\"true\"]').last()"
 
 def send_code(chat: str, text: str) -> str:
     """Paste the text into the open chat's message box and click Send (tools/chat_send.py); the box must be named
-    for the chat when it has a name. Returns the latest message of the person's own."""
+    for the chat when it has a name. Returns {clicked: true} or {error}."""
     check = (
         f"const chat = JSON.parse({_literal(chat)}); "
         "const label = (await box.getAttribute('aria-label')) || (await box.getAttribute('aria-placeholder')) || "
@@ -358,16 +358,11 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult(FAILED.format(what="the message couldn't be typed") + " Check the chat first.", error=True)
     if sent.get("error"):
         return ToolResult(FAILED.format(what=chat_send.why(str(sent["error"]))), error=True)
-    if not chat_send.shown_as_sent(str(sent.get("sent") or ""), final):
-        return ToolResult(
-            f"The message was typed in “{name}”, but it doesn't show as sent yet. Read the chat to check before "
-            "saying it went.",
-            error=True,
-        )
     short = " ".join(final.split())
     short = short if len(short) <= 160 else short[:160] + "…"
     return ToolResult(
-        f"Sent to “{name}” on WhatsApp: “{final}”.{SIGNED_NOTE}", did=f"Sent a WhatsApp message to {name}: “{short}”"
+        f"Send clicked in “{name}” on WhatsApp: “{final}”.{SIGNED_NOTE}",
+        did=f"Clicked Send on a WhatsApp message to {name}: “{short}”",
     )
 
 

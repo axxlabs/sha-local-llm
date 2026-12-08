@@ -403,7 +403,7 @@ async def test_on_whatsapp_web_the_message_box_is_always_a_card_and_the_page_is_
     assert not any("aria-ref=e2" in c and "keyboard.type" in c for c in fake.contexts[-1].codes)
     assert sum(1 for m in chat.sent if m.card) == 2
     # Seen: the model took the signature for a mistake and tried to have it deleted: it's told it's meant.
-    typed_result = next(r for r in tool_results(llm) if r.startswith("Sent to Sam: “On my way"))
+    typed_result = next(r for r in tool_results(llm) if r.startswith("Send clicked for Sam: “On my way"))
     assert "added by sha on purpose and approved by the person" in typed_result
     assert "on purpose" not in next(r for r in tool_results(llm) if r.startswith("Typed: “Sam"))
     from sha_local.messages import signed as sign
@@ -508,7 +508,7 @@ async def test_a_list_shaped_chat_message_is_pasted_and_sent(setup, llm, chat, a
     ctx = fake.contexts[-1]
     [sent] = ctx.chat_sent
     assert sent.startswith("Shopping:\n\n- milk\n- eggs")
-    assert any(r.startswith("Sent to ") for r in tool_results(llm))
+    assert any(r.startswith("Send clicked for ") for r in tool_results(llm))
 
 
 @pytest.mark.parametrize(
