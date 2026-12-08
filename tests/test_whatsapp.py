@@ -14,6 +14,7 @@ from sha_local.tools.registry import TaskState, ToolContext
 
 from .conftest import person
 from .test_mail import FakeApprovals
+from .whatsapp_page import rows
 
 
 def result(value) -> mt.CallToolResult:
@@ -23,12 +24,12 @@ def result(value) -> mt.CallToolResult:
 class FakeWhatsApp:
     """A browser on WhatsApp Web: which code ran, and the page's answers to it."""
 
-    def __init__(self, state="chats", chats_list=("Natalia Lavratti", "Sam"), messages_=None):
+    def __init__(self, state="chats", chats_list=("Natalia Lavratti", "Sam"), rows_=None):
         self.url = "about:blank"
         self.state = state
         self.chats = list(chats_list)
         self.open = ""
-        self.messages = messages_ or []
+        self.rows = rows_ or []
         self.codes: list[str] = []
         self.typed: list[str] = []
         self.header = True  # the header reads (its markup can change; the message box's label still names the chat)
@@ -65,7 +66,7 @@ class FakeWhatsApp:
                 return result({"title": hits[0]})
             return result({"near": [c for c in self.chats if want.split()[0] in c.casefold()]})
         if "data-pre-plain-text" in code:
-            return result({"messages": self.messages})
+            return result({"rows": self.rows})
         if "contenteditable" in code:
             text = json.loads(json.loads(code.split("const text = JSON.parse(", 1)[1].split("); ", 1)[0]))
             self.typed.append(text)
@@ -77,27 +78,76 @@ def ctx_with(accounts, config, browser, approvals=None) -> ToolContext:
     return ToolContext(person(accounts), approvals or FakeApprovals(), config, TaskState(), browser)
 
 
-MESSAGES = [
-    {"id": "div:TODAY", "divider": "TODAY"},
-    {"id": "false_1", "meta": "[14:06, 27/11/2026] Natalia Lavratti: ", "mine": False, "text": "Ok"},
-    {"id": "true_2", "meta": "[20:35, 26/11/2026] Fe: ", "mine": True, "text": "Still on for Sunday?"},
-    {"id": "false_3", "meta": "[09:00, 29/11/2026] Natalia Lavratti: ", "mine": False, "text": "", "media": "photo"},
-]
-
-
 async def test_reading_opens_whatsapp_finds_the_chat_and_gives_its_latest_messages(accounts, config):
-    wa = FakeWhatsApp(messages_=MESSAGES)
+    wa = FakeWhatsApp(rows_=rows("day", "in", "out"))
     got = await whatsapp.whatsapp_read({"chat": "natalia  lavratti"}, ctx_with(accounts, config, wa))
     assert not got.error and wa.url == whatsapp.HOME  # opened through the gate: its home page
     assert got.text.splitlines() == [
-        "WhatsApp chat “Natalia Lavratti”, its latest 3 messages, oldest first:",
+        "WhatsApp chat “Natalia Lavratti”, its latest 2 messages, oldest first:",
         "— TODAY —",
-        "[14:06, 27/11/2026] Natalia Lavratti: Ok",
-        "[20:35, 26/11/2026] The user: Still on for Sunday?",  # the person's own
-        "[09:00, 29/11/2026] Natalia Lavratti: [photo]",  # never opened
+        "[18:00, 08/12/2026] Sam Example: Are we still on for Sunday?",
+        "[18:05, 08/12/2026] The user: Yes, see you at 🙂 10:30",  # the person's own; an emoji is its text
         "Earlier messages weren't checked.",
     ]
     assert not got.did  # a read changes nothing
+
+
+async def test_a_meta_ai_reply_is_read_from_its_own_text(accounts, config):
+    """A bot's reply has no "[time, date] sender: " and its text isn't a span: the sender is its label, the time the
+    one shown, the text what the bubble shows; a reply right after it, unlabelled, is from the same sender."""
+    wa = FakeWhatsApp(chats_list=("Meta AI",), rows_=rows("out", "bot", "bot-formatted"))
+    got = await whatsapp.whatsapp_read({"chat": "Meta AI"}, ctx_with(accounts, config, wa))
+    assert got.text.splitlines()[2:4] == [
+        "[07:31] Meta AI: Light rain until noon, then dry. Take an umbrella.",
+        "[07:32] Meta AI: Here is the week, in short: • Monday: 12°C, cloudy • Tuesday: 9°C, rain Sources From "
+        "weather.example",  # the reply's own "See details" button isn't its text
+    ]
+
+
+async def test_a_reply_is_its_own_text_and_what_it_quotes_is_said_apart(accounts, config):
+    """The quoted message sits in the reply's bubble, its text marked like the reply's: never the reply's text."""
+    wa = FakeWhatsApp(rows_=rows("in", "out-reply"))
+    got = await whatsapp.whatsapp_read({"chat": "Sam"}, ctx_with(accounts, config, wa))
+    assert got.text.splitlines()[2] == (
+        "[18:10, 08/12/2026] The user: Of course, I booked the table (reply to Sam Example: “Are we still on for "
+        "Sunday?”)"
+    )
+
+
+async def test_rows_whatsapp_hasnt_drawn_are_not_messages(accounts, config):
+    """WhatsApp draws only the rows near the screen; the others are empty shells with an id. They are not messages:
+    not counted, not shown as empty ones; older than the rest, they are the earlier messages not read."""
+    wa = FakeWhatsApp(chats_list=("Meta AI",), rows_=rows("undrawn-1", "undrawn-2", "out", "bot"))
+    got = await whatsapp.whatsapp_read({"chat": "Meta AI"}, ctx_with(accounts, config, wa))
+    assert got.text.splitlines() == [
+        "WhatsApp chat “Meta AI”, its latest 2 messages, oldest first:",
+        "[18:05, 08/12/2026] The user: Yes, see you at 🙂 10:30",
+        "[07:31] Meta AI: Light rain until noon, then dry. Take an umbrella.",
+        "There are earlier messages, not read.",
+    ]
+    between = FakeWhatsApp(chats_list=("Meta AI",), rows_=rows("out", "undrawn-1", "undrawn-2", "bot"))
+    got = await whatsapp.whatsapp_read({"chat": "Meta AI"}, ctx_with(accounts, config, between))
+    assert got.text.splitlines()[1:4] == [
+        "[18:05, 08/12/2026] The user: Yes, see you at 🙂 10:30",
+        "— 2 messages not drawn by WhatsApp, not read —",
+        "[07:31] Meta AI: Light rain until noon, then dry. Take an umbrella.",
+    ]
+    assert got.text.splitlines()[0].endswith("its latest 2 messages, oldest first:")
+
+
+def test_a_message_whose_text_isnt_found_says_so():
+    """A drawn message with no text where its text should be is not called a message with no text."""
+    row = rows("in")[0]
+    bare = {**row, "tree": {"t": "div", "c": [{"t": "span", "a": {"aria-label": "Sam Example:"}}, "18:00"]}}
+    [m] = whatsapp.read_rows([bare])
+    assert whatsapp.message_line(m) == "[18:00] Sam Example: [text not read]"
+
+
+def test_the_page_code_reads_rows_as_data_and_scrolls_where_the_rows_are():
+    code = whatsapp.read_code(20)
+    assert '[role="row"]' in code and "aria-hidden" in code and "getComputedStyle" in code
+    assert "scrollTop" in code and ".first()" not in code  # the list's own box, not the first row's (far above)
+    assert "selectable-text" not in code  # the text is what the row shows, not one class's
 
 
 async def test_the_chat_is_found_in_the_list_never_by_typing_into_whatsapp(accounts, config):
@@ -138,10 +188,10 @@ async def test_a_chat_whose_header_names_another_is_not_used(accounts, config):
 
 async def test_a_chat_is_named_by_its_message_box_when_the_header_doesnt_read(accounts, config):
     """Seen 2026-11-29: the chat opened but its header read as nothing; the box's label still names it."""
-    wa = FakeWhatsApp(messages_=MESSAGES)
+    wa = FakeWhatsApp(rows_=rows("in"))
     wa.header = False
     got = await whatsapp.whatsapp_read({"chat": "Natalia Lavratti"}, ctx_with(accounts, config, wa))
-    assert not got.error and "Ok" in got.text
+    assert not got.error and "Sunday?" in got.text
 
 
 async def test_header_and_box_that_disagree_name_no_chat(accounts, config):
