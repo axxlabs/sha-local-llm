@@ -48,7 +48,7 @@ def model_record(model: str, reply) -> dict:
         "model": model,
         "text": hide(reply.content),
         "reasoning": hide(reply.reasoning),
-        # Each call's label in the person's words (SPEC §7.4.37-39): what the app's details line says it's doing
+        # Each call's label in the person's words (SPEC §7.4.37-39): what the run's full record says it's doing
         "calls": [
             {"name": c.name, "args": hide(c.arguments), "label": messages.tool_label(c.name) or ""}
             for c in reply.tool_calls
@@ -71,7 +71,8 @@ class AgentOut(Protocol):
         run: str = "",
         replies: list[str] | None = None,
     ) -> None: ...
-    async def steps(self, account: Account, check: bool = False) -> None: ...  # its Details line (SPEC §7.4)
+    # A run's record (SPEC §7.4.37-39): at its start, and at its end with its steps and calls (`counts`)
+    async def steps(self, account: Account, check: bool = False, counts: tuple[int, int] | None = None) -> None: ...
     # One thing a request did, as it happens. `line`: an id for a line updated later (`act_state`); `under`: the
     # line it's nested under (a `for_each` item's step, SPEC §7.4.34-36).
     # `failed`: the call didn't work (the line says so in its words too, for apps from before)
@@ -225,7 +226,7 @@ class Run:
     prompt: context.Prompt
     tools: list[dict]
     store: results.Store  # where its results are kept whole (a sub-task's: its parent's)
-    record: Callable[[dict], Awaitable[None]]  # a record of the run: to the transcript and its Details, live
+    record: Callable[[dict], Awaitable[None]]  # a record of the run: to the transcript and its full record, live
     called: bool = False  # its first model call was made
     parent: Run | None = None  # a sub-task: the run it's part of
     depth: int = 0  # sub-tasks above it: 0 for a request or scheduled run (`scopes.MAX_DEPTH`)
@@ -355,7 +356,7 @@ class Agent:
         image: Image | None = None,
         run: str = "",
     ) -> None:
-        """`run`: the request it ends (its Details line, SPEC §7.4). Quick replies the model listed go with it as
+        """`run`: the request it ends (SPEC §7.4). Quick replies the model listed go with it as
         buttons, out of its text (SPEC §7.4.30-33)."""
         self.last_activity = time.monotonic()
         self.session(account).sent += 1
@@ -689,9 +690,6 @@ class Agent:
                         context.record_turn(account, topic, AFTER_CHECK, messages.STOPPED, record, steps, notes)
                 else:  # what it did before it stopped stays known (seen: a fact saved twice more)
                     context.record_turn(account, topic, text, messages.STOPPED, record, steps, notes)
-                if record and kind == "request":  # its Details line comes after "Stopped."
-                    with contextlib.suppress(Exception):
-                        await self.send(account, "", run=TASK.get() or "")
                 raise
             except ModelFailed as e:
                 log.error("model failed to load: %s", e)
@@ -777,6 +775,10 @@ class Agent:
             return done, state
         finally:
             self.run_mark(account, topic, None)  # whatever ended it
+            if steps:  # its record's numbers, kept for a device that wasn't there live (SPEC §7.4.37)
+                own = [s["kind"] for s in steps]
+                with contextlib.suppress(Exception):
+                    await self.out.steps(account, counts=(own.count("model"), own.count("tool")))
             if topic:
                 results.prune(account, topic)  # a wakeup that told nothing keeps no turn, but stored results
                 if runs:  # what the topic was shown, opened and allowed, for its next run (stopped or not)
@@ -862,10 +864,9 @@ class Agent:
 
         async def record(entry: dict, sub: dict | None = None) -> None:
             """The task's transcript: what the person typed on a sign-in card never shows (SPEC §5.8). Each record
-            also goes to the app as it happens, under one Details line for the request (SPEC §7.4.37-39); a
-            background check's too, as its "Check details" (2026-12-03). `sub`: it's of one item of a `for_each`
-            ({"n", "of", "item"}): nested under that call in Details, and not among the steps later requests see
-            (the item's result is)."""
+            also goes to the app as it happens, for the run's full record (SPEC §7.4.37-39), a background check's
+            too. `sub`: it's of one item of a `for_each` ({"n", "of", "item"}): nested under that call in the
+            record, and not among the steps later requests see (the item's result is)."""
             nonlocal steps_shown
             entry = redacted({**entry, **({"sub": sub} if sub else {})}, run.ctx.task.secrets)
             account.transcript(entry)
@@ -945,7 +946,7 @@ class Agent:
                 addresses.remember(ctx.task.seen_urls, extra)
                 text = f"{text}\n\n{extra}"
                 take_photos(prompt.task[-1])
-            if not run.called:  # what the model is given, for the request's Details (SPEC §7.4)
+            if not run.called:  # what the model is given, for the run's full record (SPEC §7.4)
                 names = [str((t.get("function") or {}).get("name", "")) for t in tools if isinstance(t, dict)]
                 await record(context.prompt_record(prompt.messages(), len(prompt.task), names))
             reply, msgs = await self._model(run)
@@ -1381,7 +1382,7 @@ class Agent:
         head (the system prompt, the tools, the <context> block, all cached), then `ask`; none of the topic's turns,
         nothing of any other sub-task. Its own step limit (`steps`), the last call answering with what it has. Its tools
         run under the parent's rules and on the parent's page (`scopes.TABLE`: the same approvals, shown addresses,
-        opened sites, "always allow", record and page). Its records carry `sub`, so Details nests them under the
+        opened sites, "always allow", record and page). Its records carry `sub`, so the full record nests them under the
         call. Its result (`scopes.ChildResult`): a text over `chars` is stored whole under a handle (as `kept`: the
         tool's name and what it was given) and cut there, the cut naming the handle, which is returned too."""
         head = parent.prompt.opening[: context.HEAD]

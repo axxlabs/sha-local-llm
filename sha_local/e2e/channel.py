@@ -247,7 +247,7 @@ class Channel:
         item: dict = {"t": "msg", "role": "sha", "text": text}
         if replies:  # quick replies: buttons under it while it's the topic's latest (§7.4.30-33)
             item["replies"] = replies
-        if run:  # the request it ends: its Details line comes after it (§7.4)
+        if run:  # the request it ends (§7.4)
             item["run"] = run
         if image is not None:
             item["image"] = image.to_dict()
@@ -283,13 +283,17 @@ class Channel:
         replaces the one before it (SPEC §4.1, §6.5)."""
         self._spawn(self.publish(account, {"t": "topic", **topics.for_app(entry)}))
 
-    async def steps(self, account: Account, check: bool = False) -> None:
-        """The request's Details line (SPEC §7.4.37-39): a chat item, no push, once per task, where its work
-        starts. Its records come live (`step`); expanded later, the app asks for them (`trace_request`)."""
-        await self.publish(account, {"t": "steps", "task": TASK.get() or "", **({"check": True} if check else {})})
+    async def steps(self, account: Account, check: bool = False, counts: tuple[int, int] | None = None) -> None:
+        """A run's record (SPEC §7.4.37-39): a chat item, no push, where its work starts; again at its end with its
+        steps and calls (`counts`), so a device that wasn't there live shows them. Its records come live (`step`);
+        opened later, the app asks for them (`trace_request`)."""
+        item: dict = {"t": "steps", "task": TASK.get() or "", **({"check": True} if check else {})}
+        if counts is not None:
+            item.update(steps=counts[0], calls=counts[1])
+        await self.publish(account, item)
 
     async def step(self, account: Account, event: dict) -> None:
-        """One record of the task as it happens, for its Details line (SPEC §7.4): outside the chat items, since
+        """One record of the task as it happens, for its run's full record (SPEC §7.4): outside the chat items, since
         the transcript keeps it already."""
         event = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **{k: _cut(v, STEP_CHARS) for k, v in event.items()}}
         await self.to_devices(account, {"t": "step", "task": TASK.get() or "", "event": event})
@@ -691,7 +695,7 @@ class Channel:
             await self.to_devices(account, message)
 
     async def _trace(self, r: Request) -> None:
-        """A message's ⋯ → Details (SPEC §3.8): what the model wrote, thought and called, with times."""
+        """A run's full record (SPEC §3.8, §7.4.38): what the model wrote, thought and called, with times."""
         seq = r.msg.get("seq")
         if isinstance(seq, int) and seq > 0:
             await r.reply({"t": "trace", "seq": seq, "events": trace(r.account.read_transcript(), seq)})

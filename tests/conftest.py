@@ -130,6 +130,7 @@ class Chat:
         self.events: list[dict] = []  # the records sent live, for the Details line
         self.details = 0  # Details lines
         self.checks = 0  # of them, a background check's
+        self.counts: list[tuple[int, int]] = []  # each run's steps and calls, sent at its end
         self.bars: list[dict] = []  # the context bar's values, one per model call in a topic (SPEC §7.4)
 
     async def message(self, account, text, image=None, run="", replies=None) -> None:
@@ -159,7 +160,10 @@ class Chat:
     async def note(self, account, text) -> None:
         self.order.append(("note", text))
 
-    async def steps(self, account, check=False) -> None:
+    async def steps(self, account, check=False, counts=None) -> None:
+        if counts is not None:  # the run's end: its numbers
+            self.counts.append(counts)
+            return
         self.details += 1
         self.checks += int(check)
 

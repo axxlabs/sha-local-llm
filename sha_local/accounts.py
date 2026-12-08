@@ -29,7 +29,7 @@ from .protocol import Cert
 from .vault import Vault
 
 # The task running in this asyncio context (SPEC §3.8): the records written while it runs carry its id, and its
-# Details line is named by it. A context variable, not a field on the account: only what runs inside the task
+# full record is named by it. A context variable, not a field on the account: only what runs inside the task
 # (its tools, its messages) is tagged, never something written for the same account from elsewhere meanwhile.
 TASK: ContextVar[str | None] = ContextVar("sha_task", default=None)
 

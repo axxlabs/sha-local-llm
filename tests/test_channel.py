@@ -847,6 +847,22 @@ async def test_items_published_while_a_run_works_belong_to_its_topic(tmp_path):
     assert last["t"] == "topic" and last["title"] == "Dinner" and last["topic"] == n
 
 
+async def test_a_runs_record_item_comes_again_at_its_end_with_its_numbers(tmp_path):
+    """SPEC §7.4.37: the `steps` item at a run's start, and again at its end with its steps and calls, kept for a
+    device that syncs later."""
+    rig = Rig(tmp_path)
+    _, phone = await rig.pair()
+    acct = rig.accounts.find("Ana")
+    await phone.send({"t": "sync_request", "after": 0})
+    phone.inbox()
+    await rig.channel.steps(acct, check=True)
+    await rig.channel.steps(acct, counts=(4, 7))
+    start, end = [m for m in phone.inbox() if m.get("t") == "steps"]
+    assert start["check"] is True and "steps" not in start and "calls" not in start
+    assert end["steps"] == 4 and end["calls"] == 7 and end["task"] == start["task"]
+    assert [i.get("steps") for i in acct.items() if i["t"] == "steps"] == [None, 4]
+
+
 async def test_one_persons_slow_message_doesnt_hold_up_anothers(tmp_path, monkeypatch):
     """Device messages are handled off the gateway's frame loop, in order for each person (SPEC §6.5): seen, a card
     answered while a background check stopped held up everyone's messages for up to 10 seconds."""

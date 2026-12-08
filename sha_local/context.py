@@ -480,7 +480,7 @@ def _text(m: dict) -> str:
 
 
 def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:
-    """What the model was given at a request's start, for its Details (SPEC §7.4.37-39), each part labelled so
+    """What the model was given at a request's start, for its full record (SPEC §7.4.37-39), each part labelled so
     the person sees what was in view, what was cut and what came from memory. The system prompt is the same on every
     request: its size only. The newest message is the task's first; anything before it after the topic's messages
     is the notes (`with_notes`)."""
@@ -520,7 +520,7 @@ def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:
 
 _ALONE = ("System prompt", "Context", "Cut here", "sha's notes on this topic", "This message")
 
-# The prompt bar's parts (SPEC §7.4.40-42), in its order, from Details' sections.
+# The prompt bar's parts (SPEC §7.4.40-42), in its order, from the full record's sections.
 PARTS = ("system", "tools", "context", "topic", "notes", "request")
 _PART_OF = (
     ("System prompt", "system"),

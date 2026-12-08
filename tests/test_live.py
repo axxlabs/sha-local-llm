@@ -28,6 +28,7 @@ async def test_a_requests_records_go_live_under_one_details_line(agent, llm, cha
     assert chat.events[2]["label"] == "web search" and chat.events[2]["result"] == "a page"
     assert chat.tools == ["web search"]
     assert chat.texts() == ["Found it."]  # the answer is still a message of its own
+    assert chat.counts == [(3, 2)]  # at its end: its steps and calls, for a device that wasn't there live
 
 
 async def test_each_thing_done_is_in_the_chat_where_it_happened(agent, llm, chat, accounts):
@@ -88,6 +89,7 @@ async def test_a_plain_answer_has_its_details_too(agent, llm, chat):
     await say(agent, "hi")
     await settle(agent)
     assert chat.details == 1 and [e["kind"] for e in chat.events] == ["prompt", "model"]
+    assert chat.counts == [(1, 0)]
 
 
 def test_the_readings_come_from_the_hosts_counters(tmp_path):

@@ -229,7 +229,9 @@
       "ts",
       "task",
       "topic?",
-      "check?"
+      "check?",
+      "steps?",
+      "calls?"
     ],
     "step": [
       "task",
