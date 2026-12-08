@@ -16,6 +16,7 @@ import contextlib
 import hashlib
 import itertools
 import logging
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -257,6 +258,51 @@ def _model_name(listed: dict) -> str:
     return Path(str(path)).stem if path else listed["id"]
 
 
+def _arg(args: list, name: str) -> str | None:
+    return next((str(b) for a, b in itertools.pairwise(args) if a == name), None)
+
+
+def _file_mib(models_dir: Path | None, path: str | None) -> int | None:
+    """A model file's size in MiB, all its parts for a split one (`-00001-of-00002.gguf`); None when not here."""
+    if not path or models_dir is None:
+        return None
+    name = Path(path).name
+    split = re.fullmatch(r"(.+)-00001-of-(\d{5})\.gguf", name)
+    names = [f"{split[1]}-{i:05d}-of-{split[2]}.gguf" for i in range(1, int(split[2]) + 1)] if split else [name]
+    try:
+        return round(sum((models_dir / n).stat().st_size for n in names) / 1024**2)
+    except OSError:
+        return None
+
+
+def _state(listed: dict) -> str | None:
+    status = listed.get("status")
+    return status.get("value") if isinstance(status, dict) else None
+
+
+def load_info(listed: dict, models_dir: Path | None, device: str) -> dict:
+    """What the model server holds for one preset, for the tip of the computer's state (SPEC §7.4.129-135): from its
+    listing (`/models`: the state and the preset's arguments) and the sizes of its files. The split of the weights
+    between the card and RAM is `fit`'s, at load: the server doesn't report it at its log level. Sizes in MiB."""
+    status = listed.get("status") if isinstance(listed.get("status"), dict) else {}
+    args = status.get("args") if isinstance(status.get("args"), list) else []
+    model = _arg(args, "--model")
+    out: dict = {"id": str(listed.get("id", ""))[:80], "state": str(status.get("value", ""))[:20], "device": device}
+    if model:
+        out["name"] = re.sub(r"-\d{5}-of-\d{5}$", "", Path(model).name.removesuffix(".gguf"))[:80]
+    ints = {"ctx": "--ctx-size", "slots": "--parallel", "cache_ram": "--cache-ram", "fit_target": "--fit-target"}
+    for key, name in ints.items():
+        value = _arg(args, name)
+        if value is not None and value.isdigit():
+            out[key] = int(value)
+    out["kv"] = [(_arg(args, k) or "f16")[:12] for k in ("--cache-type-k", "--cache-type-v")]  # llama.cpp's default
+    if (weights := _file_mib(models_dir, model)) is not None:
+        out["weights"] = weights
+    if (mmproj := _arg(args, "--mmproj")) is not None:
+        out["vision"] = _file_mib(models_dir, mmproj) or 0
+    return out
+
+
 class ModelChoice:
     def __init__(
         self,
@@ -476,6 +522,17 @@ class ModelChoice:
                 st = m.get("status")
                 return st if isinstance(st, dict) else None
         return None
+
+    async def load_info(self) -> dict | None:
+        """The preset the model server has loaded, else the household's (`load_info`); None when it doesn't answer."""
+        try:
+            r = await self.llm.client.get(f"{self.llm.url}/models", timeout=10)
+            data = [m for m in r.json().get("data", []) if isinstance(m, dict) and "id" in m]
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return None
+        found = next((m for m in data if _state(m) in ("loaded", "loading", "sleeping")), None)
+        found = found or next((m for m in data if m["id"] == self.llm.served), None)
+        return load_info(found, self.models_dir, self.device) if found else None
 
     async def load(self, model: str) -> str | None:
         """Ask the model server to load the model and wait for it, by its status (not a chat request): None once

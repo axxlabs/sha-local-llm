@@ -316,7 +316,7 @@ class Channel:
         showing the app now (`stats_watch`), and only when it changed. Each message to a device moves its
         encryption on and is saved, so a reading every 3 s to every online device was ~29,000 writes a day each,
         app open or not."""
-        reader = reader or diagnostics.Reader()
+        reader = reader or diagnostics.Reader(model=self.models.load_info if self.models is not None else None)
         while True:
             await asyncio.sleep(every)
             await self.diagnostics_once(reader)

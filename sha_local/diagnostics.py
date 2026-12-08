@@ -6,13 +6,15 @@ open. Read from the host's own counters: /proc and /sys (the container sees the 
 (NVML) for an NVIDIA GPU (the agent has the GPU device for that, as the model server does). The GPU's load is the
 average of every sample since the last reading: nvidia-smi's one figure covers only the last moment, and the
 model works in bursts, so it read 0% almost always (2026-11-26). Whatever can't be read is left out: a computer
-without an NVIDIA GPU shows the CPU and memory only."""
+without an NVIDIA GPU shows the CPU and memory only. Each reading also says what the model server holds
+(SPEC §7.4.129-135, `models.ModelChoice.load_info`)."""
 
 from __future__ import annotations
 
 import contextlib
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 log = logging.getLogger("sha.diagnostics")
@@ -24,8 +26,14 @@ CPU_SENSORS = ("k10temp", "zenpower", "coretemp", "cpu_thermal", "cpu-thermal") 
 class Reader:
     """Readings, each from the host's counters; the CPU's load is the change since the last reading."""
 
-    def __init__(self, proc: Path = Path("/proc"), sys: Path = Path("/sys")) -> None:
+    def __init__(
+        self,
+        proc: Path = Path("/proc"),
+        sys: Path = Path("/sys"),
+        model: Callable[[], Awaitable[dict | None]] | None = None,
+    ) -> None:
         self.proc, self.sys = proc, sys
+        self.model = model  # what the model server holds, or None
         self._cpu: tuple[int, int] | None = None
         self._gpu = None  # NVML's handle for the first GPU, once it's opened; False: there's none
         self._gpu_since = 0  # microseconds: the last GPU sample already counted
@@ -99,7 +107,7 @@ class Reader:
         }
 
     async def read(self) -> dict:
-        """One reading, as sent to the app: {"t": "stats", "cpu": {...}, "mem": {...}, "gpu": {...}}."""
+        """One reading, as sent to the app: {"t": "stats", "cpu": {...}, "mem": {...}, "gpu": {...}, "model": {...}}."""
         out: dict = {"t": "stats"}
         cpu = {k: v for k, v in (("load", self.cpu_load()), ("temp", self.cpu_temp())) if v is not None}
         if cpu:
@@ -108,4 +116,6 @@ class Reader:
             out["mem"] = {"used": mem[0], "total": mem[1]}
         if gpu := self.gpu():
             out["gpu"] = gpu
+        if self.model is not None and (model := await self.model()):
+            out["model"] = model
         return out

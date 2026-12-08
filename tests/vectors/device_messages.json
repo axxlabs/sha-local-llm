@@ -244,7 +244,8 @@
     "stats": [
       "cpu?",
       "mem?",
-      "gpu?"
+      "gpu?",
+      "model?"
     ],
     "act": [
       "seq",

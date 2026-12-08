@@ -200,3 +200,98 @@ def test_every_call_has_its_line_and_reads_never_show_what_they_found():
     assert call_line("email_read", {"id": "m1"}, False) == "Read an email"  # never what it said
     assert call_line("fetch_url", {"url": "https://x.example/a"}, True) == "Read x.example/a (didn't work)"
     assert call_line("something_new", {}, False) == "Used something new"
+
+
+def _listed(value="loaded", **extra):
+    args = ["/app/llama-server", "--alias", "qwen3.6-35b", "--ctx-size", "65536", "--cache-ram", "16384"]
+    args += ["--fit", "on", "--model", "/models/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"]
+    args += ["--mmproj", "/models/Qwen3.6-35B-A3B-mmproj-F16.gguf", "--parallel", "1"]
+    for k, v in extra.items():
+        args += [f"--{k.replace('_', '-')}", v]
+    return {"id": "qwen3.6-35b", "status": {"value": value, "args": args}}
+
+
+def test_the_model_load_comes_from_the_servers_listing_and_the_files(tmp_path):
+    """What the model server holds, for the tip of the computer's state (SPEC §7.4.129-135)."""
+    from sha_local.models import load_info
+
+    (tmp_path / "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf").write_bytes(b"\0" * (3 * 1024**2))
+    (tmp_path / "Qwen3.6-35B-A3B-mmproj-F16.gguf").write_bytes(b"\0" * 1024**2)
+    info = load_info(_listed(cache_type_k="q8_0", cache_type_v="q4_0", fit_target="3072"), tmp_path, "gpu")
+    assert info == {
+        "id": "qwen3.6-35b",
+        "state": "loaded",
+        "device": "gpu",
+        "name": "Qwen3.6-35B-A3B-UD-Q4_K_XL",
+        "ctx": 65536,
+        "slots": 1,
+        "cache_ram": 16384,
+        "fit_target": 3072,
+        "kv": ["q8_0", "q4_0"],
+        "weights": 3,
+        "vision": 1,
+    }
+    # No cache type set: llama.cpp's f16. No files here: no sizes, but the vision file is still named.
+    bare = load_info(_listed(), tmp_path / "none", "cpu")
+    assert bare["kv"] == ["f16", "f16"] and "weights" not in bare and bare["vision"] == 0 and bare["device"] == "cpu"
+
+
+def test_a_split_model_counts_all_its_parts(tmp_path):
+    from sha_local.models import load_info
+
+    for i in (1, 2):
+        (tmp_path / f"Big-Q4-0000{i}-of-00002.gguf").write_bytes(b"\0" * (2 * 1024**2))
+    listed = {"id": "big", "status": {"value": "loading", "args": ["--model", "/models/Big-Q4-00001-of-00002.gguf"]}}
+    assert load_info(listed, tmp_path, "gpu") == {
+        "id": "big",
+        "state": "loading",
+        "device": "gpu",
+        "name": "Big-Q4",
+        "kv": ["f16", "f16"],
+        "weights": 4,
+    }
+
+
+def test_the_load_names_the_loaded_preset_else_the_households(tmp_path):
+    import os
+
+    import httpx
+
+    from sha_local.models import ModelChoice
+    from sha_local.vault import Vault
+
+    class Server:
+        url, model, preset = "http://llm/v1", "qwen3.6-35b", None
+        served = "qwen3.6-35b"
+
+        def __init__(self, data):
+            self.data, self.client = data, self
+
+        async def get(self, url, timeout=None):
+            if self.data is None:
+                raise httpx.ConnectError("down")
+            return httpx.Response(200, json={"data": self.data})
+
+    vault = Vault(tmp_path / "data", os.urandom(32))
+    other = {**_listed("loaded"), "id": "bonsai-2.5-27b-ptq1"}
+    choice = ModelChoice(vault, tmp_path / "data", Server([_listed("unloaded"), other]), "qwen3.6-35b")
+    assert asyncio.run(choice.load_info())["id"] == "bonsai-2.5-27b-ptq1"  # what the server holds, not the choice
+    choice = ModelChoice(vault, tmp_path / "data", Server([_listed("unloaded")]), "qwen3.6-35b")
+    assert asyncio.run(choice.load_info())["state"] == "unloaded"
+    choice = ModelChoice(vault, tmp_path / "data", Server(None), "qwen3.6-35b")
+    assert asyncio.run(choice.load_info()) is None
+
+
+def test_a_reading_carries_the_model_load(tmp_path):
+    async def model():
+        return {"id": "qwen3.6-35b", "state": "loaded"}
+
+    async def none():
+        return None
+
+    reader = Reader(tmp_path / "none", tmp_path / "none", model=model)
+    reader._gpu = False
+    assert asyncio.run(reader.read()) == {"t": "stats", "model": {"id": "qwen3.6-35b", "state": "loaded"}}
+    reader = Reader(tmp_path / "none", tmp_path / "none", model=none)
+    reader._gpu = False
+    assert asyncio.run(reader.read()) == {"t": "stats"}
