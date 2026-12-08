@@ -365,3 +365,30 @@ async def test_replay_of_the_linkedin_check_posts_one_message_and_refuses_no_cal
     assert stubs[0].endswith("site navigation") and stubs[-1].endswith("\nP.X. asked to connect")  # cut 1, cut 2
     s = background.schedule_of(fe, n)
     assert s["last_how"] == "notify" and s["checks"] == 1
+
+
+async def test_a_wakeup_its_report_and_the_follow_up_each_move_the_topics_last(runner, agent, llm, chat, accounts):
+    """Something happened in the topic: it moves to today (SPEC §7.4.10)."""
+    fe = person(accounts)
+    n = waiting_topic(fe, done_when=background.NEVER)
+    old = 1000
+    moved: list[bool] = []
+    chat_ = llm.chat
+
+    def aged() -> None:
+        topics.update(fe, n, lambda e: {**e, "last": old}, quiet=True)
+
+    async def server(messages_, tools=None, **kw):
+        moved.append(topics.get(fe, n)["last"] > old)
+        aged()
+        return await chat_(messages_, tools, **kw)
+
+    llm.chat = server
+    aged()
+    idle(agent)
+    llm.call("report", message="Sam wrote: maybe Sunday.", done="no")  # the wakeup: it starts
+    llm.answer("Added a note to the calendar.")  # the scheduled run: after the report
+    await runner.tick()
+    await settle(agent)
+    assert len(moved) >= 2 and all(moved)  # each model call: the run started, the report posted
+    assert topics.get(fe, n)["last"] > old  # the follow-up

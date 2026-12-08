@@ -13,7 +13,8 @@ topic's title, state and schedule live:
 `state`: "" (a plain topic), "waiting" (it waits on the person: a question or a card), "done" or "failed" (its
 schedule ended). Scheduled isn't a state: a topic with a `schedule` not paused wakes on its own, whatever its state,
 so one can wait on the person and keep checking (`scheduled()`).
-`last`: when its last message was; `news`: the number of its latest item new to the person (sha's message or card);
+`last`: when anything last happened in it (an item in it, or a change the app is told of: a card, a run's state, a
+schedule's check); `news`: the number of its latest item new to the person (sha's message or card);
 `open_card`: the card waiting on the person, written only by cards.py; `shown_from`: where the turns the model is
 shown start, after the first exchange, once the topic was cut (context.fit_topic), and `cut`: how many hidden turns
 the person was told of. The app is told every change with a `topic` item, and gets every topic at each sync: what
@@ -72,18 +73,24 @@ def new(account, first: int = 0, title: str = "", now: float | None = None) -> i
 
 def update(account, n: int, fn: Callable[[dict], dict], quiet: bool = False) -> dict | None:
     """Change one topic, with no await between read and write. Returns it as it is now, or None if there's none.
-    The app is told, unless `quiet` (only its last activity changed, which the app sees in its items)."""
+    A change the app is told of is something that happened in the topic: its `last` moves to now (SPEC §7.4.10).
+    `quiet`: the app isn't told and `last` stays (a mark, or its last activity, which the app sees in its items)."""
     data = load(account)
     entry = data["topics"].get(str(n))
     if entry is None:
         return None
     before = dict(entry)
     entry = fn(dict(entry))
+    if entry == before:
+        return entry
+    told = not quiet and {k: v for k, v in entry.items() if k != "last"} != {
+        k: v for k, v in before.items() if k != "last"
+    }
+    if told:
+        entry["last"] = max(int(entry.get("last", 0)), int(time.time()))
     data["topics"][str(n)] = entry
     save(account, data)
-    if not quiet and {k: v for k, v in entry.items() if k != "last"} != {
-        k: v for k, v in before.items() if k != "last"
-    }:
+    if told:
         for watcher in WATCHERS:
             watcher(account, entry)
     return entry
@@ -105,20 +112,18 @@ def see(account, n: int, seq: int) -> int | None:
 
 
 def item_shown(account, item: dict) -> None:
-    """A chat item went out in its topic: a message moves its `last`, and sha's message or card its `news`."""
+    """An item went out in its topic: whatever it is (a message, a card or its answer, a run's row, a ✓ line, a
+    note), the topic's `last` moves to it, and sha's message or card moves its `news`."""
     n = item.get("topic")
-    if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
-        return
     t = item.get("t")
+    if t == "topic" or not isinstance(n, int) or isinstance(n, bool) or n <= 0:
+        return
     news = t == "approval" or (
         t == "msg" and item.get("role") == "sha" and bool(str(item.get("text") or "").strip() or item.get("image"))
     )
-    if t != "msg" and not news:
-        return
 
     def fn(e: dict) -> dict:
-        if t == "msg":
-            e = {**e, "last": max(int(e.get("last", 0)), int(item.get("ts", 0)))}
+        e = {**e, "last": max(int(e.get("last", 0)), int(item.get("ts", 0)))}
         if news:
             e = {**e, "news": max(int(e.get("news", 0)), int(item["seq"]))}
         return e

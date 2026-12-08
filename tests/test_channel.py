@@ -1273,3 +1273,47 @@ async def test_entering_the_mode_stops_what_runs_and_tells_connected_devices_and
     await phone.send({"t": "sync_request", "after": 0})
     got = phone.inbox()
     assert rig.agent.said == ["back?"] and [m["t"] for m in got] == ["msg", "sync"]
+
+
+async def test_anything_in_a_topic_moves_its_last_and_the_app_is_told(tmp_path):
+    """A card shown, its answer, a ✓ line: each moves the topic's last to now, so it moves to today (SPEC §7.4.10)."""
+    import time
+
+    from sha_local import cards, topics
+
+    rig = Rig(tmp_path)
+    _, phone = await rig.pair()
+    await phone.send({"t": "hello", "name": "P"})
+    acct = rig.accounts.find("Ana")
+    topics.WATCHERS.append(rig.channel.topic_changed)
+    old = 1000
+
+    def aged() -> None:
+        topics.update(acct, n, lambda e: {**e, "last": old}, quiet=True)
+
+    try:
+        n = topics.new(acct, now=old)
+        token = topics.TOPIC.set(n)
+        try:
+            aged()
+            phone.inbox()
+            card = await rig.channel.publish(acct, {"t": "approval", "id": "c1", "title": "Fill?"}, notify=True)
+            assert topics.get(acct, n)["last"] == card["ts"] > old  # the card shown
+            aged()
+            cards.open_card(acct, "c1", n, "action", "Fill?")
+            await asyncio.sleep(0)
+            assert topics.get(acct, n)["last"] >= int(time.time()) - 1  # its open card: the app is told
+            told = [m for m in phone.inbox() if m.get("t") == "topic" and m.get("topic") == n]
+            assert told and told[-1]["last"] > old
+            aged()
+            await rig.channel.state(acct, "c1", "approved", n)  # its answer
+            assert topics.get(acct, n)["last"] > old
+            aged()
+            await rig.channel.act(acct, "Opened fedex.com")  # a ✓ line
+            assert topics.get(acct, n)["last"] > old
+            topics.see(acct, n, 99)  # a mark isn't something that happened
+            assert topics.get(acct, n)["last"] > old
+        finally:
+            topics.TOPIC.reset(token)
+    finally:
+        topics.WATCHERS.remove(rig.channel.topic_changed)
