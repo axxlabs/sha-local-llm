@@ -219,7 +219,7 @@ class FakeContext:
             '- button "Continue" [ref=e4]\n```'
         )
 
-    async def call_tool(self, name: str, args: dict) -> mt.CallToolResult:
+    async def call_tool(self, name: str, args: dict, **_) -> mt.CallToolResult:
         self.calls.append(name)
         if name == "browser_navigate":
             self.url = args["url"]

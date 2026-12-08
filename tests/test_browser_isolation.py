@@ -31,7 +31,7 @@ class FakeContext:
         self.cookies: dict[str, str] = {}
         self.closed = False
 
-    async def call_tool(self, name: str, args: dict) -> mt.CallToolResult:
+    async def call_tool(self, name: str, args: dict, **_) -> mt.CallToolResult:
         if name == "browser_navigate":
             self.url = args["url"]
             self.cookies[self.url] = "session=logged-in"

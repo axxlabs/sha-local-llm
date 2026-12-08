@@ -7,35 +7,62 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from urllib.parse import urlsplit
 
 import httpx
 import mcp.types as mt
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
+from mcp.shared.exceptions import McpError
 
 from .scopes import Page
 
 log = logging.getLogger("sha.browser")
 
 
+LOST = "The browser restarted; no page is open."
+
+
+class BrowserLost(RuntimeError):
+    """The connection's browser is gone (replaced or stopped): the call ends with it and is never sent again."""
+
+    def __init__(self) -> None:
+        super().__init__(LOST)
+
+
+def gone(e: BaseException) -> bool:
+    """The connection is dead, not the call: the browser no longer knows its session (a new browser answers HTTP 404,
+    which the MCP client reports as "Session terminated"), or the connection closed. A page's own error is a tool
+    result, not this."""
+    return isinstance(e, McpError) and (
+        e.error.code == mt.CONNECTION_CLOSED or (e.error.code == 32600 and e.error.message == "Session terminated")
+    )
+
+
 class BrowserSession:
-    """One MCP connection, owned by a background task so its page survives between calls."""
+    """One MCP connection, owned by a background task so its page survives between calls. It lasts as long as the
+    connection (SPEC §3.4.107-110): when its browser goes, it ends, fails what waits on it and calls `on_lost`."""
 
     def __init__(self, url: str | Callable[[], Awaitable[str]]) -> None:
         self.url = url  # the browser's address, or how to get it (started on demand by the supervisor)
         self.queue: asyncio.Queue = asyncio.Queue()
         self.ready = asyncio.Event()
         self.tools: list[mt.Tool] = []
+        self.on_lost: Callable[[], None] | None = None  # set by its pool
         self._task: asyncio.Task | None = None
+        self._closing = False
+        self._current: asyncio.Future | None = None
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._run())
 
     async def stop(self, timeout: float = 5) -> None:
         """Close the connection. The person's browser and its profile stay (SPEC §3.4.64-69)."""
+        self._closing = True
         if not self._task or self._task.done():
             return
         if self.ready.is_set():
@@ -47,34 +74,68 @@ class BrowserSession:
         await asyncio.wait([self._task])  # without re-raising the task's own cancellation
 
     async def _run(self) -> None:
-        while True:
-            try:
-                url = self.url if isinstance(self.url, str) else await self.url()  # again after a lost connection
-                async with streamablehttp_client(url) as (r, w, _), ClientSession(r, w) as s:
-                    await s.initialize()
-                    self.tools = (await s.list_tools()).tools
-                    self.ready.set()
-                    while True:
-                        item = await self.queue.get()
-                        if item is None:
-                            return
-                        fn, fut = item
-                        try:
-                            fut.set_result(await fn(s))
-                        except Exception as e:
-                            if not fut.done():
-                                fut.set_exception(e)
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                self.ready.clear()
-                log.warning("browser connection lost (%s); retrying in 3 s", type(e).__name__)
+        try:
+            while not await self._connection():
                 await asyncio.sleep(3)
+        finally:
+            self._end()
+
+    async def _connection(self) -> bool:
+        """One connection, serving calls in turn: True when it ended (closed, or lost once made), False when it
+        couldn't be made (the browser is still starting: tried again)."""
+        try:
+            url = self.url if isinstance(self.url, str) else await self.url()
+            async with streamablehttp_client(url) as (r, w, _), ClientSession(r, w) as s:
+                await s.initialize()
+                self.tools = (await s.list_tools()).tools
+                self.ready.set()
+                while (item := await self.queue.get()) is not None:
+                    fn, self._current = item
+                    try:
+                        result = await fn(s)
+                    except Exception as e:
+                        if gone(e):
+                            # `_end` fails the call, never sent again: it names the old page's elements, which
+                            # a new browser doesn't have
+                            return True
+                        if not self._current.done():
+                            self._current.set_exception(e)
+                    else:
+                        if not self._current.done():
+                            self._current.set_result(result)
+                    self._current = None
+                return True
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # the transport failed (refused, reset): a made connection is lost with it
+            if self.ready.is_set():
+                return True
+            log.warning("browser not reachable (%s); retrying in 3 s", type(e).__name__)
+            return False
+
+    def _end(self) -> None:
+        """The connection is over: nothing waits on it, and a lost one tells its pool."""
+        self.ready.clear()
+        waiting = [self._current] if self._current is not None else []
+        while not self.queue.empty():
+            if (item := self.queue.get_nowait()) is not None:
+                waiting.append(item[1])
+        for fut in waiting:
+            if not fut.done():
+                fut.set_exception(BrowserLost())
+        if not self._closing:
+            log.warning("browser connection lost")
+            if self.on_lost is not None:
+                self.on_lost()
 
     async def call(self, name: str, args: dict, timeout: float = 90) -> mt.CallToolResult:
+        if self._task is None or self._task.done():
+            raise BrowserLost()
         await asyncio.wait_for(self.ready.wait(), timeout=30)
         fut = asyncio.get_running_loop().create_future()
-        await self.queue.put((lambda s: s.call_tool(name, args), fut))
+        # A call that gets no answer ends at its timeout, so one lost mid-call doesn't hold the calls after it
+        wait = timedelta(seconds=timeout)
+        await self.queue.put((lambda s: s.call_tool(name, args, read_timeout_seconds=wait), fut))
         return await asyncio.wait_for(fut, timeout)
 
 
@@ -122,9 +183,20 @@ class BrowserPool:
         s = self._sessions.get(account_id)
         if s is None:
             s = self._sessions[account_id] = self._session(self._address(account_id))
+            s.on_lost = lambda: self._lost(account_id, s)
             s.start()
             log.info("browser connected for an account (%d open)", len(self._sessions))
         return s
+
+    def _lost(self, account_id: str, s: BrowserSession) -> None:
+        """A connection died with its browser (SPEC §3.4.108-110): it goes, and what was known of its page goes with
+        it, in place, so a run that holds the page sees it; the next call connects to the browser afresh."""
+        if self._sessions.get(account_id) is s:
+            del self._sessions[account_id]
+        if (page := self._pages.get(account_id)) is not None:
+            blank = Page()
+            for f in dataclasses.fields(Page):
+                setattr(page, f.name, getattr(blank, f.name))
 
     def page(self, account_id: str) -> Page:
         return self._pages.setdefault(account_id, Page())
