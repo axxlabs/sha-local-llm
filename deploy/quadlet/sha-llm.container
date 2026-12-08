@@ -1,11 +1,13 @@
-# The model server: on the internal network only, so it can't reach the internet or the LAN (SPEC §3.6).
+# A model server: on the internal network only, so it can't reach the internet or the LAN (SPEC §3.6). `sha install`
+# writes this unit twice (SPEC §3.2): sha-llm, Prism ML's llama.cpp, and sha-llm-upstream, upstream llama.cpp. The two
+# differ in their name, image and presets only.
 # The graphics card goes to it unless [models] device = "cpu" (SPEC §3.2): then every layer stays in RAM.
 [Unit]
-Description=sha model server (llama.cpp, Prism ML's)
+Description=sha model server @LLM_NAME@
 
 [Container]
-ContainerName=sha-llm
-# Built by `sha install` from deploy/llm/Containerfile: Prism ML's llama.cpp at a pinned release (SPEC §3.2).
+ContainerName=@LLM_NAME@
+# Built by `sha install` from deploy/llm/Containerfile or deploy/llm-upstream/Containerfile, at a pinned release.
 Image=@LLM_IMAGE@
 Network=sha-internal.network
 @GPU@

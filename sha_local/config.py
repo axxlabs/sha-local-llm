@@ -112,8 +112,8 @@ def host_language() -> str:
 # Presets no release ships any more, to the one a saved choice (`[models] model`, model.json) now means. Saved ids are
 # a model's own, never a `-128k` copy (the context is saved apart); those are here for a hand-written `model =`.
 RENAMED = {
-    old: "qwen3.5-4b"  # 2026-12-08: the Qwen3.6 35B presets removed; the 4B runs on every card
-    for base in ("qwen3.6-35b-12gb", "qwen3.6-35b", "qwen3.6-35b-8gb")
+    old: "qwen3.5-4b"  # 2026-12-08: the Qwen3.6 35B and Qwen3.8 27B presets removed; the 4B runs on every card
+    for base in ("qwen3.6-35b-12gb", "qwen3.6-35b", "qwen3.6-35b-8gb", "qwen3.8-27b")
     for old in (base, f"{base}-128k")
 }
 
@@ -146,6 +146,9 @@ class Config:
     # Service addresses (inside the containers' networks; overridable for development and tests).
     data_dir: Path = field(default_factory=lambda: Path(os.environ.get("SHA_DATA_DIR", "/data")))
     llm_url: str = field(default_factory=lambda: os.environ.get("SHA_LLM_URL", "http://sha-llm:8081/v1"))
+    llm_upstream_url: str = field(  # the second model server, upstream llama.cpp (SPEC §3.2)
+        default_factory=lambda: os.environ.get("SHA_LLM_UPSTREAM_URL", "http://sha-llm-upstream:8081/v1")
+    )
     llm_model: str = field(default_factory=lambda: os.environ.get("SHA_LLM_MODEL", "qwen3.5-4b"))
     browser_url: str = field(default_factory=lambda: os.environ.get("SHA_BROWSER_URL", "http://sha-browser:8930"))
     data_key_file: Path = field(default_factory=lambda: Path(os.environ.get("SHA_DATA_KEY_FILE", "/run/sha/data-key")))

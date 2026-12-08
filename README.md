@@ -74,7 +74,8 @@ To keep it running while you're logged out: `loginctl enable-linger $USER`.
 
 | Container | What | Network |
 |---|---|---|
-| `sha-llm` | llama.cpp with the household's model (vision; Settings → Model) | internal only: no internet, no LAN |
+| `sha-llm` | Prism ML's llama.cpp: Qwen3.5 4B, Bonsai (vision; Settings → Model) | internal only: no internet, no LAN |
+| `sha-llm-upstream` | upstream llama.cpp: Qwen4. One model loaded across both | internal only: no internet, no LAN |
 | `sha-search` | SearXNG | internet |
 | `sha-browser` | Playwright MCP, Chromium in a virtual display (Xvfb) with your household's language and timezone, so sites see an ordinary browser; a separate browser per person, each with its own profile (cookies, site data, everything a site stores) in an encrypted folder (gocryptfs, unlocked from sha's data key) | internet |
 | `sha-agent` | this repo: agent loop, tools, policy, approvals, memories, end-to-end encryption, tunnel | both |

@@ -154,8 +154,10 @@ class Model(Protocol):
 class LLM:
     """One model call at a time: there is one GPU (SPEC §3.3)."""
 
-    def __init__(self, url: str, model: str, timeout: float = 600) -> None:
-        self.url = url.rstrip("/")
+    def __init__(self, url: str, model: str, timeout: float = 600, upstream: str = "") -> None:
+        # The model servers (SPEC §3.2): Prism ML's llama.cpp, then upstream llama.cpp's, if any.
+        self.urls = [url.rstrip("/"), *([upstream.rstrip("/")] if upstream else [])]
+        self.where: dict[str, str] = {}  # preset → the server that lists it (`ModelChoice.available`)
         self.model = model  # the household's model (its prompt file, its records)
         self.preset: str | None = None  # the model server's preset of it at the household's context (`ModelChoice`)
         self.client = httpx.AsyncClient(timeout=timeout)
@@ -173,6 +175,11 @@ class LLM:
     def served(self) -> str:
         """The preset every request names: the model at the household's context."""
         return self.preset or self.model
+
+    @property
+    def url(self) -> str:
+        """The model server of the preset every request names: the one that lists it, else the first."""
+        return self.where.get(self.served, self.urls[0])
 
     async def _slots(self) -> Slots:
         """The server's slots, asked once; until it answers (the model still loading), the server chooses."""

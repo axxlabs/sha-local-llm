@@ -1,8 +1,8 @@
 # The agent: the only container on both networks. Holds the data volume, and the models folder to download into.
 [Unit]
 Description=sha agent
-Wants=sha-llm.service sha-browser.service
-After=sha-llm.service sha-browser.service
+Wants=sha-llm.service sha-llm-upstream.service sha-browser.service
+After=sha-llm.service sha-llm-upstream.service sha-browser.service
 
 [Container]
 ContainerName=sha-agent
@@ -11,7 +11,7 @@ Network=sha-internal.network
 Network=sha-egress.network
 SecurityLabelDisable=true
 # The GPU, only to read its load and temperature for the app's header (SPEC §7.4.43); the model
-# runs in sha-llm. Left out with [models] device = "cpu" (SPEC §3.2): the card is another install's then.
+# runs in sha-llm or sha-llm-upstream. Left out with [models] device = "cpu" (SPEC §3.2): the card is another install's then.
 @GPU@
 DropCapability=ALL
 NoNewPrivileges=true

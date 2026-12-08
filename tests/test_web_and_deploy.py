@@ -262,31 +262,36 @@ def test_every_model_has_a_preset_and_files_and_the_server_gets_every_preset(tmp
     assert set(MODELS) == set(models.MODEL_FILES) == set(ini.sections()) - {"*"}
     assert set(models.FILE_SHA256) == set(models.FILE_SIZE) == {f for fs in models.MODEL_FILES.values() for f in fs}
     for model, files in models.MODEL_FILES.items():
-        assert [Path(ini[model]["model"]).name, Path(ini[model]["mmproj"]).name] == list(files)  # and a vision file
+        *parts, vision = files  # the model (its split parts after the first, beside it), then a vision file
+        assert [Path(ini[model]["model"]).name, Path(ini[model]["mmproj"]).name] == [parts[0], vision]
+        split = re.fullmatch(r"(.+)-00001-of-(\d{5})\.gguf", parts[0])
+        assert parts == (
+            [f"{split[1]}-{i:05d}-of-{split[2]}.gguf" for i in range(1, int(split[2]) + 1)] if split else parts[:1]
+        )
         for name, url in files.items():  # a fixed revision, a hash and a size for every file
             assert "/resolve/main/" not in url and re.fullmatch(r"[0-9a-f]{64}", models.FILE_SHA256[name])
             assert models.FILE_SIZE[name] > 500_000_000
         assert models.model_size(model) < models.MODEL_NEEDS[model].disk * 1024**3  # preflight's disk check holds it
     for model, m in MODELS.items():  # named after its model file
-        assert m.name == Path(next(iter(models.MODEL_FILES[model]))).stem
+        assert m.name == re.sub(r"-00001-of-\d{5}$", "", Path(next(iter(models.MODEL_FILES[model]))).stem)
     machine = {"vram": 16303, "ram": 125}
     monkeypatch.setattr(cli, "machine", lambda: (machine["vram"], machine["ram"]))
     config = Config(gateway_url="wss://g.example/v1/tunnel", gateway_pin="x", models_dir=tmp_path)
     big = cli.render_models_ini(config)  # no files here: every preset all the same
     assert "fit = on" in big  # the shared settings stay
-    order = ["[qwen3.8-27b]", "[bonsai-2.5-27b-ptq1]", "[qwen3.5-4b]"]
+    order = ["[qwen4-35b]", "[bonsai-2.5-27b-ptq1]", "[qwen3.5-4b]"]
     assert [big.index(x) for x in order] == sorted(big.index(x) for x in order) and "reasoning-budget = 1024" in big
-    assert big.count("load-on-startup = true") == 1 and "[qwen3.5-4b]\nc = 65536\nparallel = 1\nload-on-startup" in big
+    assert "load-on-startup" not in big  # the agent loads the household's preset (SPEC §3.2)
     for model in models.MODEL_FILES:
         for f in cli.model_files(config, model):
             f.write_text("x")
     assert cli.render_models_ini(config) == big  # files don't change it
     for vram, ram, device in ((12282, 15, "gpu"), (4096, 8, "gpu"), (0, 64, "cpu")):  # any machine: every preset
         machine.update(vram=vram, ram=ram)
-        small = cli.render_models_ini(dataclasses.replace(config, llm_model="qwen3.8-27b", models_device=device))
-        assert all(x in small for x in order) and small.count("load-on-startup = true") == 1
-        assert "[qwen3.8-27b]\nc = 65536\nparallel = 1\nload-on-startup = true" in small
-        assert "[qwen3.8-27b-128k]\nc = 131072\nparallel = 1\n" in small and "; Qwen3.8 27B, dense, 3-bit" in small
+        small = cli.render_models_ini(dataclasses.replace(config, llm_model="qwen4-35b", models_device=device))
+        assert all(x in small for x in order) and "load-on-startup" not in small
+        assert "[qwen4-35b]\nc = 65536\nparallel = 1\nserver = upstream\n" in small
+        assert "[qwen4-35b-128k]\nc = 131072\nparallel = 1\n" in small and "; Qwen4 35B-A3B, MoE, 2-bit" in small
         made = configparser.ConfigParser(interpolation=None)
         made.read_string(small.split("\n", 1)[1])
         for model in models.MODEL_FILES:  # the prompt cache in RAM: each preset's, for this machine
@@ -294,7 +299,7 @@ def test_every_model_has_a_preset_and_files_and_the_server_gets_every_preset(tmp
             assert made[model]["cache-ram"] == str(want) and 2048 <= want <= 16384
     # Most capable first, as the app lists; preflight and init pick the 4B on every card, the rest are offered.
     assert set(models.MODEL_NEEDS) == set(MODELS)
-    assert tuple(MODELS) == ("qwen3.8-27b", "bonsai-2.5-27b-ptq1", "qwen3.5-4b")
+    assert tuple(MODELS) == ("qwen4-35b", "bonsai-2.5-27b-ptq1", "qwen3.5-4b")
     assert models.TIERS == ("qwen3.5-4b",)
     for vram, ram in ((16303, 125), (12282, 15), (8188, 15), (8188, 8)):
         assert cli.pick_model(vram, ram) == "qwen3.5-4b"
@@ -340,7 +345,10 @@ def test_every_model_has_a_preset_and_files_and_the_server_gets_every_preset(tmp
         "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
     ]
     assert models.model_size("qwen3.5-4b") == 2_740_937_888 + 672_423_616
-    assert "fit-target" not in "".join(str(dict(made[m])) for m in ("qwen3.8-27b", "qwen3.5-4b"))  # the server's own
+    assert "fit-target" not in str(dict(made["qwen3.5-4b"]))  # the server's own
+    qwen4 = made["qwen4-35b-128k"]  # Qwen4 (llama.cpp #33871): flash attention off, so an f16 KV cache
+    assert qwen4["flash-attn"] == "off" and qwen4["cache-type-k"] == qwen4["cache-type-v"] == "f16"
+    assert models.MODEL_NEEDS["qwen4-35b"] == models.Needs(16, 16, 26)
     assert cli.MODEL_FILES is models.MODEL_FILES and cli.file_ok is models.file_ok  # one copy, shared
 
 
@@ -353,13 +361,11 @@ def test_the_prompt_cache_in_ram_is_as_large_as_the_machine_allows(tmp_path, mon
 
     gib = 1024**3
     size = {m: models.model_size(m) for m in models.MODEL_FILES}
-    assert models.cache_ram(size["qwen3.8-27b"], 16303, 125, "gpu") == 16384  # plenty of RAM: the most
-    assert models.cache_ram(size["qwen3.8-27b"], 16303, 15, "gpu") == 10 * 1024  # all on the card: 15 - 4 - 1
-    small = models.cache_ram(size["qwen3.8-27b"], 8192, 8, "gpu")  # ~5 GB of layers in RAM
+    assert models.cache_ram(size["qwen4-35b"], 16303, 125, "gpu") == 16384  # plenty of RAM: the most
+    assert models.cache_ram(size["bonsai-2.5-27b-ptq1"], 16303, 15, "gpu") == 10 * 1024  # all on the card: 15 - 4 - 1
+    small = models.cache_ram(size["qwen4-35b"], 8192, 8, "gpu")  # ~18 GB of the model in RAM
     assert small == 2048 and models.cache_ram(size["bonsai-2.5-27b-ptq1"], 4096, 8, "gpu") == 2048  # never under
-    assert (
-        models.cache_ram(size["qwen3.8-27b"], 0, 64, "cpu") == 16384 and models.cache_ram(gib, 16303, 0, "gpu") is None
-    )
+    assert models.cache_ram(size["qwen4-35b"], 0, 64, "cpu") == 16384 and models.cache_ram(gib, 16303, 0, "gpu") is None
     for bytes_ in size.values():
         for vram, ram in ((16303, 31), (12282, 31), (8192, 15), (16303, 15)):
             mib = models.cache_ram(bytes_, vram, ram, "gpu")
@@ -430,6 +436,7 @@ def test_models_download_gets_the_named_models_files(tmp_path, monkeypatch, caps
     config = Config(gateway_url="wss://g.example/v1/tunnel", gateway_pin="x", models_dir=tmp_path / "m")
     monkeypatch.setattr(cli.Config, "load", classmethod(lambda cls, path: config))
     monkeypatch.setattr(cli, "MODELS_INI", tmp_path / "models.ini")
+    monkeypatch.setattr(cli, "MODELS_UPSTREAM_INI", tmp_path / "models-upstream.ini")
     monkeypatch.setattr(cli, "machine", lambda: (16303, 125))
     body = {name: name.encode() * 3 for name in models.FILE_SIZE}
     monkeypatch.setattr(models, "FILE_SIZE", {k: len(v) for k, v in body.items()})
@@ -446,10 +453,11 @@ def test_models_download_gets_the_named_models_files(tmp_path, monkeypatch, caps
 
     real = downloads.new_client
     monkeypatch.setattr(downloads, "new_client", lambda transport=None: real(httpx.MockTransport(serve)))
-    cli.cmd_models(SimpleNamespace(action="download", model="qwen3.8-27b"))
-    assert got == ["Qwen3.8-27B-UD-IQ3_S.gguf", "mmproj-F16.gguf"]
+    cli.cmd_models(SimpleNamespace(action="download", model="qwen4-35b"))  # three files, two from a subfolder
+    assert got == [*models.QWEN4_PARTS, "mmproj-F16.gguf"] and models.files_ready(config.models_dir, "qwen4-35b")
     assert "sha install" in capsys.readouterr().out  # no models.ini yet: the server offers it after that
-    cli.MODELS_INI.write_text(cli.render_models_ini(config))
+    for path, text in cli.models_inis(config).items():
+        path.write_text(text)
     got.clear()
     cli.cmd_models(SimpleNamespace(action="download", model=None))  # the default model's
     out = capsys.readouterr().out
@@ -480,6 +488,7 @@ def test_every_image_is_pinned_by_digest():
     deploy = Path(__file__).resolve().parents[1] / "deploy"
     refs = []
     files = [deploy / "Containerfile", deploy / "browser/Containerfile", deploy / "llm/Containerfile"]
+    files += [deploy / "llm-upstream/Containerfile"]
     for f in [*(deploy / "quadlet").glob("*.container"), *files]:
         refs += re.findall(r"^(?:Image=|FROM |COPY --from=)(\S+)", f.read_text(), re.M)
     built = ("@AGENT_IMAGE@", "@BROWSER_IMAGE@", "@LLM_IMAGE@")  # built locally from pinned bases
@@ -710,3 +719,83 @@ async def test_a_ref_from_a_page_no_longer_open_says_so(ctx):
     bctx = browser_ctx(ctx, None)
     r = await web.fetch_url({"url": "e322"}, bctx)
     assert r.error and "A ref lasts only while its page is open" in r.text
+
+
+def test_each_model_server_gets_only_its_presets(tmp_path, monkeypatch):
+    """SPEC §3.2: a preset with `server = upstream` goes to sha-llm-upstream's presets file, the others to sha-llm's;
+    the shared settings to both, its 128k copy with it, the `server` line in neither, and no preset loads on start."""
+    import configparser
+
+    from sha_local import cli
+    from sha_local.config import Config
+
+    monkeypatch.setattr(cli, "machine", lambda: (16303, 125))
+    monkeypatch.setattr(cli, "LOCAL_PRESETS", tmp_path / "none.ini")
+    config = Config(gateway_url="wss://g.example/v1/tunnel", gateway_pin="x", models_dir=tmp_path)
+    inis = cli.models_inis(config)
+    assert list(inis) == [cli.MODELS_INI, cli.MODELS_UPSTREAM_INI]
+    made = {}
+    for path, text in inis.items():
+        assert not re.search(r"^server\s*=", text, re.M) and "load-on-startup" not in text
+        ini = configparser.ConfigParser(interpolation=None)
+        ini.read_string(text.split("\n", 1)[1])
+        assert ini["*"]["fit"] == "on" and ini["*"]["jinja"] == "true"
+        made[path] = set(ini.sections()) - {"*"}
+    assert made[cli.MODELS_INI] == {"bonsai-2.5-27b-ptq1", "bonsai-2.5-27b-ptq1-128k", "qwen3.5-4b", "qwen3.5-4b-128k"}
+    assert made[cli.MODELS_UPSTREAM_INI] == {"qwen4-35b", "qwen4-35b-128k"}
+    upstream = inis[cli.MODELS_UPSTREAM_INI]
+    assert "; Qwen4 35B-A3B" in upstream and "; Qwen4 35B-A3B" not in inis[cli.MODELS_INI]  # its notes go with it
+
+    text = "version = 1\n[*]\nfit = on\n\n; a note\n[a]\nmodel = /m/A.gguf\nserver = upstream\nload-on-startup = true\n"
+    split = cli.split_models_ini(cli.contexts(text + "\n[b]\nmodel = /m/B.gguf\n"))
+    assert split["upstream"] == (
+        "version = 1\n[*]\nfit = on\n\n; a note\n[a]\nc = 65536\nparallel = 1\nmodel = /m/A.gguf\n\n"
+        "; a at 128k (Settings → Model → Context).\n[a-128k]\nc = 131072\nparallel = 1\nmodel = /m/A.gguf\n"
+    )
+    assert "[b]" in split[""] and "[b-128k]" in split[""] and "[a" not in split[""]
+    with pytest.raises(SystemExit):
+        cli.split_models_ini("[*]\n[c]\nserver = elsewhere\n")
+
+
+def test_the_two_model_servers_differ_in_name_image_and_presets_only(tmp_path, monkeypatch):
+    """SPEC §3.2: sha-llm (Prism ML's llama.cpp) and sha-llm-upstream (upstream llama.cpp) come from one unit, with
+    the same network, sandbox and memory limits; the agent starts after both."""
+    from sha_local import cli
+    from sha_local.config import Config
+
+    monkeypatch.setattr(cli, "HOME_DATA", tmp_path / "data")
+    monkeypatch.setattr(cli, "machine", lambda: (16303, 125))
+    config = Config(gateway_url="wss://g.example/v1/tunnel", gateway_pin="x", models_dir=tmp_path / "models")
+    units = cli.render_units(config)
+    first, second = units["sha-llm.container"], units["sha-llm-upstream.container"]
+    differ = [(a, b) for a, b in zip(first.splitlines(), second.splitlines(), strict=True) if a != b]
+    assert differ == [
+        ("Description=sha model server sha-llm", "Description=sha model server sha-llm-upstream"),
+        ("ContainerName=sha-llm", "ContainerName=sha-llm-upstream"),
+        (f"Image={cli.LLM_IMAGE}", f"Image={cli.LLM_UPSTREAM_IMAGE}"),
+        (f"Volume={cli.MODELS_INI}:/config/models.ini:ro", f"Volume={cli.MODELS_UPSTREAM_INI}:/config/models.ini:ro"),
+    ]
+    agent = units["sha-agent.container"]
+    for word in ("Wants", "After"):
+        line = next(x for x in agent.splitlines() if x.startswith(f"{word}="))
+        assert {"sha-llm.service", "sha-llm-upstream.service"} <= set(line.split("=", 1)[1].split())
+    assert "sha-llm-upstream" in cli.SERVICES and "sha-llm-upstream.container" in cli.UNITS
+
+
+def test_the_second_model_server_is_upstream_llama_cpp_at_a_pinned_release():
+    """SPEC §3.2: upstream's release b13024, held to its SHA-256 (a download with another hash fails the build), on
+    the same base as deploy/llm, pinned by digest."""
+    from sha_local import cli
+
+    text = (cli.DEPLOY / "llm-upstream" / "Containerfile").read_text()
+    add = re.search(r"^ADD --checksum=sha256:([0-9a-f]{64}) \\\n\s+(\S+) \\\n\s+(\S+)$", text, re.M)
+    assert add and add.group(1) == "f8af3ef71741a4f5c74abcc53753a9ff5e83ed108f8a0e170bbee3a729e7d236"
+    assert add.group(2) == (
+        "https://github.com/ggml-org/llama.cpp/releases/download/b13024/llama-b13024-bin-ubuntu-cuda-12.8-x64.tar.gz"
+    )
+    assert "2ed8d0971bdc7b488dd58d21fd6ce1a0dc2b5737" in text
+    prism = (cli.DEPLOY / "llm" / "Containerfile").read_text()
+    base = re.search(r"^FROM (\S+)$", text, re.M)
+    assert base and base.group(1) == re.search(r"^FROM (\S+)$", prism, re.M).group(1)
+    assert len(re.findall(r"^(?:ADD|FROM|COPY) ", text, re.M)) == 2
+    assert 'ENTRYPOINT ["/app/llama-server"]' in text

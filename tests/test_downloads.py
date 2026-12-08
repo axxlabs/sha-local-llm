@@ -139,7 +139,7 @@ async def test_one_download_at_a_time_and_cancel_deletes_it(tmp_path, small):
     assert await d.start("qwen3.5-4b") is None
     while d.status()["done"] < 100:  # mid-file
         await asyncio.sleep(0.005)
-    assert await d.start("qwen3.8-27b") == "download_busy"
+    assert await d.start("qwen4-35b") == "download_busy"
     assert await d.start("qwen3.5-4b") is None  # the same one: nothing new
     assert (tmp_path / "data" / downloads.FILE).exists()
     assert await d.cancel() == "qwen3.5-4b"
@@ -200,9 +200,9 @@ async def test_any_model_may_be_downloaded_and_only_a_known_one(tmp_path, small)
     server = Server()
     d = make(tmp_path, server)
     assert await d.start("nope") == "bad_model" and server.asked == [] and d.status() is None
-    assert await d.start("qwen3.8-27b") is None
+    assert await d.start("qwen4-35b") is None
     await finish(d)
-    assert models.files_ready(tmp_path / "models", "qwen3.8-27b")
+    assert models.files_ready(tmp_path / "models", "qwen4-35b")
 
 
 async def test_a_failing_host_is_tried_again_then_fails(tmp_path, small):
@@ -214,7 +214,7 @@ async def test_a_failing_host_is_tried_again_then_fails(tmp_path, small):
     assert d.status() is None  # two failures, then it went on
     server.fail = 100
     d2 = make(tmp_path, server)
-    await d2.start("qwen3.8-27b")
+    await d2.start("qwen4-35b")
     await finish(d2)
     assert d2.status()["code"] == "download_failed"
 
@@ -224,9 +224,9 @@ async def test_files_put_here_by_hand_are_checked_at_start(tmp_path, small):
     m = tmp_path / "models"
     for name in models.MODEL_FILES["qwen3.5-4b"]:
         (m / name).write_bytes(body(name))
-    (m / next(iter(models.MODEL_FILES["qwen3.8-27b"]))).write_bytes(b"not it")
+    (m / next(iter(models.MODEL_FILES["qwen4-35b"]))).write_bytes(b"not it")
     assert not models.files_ready(m, "qwen3.5-4b")
     d.resume()
     await d.checking
-    assert models.files_ready(m, "qwen3.5-4b") and not models.files_ready(m, "qwen3.8-27b")
+    assert models.files_ready(m, "qwen3.5-4b") and not models.files_ready(m, "qwen4-35b")
     assert d.sent == [None] and not d.running()

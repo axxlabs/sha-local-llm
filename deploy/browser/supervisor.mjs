@@ -25,7 +25,7 @@ const freePorts = [];
 let nextPort = FIRST_PORT;
 
 // The browsers never open sha's own services: the search, the model, this supervisor, each other.
-const BLOCKED = ["http://sha-llm:8081", "http://sha-browser:8930"]
+const BLOCKED = ["http://sha-llm:8081", "http://sha-llm-upstream:8081", "http://sha-browser:8930"]
   .concat(Array.from({ length: 32 }, (_, i) => `http://sha-browser:${FIRST_PORT + i}`))
   .join(";");
 

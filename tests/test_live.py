@@ -262,10 +262,11 @@ def test_the_load_names_the_loaded_preset_else_the_households(tmp_path):
 
     class Server:
         url, model, preset = "http://llm/v1", "qwen3.5-4b", None
+        urls = (url,)
         served = "qwen3.5-4b"
 
         def __init__(self, data):
-            self.data, self.client = data, self
+            self.data, self.client, self.where = data, self, {}
 
         async def get(self, url, timeout=None):
             if self.data is None:

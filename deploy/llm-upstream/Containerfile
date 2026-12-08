@@ -1,0 +1,14 @@
+# sha-llm-upstream: the second model server (SPEC §3.1, §3.2). Upstream llama.cpp (github.com/ggml-org/llama.cpp, MIT),
+# for the presets that name `server = upstream` in models.ini: Qwen4 (arch qwen4exp), which Prism ML's build doesn't
+# read. Bonsai's PTQ1_0 file type stays on sha-llm: this build doesn't read it.
+# Pinned (SPEC §9.2): the same CUDA 12.8.1 runtime as deploy/llm, and upstream's release build b13024 (commit
+# 2ed8d0971bdc7b488dd58d21fd6ce1a0dc2b5737, CUDA 12.8, x86-64) by its SHA-256: a build with another hash fails.
+# Update deliberately.
+FROM docker.io/nvidia/cuda@sha256:ebef3c171eeef0298e4eb2e4be843105edf3b8b0ac45e0b43acee358e8046867
+ADD --checksum=sha256:f8af3ef71741a4f5c74abcc53753a9ff5e83ed108f8a0e170bbee3a729e7d236 \
+    https://github.com/ggml-org/llama.cpp/releases/download/b13024/llama-b13024-bin-ubuntu-cuda-12.8-x64.tar.gz \
+    /tmp/llama.tar.gz
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/* \
+    && mkdir /app && tar -xzf /tmp/llama.tar.gz -C /app --strip-components=1 && rm /tmp/llama.tar.gz
+WORKDIR /app
+ENTRYPOINT ["/app/llama-server"]

@@ -36,12 +36,14 @@ UNITS = [
     "sha-internal.network",
     "sha-egress.network",
     "sha-llm.container",
+    "sha-llm-upstream.container",  # from sha-llm.container (`render_units`)
     "sha-browser.container",
     "sha-agent.container",
 ]
-SERVICES = ["sha-agent", "sha-browser", "sha-llm"]
+SERVICES = ["sha-agent", "sha-browser", "sha-llm", "sha-llm-upstream"]
 BROWSER_IMAGE = "localhost/sha-browser:latest"
 LLM_IMAGE = "localhost/sha-llm:latest"  # the model server, from deploy/llm/Containerfile (SPEC §3.2)
+LLM_UPSTREAM_IMAGE = "localhost/sha-llm-upstream:latest"  # the second one, from deploy/llm-upstream/Containerfile
 # The keys (SPEC §3.8.17-31): sealed by root in KEY_DIR, published unsealed for this account in KEY_RUN (memory).
 ACCOUNT = getpass.getuser()  # a release install's `sha`, or the developer's own login: both can share a computer
 KEY_DIR = Path(os.environ.get("SHA_KEY_DIR", "/etc/sha")) / ACCOUNT
@@ -52,7 +54,8 @@ PROFILES_ENC = HOME_DATA / "browser-profiles.enc"  # each person's browser profi
 AGENT_IMAGE = "localhost/sha-agent:latest"
 DATA_KEY_CRED = KEY_DIR / "data-key.cred"
 USER_CREDS = HOME_CONFIG.parent  # where installs before release 4 sealed them, with `systemd-creds --user`
-MODELS_INI = HOME_CONFIG.parent / "models.ini"  # deploy/models.ini with the presets whose files are here (SPEC §3.2)
+MODELS_INI = HOME_CONFIG.parent / "models.ini"  # deploy/models.ini's presets for sha-llm (SPEC §3.2)
+MODELS_UPSTREAM_INI = HOME_CONFIG.parent / "models-upstream.ini"  # and those for sha-llm-upstream
 LOCAL_PRESETS = HOME_CONFIG.parent / "models.local.ini"  # hot-staging only: presets added to models.ini (SPEC §3.2)
 BROWSER_CONFIG = HOME_CONFIG.parent / "browser.json"  # the browser's Playwright MCP configuration (SPEC §3.7)
 
@@ -385,6 +388,15 @@ def cmd_init(a) -> None:
     print("Next: `sha install`.")
 
 
+# The model servers (SPEC §3.2), one unit each from deploy/quadlet/sha-llm.container: its image, the folder of its
+# Containerfile, its presets file, and the `server =` its presets name in models.ini ("": none).
+def llm_servers() -> dict[str, tuple[str, str, Path, str]]:
+    return {
+        "sha-llm": (LLM_IMAGE, "llm", MODELS_INI, ""),
+        "sha-llm-upstream": (LLM_UPSTREAM_IMAGE, "llm-upstream", MODELS_UPSTREAM_INI, "upstream"),
+    }
+
+
 def render_units(config: Config) -> dict[str, str]:
     from . import BUILD, RELEASE_NUMBER
 
@@ -403,9 +415,7 @@ def render_units(config: Config) -> dict[str, str]:
         "@AGENT_IMAGE@": AGENT_IMAGE,
         "@KEY_RUN@": str(KEY_RUN),
         "@BROWSER_CONFIG@": str(BROWSER_CONFIG),
-        "@MODELS_INI@": str(MODELS_INI),
         "@BROWSER_IMAGE@": BROWSER_IMAGE,
-        "@LLM_IMAGE@": LLM_IMAGE,
         "@PROFILES_ENC@": str(PROFILES_ENC),
         "@TIMEZONE@": config.timezone,
         "@LANG@": config.language.replace("-", "_") + ".UTF-8",
@@ -419,8 +429,15 @@ def render_units(config: Config) -> dict[str, str]:
     }
     out = {}
     for unit in UNITS:
-        text = (DEPLOY / "quadlet" / unit).read_text()
-        for k, v in values.items():
+        name = unit.removesuffix(".container")
+        own = values
+        if name in llm_servers():  # the model servers differ in their name, image and presets only
+            image, _, ini, _ = llm_servers()[name]
+            unit_values = {"@LLM_NAME@": name, "@LLM_IMAGE@": image, "@MODELS_INI@": str(ini)}
+            own = {**values, **unit_values}
+        source = "sha-llm.container" if name in llm_servers() else unit
+        text = (DEPLOY / "quadlet" / source).read_text()
+        for k, v in own.items():
             text = text.replace(k, v)
         out[unit] = text
     return out
@@ -441,20 +458,58 @@ def memory_limits(ram: int) -> dict[str, str]:
 
 
 def render_models_ini(config: Config) -> str:
-    """deploy/models.ini with every preset, whether their files are here yet or not (SPEC §3.2): the model server
-    lists them all and loads one once its files are here, so a model downloaded from the app needs no restart. Any
-    may be tried: one that doesn't load falls back. The household's loads on start. Each preset is there at each
-    context (`contexts`), with its prompt cache's size for this machine (`cache_ram`)."""
-    ours = f"[{config.llm_model}]"
-    lines = [
-        x + ("\nload-on-startup = true" if x.strip() == ours else "")
-        for x in (DEPLOY / "models.ini").read_text().splitlines()
-    ]
+    """deploy/models.ini with every preset, whether their files are here yet or not (SPEC §3.2): the model servers
+    list them all and load one once its files are here, so a model downloaded from the app needs no restart. Any
+    may be tried: one that doesn't load falls back. Each preset is there at each context (`contexts`), with its
+    prompt cache's size for this machine (`cache_ram`). `models_inis` splits it between the model servers."""
+    lines = (DEPLOY / "models.ini").read_text().splitlines()
     from . import RELEASE_NUMBER
 
     if RELEASE_NUMBER is None and LOCAL_PRESETS.exists():
         lines += ["", *local_presets(LOCAL_PRESETS.read_text())]
     return cache_ram(contexts("\n".join(lines).rstrip("\n") + "\n"), config)
+
+
+SERVER_SETTING = re.compile(r"^server\s*=\s*(\S*)$")
+NO_START = re.compile(r"^load-on-startup\s*=")
+
+
+def split_models_ini(text: str) -> dict[str, str]:
+    """Each model server's presets file (by its `server =` in `llm_servers`) from one rendered models.ini: what's
+    above the presets and `[*]` in each, each preset (its 128k copy too) in its server's only, without its
+    `server =` line. A preset without one is the first server's. No `load-on-startup`: a model server loads nothing
+    at start, and the agent loads the household's preset (SPEC §3.2). A preset's notes, above it, go with it."""
+    parts = sections(text)
+    for before, after in itertools.pairwise(parts):  # the comments right above a preset are its notes
+        end = len(before)
+        while end and before[end - 1].lstrip().startswith((";", "#")):
+            end -= 1
+        if after and PRESET.match(after[0].strip()):
+            after[:0], before[end:] = before[end:], []
+    out: dict[str, list[str]] = {server: [] for _, _, _, server in llm_servers().values()}
+    for section in parts:
+        head = next((x for x in section if x.strip().startswith("[")), "")
+        name = PRESET.match(head.strip())
+        lines = [x for x in section if not SERVER_SETTING.match(x.strip()) and not NO_START.match(x.strip())]
+        if not name:
+            for server in out:
+                out[server] += lines
+            continue
+        server = next((m.group(1) for x in section if (m := SERVER_SETTING.match(x.strip()))), "")
+        if server not in out:
+            die(f"models.ini: preset [{name.group(1)}] names server {server!r}; the servers: upstream, or none")
+        out[server] += lines
+    return {server: "\n".join(lines).rstrip("\n") + "\n" for server, lines in out.items()}
+
+
+def models_inis(config: Config) -> dict[Path, str]:
+    """Each model server's presets file → its text (SPEC §3.2)."""
+    split = split_models_ini(render_models_ini(config))
+    return {ini: split[server] for _, _, ini, server in llm_servers().values()}
+
+
+def models_inis_current(config: Config) -> bool:
+    return all(path.exists() and path.read_text() == text for path, text in models_inis(config).items())
 
 
 def local_presets(text: str) -> list[str]:
@@ -627,17 +682,19 @@ def install() -> None:
         ["podman", "build", "-q", "-t", BROWSER_IMAGE, "-f", str(DEPLOY / "browser" / "Containerfile"), str(DEPLOY)],
         check=True,
     )
-    print("Building the model server image…")
-    subprocess.run(
-        ["podman", "build", "-q", "-t", LLM_IMAGE, "-f", str(DEPLOY / "llm" / "Containerfile"), str(DEPLOY / "llm")],
-        check=True,
-    )
+    for name, (image, folder, _, _) in llm_servers().items():
+        print(f"Building the model server image ({name})…")
+        subprocess.run(
+            ["podman", "build", "-q", "-t", image, "-f", str(DEPLOY / folder / "Containerfile"), str(DEPLOY / folder)],
+            check=True,
+        )
     move_user_creds()
     ensure_profiles()  # each person's browser profile, encrypted (SPEC §3.4.64-69)
     for name, text in render_units(config).items():
         (QUADLET_DIR / name).write_text(text)
     BROWSER_CONFIG.write_text(render_browser_config(config))
-    MODELS_INI.write_text(render_models_ini(config))
+    for path, text in models_inis(config).items():
+        path.write_text(text)
     remove_update_timer()
     install_update_units()
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
@@ -719,7 +776,7 @@ def cmd_status(a) -> None:
         state = subprocess.run(
             ["systemctl", "--user", "is-active", f"{s}.service"], capture_output=True, text=True
         ).stdout.strip()
-        print(f"{s:12} {state}")
+        print(f"{s:17} {state}")
     try:
         st = admin({"cmd": "status"})
     except NotRunning:
@@ -1215,8 +1272,9 @@ def cmd_doctor(a) -> None:
         )
     else:
         print("ok   the model runs on the CPU ([models] device = cpu): slower replies")
-    model, vision = model_files(config)
-    check(f"model {model.name}", file_ok(model), "sha models download (missing, or not the file this release names)")
+    *parts, vision = model_files(config)
+    for part in parts:
+        check(f"model {part.name}", file_ok(part), "sha models download (missing, or not the file this release names)")
     check("vision file", file_ok(vision), "sha models download (missing, or not the file this release names)")
     check("units installed", all((QUADLET_DIR / u).exists() for u in UNITS), "sha install")
     installed = BROWSER_CONFIG.read_text() if BROWSER_CONFIG.exists() else ""
@@ -1227,7 +1285,7 @@ def cmd_doctor(a) -> None:
     )
     check(
         "model presets up to date",
-        MODELS_INI.exists() and MODELS_INI.read_text() == render_models_ini(config),
+        models_inis_current(config),
         "sha install, then sha restart (the model server offers the presets this machine runs, SPEC §3.2)",
     )
     check(
@@ -1315,7 +1373,7 @@ def cmd_models(a) -> None:
                 "bad_file": "A downloaded file isn't the one this release names (its SHA-256 differs); deleted.",
             }.get(e.code, "The download failed; run this again to resume it.")
         )
-    if not MODELS_INI.exists() or MODELS_INI.read_text() != render_models_ini(config):
+    if not models_inis_current(config):
         print("Then `sha install` and `sha restart`: the model server offers it after that.")
 
 
@@ -1370,7 +1428,7 @@ def main(argv: list[str] | None = None) -> None:
         sub.add_parser(action, help=f"{action} sha").set_defaults(fn=lambda a, x=action: systemctl(x))
     sub.add_parser("status", help="what's running").set_defaults(fn=cmd_status)
     s = sub.add_parser("logs", help="follow a service's log")
-    s.add_argument("service", nargs="?", default="agent", choices=["agent", "llm", "browser"])
+    s.add_argument("service", nargs="?", default="agent", choices=["agent", "llm", "llm-upstream", "browser"])
     s.set_defaults(fn=cmd_logs)
     s = sub.add_parser("pair", help="pair a person's device: shows a QR code to scan")
     s.add_argument("name", help="the person, e.g. Ana (a new name creates their account)")

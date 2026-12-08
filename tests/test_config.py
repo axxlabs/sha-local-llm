@@ -207,9 +207,11 @@ def test_the_models_the_household_starts_on_comes_from_the_config(tmp_path, monk
         (tmp_path / "config.toml").write_text(text)
         return Config.load(tmp_path / "config.toml")
 
-    assert load("qwen3.8-27b").llm_model == "qwen3.8-27b"
+    assert load("qwen4-35b").llm_model == "qwen4-35b"
     for gone in ("qwen3.6-35b", "qwen3.6-35b-8gb", "qwen3.6-35b-12gb", "qwen3.6-35b-128k", "qwen3.6-35b-8gb-128k"):
         assert load(gone).llm_model == "qwen3.5-4b", gone  # removed (2026-12-08): no step on update
+    for gone in ("qwen3.8-27b", "qwen3.8-27b-128k"):  # removed for Qwen4 (2026-12-08)
+        assert load(gone).llm_model == "qwen3.5-4b", gone
     small = load("qwen3.5-4b")
     assert small.llm_model == "qwen3.5-4b"
     assert [f.name for f in cli.model_files(small)] == list(cli.MODEL_FILES["qwen3.5-4b"])  # install, doctor
@@ -238,7 +240,7 @@ def test_preflight_picks_the_model_by_card_and_ram(tmp_path, monkeypatch):
 
     got = check()
     assert got["model qwen3.5-4b"][0] and got["NVIDIA GPU with 8 GB"][0] and got["8 GB of RAM"][0]
-    got = check("qwen3.8-27b")  # named: its card and RAM only warn (it's tried, and falls back)
+    got = check("qwen4-35b")  # named: its card and RAM only warn (it's tried, and falls back)
     assert got["NVIDIA GPU with 16 GB"] == (False, False) and got["16 GB of RAM"] == (True, False)
     machine.update(vram=4096, ram=8)  # below the smallest: blocks unless a model is named
     got = check()
@@ -259,11 +261,11 @@ def test_each_model_is_labelled_for_the_machine_never_blocked():
     from sha_local.models import fit
 
     for vram, ram, device, want in (
-        (16303, 125, "gpu", {"qwen3.8-27b": "fits"}),
-        (12282, 15, "gpu", {"qwen3.8-27b": "slow"}),
-        (8188, 7, "gpu", {"qwen3.8-27b": "wont_fit"}),
-        (0, 64, "cpu", {"qwen3.8-27b": "slow"}),
-        (0, 15, "cpu", {"qwen3.8-27b": "wont_fit"}),
+        (16303, 125, "gpu", {"qwen4-35b": "fits"}),
+        (12282, 15, "gpu", {"qwen4-35b": "slow"}),
+        (8188, 7, "gpu", {"qwen4-35b": "wont_fit"}),
+        (0, 64, "cpu", {"qwen4-35b": "slow"}),
+        (0, 15, "cpu", {"qwen4-35b": "wont_fit"}),
         (16303, 125, "gpu", {"bonsai-2.5-27b-ptq1": "fits"}),  # 12 GB VRAM + 16 GB RAM
         (12282, 15, "gpu", {"bonsai-2.5-27b-ptq1": "fits"}),
         (8188, 15, "gpu", {"bonsai-2.5-27b-ptq1": "slow"}),

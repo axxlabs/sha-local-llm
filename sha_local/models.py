@@ -2,8 +2,10 @@
 # Copyright (C) 2026 Axxlabs Limited
 """Which model sha uses: one choice for the whole household, made in the app's Settings (SPEC §3.2).
 
-The model server runs in router mode with one model loaded at a time (`--models-max 1`); a request naming
-another preset of `models.ini` makes it swap. The choice is kept encrypted in the data folder, and a model is
+Two model servers run in router mode, each with one model loaded at a time (`--models-max 1`): sha-llm (Prism ML's
+llama.cpp) and sha-llm-upstream (upstream llama.cpp), each with its own presets of `models.ini`. A request goes to
+the server that lists its preset; before a load, the other server's model is unloaded, so the two together hold one
+model. The choice is kept encrypted in the data folder, and a model is
 offered when the model server lists it and its files are here and checked. The files each model needs, their
 hashes and sizes, and what each needs of the machine are here too: `sha models download` and the app's downloads
 (`downloads.py`) share them.
@@ -34,31 +36,34 @@ FILE = "model.json"
 
 # Model files at a fixed revision of their repository, never a moving branch, and checked against these hashes
 # after download: the release that names them is signed, so the files are as good as signed too.
-QWEN38 = "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/4af51b3542f775b0a8e4b310bfb3f17e01c306c9"
+QWEN4 = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/400b9113d44de8dfb8541a690aebbeaf8f597d3b"
+QWEN4_PARTS = tuple(f"Qwen4-35B-A3B-UD-IQ2_XXS-{i:05d}-of-00002.gguf" for i in (1, 2))  # the model, its n-gram table
 BONSAI25 = (
     "https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/28a7093cc25bc151cc2b284c5570f12ce343fdcf"
 )
 QWEN35 = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523"
 FILE_SHA256 = {
-    "Qwen3.8-27B-UD-IQ3_S.gguf": "d847e2c1e4aa276e4b7b8e9ad7628050e61e165d49ab995407bc36677a6f3864",
-    "Qwen3.8-27B-mmproj-F16.gguf": "cbb841a9ee0636b2ec172f5bb8df2ea8dfeb01e90fe7c6126581d662a0b4e43e",
+    "Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf": "a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b",
+    "Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+    "Qwen4-35B-A3B-mmproj-F16.gguf": "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6",
     "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
     "Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf": "e287342d92332fa3577ed1d42e921dac9370c08da58ba9337fa450f6cc76cfd7",
     "Qwen3.5-4B-Q4_K_M.gguf": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
     "Qwen3.5-4B-mmproj-F16.gguf": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
 }
 FILE_SIZE = {  # bytes, at the same revisions: progress, and the disk check before a download
-    "Qwen3.8-27B-UD-IQ3_S.gguf": 12_040_883_104,
-    "Qwen3.8-27B-mmproj-F16.gguf": 927_607_488,
+    "Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf": 11_876_524_128,
+    "Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf": 11_520_258_240,
+    "Qwen4-35B-A3B-mmproj-F16.gguf": 899_283_200,
     "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": 5_993_834_848,
     "Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf": 931_145_856,
     "Qwen3.5-4B-Q4_K_M.gguf": 2_740_937_888,
     "Qwen3.5-4B-mmproj-F16.gguf": 672_423_616,
 }
 MODEL_FILES = {  # per model (the ids of MODELS): the model, then its vision projector (SPEC §3.2)
-    "qwen3.8-27b": {
-        "Qwen3.8-27B-UD-IQ3_S.gguf": f"{QWEN38}/Qwen3.8-27B-UD-IQ3_S.gguf",
-        "Qwen3.8-27B-mmproj-F16.gguf": f"{QWEN38}/mmproj-F16.gguf",
+    "qwen4-35b": {  # a split file: llama.cpp reads the second part (the n-gram table) from beside the first
+        **{name: f"{QWEN4}/UD-IQ2_XXS/{name}" for name in QWEN4_PARTS},
+        "Qwen4-35B-A3B-mmproj-F16.gguf": f"{QWEN4}/mmproj-F16.gguf",
     },
     "bonsai-2.5-27b-ptq1": {  # ternary weights: a file type only Prism ML's llama.cpp reads (deploy/llm)
         "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": f"{BONSAI25}/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
@@ -82,7 +87,8 @@ class Needs:
 # out from the files' sizes: RAM holds the experts that don't fit on the card, the prompt cache and ~4 GB for the
 # system, the browser and the agent.
 MODEL_NEEDS = {
-    "qwen3.8-27b": Needs(16, 16, 15),  # all on the card; RAM for the prompt cache
+    # The n-gram table (11.5 GB) stays in RAM, read from the file on demand; the rest fits a 16 GB card.
+    "qwen4-35b": Needs(16, 16, 26),
     # Fast all on the card: 9.95 GB once loaded, 12.3 GB at most while decoding (measured on a 16 GB card, 64k
     # context, 8-bit KV); `fit` leaves what a smaller card doesn't hold in RAM.
     "bonsai-2.5-27b-ptq1": Needs(12, 16, 8),
@@ -208,7 +214,12 @@ class Model:
 # In the order the app shows them, most capable first; the ids are the presets of deploy/models.ini (SPEC §3.2).
 # Each named after its model file.
 MODELS: dict[str, Model] = {
-    "qwen3.8-27b": Model("Qwen3.8-27B-UD-IQ3_S", "Dense, all 27B used per token. Most capable. Needs 16 GB VRAM."),
+    "qwen4-35b": Model(
+        "Qwen4-35B-A3B-UD-IQ2_XXS",
+        "You don't need it, unless you need an assistant that is a PhD, brain scientist, rocket engineer, sociologist,"
+        " psychologist, economist, graphic artist and god at once, with Chinese characteristics. Needs 16 GB of video"
+        " memory and is a bit slow.",
+    ),
     "bonsai-2.5-27b-ptq1": Model(
         "Ternary-Bonsai-2.5-27B-PTQ1_0",
         "Best for very long tasks and coding; most people won't need it. Needs 12 GB of video memory and is a bit"
@@ -224,6 +235,8 @@ MODELS: dict[str, Model] = {
 LISTED_FOR = 5  # seconds a /models answer is reused: progress goes out every second, the listing with it
 LOAD_TIMEOUT = 240  # seconds a model may take to load, by the model server's own status, before it counts as failed
 LOAD_POLL = 2
+UNLOAD_TIMEOUT = 60  # seconds the other server may take to stop its model before a load goes on anyway
+HELD = ("loaded", "loading", "sleeping")  # states in which a preset's process holds memory
 IDLE_POLL = 5  # seconds between looks for no task running, before a context change
 
 
@@ -305,6 +318,7 @@ class ModelChoice:
         self._changing: asyncio.Task | None = None
         self.downloads = None  # downloads.Downloads, set by the service
         self._listed: tuple[float, set[str]] = (0.0, set())
+        self.listed_by: dict[str, list[dict]] = {}  # each model server's listing (`/models`), by its address
         self.trying: str | None = None  # the model being loaded on trial
         self.notice: dict | None = None  # the last trial that failed: {"model", "back"}, until the next one
         self._trial: asyncio.Task | None = None
@@ -316,7 +330,7 @@ class ModelChoice:
         self.llm.model = chosen if chosen in MODELS else default
         context = saved.get("context") if isinstance(saved, dict) else None
         self.context = context if context in CONTEXTS else CONTEXT_DEFAULT
-        self.llm.preset = None  # the model at 64k, as the server loads it on start, until start() has the context's
+        self.llm.preset = None  # the model at 64k until start() has the context's
         # Hot-staging: a saved local preset, tried by start() if the model server lists it.
         self._saved_local = chosen if RELEASE_NUMBER is None and chosen and chosen not in MODELS else None
 
@@ -331,21 +345,31 @@ class ModelChoice:
     def current(self) -> str:
         return self.llm.model
 
-    @property
-    def base(self) -> str:
-        return self.llm.url.removesuffix("/v1")
+    async def _list(self, url: str) -> list[dict] | None:
+        """One model server's listing (`/models`); None when it doesn't answer."""
+        try:
+            r = await self.llm.client.get(f"{url}/models", timeout=10)
+            return [m for m in r.json().get("data", []) if isinstance(m, dict) and "id" in m]
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return None
 
     async def available(self, fresh: bool = True) -> set[str]:
-        """The models the model server lists (it lists the presets of models.ini)."""
+        """The models the model servers list (each lists its presets of models.ini). Each preset's server is kept
+        (`llm.where`): its requests go there. A server that doesn't answer lists nothing."""
         at, listed = self._listed
         if not fresh and time.monotonic() - at < LISTED_FOR:
             return listed
-        try:
-            r = await self.llm.client.get(f"{self.llm.url}/models", timeout=10)
-            data = [m for m in r.json().get("data", []) if isinstance(m, dict) and "id" in m]
-            listed = {m["id"] for m in data}
-        except (httpx.HTTPError, ValueError, AttributeError):
-            data, listed = [], set()
+        where: dict[str, str] = {}
+        data: list[dict] = []
+        for url in self.llm.urls:
+            got = await self._list(url) or []
+            self.listed_by[url] = got
+            for m in got:
+                if m["id"] not in where:
+                    where[m["id"]] = url
+                    data.append(m)
+        listed = set(where)
+        self.llm.where = where
         if RELEASE_NUMBER is None and data:
             self.local = {
                 m["id"]: _model_name(m)
@@ -491,9 +515,18 @@ class ModelChoice:
         finally:
             self._changing = None
 
+    async def server(self, preset: str) -> str | None:
+        """The address of the model server that lists the preset; None when none does."""
+        if preset not in self.llm.where:
+            await self.available()
+        return self.llm.where.get(preset)
+
     async def status(self, model: str) -> dict | None:
-        """The model server's status of one preset: `value` (loading, loaded, unloaded), `failed`, `exit_code`."""
-        r = await self.llm.client.get(f"{self.llm.url}/models", timeout=10)
+        """Its model server's status of one preset: `value` (loading, loaded, unloaded), `failed`, `exit_code`."""
+        url = await self.server(model)
+        if url is None:
+            return None
+        r = await self.llm.client.get(f"{url}/models", timeout=10)
         for m in r.json().get("data", []):
             if isinstance(m, dict) and m.get("id") == model:
                 st = m.get("status")
@@ -501,25 +534,58 @@ class ModelChoice:
         return None
 
     async def load_info(self) -> dict | None:
-        """The preset the model server has loaded, else the household's (`load_info`); None when it doesn't answer."""
-        try:
-            r = await self.llm.client.get(f"{self.llm.url}/models", timeout=10)
-            data = [m for m in r.json().get("data", []) if isinstance(m, dict) and "id" in m]
-        except (httpx.HTTPError, ValueError, AttributeError):
+        """The preset a model server has loaded, else the household's (`load_info`); None when none answers."""
+        found = household = None
+        answered = False
+        for url in self.llm.urls:
+            data = await self._list(url)
+            if data is None:
+                continue
+            answered = True
+            found = found or next((m for m in data if _state(m) in HELD), None)
+            household = household or next((m for m in data if m["id"] == self.llm.served), None)
+        if not answered:
             return None
-        found = next((m for m in data if _state(m) in ("loaded", "loading", "sleeping")), None)
-        found = found or next((m for m in data if m["id"] == self.llm.served), None)
+        found = found or household
         return load_info(found, self.models_dir, self.device) if found else None
 
+    async def _clear(self, keep: str | None) -> None:
+        """Unload the model of every model server but `keep` (an address), and wait until they stopped, at most
+        UNLOAD_TIMEOUT: the two servers together hold one model. A server that doesn't answer holds nothing."""
+        others = [url for url in self.llm.urls if url != keep]
+        deadline = time.monotonic() + UNLOAD_TIMEOUT
+        asked: set[tuple[str, str]] = set()
+        while others and time.monotonic() < deadline:
+            held = [(url, m["id"]) for url in others for m in await self._list(url) or [] if _state(m) in HELD]
+            if not held:
+                return
+            for url, name in held:
+                if (url, name) not in asked:
+                    asked.add((url, name))
+                    log.info("unloading %s from the other model server", name)
+                    with contextlib.suppress(httpx.HTTPError):
+                        await self.llm.client.post(
+                            f"{url.removesuffix('/v1')}/models/unload", json={"model": name}, timeout=30
+                        )
+            await asyncio.sleep(LOAD_POLL)
+        if others:
+            log.warning("the other model server didn't unload its model in %d s", UNLOAD_TIMEOUT)
+
     async def load(self, model: str) -> str | None:
-        """Ask the model server to load the model and wait for it, by its status (not a chat request): None once
-        loaded, `failed` when its process ended or the server doesn't know it, `timeout` after LOAD_TIMEOUT."""
+        """Ask the preset's model server to load it and wait for it, by its status (not a chat request), once the
+        other server unloaded its model: None once loaded, `failed` when its process ended or no server lists it,
+        `timeout` after LOAD_TIMEOUT."""
+        url = await self.server(model)
+        if url is None:
+            return "failed"
+        await self._clear(url)
+        base = url.removesuffix("/v1")
         deadline = time.monotonic() + LOAD_TIMEOUT
         asked = False
         while time.monotonic() < deadline:
             try:
                 if not asked:
-                    r = await self.llm.client.post(f"{self.base}/models/load", json={"model": model}, timeout=30)
+                    r = await self.llm.client.post(f"{base}/models/load", json={"model": model}, timeout=30)
                     if r.status_code == 404:
                         return "failed"
                     asked = r.status_code < 300 or "already running" in r.text
@@ -537,24 +603,36 @@ class ModelChoice:
         return "timeout"
 
     async def _back(self, model: str, previous: str) -> None:
-        """Stop the model tried (a load still going is killed) and load the one before again."""
-        for path, name in (("unload", model), ("load", previous)):
+        """Stop the model tried (a load still going is killed) and load the one before again, on its own server
+        once the other one stopped."""
+        tried, before = await self.server(model), await self.server(previous)
+        if tried is not None:
             with contextlib.suppress(httpx.HTTPError):
-                await self.llm.client.post(f"{self.base}/models/{path}", json={"model": name}, timeout=30)
+                await self.llm.client.post(
+                    f"{tried.removesuffix('/v1')}/models/unload", json={"model": model}, timeout=30
+                )
+        if before is None:
+            return
+        await self._clear(before)
+        with contextlib.suppress(httpx.HTTPError):
+            await self.llm.client.post(
+                f"{before.removesuffix('/v1')}/models/load", json={"model": previous}, timeout=30
+            )
 
     async def start(self) -> None:
-        """At start: a choice saved by an older sha (one that couldn't load here was saved all the same) is tried
-        once, at the household's context; if it doesn't load, the household is back on the default at 64k and the
-        choice is forgotten, so no loop. The model server loads the default at 64k on its own."""
+        """At start, the household's model is loaded at its context: a model server loads nothing on its own. A
+        choice saved by an older sha (one that couldn't load here was saved all the same) is tried once; if it
+        doesn't load, the household is back on the default at 64k and the choice is forgotten, so no loop."""
         if self._saved_local and self._saved_local in await self.available() and self._saved_local in self.local:
             self.llm.model = self._saved_local
         chosen = self.llm.model
         self.llm.preset = preset = await self._preset(chosen, self.context)
-        if preset == self.default:
-            return
         async with self.llm.lock:
             failed = await self.load(preset)
             if not failed:
+                return
+            if preset == self.default:
+                log.warning("model %s didn't load (%s)", preset, failed)
                 return
             await self._back(preset, self.default)
             self.context = CONTEXT_DEFAULT

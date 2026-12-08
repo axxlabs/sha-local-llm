@@ -113,7 +113,7 @@ ADMIN_COMMANDS = [
     ["memory", "list", "Ana"],
     ["export", "Ana"],
     ["delete", "Ana", "--yes"],
-    ["models", "use", "qwen3.8-27b"],
+    ["models", "use", "qwen4-35b"],
 ]
 
 
