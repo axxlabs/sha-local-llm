@@ -36,7 +36,7 @@ from .vault import Vault
 TASK: ContextVar[str | None] = ContextVar("sha_task", default=None)
 
 VERSION = 2
-# The person's Custom System Prompt, their rules for sha (SPEC §3.5.19-28): at the start of each run's first message.
+# The person's Your Prompt text (SPEC §3.5.19-33): once, at the start of the first user message the model sees.
 # 2,000 characters (~600 tokens) is room for a dozen rules while every request still reads it, and a small model
 # still follows a list that short.
 RULES_CHARS = 2_000
@@ -120,7 +120,7 @@ class Account:
     seq: int = 0
     devices: dict[str, Device] = field(default_factory=dict)
     history_days: int | None = None  # how long the computer keeps this person's history; None: forever (§3.8.10-15)
-    rules: str = ""  # their Custom System Prompt, at the start of each run's message (SPEC §3.5.19-28); in rules.json
+    rules: str = ""  # their Your Prompt text, at the start of the first user message (SPEC §3.5.19-33); in rules.json
 
     @property
     def address(self) -> str:

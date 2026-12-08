@@ -19,8 +19,8 @@ Rules:
   `prompts/models/<model id>.md` for the model in use) and tool definitions must stay byte-identical across
   requests and accounts on one model (that's what keeps the model's prompt cache warm): no dates, names or
   variables in them. Per-request data goes in the `<context>` message (`context.context_block`). The person's
-  Custom System Prompt (`Account.rules`) starts each run's first message (`context.with_custom`), never the system
-  prompt.
+  Your Prompt text (`Account.rules`) starts the first user message after the head, once (`context.with_custom`):
+  the topic's first turn, or a sub-task's brief. Never the system prompt, never the newest message after the first.
   `tests/test_agent.py::test_prefix_is_identical_across_accounts_and_days` and `tests/test_skills.py` guard this.
   A run's tool list is by its kind (`Agent.tool_list`): a request and a scheduled run share one; a wakeup adds
   `report` at the end and has no `create_scheduled_topic`; a sub-task at the depth limit has no `for_each` or

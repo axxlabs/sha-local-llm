@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The person's Custom System Prompt (SPEC §3.5.19-28): kept encrypted on this computer, per person; at the start
-of each run's first message, with no marker, only in what the model is sent; in every run of theirs (a request, a
+"""Your Prompt (SPEC §3.5.19-33): kept encrypted on this computer, per person; once, at the start of the first user
+message the model sees, with no marker, only in what the model is sent; in every run of theirs (a request, a
 scheduled run, a wakeup, a sub-task); capped on both sides."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import os
 
 import pytest
 
-from sha_local import context
+from sha_local import context, topics
 from sha_local.accounts import RULES_CHARS, Accounts, clean_rules
 from sha_local.tools import each, results
 from sha_local.vault import Vault
@@ -29,7 +29,7 @@ def build(account, text: str = ASK) -> list[dict]:
     return context.build(account, first, "Europe/London", "Home", now=dt.datetime(2026, 12, 8))
 
 
-def test_the_text_starts_this_message_with_no_marker_and_none_adds_nothing(accounts):
+def test_a_new_topic_s_first_message_starts_with_it_with_no_marker_and_none_adds_nothing(accounts):
     fe = person(accounts)
     plain = build(fe)
     assert plain[-1]["content"] == ASK  # no text: the message as typed
@@ -95,24 +95,73 @@ def mine(request: dict) -> list[str]:
     return [str(m.get("content")) for m in request["messages"] if RULE in str(m.get("content"))]
 
 
-async def test_only_the_current_message_carries_it_never_the_turns_or_the_chat(agent, llm, chat, accounts):
+async def test_once_at_the_top_of_the_topic_and_a_follow_up_is_only_what_was_typed(agent, llm, chat, accounts):
+    """Topic 159 (2026-12-08): "send it", with the text glued to its front, was read as a new rule, three times."""
     fe = person(accounts)
     fe.set_rules(RULE)
-    llm.answer("Which time?")
-    await say(agent, ASK)
-    await settle(agent)
-    llm.answer("Booked.")
-    await say(agent, "8pm")
-    await settle(agent)
-    first, second = llm.requests
-    assert mine(first) == [RULE + "\n\n" + ASK]
-    assert mine(second) == [RULE + "\n\n8pm"]  # once, in the current message
-    assert ASK in str(second["messages"])  # the earlier turn, as typed
-    assert [t["content"] for t in fe.load_context()["turns"]] == [ASK, "Which time?", "8pm", "Booked."]
+    for answer, text in (
+        ("Here's the draft. Send it?", ASK),
+        ("Changed: 8pm. Send it?", "make it 8pm"),
+        ("Sent.", "send it"),
+    ):
+        llm.answer(answer)
+        await say(agent, text)
+        await settle(agent)
+    first, second, third = (r["messages"] for r in llm.requests)
+    assert first[3]["content"] == RULE + "\n\n" + ASK  # the topic's first message opens with it
+    for sent, typed in ((second, "make it 8pm"), (third, "send it")):
+        assert sent[3]["content"] == RULE + "\n\n" + ASK  # still there, on the first turn
+        assert sent[-1] == {"role": "user", "content": typed}  # the newest message: only what was typed
+        assert str(sent).count(RULE) == 1
+    assert second[: len(first)] == first and third[: len(second)] == second  # each prompt starts as the last one did
+    assert [t["content"] for t in fe.load_context()["turns"]][::2] == [ASK, "make it 8pm", "send it"]
     log = fe.read_transcript()
-    assert [e["text"] for e in log if e["kind"] == "user"] == [ASK, "8pm"]  # what the person typed, as typed
+    assert [e["text"] for e in log if e["kind"] == "user"] == [ASK, "make it 8pm", "send it"]  # as typed
     assert {e["kind"] for e in log if RULE in str(e)} == {"prompt"}  # only the record of what the model was sent
     assert RULE not in str(chat.sent) and RULE not in str(fe.load_context())
+
+
+def turns_of(fe, n: int, count: int) -> None:
+    for i in range(count):
+        context.record_turn(fe, n, f"question {i} " + "x" * 400, f"answer {i} " + "y" * 400)
+
+
+def test_after_a_cut_it_is_still_once_at_the_top(accounts):
+    fe = person(accounts)
+    fe.set_rules(RULE)
+    n = topics.new(fe)
+    turns_of(fe, n, 40)
+    sent = context.build(fe, [{"role": "user", "content": "send it"}], "Europe/London", "Home", topic=n, window=20000)
+    assert "earlier messages of this topic aren't shown here" in str(sent)  # cut
+    assert sent[3]["content"].startswith(RULE + "\n\nquestion 0 ")  # the first exchange is never cut
+    assert str(sent).count(RULE) == 1 and sent[-1]["content"].endswith("send it")
+    assert not sent[-1]["content"].startswith(RULE)
+
+
+def test_the_text_as_saved_now_and_none_adds_nothing(accounts):
+    fe = person(accounts)
+    n = topics.new(fe)
+    turns_of(fe, n, 2)  # written before there was a text
+
+    def sent():
+        return context.build(fe, [{"role": "user", "content": "go"}], "Europe/London", "Home", topic=n)
+
+    plain = sent()
+    fe.set_rules(RULE)
+    assert sent()[3]["content"] == RULE + "\n\n" + plain[3]["content"]
+    record = context.prompt_record(sent(), 1, [])["messages"]
+    assert record[-1] == {"label": "This message", "text": "go", "chars": 2}  # only what was typed
+    assert [p["label"][:9] for p in record if RULE in p["text"]] == ["The topic"]  # counted with the first turn
+    fe.set_rules("As an assistant, you should answer in Portuguese.")
+    assert str(sent()).count("Portuguese") == 1 and RULE not in str(sent())
+    fe.set_rules("")
+    assert sent() == plain
+
+
+def test_an_empty_first_message_is_the_text_alone(accounts):
+    fe = person(accounts)
+    fe.set_rules(RULE)
+    assert context.with_custom(fe, [{"role": "user", "content": ""}]) == [{"role": "user", "content": RULE}]
 
 
 async def test_a_sub_task_starts_its_brief_with_it(agent, llm, chat, accounts, registry):
