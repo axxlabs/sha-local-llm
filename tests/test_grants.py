@@ -95,8 +95,8 @@ async def test_a_wakeup_has_what_its_topic_was_shown_opened_and_allowed_after_a_
     llm.call("for_each", items=[SHOWN], instruction="Open it.")
     llm.call("open", url=SHOWN)
     llm.answer("opened")
-    llm.answer("in transit")  # the wakeup's reply; its scheduled run reports it
-    llm.call("check_result", outcome="waiting", message="in transit")
+    llm.call("report", message="in transit", done="no")  # the wakeup's report
+    llm.answer("NONE")  # the scheduled run: no follow-up
     await wake(agent, runner)
     assert len([m for m in chat.sent if m.card]) == cards_before  # nobody was asked
     first, wakeup, item = states[0], states[1], states[2]
@@ -158,8 +158,8 @@ async def test_always_allow_never_lapses(rig, agent, llm, chat, accounts):
     llm.call("for_each", items=["1"], instruction="Do it.")
     llm.call("show", url=SHOWN)
     llm.answer("done")
-    llm.answer("Sam replied.")  # the wakeup's reply, after its item
-    llm.call("check_result", outcome="done", message="Sam replied.")
+    llm.call("report", message="Sam replied.", done="yes")  # the wakeup's report
+    llm.answer("NONE")  # the scheduled run: no follow-up
     await wake(agent, runner)
     entry = topics.get(fe, n)
     assert entry["state"] == "done" and "schedule" not in entry  # the topic is done
@@ -253,8 +253,8 @@ async def test_a_schedules_own_address_opens_in_its_wakeup_after_its_grants_are_
     grants.forget(fe, n)  # the grants file is gone
     restart()
     llm.call("open", url=MESSAGING)
-    llm.answer("no new messages")
-    llm.call("check_result", outcome="waiting", message="nothing new")
+    llm.call("report", message="no new messages", done="no")  # the wakeup's report
+    llm.answer("NONE")  # the scheduled run: no follow-up
     await wake(agent, runner)
     assert not [m for m in chat.sent if m.card] and opens(fe) == [f"opened {MESSAGING} (run)"]
 
@@ -270,8 +270,8 @@ async def test_a_schedule_with_no_addresses_asks_for_its_address_in_its_wakeup(r
     n = topics.new(fe, title="LinkedIn")
     scheduled(fe, n)
     llm.call("open", url=MESSAGING)
-    llm.answer("no new messages")
-    llm.call("check_result", outcome="waiting", message="nothing new")
+    llm.call("report", message="no new messages", done="no")  # the wakeup's report
+    llm.answer("NONE")  # the scheduled run: no follow-up
     waking = asyncio.create_task(wake(agent, runner))
     card = await card_of(chat)
     assert card.card["title"] == "Open linkedin.com?" and card.card["fields"][0]["value"] == MESSAGING
@@ -305,8 +305,8 @@ async def test_the_tick_opens_that_address_in_every_run_and_no_tick_asks_again(r
     scheduled(fe, n)
     cards = len([m for m in chat.sent if m.card])
     llm.call("open", url=OTHER + "/")  # the same address, however written
-    llm.answer("in transit")
-    llm.call("check_result", outcome="waiting", message="in transit")
+    llm.call("report", message="in transit", done="no")  # the wakeup's report
+    llm.answer("NONE")  # the scheduled run: no follow-up
     await wake(agent, runner)
     assert len([m for m in chat.sent if m.card]) == cards and opens(fe)[-1] == f"opened {OTHER}/ (run)"
     task = scopes.spawn("request", grants=grants.load(fe, n), topic=n)
@@ -364,8 +364,8 @@ async def test_a_wakeup_that_reads_a_page_adds_nothing_to_its_schedules_addresse
     scheduled(fe, n)
     topics.update(fe, n, lambda e: {**e, "schedule": {**e["schedule"], "addresses": [SHOWN]}})
     llm.call("show", url=OTHER)  # a page that links another address
-    llm.answer("in transit")
-    llm.call("check_result", outcome="waiting", message="in transit")
+    llm.call("report", message="in transit", done="no")  # the wakeup's report
+    llm.answer("NONE")  # the scheduled run: no follow-up
     await wake(agent, runner)
     assert background.schedule_of(fe, n)["addresses"] == [SHOWN]
     assert background.edit(fe, n, {"prompt": f"Open {OTHER} and read it."}) == ""

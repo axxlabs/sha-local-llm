@@ -183,7 +183,7 @@ CALL_WORDS = {
     "create_scheduled_topic": lambda a: f"Set this topic to check on its own: {a.get('waiting_for', '')}",
     "topic_stop": lambda a: "Stopped this topic checking on its own",
     "topic_next_check": lambda a: f"Moved the next check to {a.get('at', '')}",
-    "check_result": lambda a: CHECKED.get(str(a.get("outcome", "")).strip().lower(), "Checked"),
+    "report": lambda a: "Wrote the check's report",
     "browser_login": lambda a: "Signed in",
     "browser_human_check": lambda a: "Asked you to do a human check",
     "result_read": lambda a: f"Read result {str(a.get('id', '')).strip()} again",
@@ -213,17 +213,6 @@ def delegate_start(instruction: str) -> str:
 
 
 DELEGATE_STOPPED = "Sub-task stopped"  # a `delegate` line when the request ended, or the person wrote, before it did
-
-
-# How a topic's check ended (check_result), as its line in the chat says it (2026-11-30: "Reported: waiting"
-# meant nothing to the person)
-CHECKED = {
-    "waiting": "Checked: nothing new yet",
-    "notify": "Checked: there's news",
-    "needs_you": "Checked: it needs you",
-    "done": "Checked: it's done",
-    "failed": "Checked: it can't happen now",
-}
 
 
 def call_line(name: str, args: dict, failed: bool) -> str:

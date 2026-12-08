@@ -759,7 +759,7 @@ async def test_topic_11_replay_with_a_notes_reply_that_calls_a_tool_cuts_and_say
 async def test_topic_11_as_a_wakeup_with_for_each_fits_and_nests_two_deep(agent, llm, registry, chat, accounts):
     """The topic 11 shape after the fix (SPEC §3.3.41, §4.1): a scheduled run starts its wakeup; the wakeup runs a
     for_each over 14 holdings, each item one search; an item that tries a third level is refused; the scheduled run
-    reads the wakeup's result with the topic's turns and ends with check_result. On a 40,960 window that refuses any
+    reads the wakeup's report with the topic's turns and has nothing to follow up. On a 40,960 window that refuses any
     larger request: no refusal, and the records carry the path."""
     import json
     import time
@@ -801,10 +801,10 @@ async def test_topic_11_as_a_wakeup_with_for_each_fits_and_nests_two_deep(agent,
             if not done:
                 args = {"items": [f"holding {k}" for k in range(14)], "instruction": "Search its price. Reply: price."}
                 return Reply("", [ToolCall("e", "for_each", json.dumps(args))], prompt_tokens=tokens)
-            return Reply("14 prices read, none moved more than 2%.", prompt_tokens=tokens)
-        if "Its wakeup replied" in last:
-            outcome = {"outcome": "notify", "message": "No holding moved more than 2%."}
-            return Reply("", [ToolCall("c", "check_result", json.dumps(outcome))], prompt_tokens=tokens)
+            report = {"message": "No holding moved more than 2%.", "done": "no"}
+            return Reply("", [ToolCall("r", "report", json.dumps(report))], prompt_tokens=tokens)
+        if "Its report, already posted" in last:
+            return Reply("NONE", prompt_tokens=tokens)
         return Reply("(unexpected)")
 
     llm.chat = server
@@ -814,7 +814,7 @@ async def test_topic_11_as_a_wakeup_with_for_each_fits_and_nests_two_deep(agent,
     assert seen["refused"] == 0 and seen["largest"] <= window - 4_096
     assert chat.texts()[-1] == "No holding moved more than 2%."
     refused = [m["content"] for r in llm.requests for m in r["messages"][-1:] if m.get("role") == "tool"]
-    assert "for_each can't be used this deep in sub-tasks. Do the work here." in refused
+    assert "There is no tool called for_each." in refused
     paths = [e["sub"] for e in chat.events if e.get("sub")]
     assert all(p["name"] == "wakeup" for p in paths)
     assert {p["sub"]["n"] for p in paths if "sub" in p} == set(range(1, 15)) and paths[-1].get("sub") is None

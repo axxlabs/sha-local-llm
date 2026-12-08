@@ -145,8 +145,8 @@ class Own:
     topic: int = 0  # the topic it works in (SPEC §4.1)
     kind: str = "request"  # request | scheduled | item | delegate | wakeup
     item: int = 0  # an item of a `for_each`: its place, from 1
-    # A scheduled run (SPEC §4.1): where its check_result call puts {"outcome", "message"}. None: this isn't one,
-    # and check_result refuses.
+    # A wakeup (SPEC §4.1): where its `report` call puts {"message", "found", "done", "question"}. None: this isn't
+    # one, and `report` refuses.
     report: dict | None = None
     skills: set[str] = field(default_factory=set)  # skills read or added in this run (sha_local/skills.py)
 
@@ -205,7 +205,7 @@ TABLE: dict[str, dict[str, str]] = {
     "topic": _row(FRESH, FRESH, COPIED),
     "kind": _OWN,
     "item": _OWN,
-    "report": _OWN,  # only the scheduled run itself ends the check
+    "report": _OWN,  # only the wakeup itself ends the check
     "skills": _OWN,  # a loop's own reading (the person's call for items)
 }
 
@@ -286,19 +286,32 @@ OK, ERROR, STOPPED = "ok", "error", "stopped"
 @dataclass(frozen=True)
 class ChildResult:
     """What every child gives back to whoever started it. `outcome`: ok; error (it didn't finish: `reason` says
-    why); stopped (Stop, or the person wrote: `reason` "message"); or a scheduled run's report (waiting, notify,
-    needs_you, done, failed). `text`: its answer or message, safe to put in a prompt. `changed`: its record."""
+    why); stopped (Stop, or the person wrote: `reason` "message"). `text`: its answer or message, safe to put in a
+    prompt. `changed`: its record. `report`: a wakeup's `report` call, its texts as safe as `text`."""
 
     outcome: str
     text: str = ""
     reason: str = ""
     changed: tuple[str, ...] = ()
+    report: dict = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
         return self.outcome not in (ERROR, STOPPED)
 
 
-def result(outcome: str, text: str = "", reason: str = "", changed=(), secrets=()) -> ChildResult:
-    """A child's result: its text neutralised and its sign-in values hidden here, once."""
-    return ChildResult(outcome, redact(neutralise(text or ""), list(secrets)), reason, tuple(changed))
+def result(
+    outcome: str, text: str = "", reason: str = "", changed=(), secrets=(), report: dict | None = None
+) -> ChildResult:
+    """A child's result: its texts neutralised and its sign-in values hidden here, once."""
+
+    def safe(value):
+        if isinstance(value, str):
+            return redact(neutralise(value), list(secrets))
+        if isinstance(value, list):
+            return [safe(v) for v in value]
+        if isinstance(value, dict):
+            return {k: safe(v) for k, v in value.items()}
+        return value
+
+    return ChildResult(outcome, safe(text or ""), reason, tuple(changed), safe(dict(report or {})))

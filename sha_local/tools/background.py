@@ -6,15 +6,14 @@ When the work has to wait (a reply, a delivery, a page changing, a time), the mo
 in (`create_scheduled_topic`, always a card: a change that outlives the run is a `send`, SPEC §5.2.53): what it
 waits for, how each wakeup checks, when (every so many minutes, at least 5; or at given times: once, daily, weekly
 or monthly) and what ends it (or never). What runs is what the card showed. Only the card or the person's own edit
-changes the brief; a scheduled run never does (it ends with needs_you, and the person's answer starts a run that
-can). The model moves its own next check with `topic_next_check`, never sooner than 5 minutes after the last.
-The schedule is the topic's own (topics.json).
+changes the brief; a wakeup never does. The model moves its own next check with `topic_next_check`, never sooner
+than 5 minutes after the last. The schedule is the topic's own (topics.json).
 Scheduled runs start only when the household is idle (nobody typed or answered a card for 5 minutes, no request
 running), one at a time, in the topic. A scheduled run first starts its wakeup, a sub-task that is fresh: its
-schedule alone, none of the topic's turns. The wakeup replies with what it found; the scheduled run reads that with
-the topic's turns and ends with check_result: waiting (only its ✓ action lines show; its line is kept as the topic's
-one quiet turn, for the next scheduled run), notify (news; it goes on), needs_you (a question; the topic waits on
-the person, its wakeups paused until they answer), done or failed (the schedule ends).
+schedule alone, none of the topic's turns, no past reports. The wakeup decides: it ends with `report` (its message,
+what it found, done yes, no or cannot, a question). The computer (`finish`) then writes the schedule's state, decides
+from the report and the schedule's kind whether the message shows, posts it and keeps the report as a turn. Only
+then does the scheduled run read the report with the topic's turns, for follow-up work; it can't change the report.
 """
 
 from __future__ import annotations
@@ -31,7 +30,7 @@ from .. import dates, grants, logs, topics
 from ..accounts import Account
 from ..approvals import Field
 from ..policy import addresses
-from . import guard
+from . import guard, results
 from .registry import Registry, Tool, ToolContext, ToolResult, params, string
 from .scopes import ChildResult, brief
 
@@ -51,28 +50,23 @@ REPEATS = ("once", "daily", "weekly", "monthly")
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 SPAN = {"once": 1440, "daily": 1440, "weekly": 7 * 1440, "monthly": 30 * 1440}  # minutes, for "later than planned"
 MAX_DONE_WHEN = 300
-MAX_QUIET = 300  # a waiting line, kept as the topic's quiet turn
+MAX_QUIET = 300  # a report that doesn't show, kept as the topic's quiet turn
 NEVER = "never"
-OUTCOMES = ("waiting", "notify", "needs_you", "done", "failed")
+REPORT = "report"
+DONE = ("yes", "no", "cannot")
 
 WAKE = (
     "[This topic woke up on its own{late}; the user isn't looking]\n"
     "Waiting for: {title}\n\nHow to check: {prompt}\n\nDone when: {done_when}\n\n"
-    "Open and read it now; never answer from memory. "
-    'Reply with what was found, and whether "Done when" happened.'
+    "Open and read it now; never answer from memory. End with report."
 )
-# The scheduled run's first message: its wakeup's result, with the topic's turns above it (SPEC §4.1)
+# The scheduled run's first message, under the topic's turns (SPEC §4.1): the report, posted already
 SCHEDULED = (
-    "[sha: this topic's check ran. Its wakeup replied:]\n{result}\n\n"
-    "Call check_result with one outcome:\n"
-    "waiting: one line on what was found; not shown. {again}\n"
-    "notify: news for the user; checks go on.\n"
-    "needs_you: a question only the user can answer; checks pause until answered.\n"
-    "done: {done_when} happened, and anything due then is done. {never}\n"
-    "failed: it can't happen any more (cancelled, sold out). A page that didn't load is waiting."
+    "[sha: this topic's check {n} ran. Its report, already posted:]\n{report}\n\n"
+    "[sha: follow-up work this report needs: do it, then say what was done. None: reply NONE.]"
 )
-REPORT_RETRY = "[sha check] Call check_result now with the outcome and message. Don't mention this."
-NEVER_DONE = "It never ends: never report done."
+REPORT_RETRY = "[sha: end with report now.]"
+LAST_REPORT = "[sha: last step. Call report now.]"
 
 
 # ---- the schedule, in its topic
@@ -398,8 +392,6 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
     n = ctx.task.topic
     if not n or topics.get(ctx.account, n) is None:
         return ToolResult("There's no topic to defer here.", error=True)
-    if ctx.task.root == "scheduled":  # a scheduled run, its wakeup, or a sub-task under them (SPEC §4.1.49-50)
-        return ToolResult("Not changed: a scheduled run never changes its schedule. End with needs_you.", error=True)
     tz, now = dates.tz(ctx), time.time()
     when = _schedule(args.get("every_minutes"), args.get("repeat"), args.get("at"), tz, now)
     got, why = _validate(args.get("waiting_for"), args.get("prompt"), when, args.get("done_when"))
@@ -467,19 +459,54 @@ async def topic_next_check(args: dict, ctx: ToolContext) -> ToolResult:
     )
 
 
-async def check_result(args: dict, ctx: ToolContext) -> ToolResult:
-    """How a scheduled run reports what its wakeup found (SPEC §4.1): a tool call, not a word at the start of its
-    answer."""
+def read_report(args: dict, ctx: ToolContext) -> tuple[dict | None, str]:
+    """A `report` call's arguments as the report, or why not. A found item whose handle the topic has no result for
+    keeps its text, with no handle."""
+    message = str(args.get("message") or "").strip()
+    done = str(args.get("done") or "").strip().lower()
+    if done not in DONE:
+        return None, f"done: {', '.join(DONE)}."
+    if not message:
+        return None, "Give the message."
+    found = []
+    for item in args.get("found") if isinstance(args.get("found"), list) else []:
+        given = item if isinstance(item, dict) else {"text": item}
+        handle, text = str(given.get("id") or "").strip(), str(given.get("text") or "").strip()
+        if not text:
+            continue
+        known = results.HANDLE.fullmatch(handle) and results.get(ctx.account, ctx.task.topic, handle)
+        found.append({"id": handle, "text": text} if known else {"text": text})
+    return {"message": message, "found": found, "done": done, "question": str(args.get("question") or "").strip()}, ""
+
+
+async def report(args: dict, ctx: ToolContext) -> ToolResult:
+    """How a wakeup ends (SPEC §4.1): its outcome by the criteria of its prompt, as fields, not words to parse."""
     if ctx.task.report is None:
-        return ToolResult("check_result ends a scheduled run only. Reply instead.", error=True)
-    outcome = str(args.get("outcome", "")).strip().lower()
-    if outcome not in OUTCOMES:
-        return ToolResult(f"outcome must be one of: {', '.join(OUTCOMES)}.", error=True)
-    message = str(args.get("message", "")).strip()
-    if outcome != "waiting" and not message:
-        return ToolResult("Give the message for the user.", error=True)
-    ctx.task.report.update(outcome=outcome, message=message)
-    return ToolResult("Reported. The check is over.")
+        return ToolResult("report ends a wakeup only.", error=True)
+    got, why = read_report(args, ctx)
+    if got is None:
+        return ToolResult(why, error=True)
+    ctx.task.report.clear()
+    ctx.task.report.update(got)
+    return ToolResult("Reported.")
+
+
+def report_lines(r: dict) -> str:
+    """A report as text: the scheduled run's first message, and the notes of a cut."""
+    found = [f"- {f['text']}" + (f" ({f['id']})" if f.get("id") else "") for f in r.get("found") or []]
+    return "\n".join(
+        [
+            r.get("message", ""),
+            *(["Found:", *found] if found else []),
+            *([f"Done: {r['done']}"] if r.get("done") else []),
+            *([f"Question: {r['question']}"] if r.get("question") else []),
+        ]
+    )
+
+
+def posted(r: dict) -> str:
+    """What the person reads of a report: its message, and its question."""
+    return "\n\n".join(t for t in (r.get("message", ""), r.get("question", "")) if t)
 
 
 def register(reg: Registry) -> None:
@@ -530,7 +557,7 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "topic_stop",
-            "Stop this topic from checking on its own, when the user asks.",
+            "Stop this topic from checking on its own.",
             params(),
             topic_stop,
         )
@@ -546,75 +573,100 @@ def register(reg: Registry) -> None:
     )
     reg.add(
         Tool(
-            "check_result",
-            "Only when a topic woke up on its own: report what you found, to end the check.",
+            REPORT,
+            "End the check: its outcome by the criteria of the prompt.",
             params(
-                ["outcome", "message"],
-                outcome={
-                    "type": "string",
-                    "enum": list(OUTCOMES),
-                    "description": "waiting, notify, needs_you, done or failed",
+                ["message", "done"],
+                message=string("For the user: the outcome by the criteria of the prompt"),
+                found={
+                    "type": "array",
+                    "description": "What meets the criteria",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": string("Handle of the result that shows it"),
+                            "text": string("What it shows"),
+                        },
+                        "required": ["text"],
+                    },
                 },
-                message=string("For waiting: one line on what you found. Otherwise: the message for the user"),
+                done={
+                    "type": "string",
+                    "enum": list(DONE),
+                    "description": "Whether 'Done when' happened; cannot: it can't happen any more",
+                },
+                question=string("Only a question that the user must answer"),
             ),
-            check_result,
-        )
+            report,
+        ),
+        apart=True,  # a wakeup's only (SPEC §4.2)
     )
 
 
 # ---- after a wakeup
 
 
-def finish(account: Account, n: int, done: ChildResult) -> str:
-    """After a wakeup: what to do with its result (SPEC §4.1). "" when there's nothing to show (waiting); else what
-    to show: its outcome (notify, needs_you, done, failed), with the topic's state set for it; "error" when it
-    didn't finish (the model down, the window, the step limit, no report), said once for a run of failures, its
-    schedule going on; "recovered" when a quiet check worked again after that. Nothing of it goes to the next
-    wakeup (2026-12-01: a dated note made the next one date itself a day later)."""
-    text = done.text.strip()
-    kind = done.outcome if done.outcome in OUTCOMES else "error"
+def finish(account: Account, n: int, done: ChildResult, answered: bool = False) -> tuple[str, str]:
+    """After a wakeup (SPEC §4.1): the schedule's state from its report and the schedule's kind, before any model
+    call of the scheduled run. (how, show): `how` is the check's `last_how` (waiting, notify, needs_you, done,
+    failed, error), "" when the schedule was deleted while it ran. `show`: "report" (its message goes to the topic),
+    "error" (it didn't finish: said once for a run of failures, its schedule going on), "recovered" (a check that
+    doesn't show worked again after that), or "". `answered`: the person answered a card in it: it shows.
+
+    Shown: each check of a schedule that never ends, the last check of a once, and of an event wait done yes,
+    cannot or a question."""
     s = schedule_of(account, n)
     if s is None:
-        return ""  # stopped while it ran
-    if kind == "done" and s.get("done_when") == NEVER:
-        kind = "notify"  # it has no end: news, and it goes on (only the person stops it)
-    if kind in ("done", "failed"):
-        account.audit({"topic_schedule_closed": n, "outcome": kind})
-        topics.update(account, n, lambda e: {**{k: v for k, v in e.items() if k != "schedule"}, "state": kind})
-        return kind
+        return "", ""  # stopped while it ran
+    r = done.report if done.ok else {}
+    failing = int(s.get("failing", 0))  # wakeups in a row that didn't finish
+    never = s.get("done_when") == NEVER
+    ended = {"yes": "done", "cannot": "failed"}.get(r.get("done", ""), "")
+    if ended == "done" and never:
+        ended = ""  # it has no end: only the person stops it
+    if ended:
+        account.audit({"topic_schedule_closed": n, "outcome": ended})
+        topics.update(account, n, lambda e: {**{k: v for k, v in e.items() if k != "schedule"}, "state": ended})
+        return ended, "report"
     now = time.time()
     # A next still ahead stays: Run now's wakeup is an extra one, and topic_next_check moved it. Either way, never
     # sooner than the floor after this check.
     after = {**s, "last_at": now}
     later = floored(after, s["next"]) if s["next"] > now else next_check(after, now)
-    failing = int(s.get("failing", 0))  # wakeups in a row that didn't finish
-    if later is None and kind != "needs_you":  # a once, checked: it's over, unless it was moved
+    question = bool(r.get("question"))
+    if r and later is None and not question:  # a once, checked: it's over, unless it was moved
         account.audit({"topic_schedule_closed": n, "outcome": "once"})
-        state = "done" if kind == "notify" else ""
-        topics.update(account, n, lambda e: {**{k: v for k, v in e.items() if k != "schedule"}, "state": state})
-        return kind if kind in ("notify", "error") else ""
+        topics.update(account, n, lambda e: {**{k: v for k, v in e.items() if k != "schedule"}, "state": "done"})
+        return "done", "report"
+    if not r:
+        how, shown = "error", False
+        if later is None:  # a once that failed: over
+            account.audit({"topic_schedule_closed": n, "outcome": "once"})
+            topics.update(account, n, lambda e: {**{k: v for k, v in e.items() if k != "schedule"}, "state": ""})
+            return how, "error"
+    else:
+        shown = never or question or answered
+        how = "needs_you" if question else "notify" if shown else "waiting"
 
     def checked(s: dict) -> dict:
         return {
             # no note kept for the next (2026-12-01)
             **{k: v for k, v in s.items() if k not in ("now", "last", "failing")},
-            **({"failing": failing + 1} if kind == "error" else {}),
-            "last_how": kind,
+            **({"failing": failing + 1} if how == "error" else {}),
+            "last_how": how,
             "last_at": now,
             "next": later or s["next"],  # a once waiting on the person: their answer ends it (resume)
             "checks": s.get("checks", 0) + 1,
-            "updates": s.get("updates", 0) + int(kind in ("notify", "needs_you")),
-            **({"paused": True} if kind == "needs_you" else {}),
+            "updates": s.get("updates", 0) + int(shown),
+            **({"paused": True} if question else {}),
         }
 
     change(account, n, checked)
-    if kind == "needs_you":
-        topics.wait_on_person(account, n, text)
-    if kind == "error":
-        return "" if failing else "error"  # said once; the next ones in a row are in the transcript only
-    if kind == "waiting":
-        return "recovered" if failing else ""
-    return kind
+    if question:
+        topics.wait_on_person(account, n, r["question"])
+    if how == "error":
+        return how, "" if failing else "error"  # said once; the next ones in a row are in the transcript only
+    return how, "report" if shown else "recovered" if failing else ""
 
 
 def interrupted(account: Account, n: int) -> float | None:
@@ -704,13 +756,6 @@ def edit(account: Account, n: int, changes: dict) -> str:
     return ""
 
 
-def _again(s: dict, now: float, tz: ZoneInfo) -> str:
-    nxt = next_check(s, now)
-    if nxt:
-        return f"The next check is {dates.for_model(dt.datetime.fromtimestamp(nxt, tz))}."
-    return "Last check: call topic_next_check to check again."
-
-
 def wake_prompt(s: dict, now: float, tz: ZoneInfo) -> str:
     """The wakeup's brief: the schedule alone. What the model or the person wrote (the title, the prompt, what ends
     it) goes under sha's own header: neutralised like any brief (scopes.brief)."""
@@ -724,16 +769,9 @@ def wake_prompt(s: dict, now: float, tz: ZoneInfo) -> str:
     )
 
 
-def scheduled_prompt(s: dict, now: float, tz: ZoneInfo, result: str) -> str:
-    """The scheduled run's first message: what its wakeup replied, and how to end the check."""
-    done_when = s["done_when"]
-    return brief(
-        SCHEDULED,
-        result=result,
-        again=_again(s, now, tz),
-        done_when=f'"{done_when}"',
-        never=NEVER_DONE if done_when == NEVER else "",
-    )
+def scheduled_prompt(report: dict, n: int) -> str:
+    """The scheduled run's first message: its wakeup's report, posted already, and the follow-up it may need."""
+    return brief(SCHEDULED, n=n, report=report_lines(report))
 
 
 # ---- the runner

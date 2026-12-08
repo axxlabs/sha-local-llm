@@ -242,7 +242,7 @@ async def test_sub_tasks_nest_two_deep_and_a_third_level_is_refused(agent, llm, 
     await settle(agent)
     assert chat.texts()[-1] == "Done."
     tool_results = [m["content"] for r in llm.requests for m in r["messages"][-1:] if m.get("role") == "tool"]
-    assert tool_results.count("for_each can't be used this deep in sub-tasks. Do the work here.") == 1
+    assert tool_results.count("There is no tool called for_each.") == 1  # not offered two deep (SPEC §4.2)
     paths = [e["sub"] for e in chat.events if e.get("sub")]
     assert {"n": 1, "of": 1, "item": "a"} in [p.get("sub") for p in paths]  # the path: the item, then its own
 

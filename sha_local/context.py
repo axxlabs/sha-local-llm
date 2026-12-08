@@ -379,8 +379,9 @@ def cuttable(task: list[dict]) -> list[list[int]]:
     return out
 
 
-def _stub(task: list[dict], units: list[list[int]], scale: float = 1.0) -> list[str]:
-    """In place: each result becomes its stub, each screenshot a line. The handles of the results stubbed."""
+def _stub(task: list[dict], units: list[list[int]], scale: float = 1.0, found: dict | None = None) -> list[str]:
+    """In place: each result becomes its stub, each screenshot a line. The handles of the results stubbed.
+    `found`: handle → what the notes' report found in it, for its stub."""
     handles = []
     for unit in units:
         for i in unit:
@@ -391,7 +392,7 @@ def _stub(task: list[dict], units: list[list[int]], scale: float = 1.0) -> list[
             content = m.get("content") or ""
             own = content[: -len(m["_skill"]) - 2] if m.get("_skill") else content  # the result, not its skill
             tokens = math.ceil(len(own) / CHARS_PER_TOKEN * scale)
-            text = results.stub(m["_handle"], content, tokens)
+            text = results.stub(m["_handle"], content, tokens, (found or {}).get(m["_handle"], ""))
             if m.get("_skill"):  # the skill added with it stays (SPEC §3.5.8-11)
                 text += "\n\n" + m["_skill"]
             task[i] = {**m, "content": text, "_cut": True}
@@ -399,14 +400,15 @@ def _stub(task: list[dict], units: list[list[int]], scale: float = 1.0) -> list[
     return handles
 
 
-def cut(prompt: Prompt) -> dict:
+def cut(prompt: Prompt, found: dict | None = None) -> dict:
     """Cut the prompt to `CUT_TO` of what it may hold (SPEC §4.2.7-10), in the log itself: every stored result
     and screenshot from before the model's latest step becomes a stub (its handle, its size, its first lines);
     then, if that isn't enough, the topic's older turns are hidden (`Prompt.shrink`). The latest step's results
-    stay. What was cut: {"results": handles, "turns": bool}; empty when nothing could be."""
+    stay. `found`: handle → a finding, for its stub. What was cut: {"results": handles, "turns": bool}; empty when
+    nothing could be."""
     target = int(prompt.ceiling * CUT_TO)
     units = cuttable(prompt.task)
-    handles = _stub(prompt.task, units, prompt.scale)
+    handles = _stub(prompt.task, units, prompt.scale, found)
     if units:  # the server's count was of the prompt before
         prompt.sent = prompt.sent_tokens = 0
     over = prompt.tokens() - target

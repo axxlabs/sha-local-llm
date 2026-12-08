@@ -14,8 +14,8 @@ See it through until settled.
    - every_minutes: 15.
    - done_when: agreed and confirmed to the user.
 4. Each wakeup:
-   - Nothing new: waiting. Nothing 3 days after the last message: failed, naming who.
-   - A reply within limits: answer on the same channel; waiting, or done once agreed.
-   - Outside the limits or the goal: don't answer it; needs_you with what they said.
-   - Agreed: confirm, do what follows (calendar, booking), done with details.
+   - Nothing new: report done no. Nothing 3 days after the last message: done cannot, naming who.
+   - A reply within limits: answer on the same channel; done no, or done yes once agreed.
+   - Outside the limits or the goal: don't answer it; report a question with what they said.
+   - Agreed: confirm, do what follows (calendar, booking), done yes with details.
 5. Message only those people, only there.

@@ -20,6 +20,9 @@ Rules:
   requests and accounts on one model (that's what keeps the model's prompt cache warm): no dates, names or
   variables in them. Per-request data goes in the `<context>` message (`context.context_block`).
   `tests/test_agent.py::test_prefix_is_identical_across_accounts_and_days` and `tests/test_skills.py` guard this.
+  A run's tool list is by its kind (`Agent.tool_list`): a request and a scheduled run share one; a wakeup adds
+  `report` at the end and has no `create_scheduled_topic`; a sub-task at the depth limit has no `for_each` or
+  `delegate`. A call to a tool the run wasn't given runs nothing.
 - A run's prompt is a log (`context.Prompt`): built once when the run starts, then only added to at its end, so
   each request starts with the one before and the model server's cache holds. Don't rebuild it per step, and
   don't change a message already sent: the one place that does is a cut (`context.cut`), which is rare, deep and

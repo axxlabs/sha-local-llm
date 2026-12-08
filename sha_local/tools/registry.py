@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -128,12 +128,19 @@ def string(description: str) -> dict:
 class Registry:
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
+        self._apart: set[str] = set()  # tools in no list unless a kind of run adds them (`specs`)
 
-    def add(self, tool: Tool) -> None:
+    def add(self, tool: Tool, apart: bool = False) -> None:
         self._tools[tool.name] = tool
+        if apart:
+            self._apart.add(tool.name)
 
-    def specs(self) -> list[dict]:
-        return [self._tools[n].spec() for n in sorted(self._tools)]
+    def specs(self, without: Iterable[str] = (), extra: Iterable[str] = ()) -> list[dict]:
+        """A run's tool list (SPEC §4.2): the common tools in name order, less `without`, then `extra` (tools kept
+        apart) in order. With no arguments: the list of a request and of a scheduled run."""
+        gone = set(without)
+        common = [n for n in sorted(self._tools) if n not in self._apart and n not in gone]
+        return [self._tools[n].spec() for n in [*common, *(n for n in extra if n in self._tools)]]
 
     def names(self) -> list[str]:
         return sorted(self._tools)

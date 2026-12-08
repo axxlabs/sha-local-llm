@@ -85,11 +85,11 @@ def gist(text: str) -> str:
     return " ".join(" ".join(text.split("\n")[:3]).split())[:GIST_CHARS]
 
 
-def stub(handle: str, text: str, tokens: int = 0) -> str:
-    """What stands in the prompt for a result that was cut: its handle, its size, how to read it again, its first
-    lines (SPEC §4.2.12)."""
+def stub(handle: str, text: str, tokens: int = 0, finding: str = "") -> str:
+    """What stands in the prompt for a result that was cut: its handle, its size, how to read it again, and what a
+    wakeup's report found in it, else its first lines (SPEC §4.2.12)."""
     head = SIZED.format(handle=handle, tokens=tokens) if tokens else STUB.format(handle=handle)
-    return f"{head}\n{gist(text)}"
+    return f"{head}\n{finding or gist(text)}"
 
 
 def unseen(handle: str, tokens: int, room: int | None = None) -> str:

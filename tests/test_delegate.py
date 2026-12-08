@@ -182,7 +182,10 @@ async def test_a_delegate_runs_a_for_each_and_its_items_start_no_sub_task(agent,
     await settle(agent)
     assert chat.texts()[-1] == "Done."
     item = [r for r in llm.requests if "one item of a for_each" in str(r["messages"][3].get("content"))]
-    assert item[-1]["messages"][-1]["content"] == "delegate can't be used this deep in sub-tasks. Do the work here."
+    # two deep it isn't offered (SPEC §4.2): a call to it is to no tool
+    assert item[-1]["messages"][-1]["content"] == "There is no tool called delegate."
+    names = {t["function"]["name"] for t in item[-1]["tools"]}
+    assert "delegate" not in names and "for_each" not in names
     delegate_line, each_line = chat.lines[0], chat.lines[1]
     assert each_line["under"] == delegate_line["id"] and each_line["id"].startswith("each-")
 
