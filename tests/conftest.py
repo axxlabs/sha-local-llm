@@ -148,14 +148,15 @@ class Chat:
             )
         )
 
-    async def act(self, account, text, line="", under="", failed=False) -> None:
+    async def act(self, account, text, line="", under="", failed=False, why="") -> None:
         self.acts.append(text)
         self.order.append(("act", text))
         item = {"text": text, **({"id": line} if line else {}), **({"under": under} if under else {})}
-        self.lines.append({**item, **({"failed": True} if failed else {})})
+        self.lines.append({**item, **({"failed": True} if failed else {}), **({"why": why} if why else {})})
 
-    async def act_state(self, account, line, text, failed=False) -> None:
-        self.lines.append({"state": line, "text": text, **({"failed": True} if failed else {})})
+    async def act_state(self, account, line, text, failed=False, why="") -> None:
+        item = {"state": line, "text": text, **({"failed": True} if failed else {}), **({"why": why} if why else {})}
+        self.lines.append(item)
 
     async def note(self, account, text) -> None:
         self.order.append(("note", text))

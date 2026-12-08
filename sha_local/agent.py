@@ -76,8 +76,10 @@ class AgentOut(Protocol):
     # One thing a request did, as it happens. `line`: an id for a line updated later (`act_state`); `under`: the
     # line it's nested under (a `for_each` item's step, SPEC §7.4.34-36).
     # `failed`: the call didn't work (the line says so in its words too, for apps from before)
-    async def act(self, account: Account, text: str, line: str = "", under: str = "", failed: bool = False) -> None: ...
-    async def act_state(self, account: Account, line: str, text: str, failed: bool = False) -> None: ...
+    async def act(
+        self, account: Account, text: str, line: str = "", under: str = "", failed: bool = False, why: str = ""
+    ) -> None: ...
+    async def act_state(self, account: Account, line: str, text: str, failed: bool = False, why: str = "") -> None: ...
     async def note(self, account: Account, text: str) -> None: ...  # the harness telling the person (SPEC §4.1)
     async def step(self, account: Account, event: dict) -> None: ...  # one of its records, as it happens
     async def context(self, account: Account, value: dict) -> None: ...  # a model call, for the context bar (§7.4)
@@ -1254,15 +1256,20 @@ class Agent:
             under = run.parent.line if run.parent else ""
             called = {**_args(call.arguments), **({"url": result.url} if result.url else {})}  # the address opened
             said_end, run.line_end = run.line_end, ""
+            why = messages.failure_why(text, result.why) if result.error else ""  # its ✗ line's tip
             if line:
                 ended = said_end or messages.call_line(call.name, called, result.error)
-                await self.out.act_state(account, line, ended, failed=result.error)
+                await self.out.act_state(account, line, ended, failed=result.error, why=why)
             elif did:
                 for said in did:
                     await self.out.act(account, said, under=under)
             else:
                 await self.out.act(
-                    account, messages.call_line(call.name, called, result.error), under=under, failed=result.error
+                    account,
+                    messages.call_line(call.name, called, result.error),
+                    under=under,
+                    failed=result.error,
+                    why=why,
                 )
             # A site's or a tool's skill, the first time the run reaches it (SPEC §3.5.8-11): after the
             # result, and kept when the result is cut (context.cut).

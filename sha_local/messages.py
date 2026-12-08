@@ -225,6 +225,29 @@ def call_line(name: str, args: dict, failed: bool) -> str:
     return line + (" (didn't work)" if failed else "")
 
 
+# Why a call didn't work, on its ✗ line's tip (SPEC §6.5.34, §7.4.122-124): from its result as the model read it
+# (secrets already taken out), in one short line.
+MAX_WHY = 80
+DECLINED = "Declined"
+_HTTP = re.compile(r"\bHTTP (\d{3})\b")
+_TIMEOUT = re.compile(r"\btimed out\b|\btimeout\b|TimeoutError", re.I)
+
+
+def failure_why(text: str, why: str = "") -> str:
+    """The reason a failed call shows: the tool's own (`ToolResult.why`: a block, a declined card), else an HTTP
+    status, a timeout, or the first sentence of its result; cut at MAX_WHY characters."""
+    if not why:
+        if m := _HTTP.search(text):
+            why = f"HTTP {m.group(1)}"
+        elif _TIMEOUT.search(text):
+            why = "Timed out"
+        else:
+            first = text.strip().split("\n", 1)[0]
+            why = re.split(r"(?<=[.!?])\s", first, maxsplit=1)[0].rstrip(".")
+    why = " ".join(why.split())
+    return why if len(why) <= MAX_WHY else why[: MAX_WHY - 1].rstrip() + "…"
+
+
 # A wakeup that didn't finish (SPEC §4.1.20-22): said once in its topic, and once when it works again
 CHECK_FAILED = "This topic's check didn't finish: {why}."
 CHECK_AGAIN = " It tries again at its next time."

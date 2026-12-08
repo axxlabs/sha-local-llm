@@ -5,7 +5,9 @@ Details line; the computer's load and temperatures in the header."""
 
 import asyncio
 
+from sha_local import messages
 from sha_local.diagnostics import Reader
+from sha_local.tools import guard
 from sha_local.tools.registry import Tool, ToolResult, params
 
 from .conftest import person, say, settle
@@ -76,12 +78,57 @@ async def test_a_failed_call_is_flagged_and_an_opened_address_is_the_real_one(ag
     await say(agent, "go")
     await settle(agent)
     assert chat.lines == [
-        {"text": "Used broken (didn't work)", "failed": True},
+        {"text": "Used broken (didn't work)", "failed": True, "why": "no"},
         {"text": "Read shop.example/order/7?wrint=1"},  # the address opened
     ]
     tool = [e for e in chat.events if e["kind"] == "tool"]
     assert tool[0]["error"] and "opened" not in tool[0]
     assert tool[1]["opened"] == "https://shop.example/order/7?wrint=1"
+
+
+async def test_a_failed_calls_line_says_why_and_a_working_one_does_not(agent, llm, chat):
+    """SPEC §6.5.34, §7.4.122-124: a ✗ line's tip says why, from its result: an HTTP status, a block, a declined
+    card, a timeout, else the first sentence of the error, cut short."""
+    results = {
+        "http": ToolResult("Couldn't read https://shop.example/: answered HTTP 402 to the browser too.", error=True),
+        "block": guard.blocked("local and private network addresses are blocked"),
+        "slow": ToolResult("browser_click failed: TimeoutError: Timeout 5000ms exceeded.", error=True),
+        "plain": ToolResult("Give the event's id from calendar_list. Ask the user.\nMore.", error=True),
+        "long": ToolResult("x" * 300, error=True),
+        "fine": ToolResult("a page"),
+    }
+    for name, result in results.items():
+        agent.registry.add(Tool(name, "", params(), lambda args, ctx, r=result: _async(r)))
+        llm.call(name)
+    llm.answer("Done.")
+    await say(agent, "go")
+    await settle(agent)
+    whys = [line.get("why") for line in chat.lines]
+    assert whys[:5] == [
+        "HTTP 402",
+        "Blocked: local and private network addresses are blocked",
+        "Timed out",
+        "Give the event's id from calendar_list",
+        "x" * (messages.MAX_WHY - 1) + "…",
+    ]
+    assert chat.lines[5] == {"text": "Used fine"}  # it worked: no reason
+
+
+async def test_a_declined_cards_line_says_declined(agent, llm, chat):
+    llm.call("memory_add", text="Likes tea")
+    llm.answer("Not saved.")
+    await say(agent, "remember I like tea")
+    card = await chat.next()
+    while card.card is None:
+        card = await chat.next()
+    await say(agent, "", button=card.buttons[-1].id)  # no
+    await settle(agent)
+    [line] = [x for x in chat.lines if x.get("failed")]
+    assert line["why"] == messages.DECLINED == "Declined"
+
+
+async def _async(result: ToolResult) -> ToolResult:
+    return result
 
 
 async def test_a_plain_answer_has_its_details_too(agent, llm, chat):

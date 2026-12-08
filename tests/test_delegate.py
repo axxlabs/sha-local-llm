@@ -140,7 +140,12 @@ async def test_the_tree_has_one_budget_and_a_delegate_draws_from_it(agent, llm, 
     await say(agent, "read my orders")
     await settle(agent)
     assert chat.texts()[-1] == messages.TREE_LIMIT and len(llm.requests) == 4
-    assert chat.lines[-1] == {"state": chat.lines[0]["id"], "text": messages.DELEGATE_STOPPED, "failed": True}
+    assert chat.lines[-1] == {
+        "state": chat.lines[0]["id"],
+        "text": messages.DELEGATE_STOPPED,
+        "failed": True,
+        "why": "Stopped: the request ran out of steps",
+    }
 
 
 async def test_a_reply_over_the_limit_is_stored_whole_once_and_its_cut_names_the_handle(
@@ -274,7 +279,8 @@ async def test_a_message_during_a_sub_task_ends_it_and_the_parent_reads_it_next(
     assert result["role"] == "tool"
     assert result["content"] == "Stopped: the user sent a new message. The sub-task wasn't finished."
     assert said["role"] == "user" and said["content"] == NEW_MESSAGE.format(text="stop, only the first one")
-    assert {"state": chat.lines[0]["id"], "text": "Sub-task stopped", "failed": True} in chat.lines
+    stopped = {"text": "Sub-task stopped", "failed": True, "why": "Stopped: the user sent a new message"}
+    assert {"state": chat.lines[0]["id"], **stopped} in chat.lines
     assert fe.load_context()["turns"][-1]["record"] == ["order: Opened order 11"]
 
 

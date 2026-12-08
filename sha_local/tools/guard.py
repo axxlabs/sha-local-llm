@@ -22,6 +22,7 @@ from typing import Any
 
 from ..approvals import MAX_VALUE, Decision, Field
 from ..items import Image
+from ..messages import DECLINED
 from ..policy import addresses, chats
 from ..policy.browser import open_action
 from ..policy.chats import user_driven
@@ -112,23 +113,23 @@ def remember(ctx: ToolContext, key: str) -> None:
 
 def blocked(why: str) -> ToolResult:
     """An action the policy blocks: the same words wherever it's blocked."""
-    return ToolResult(f"Blocked by sha's safety policy: {why}.", error=True)
+    return ToolResult(f"Blocked by sha's safety policy: {why}.", error=True, why=f"Blocked: {why}")
 
 
 def stopped(decision: Decision, then: str = "", declined: str = "") -> ToolResult:
     """A card the person said no to (or stopped): the same words for every kind of card. `declined`: what a
     card that isn't an action (a check the person does) says instead."""
     if decision.reason == "message":  # they wrote instead of answering: their message comes next
-        return ToolResult(f"{declined or STOPPED_FOR_MESSAGE} {MESSAGE_FOLLOWS}", error=True)
+        return ToolResult(f"{declined or STOPPED_FOR_MESSAGE} {MESSAGE_FOLLOWS}", error=True, why=DECLINED)
     if declined:
         text = declined + (f" They said: “{decision.note}”. Follow that." if decision.note else "")
-        return ToolResult(text, error=True)
+        return ToolResult(text, error=True, why=DECLINED)
     text = STOPPED
     if decision.note:
         text += f" They said: “{decision.note}”. Follow that."
     else:
         text += " " + (then or "Don't retry it unchanged; ask them how they'd like to go on.")
-    return ToolResult(text, error=True)
+    return ToolResult(text, error=True, why=DECLINED)
 
 
 async def ask(

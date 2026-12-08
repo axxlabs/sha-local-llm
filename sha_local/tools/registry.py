@@ -68,6 +68,9 @@ class ToolResult:
     url: str = ""
     # The outside content in it, part by part (SPEC 5.2.47): where the registry finds the addresses it shows.
     outside: list[Outside] = field(default_factory=list)
+    # Why it didn't work, when its text alone doesn't say it in a few words (a block, a declined card): its line's
+    # tip (messages.failure_why). Empty: taken from its text.
+    why: str = ""
 
 
 MAX_DID = 300  # characters of one line of a request's record
@@ -167,6 +170,7 @@ class Registry:
         result.text = neutralise(result.text)  # no harness marker comes from outside (SPEC §9.3)
         if ctx.task.secrets:
             result.text = redact(result.text, ctx.task.secrets)
+            result.why = redact(result.why, ctx.task.secrets)
             result.outside = [Outside(redact(o.text, ctx.task.secrets), o.base) for o in result.outside]
         if not result.error:
             # The one place that records shown addresses: from outside parts only (SPEC 5.2.27, 5.2.46-49)

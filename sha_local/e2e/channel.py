@@ -164,6 +164,11 @@ def clean_text(value: object, limit: int) -> str | None:
     return CONTROL.sub("", unicodedata.normalize("NFC", value))[:limit]
 
 
+def _failed(failed: bool, why: str) -> dict:
+    """An action line's outcome as its item has it: `failed`, and `why` for its tip (SPEC §6.5.18, §6.5.34)."""
+    return {"failed": True, **({"why": why} if why else {})} if failed else {}
+
+
 def load_or_create_identity(vault, path: Path) -> crypto.ComputerIdentity:
     """The computer's end-to-end identity, encrypted at rest (SPEC §3.8.17-31)."""
     raw = vault.read(path)
@@ -253,20 +258,23 @@ class Channel:
             item["image"] = image.to_dict()
         await self.publish(account, item, notify=True)
 
-    async def act(self, account: Account, text: str, line: str = "", under: str = "", failed: bool = False) -> None:
+    async def act(
+        self, account: Account, text: str, line: str = "", under: str = "", failed: bool = False, why: str = ""
+    ) -> None:
         """One thing a request did, as it happened (SPEC §7.4.34-36): a chat item of its own, where it
         happened among the messages and cards, written by the code from the tool call, never by the model. `line`:
         its id, for `act_state` to update it; `under`: the line it's nested under (a `for_each` item's step);
-        `failed`: the call didn't work. Its text says so too (" (didn't work)"), for an app from before the flag."""
+        `failed`: the call didn't work. Its text says so too (" (didn't work)"), for an app from before the flag.
+        `why`: why it didn't work, in a few words, for the line's tip (SPEC §6.5.34)."""
         item = {"t": "act", "text": text, **({"id": line} if line else {}), **({"under": under} if under else {})}
-        await self.publish(account, {**item, **({"failed": True} if failed else {})})
+        await self.publish(account, {**item, **_failed(failed, why)})
 
-    async def act_state(self, account: Account, line: str, text: str, failed: bool = False) -> None:
+    async def act_state(self, account: Account, line: str, text: str, failed: bool = False, why: str = "") -> None:
         """A line's text, updated where it is (a `for_each`'s progress, then how it ended; SPEC §6.5 `act_state`):
         an item of its own, as a card's `approval_state`, that an app from before neither draws nor needs."""
         topic = topics.TOPIC.get()
         item = {"t": "act_state", "id": line, "text": text, **({"topic": topic} if topic else {})}
-        await self.publish(account, {**item, **({"failed": True} if failed else {})})
+        await self.publish(account, {**item, **_failed(failed, why)})
 
     async def note(self, account: Account, text: str) -> None:
         """The harness telling the person something about the topic (SPEC §4.1, §6.5 `note`), in the topic it's
