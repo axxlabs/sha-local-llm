@@ -22,6 +22,7 @@ from .test_channel import Rig
 
 RULE = "As an assistant, you should show me each draft and ask before sending it."
 WAKE_RULE = "On a check, never ask: note what's unclear in the report."
+WRAPPED, WAKE_WRAPPED = (f"<preferences>\n{t}\n</preferences>" for t in (RULE, WAKE_RULE))
 ASK = "Book a table for Friday."
 
 
@@ -36,7 +37,10 @@ def test_a_new_topic_s_first_message_starts_with_it_with_no_marker_and_none_adds
     assert plain[-1]["content"] == ASK  # no text: the message as typed
     fe.set_rules(RULE)
     sent = build(fe)
-    assert sent[-1]["content"] == RULE + "\n\n" + ASK  # the text, a blank line, the request: nothing else
+    assert sent[-1]["content"] == (  # the text in its tags, a blank line, the request: nothing else
+        "<preferences>\nAs an assistant, you should show me each draft and ask before sending it.\n</preferences>"
+        "\n\nBook a table for Friday."
+    )
     assert sent[:-1] == plain[:-1]  # the system message, the <context> block: as before
     assert sent[0]["content"] == context.system_prompt()
     every = str(sent)
@@ -60,7 +64,7 @@ def test_a_message_with_a_photo_starts_with_the_text_too(accounts):
     fe.set_rules(RULE)
     photo = [{"type": "text", "text": ASK}, {"type": "image_url", "image_url": {"url": "data:"}}]
     [first] = context.with_custom(fe.rules, [{"role": "user", "content": photo}])
-    assert first["content"] == [{"type": "text", "text": RULE + "\n\n"}, *photo]
+    assert first["content"] == [{"type": "text", "text": WRAPPED + "\n\n"}, *photo]
 
 
 def test_the_rules_are_kept_encrypted_and_load_again(tmp_path):
@@ -88,7 +92,7 @@ def test_the_context_bar_counts_the_text_in_this_message(accounts):
     assert "rules" not in kinds and kinds[0] == "system" and kinds[-1] == "request"
     record = context.prompt_record(msgs, 1, [])["messages"]
     assert record[0]["chars"] == len(context.system_prompt())
-    assert record[-1]["label"] == "This message" and record[-1]["text"] == RULE + "\n\n" + ASK
+    assert record[-1]["label"] == "This message" and record[-1]["text"] == WRAPPED + "\n\n" + ASK
 
 
 def mine(request: dict) -> list[str]:
@@ -109,9 +113,9 @@ async def test_once_at_the_top_of_the_topic_and_a_follow_up_is_only_what_was_typ
         await say(agent, text)
         await settle(agent)
     first, second, third = (r["messages"] for r in llm.requests)
-    assert first[3]["content"] == RULE + "\n\n" + ASK  # the topic's first message opens with it
+    assert first[3]["content"] == WRAPPED + "\n\n" + ASK  # the topic's first message opens with it
     for sent, typed in ((second, "make it 8pm"), (third, "send it")):
-        assert sent[3]["content"] == RULE + "\n\n" + ASK  # still there, on the first turn
+        assert sent[3]["content"] == WRAPPED + "\n\n" + ASK  # still there, on the first turn
         assert sent[-1] == {"role": "user", "content": typed}  # the newest message: only what was typed
         assert str(sent).count(RULE) == 1
     assert second[: len(first)] == first and third[: len(second)] == second  # each prompt starts as the last one did
@@ -120,6 +124,8 @@ async def test_once_at_the_top_of_the_topic_and_a_follow_up_is_only_what_was_typ
     assert [e["text"] for e in log if e["kind"] == "user"] == [ASK, "make it 8pm", "send it"]  # as typed
     assert {e["kind"] for e in log if RULE in str(e)} == {"prompt"}  # only the record of what the model was sent
     assert RULE not in str(chat.sent) and RULE not in str(fe.load_context())
+    assert "<preferences>" not in str([e for e in log if e["kind"] != "prompt"]) + str(chat.sent)
+    assert fe.rules == RULE  # the saved text: as typed, no tags
 
 
 def turns_of(fe, n: int, count: int) -> None:
@@ -134,7 +140,7 @@ def test_after_a_cut_it_is_still_once_at_the_top(accounts):
     turns_of(fe, n, 40)
     sent = context.build(fe, [{"role": "user", "content": "send it"}], "Europe/London", "Home", topic=n, window=20000)
     assert "earlier messages of this topic aren't shown here" in str(sent)  # cut
-    assert sent[3]["content"].startswith(RULE + "\n\nquestion 0 ")  # the first exchange is never cut
+    assert sent[3]["content"].startswith(WRAPPED + "\n\nquestion 0 ")  # the first exchange is never cut
     assert str(sent).count(RULE) == 1 and sent[-1]["content"].endswith("send it")
     assert not sent[-1]["content"].startswith(RULE)
 
@@ -149,7 +155,7 @@ def test_the_text_as_saved_now_and_none_adds_nothing(accounts):
 
     plain = sent()
     fe.set_rules(RULE)
-    assert sent()[3]["content"] == RULE + "\n\n" + plain[3]["content"]
+    assert sent()[3]["content"] == WRAPPED + "\n\n" + plain[3]["content"]
     record = context.prompt_record(sent(), 1, [])["messages"]
     assert record[-1] == {"label": "This message", "text": "go", "chars": 2}  # only what was typed
     assert [p["label"][:9] for p in record if RULE in p["text"]] == ["The topic"]  # counted with the first turn
@@ -162,7 +168,7 @@ def test_the_text_as_saved_now_and_none_adds_nothing(accounts):
 def test_an_empty_first_message_is_the_text_alone(accounts):
     fe = person(accounts)
     fe.set_rules(RULE)
-    assert context.with_custom(fe.rules, [{"role": "user", "content": ""}]) == [{"role": "user", "content": RULE}]
+    assert context.with_custom(fe.rules, [{"role": "user", "content": ""}]) == [{"role": "user", "content": WRAPPED}]
 
 
 async def test_a_sub_task_has_neither_text(agent, llm, chat, accounts, registry):
@@ -192,11 +198,11 @@ async def test_a_wakeup_has_wakeups_and_the_topic_s_run_your_prompt(runner, agen
     await runner.tick()
     await settle(agent)
     wake, *legs = (r["messages"] for r in llm.requests)
-    assert wake[3]["content"].startswith(WAKE_RULE + "\n\n[This topic woke up on its own")
+    assert wake[3]["content"].startswith(WAKE_WRAPPED + "\n\n[This topic woke up on its own")
     assert str(wake).count(WAKE_RULE) == 1 and RULE not in str(wake)
     assert legs
     for leg in legs:  # the topic's run on the wakeup's report: Your Prompt at the top of the topic, once
-        assert leg[3]["content"] == RULE + "\n\nTell me when Sam answers about Saturday"
+        assert leg[3]["content"] == WRAPPED + "\n\nTell me when Sam answers about Saturday"
         assert str(leg).count(RULE) == 1 and WAKE_RULE not in str(leg)
     newest = legs[0][-1]["content"]
     assert newest.startswith("[") and not newest.startswith(RULE)  # sha's own words, untouched

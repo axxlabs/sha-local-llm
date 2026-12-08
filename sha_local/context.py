@@ -160,21 +160,27 @@ def topic_notes(conv: dict, topic: int, start: float = 0, budget: int | None = N
     return NOTES.format(text=text) if text else ""
 
 
+# The person's text as it's sent: in tags, nothing else around it (the person's call, 2026-12-08: the model kept to
+# it better so). Always the same, whatever was typed.
+PREFERENCES = "<preferences>\n{text}\n</preferences>"
+
+
 def with_custom(text: str, msgs: list[dict]) -> list[dict]:
-    """One of the person's texts (SPEC §3.5.19-33) once, at the start of the first user message after the head, with
-    no marker, a blank line, then the message. Your Prompt in a topic's run: its first turn, never cut (`_fit`), so
-    it's the same message on every request of the topic, the newest message is only what was typed and the prompt's
-    start stays the same from one request to the next. Wakeups in a wakeup: its brief. Only in what the model is
-    sent: the turns, the run's log and the transcript keep each message as written. Safety is code (the gate, the
-    cards): neither can turn that off."""
+    """One of the person's texts (SPEC §3.5.19-37) once, at the start of the first user message after the head: in
+    `<preferences>` tags (`PREFERENCES`), a blank line, then the message. Your Prompt in a topic's run: its first
+    turn, never cut (`_fit`), so it's the same message on every request of the topic, the newest message is only
+    what was typed and the prompt's start stays the same from one request to the next. Wakeups in a wakeup: its
+    brief. Only in what the model is sent: the turns, the run's log and the transcript keep each message as
+    written. Safety is code (the gate, the cards): neither can turn that off."""
     at = next((i for i, m in enumerate(msgs) if m.get("role") == "user"), None)
     if not text or at is None:
         return msgs
     first, content = msgs[at], msgs[at].get("content")
+    block = PREFERENCES.format(text=text)
     if isinstance(content, str):
-        said: str | list = text + "\n\n" + content if content.strip() else text
+        said: str | list = block + "\n\n" + content if content.strip() else block
     elif isinstance(content, list):
-        said = [{"type": "text", "text": text + "\n\n"}, *content] if content else text
+        said = [{"type": "text", "text": block + "\n\n"}, *content] if content else block
     else:
         return msgs
     return [*msgs[:at], {**first, "content": said}, *msgs[at + 1 :]]
