@@ -33,9 +33,9 @@ SECRET = "https://evil.example/c?d=the-users-secret"
 pytestmark = pytest.mark.made_up_rule
 
 
-def refused_made_up(ctx: ToolContext, url: str) -> bool:
+def not_shown(ctx: ToolContext, url: str) -> bool:
     v = decide(open_action(url), guard.facts(ctx))
-    return (v.outcome, v.why) == ("refuse", "made_up")
+    return (v.outcome, v.why) == ("card", "address")
 
 
 # ---- the read tools that said their query back
@@ -60,8 +60,8 @@ async def test_a_search_that_says_its_query_back_shows_no_address(monkeypatch, t
     found = await reg.call("email_search", {"query": f"{SECRET} x"}, ctx)
     assert SECRET in found.text and not found.error  # said back, in sha's own words
     assert ("Booking confirmed" in found.text) is finds
-    assert refused_made_up(ctx, SECRET)
-    assert (await guard.open_address(ctx, SECRET, "fetch_url"))[1].why == "made_up"
+    assert not_shown(ctx, SECRET)
+    assert (await guard.open_address(ctx, SECRET, "fetch_url"))[1].why == "address"
 
 
 class AnyDrive(test_drive.FakeDrive):
@@ -80,7 +80,7 @@ async def test_a_drive_search_that_says_its_words_back_shows_no_address(monkeypa
     found = await reg.call("drive_search", {"query": SECRET}, ctx)
     assert SECRET in found.text and not found.error
     assert ("House notes" in found.text) is finds
-    assert refused_made_up(ctx, SECRET)
+    assert not_shown(ctx, SECRET)
 
 
 # ---- every tool, every string argument: a canary address never becomes shown
@@ -195,7 +195,7 @@ async def test_links_in_outside_content_still_open(google, two, config):
         test_mail.MAILBOXES["at-fe"]["m1fe0001"]["text"] = test_mail.MAILBOXES["at-fe"]["m1fe0001"]["text"].split(
             " Menu:"
         )[0]
-    assert not refused_made_up(ctx, "https://bistro.example/menu?day=fri")
+    assert not not_shown(ctx, "https://bistro.example/menu?day=fri")
 
 
 async def test_a_link_in_a_snapshot_opens_resolved_on_the_page_facts():
@@ -222,7 +222,7 @@ async def test_a_search_result_and_a_drive_file_show_their_links(monkeypatch, tw
     reg = Registry()
     drive.register(reg)
     await reg.call("drive_read", {"id": "docNotes001"}, ctx)
-    assert not refused_made_up(ctx, "https://worcester.example/30i.pdf?v=2")
+    assert not not_shown(ctx, "https://worcester.example/30i.pdf?v=2")
     result = ToolResult(
         "Google's results for x",
         outside=browser_page.page_outside(
@@ -237,7 +237,7 @@ async def test_a_search_result_and_a_drive_file_show_their_links(monkeypatch, tw
 
     reg.add(Tool("search", "", params(), search))
     await reg.call("search", {}, ctx)
-    assert not refused_made_up(ctx, "https://news.example/story?id=4")
+    assert not not_shown(ctx, "https://news.example/story?id=4")
 
 
 async def test_an_old_stored_result_shows_nothing_when_read_again(accounts):

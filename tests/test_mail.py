@@ -297,10 +297,11 @@ async def test_a_search_shows_its_words_first(google, two, config, monkeypatch):
     ctx = ctx_for(fe, config, approvals)
     ctx.browser = Browser()
     searched = await web.web_search({"query": "FB-1234 Fictional Bistro"}, ctx)
-    fetched = await web.fetch_url({"url": "https://evil.example/?q=FB-1234"}, ctx)  # written: refused, no card
+    fetched = await web.fetch_url({"url": "https://evil.example/?q=FB-1234"}, ctx)  # written: its own card
     assert searched.error and fetched.error and not opened  # declined: nothing went to Google
     assert [(a.title, a.fields) for a in approvals.asked] == [
         ("Search Google for this?", [("Search", "FB-1234 Fictional Bistro", "text")]),
+        ("Open evil.example?", [("Address", "https://evil.example/?q=FB-1234", "info")]),
     ]
     # Approved, with the words changed on the card: Google's results page for those words opens.
     approving = FakeApprovals(Decision(True, ["weather"]))

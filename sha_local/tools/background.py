@@ -362,8 +362,9 @@ TASK_TITLE = "Check on its own?"
 FIELDS = ("Waiting for", "How to check", "When", "Done when")
 
 
-def _build(ctx: ToolContext, old: dict, model_prompt: str):
-    """The card's values -> the schedule that runs (SPEC §5.1.11): what the card shows is what's kept."""
+def _build(ctx: ToolContext, old: dict):
+    """The card's values -> the schedule that runs (SPEC §5.1.11): what the card shows is what's kept, and the
+    addresses of its prompt are approved for every run of the topic (SPEC §4.1.55)."""
     tz = dates.tz(ctx)
 
     def build(values: list[str]) -> guard.Outgoing | str:
@@ -378,6 +379,7 @@ def _build(ctx: ToolContext, old: dict, model_prompt: str):
             "title": title,
             "prompt": prompt,
             "done_when": ends,
+            "addresses": _urls(prompt),
             **schedule,
             **({"tz": ctx.config.timezone} if schedule.get("at") else {}),
             "created": int(now),
@@ -387,11 +389,7 @@ def _build(ctx: ToolContext, old: dict, model_prompt: str):
         s["next"] = next_check(s, now)
         if s["next"] is None:
             return "Not deferred: its time has passed. Ask the person."
-        mine = set(_urls(model_prompt))  # checked before the card; any other address the person typed
-        return guard.Outgoing(
-            values=(title, prompt, checks_line(s), ends),
-            data=(s, [u for u in _urls(prompt) if u not in mine]),
-        )
+        return guard.Outgoing(values=(title, prompt, checks_line(s), ends), data=s)
 
     return build
 
@@ -411,30 +409,20 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
     if len(others) >= MAX_SCHEDULED:
         return ToolResult(f"Not deferred: {MAX_SCHEDULED} topics already wake up on their own.", error=True)
     title, prompt, schedule, ends = got
-    # Its wakeups open only addresses the topic was shown (SPEC §5.2.24-32; the topic's grants are
-    # theirs too): one written from memory would be opened by every wakeup (seen: a tracking address, a 404, the
-    # task ended).
-    made_up = [u for u in _urls(prompt) if addresses.made_up(u, ctx.task.seen_urls)]
-    if made_up:
-        return ToolResult(
-            f"Not deferred: {', '.join(made_up)} isn't in anything you read in this topic or the user sent, so you "
-            "put it together yourself, and such addresses are usually wrong. Write the site's name instead (like "
-            "fedex.com) and how to find the page there (its tracking box, with the number), then call "
-            "create_scheduled_topic again.",
-            error=True,
-        )
+    for url in _urls(prompt):  # one nothing showed asks now, on its own card (SPEC §5.2.29)
+        if refused := (await guard.open_address(ctx, url, "create_scheduled_topic", later=True))[2]:
+            return refused
     # Called again in a topic that checks: a rewrite, through the same card. Its count and start carry on.
     old = schedule_of(ctx.account, n) or {}
     values = (title, prompt, checks_line(schedule), ends)
     fields = [
         Field(label, v, "longtext" if label == FIELDS[1] else "text") for label, v in zip(FIELDS, values, strict=True)
     ]
-    decision, refused = await guard.send(ctx, "task", TASK_TITLE, fields, build=_build(ctx, old, prompt))
+    decision, refused = await guard.send(ctx, "task", TASK_TITLE, fields, build=_build(ctx, old))
     if refused:
         return refused
-    s, typed = decision.built
-    if typed:  # the person's own words on the card: its addresses are theirs (kept with the run's grants)
-        addresses.remember(ctx.task.seen_urls, " ".join(typed))
+    s = decision.built
+    addresses.remember(ctx.task.seen_urls, " ".join(s["addresses"]))  # approved: shown now, as in every later run
     # A new schedule: an ended one's done or failed is old news; a wait on the person stays.
     topics.update(
         ctx.account,
@@ -682,7 +670,8 @@ def edit(account: Account, n: int, changes: dict) -> str:
         new["prompt"] = _prompt(changes["prompt"])
         if not new["prompt"]:
             return "how it checks can't be empty"
-        grants.show(account, n, _urls(new["prompt"]))  # the person's own words: its addresses are theirs
+        new["addresses"] = _urls(new["prompt"])  # the person's own words: its addresses are theirs
+        grants.show(account, n, new["addresses"])
     if "done_when" in changes:
         new["done_when"] = _done_when(changes["done_when"])
         if not new["done_when"]:

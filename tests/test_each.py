@@ -203,13 +203,12 @@ def address_ctx():
 
 
 @pytest.mark.made_up_rule
-async def test_an_address_no_page_showed_refuses_the_call_before_any_item():
+async def test_an_address_no_page_showed_starts_its_item_which_asks_at_its_open():
+    """SPEC §5.2.29: no refusal before the items; the item's open shows the "Open site?" card (test_grants.py)."""
     ctx, started = address_ctx()
     given = ["https://shop.example/order/8", "https://shop.example/order/7?wrint=felipe"]
-    refused = await each.for_each({"items": given, "instruction": "x"}, ctx)
-    assert refused.error and started == []
-    assert "https://shop.example/order/8\n" in refused.text and "wrint=felipe" in refused.text
-    assert "link refs" in refused.text and "you" not in refused.text.lower()
+    assert not (await each.for_each({"items": given, "instruction": "x"}, ctx)).error
+    assert started == [given]
 
 
 @pytest.mark.made_up_rule

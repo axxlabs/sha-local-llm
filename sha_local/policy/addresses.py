@@ -11,7 +11,7 @@ results page is a search, not an open.
 from __future__ import annotations
 
 import re
-from urllib.parse import parse_qsl, unquote_plus, urljoin, urlsplit
+from urllib.parse import parse_qsl, unquote_plus, urlencode, urljoin, urlsplit
 
 from .urls import site_of
 
@@ -57,6 +57,15 @@ def key(url: str) -> tuple | None:
         tuple(sorted(parse_qsl(p.query, keep_blank_values=True))),
         tuple(sorted(parse_qsl(p.fragment, keep_blank_values=True))),
     )
+
+
+def canon(url: str) -> str:
+    """An address as one string, the same however it's written (`key`): what an "always" tick on its card keeps."""
+    k = key(url)
+    if k is None:
+        return ""
+    host, path, query, fragment = k
+    return host + path + (f"?{urlencode(query)}" if query else "") + (f"#{urlencode(fragment)}" if fragment else "")
 
 
 class Seen(set):

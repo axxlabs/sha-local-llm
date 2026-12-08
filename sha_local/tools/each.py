@@ -68,13 +68,9 @@ async def for_each(args: dict, ctx: ToolContext) -> ToolResult:
                 return ToolResult(f"No link {by_ref.group(1)} on the page in view. Give its address.", error=True)
             items[n] = address or item
     # An address copied from the view, shortened, is the one the page had (as `open_address` reads it). One no page
-    # showed would be blocked at the item's first step (SPEC §5.2.24-32): the call is refused whole,
-    # before any item starts (seen: order addresses written without their query).
+    # showed asks at the item's first open (SPEC §5.2.29).
     items = [ctx.task.short_urls.get(item, item) for item in items]
     items = [addresses.shown_for(item, ctx.task.seen_urls) or item for item in items]  # as the gate opens it
-    if unseen := [item for item in items if addresses.made_up(item, ctx.task.seen_urls)]:
-        listed = "\n".join(unseen)
-        return ToolResult(f"Not started. Addresses no page showed:\n{listed}\nGive their link refs (e12).", error=True)
     return await ctx.each(items, instruction)
 
 

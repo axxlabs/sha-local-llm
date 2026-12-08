@@ -20,7 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
-from ..approvals import Decision, Field
+from ..approvals import MAX_VALUE, Decision, Field
 from ..items import Image
 from ..policy import addresses, chats
 from ..policy.browser import open_action
@@ -56,7 +56,15 @@ def allow_key(action: Action) -> str:
         return "search"
     if action.what == "search_box":
         return f"search_box:{action.site}"
+    if action.kind == "open" and action.what == "address":  # this address only, never its site
+        return f"address:{addresses.canon(action.url)}"
     return f"{action.kind}:{action.site}" if action.site else action.kind
+
+
+def decided(action: Action, verdict: Verdict) -> Action:
+    """The action as the gate decided it: an open of an address nothing showed is its own kind of open, with its
+    own key and the trust a private write needs."""
+    return replace(action, what="address") if verdict.why == "address" else action
 
 
 def check(ctx: ToolContext, action: Action, tool: str, card: bool = False) -> Verdict:
@@ -67,6 +75,7 @@ def check(ctx: ToolContext, action: Action, tool: str, card: bool = False) -> Ve
     verdict = decide(action, facts(ctx))
     if verdict.outcome != "card":
         return verdict
+    action = decided(action, verdict)
     places = trust.dests(action)
     if ctx.account is not None and places:
         trust.seen(ctx.account, places)
@@ -225,46 +234,47 @@ async def send(
         return decision, None
 
 
-async def open_address(ctx: ToolContext, url: str, tool: str) -> tuple[str, Verdict, ToolResult | None]:
+async def open_address(
+    ctx: ToolContext, url: str, tool: str, later: bool = False
+) -> tuple[str, Verdict, ToolResult | None]:
     """Opening an address, in the browser or by fetch_url, through the gate (SPEC §5.2.24-32): the gate's verdict,
-    and the result to return instead when it doesn't open."""
+    and the result to return instead when it doesn't open. `later`: an address written now for a later run (a
+    schedule's prompt): only one nothing showed asks now; a home page asks when it opens."""
     url = ctx.task.short_urls.get(url, url)  # copied from the view, shortened: the address the page had
     action = open_action(url)
+    if later and decide(action, facts(ctx)).why == "open":
+        return url, Verdict("run"), None
     verdict = check(ctx, action, tool)
     if verdict.outcome == "block":
         return url, verdict, blocked(verdict.why)
     if verdict.url:  # a bare address of a page shown with its query: the shown one opens (SPEC §5.2.24-32)
         return verdict.url, verdict, None
     if verdict.outcome == "refuse":
-        return url, verdict, ToolResult(made_up(url) if verdict.why == "made_up" else SEARCH_INSTEAD, error=True)
+        return url, verdict, ToolResult(SEARCH_INSTEAD, error=True)
     if verdict.outcome == "card":
+        if len(url) > MAX_VALUE:  # a card shows the whole address, or none
+            return url, verdict, ToolResult(TOO_LONG, error=True)
+        action = decided(action, verdict)
         title, fields = f"Open {action.site}?", [Field("Address", url, "info")]
         why = explain(verdict.why, action.site)
-        allow = allow_key(action)  # the site, for the rest of the topic
-        _, refused = await ask(ctx, "action", title, fields, why=why, allow=allow, allow_for=action.site)
+        covers = THIS_ADDRESS if action.what == "address" else action.site  # named on the tick
+        _, refused = await ask(ctx, "action", title, fields, why=why, allow=allow_key(action), allow_for=covers)
         if refused:
             return url, verdict, refused
     return url, verdict, None
 
 
 SEARCH_INSTEAD = "Not opened: that's a search engine's results page. Search with web_search instead."
-
-
-def made_up(url: str) -> str:
-    home = addresses.home(url)
-    return (
-        f"URL blocked: {url} wasn't seen previously. Please navigate: open a link on a page you read by its ref "
-        f"(e12), or the site's home page, {home}, and its links."
-    )
+TOO_LONG = f"Not opened: address over {MAX_VALUE:,} characters."
+THIS_ADDRESS = "this address"
 
 
 def opened(ctx: ToolContext, url: str) -> None:
-    """An address that was opened (it ran, or the person approved it): its site counts as opened in the topic and
-    the address as shown, so neither asks again (SPEC §5.2)."""
+    """An address that was opened (it ran, or the person approved it): its host counts as opened in the topic, so
+    its home page doesn't ask again (SPEC §5.2). The address itself is shown only if something showed it: then it
+    is the newest. One the person approved with no tick asks again."""
     site, _ = check_url(url)
     if site:
         ctx.task.opened_hosts.add(host_of(url))
-    if isinstance(ctx.task.seen_urls, addresses.Seen):
+    if isinstance(ctx.task.seen_urls, addresses.Seen) and addresses.key(url) in ctx.task.seen_urls:
         ctx.task.seen_urls.note(url)
-    elif k := addresses.key(url):
-        ctx.task.seen_urls.add(k)

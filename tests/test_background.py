@@ -318,10 +318,23 @@ async def test_something_at_a_time_of_day_wakes_then_every_day(runner, agent, ll
     assert (when.hour, when.minute) == (8, 0)
 
 
+async def answer_cards(agent, chat, account, *decisions: str) -> list:
+    """Answer the cards the running task shows, in order, each with its decision."""
+    cards: list = []
+    deadline = time.monotonic() + 3
+    while len(cards) < len(decisions) and time.monotonic() < deadline:
+        for m in [m for m in chat.sent if m.card and m not in cards]:
+            await agent.approval_reply(account, m.card["id"], decisions[len(cards)])
+            cards.append(m)
+        await asyncio.sleep(0.01)
+    await settle(agent)
+    return cards
+
+
 @pytest.mark.made_up_rule
-async def test_a_deferral_never_keeps_an_address_the_model_made_up(runner, agent, llm, chat, accounts):
-    """SPEC §5.2.24-32: an address in a deferral's instructions must be one the request was shown or
-    the person sent; its wakeups may open only those (seen: a tracking address from memory, a 404, it ended)."""
+async def test_a_deferral_asks_for_an_address_nothing_showed(runner, agent, llm, chat, accounts):
+    """SPEC §4.1.9, §4.1.55: an address in a deferral's prompt that nothing showed gets the "Open site?" card
+    first; declined, nothing is kept. The approved schedule keeps the addresses of its prompt."""
     fe = person(accounts)
     guessed = "https://www.fedex.com/en-gb/tracking?track-numbers=385413566727"
     sent = "https://parcel.example/t/AB123"
@@ -335,12 +348,13 @@ async def test_a_deferral_never_keeps_an_address_the_model_made_up(runner, agent
         )
     llm.answer("Watching it.")
     await agent.inbound(fe, f"tell me when {sent} says delivered")
-    await approved(agent, chat, fe)
+    first, second = await answer_cards(agent, chat, fe, "decline", "approve")
+    assert first.card["title"] == "Open fedex.com?" and first.card["fields"][0]["value"] == guessed
+    assert first.card["always_for"] == guard.THIS_ADDRESS and second.card["kind"] == "task"
     refused = [m["content"] for m in llm.requests[-1]["messages"] if m.get("role") == "tool"][-2]
-    assert refused.startswith(f"Not deferred: {guessed} isn't in anything you read")
+    assert refused.startswith(guard.STOPPED)
     [entry] = [e for e in topics.all_topics(fe) if e.get("schedule")]
-    # no list of its own: the wakeups have what the topic was shown (grants.py), the person's link among it
-    assert sent in entry["schedule"]["prompt"] and "links" not in entry["schedule"]
+    assert entry["schedule"]["addresses"] == [sent]
     assert addresses.key(sent) in grants.load(fe, entry["n"]).seen_urls
 
 

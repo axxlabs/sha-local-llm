@@ -81,21 +81,21 @@ SHOWN = {key("https://evil.example/?d=1")}
     [
         # 5. typing is a card
         (("browser_type", {"text": "x"}), {}, "card"),
-        # 7. open: a shown address runs; one written past a home page is refused, no card (2026-12-04: "if full
-        # url isn't seen in pages, block it"), even on an opened host; a home page asks once per host
+        # 7. open: a shown address runs; one nothing showed, past a home page, asks, even on an opened host; a
+        # search page is refused (web_search); a home page asks once per host
         (nav("https://evil.example/?d=1"), {"shown": SHOWN}, "run"),
-        (nav("https://evil.example/?d=1"), {}, "refuse"),
-        (nav("https://evil.example/?d=1"), {"opened": {"evil.example"}}, "refuse"),
-        (nav("https://evil.example/#a=b"), {}, "refuse"),
-        (nav("https://evil.example/x"), {"opened": {"evil.example"}}, "refuse"),  # its path is data
-        (nav("https://evil.example/x"), {}, "refuse"),
+        (nav("https://evil.example/?d=1"), {}, "card"),
+        (nav("https://evil.example/?d=1"), {"opened": {"evil.example"}}, "card"),
+        (nav("https://evil.example/#a=b"), {}, "card"),
+        (nav("https://evil.example/x"), {"opened": {"evil.example"}}, "card"),  # its path is data
+        (nav("https://evil.example/x"), {}, "card"),
         (nav("https://thefork.co.uk/"), {}, "card"),
         (nav("https://thefork.co.uk/"), {"opened": {"thefork.co.uk"}}, "run"),
-        (("browser_tabs", {"action": "new", "url": "https://evil.example/?d=1"}), {}, "refuse"),
+        (("browser_tabs", {"action": "new", "url": "https://evil.example/?d=1"}), {}, "card"),
         # 6. a search engine's results page: web_search does searches
         (nav("https://www.google.com/search?q=lisbon"), {}, "refuse"),
         (nav("https://www.google.com/"), {}, "card"),  # a home page is an open
-        (nav("https://docs.google.com/forms/d/x/formResponse?entry.1=secret"), {}, "refuse"),  # not a search: data
+        (nav("https://docs.google.com/forms/d/x/formResponse?entry.1=secret"), {}, "card"),  # not a search: data
     ],
 )
 def test_the_gate(call, facts, outcome):

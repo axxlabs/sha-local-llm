@@ -9,7 +9,8 @@ them as the request that set it up did. One file per topic in the account's encr
     grants/<topic>.json: {"allowed": [key…], "shown": [address…], "short": {as read: as the page had it},
                           "opened": [host…]}
 
-`shown` is in the order the addresses were shown, the newest last; each list keeps its newest. "Always allow"
+`shown` is in the order the addresses were shown and `opened` in the order the hosts were opened, the newest last;
+each list keeps its newest. "Always allow"
 never lapses: it goes with the topic (Delete topic, Clear history). Loaded when a run starts, saved when it
 ends and at each "always" tick. This module is the only reader and writer of the files. Sign-in values are never
 here: they stay in memory, for one request or wakeup (SPEC §5.8).
@@ -23,7 +24,7 @@ from pathlib import Path
 
 from . import topics
 from .policy import addresses
-from .tools.scopes import Grants
+from .tools.scopes import Grants, Hosts
 
 DIR = "grants"
 MAX_SHOWN = 5_000  # addresses kept per topic, the newest
@@ -46,7 +47,9 @@ def load(account, topic: int) -> Grants:
     if (held := _LIVE.get((account.id, topic))) is not None:
         return held
     data = account.vault.read_json(path(account, topic), None) or {}
-    grants = Grants(allowed={str(k) for k in data.get("allowed") or []}, opened_hosts=set(data.get("opened") or []))
+    grants = Grants(allowed={str(k) for k in data.get("allowed") or []})
+    for host in data.get("opened") or []:  # in the order opened, the newest last
+        grants.opened_hosts.add(str(host))
     for url in data.get("shown") or []:
         grants.seen_urls.note(str(url))
     grants.short_urls.update(data.get("short") or {})
@@ -60,11 +63,13 @@ def save(account, topic: int, grants: Grants) -> None:
         return
     seen = grants.seen_urls
     shown = list(seen.urls.values())[-MAX_SHOWN:] if isinstance(seen, addresses.Seen) else []
+    hosts = grants.opened_hosts
+    opened = hosts.newest(MAX_OPENED) if isinstance(hosts, Hosts) else sorted(hosts)
     data = {
         "allowed": sorted(grants.allowed),
         "shown": shown,
         "short": dict(list(grants.short_urls.items())[-MAX_SHORT:]),
-        "opened": sorted(grants.opened_hosts)[:MAX_OPENED],
+        "opened": opened[-MAX_OPENED:],
     }
     file = path(account, topic)
     if not any(data.values()) and not file.exists():

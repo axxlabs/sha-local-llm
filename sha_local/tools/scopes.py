@@ -58,6 +58,23 @@ class Page:
     banners_tried: set[tuple[str, str]] = field(default_factory=set)  # cookie banners closed: (page, button)
 
 
+class Hosts(set):
+    """Hosts opened in a topic, and the order they were last opened in, the newest last (`order`: what's kept,
+    grants.py)."""
+
+    def __init__(self, *args) -> None:
+        super().__init__(*args)
+        self.order: dict[str, None] = dict.fromkeys(self)
+
+    def add(self, host: str) -> None:
+        super().add(host)
+        self.order.pop(host, None)
+        self.order[host] = None
+
+    def newest(self, n: int) -> list[str]:
+        return [h for h in self.order if h in self][-n:]
+
+
 @dataclass
 class Grants:
     """What a topic may do without asking (SPEC §5.2, §5.3): the same in its requests, its scheduled runs and their
@@ -73,7 +90,7 @@ class Grants:
     short_urls: dict[str, str] = field(default_factory=dict)
     # hosts opened in the topic, "www." left off (SPEC §5.2): per host, so one opened page on a shared host
     # (a.github.io) or one of Google's doesn't vouch for every other one there
-    opened_hosts: set[str] = field(default_factory=set)
+    opened_hosts: set[str] = field(default_factory=Hosts)
 
 
 @dataclass

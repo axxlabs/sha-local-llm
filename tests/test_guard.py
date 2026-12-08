@@ -120,7 +120,7 @@ async def test_security_can_open_any_site_to_read_without_asking(accounts):
     c.account = acct
     _, verdict, refused = await guard.open_address(c, "https://www.another-example.com/", "fetch_url")
     assert refused is None and verdict.outcome == "run" and verdict.why == "open_any" and c.approvals.asked == []
-    # Extra host labels sha wrote can carry data: the switch doesn't cover them (a path it wrote is refused anyway)
+    # Extra host labels or a path sha wrote can carry data: the switch doesn't cover them
     for url in ("https://d4t4.another-example.org/", "https://x.github.io/"):
         c = ctx(Decision(False, []))
         c.account = acct
@@ -129,7 +129,7 @@ async def test_security_can_open_any_site_to_read_without_asking(accounts):
     c = ctx(Decision(False, []))
     c.account = acct
     _, verdict, refused = await guard.open_address(c, "https://another-example.net/d4t4", "fetch_url")
-    assert verdict.outcome == "refuse" and refused.error and c.approvals.asked == []
+    assert verdict.why == "address" and refused.error and len(c.approvals.asked) == 1
     c = ctx(Decision(True, ["x"]))
     c.account = acct
     made_up = Action("open", site="example.org", url="https://example.org/find?name=Ana")

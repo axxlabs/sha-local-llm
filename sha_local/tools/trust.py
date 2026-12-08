@@ -61,8 +61,8 @@ def dests(action: Action) -> list[tuple[str, str]]:
         return [(f"chat:{action.site}:{who}", "message")] if who else []
     if user_driven(action.kind, action.site, action.what):
         return []
-    if action.kind == "open" and action.site:
-        return [(f"site:{action.host or action.site}", "read")]
+    if action.kind == "open" and action.site:  # an address nothing showed carries what sha wrote: a private write
+        return [(f"site:{action.host or action.site}", "write" if action.what == "address" else "read")]
     if action.kind in ("type", "other") and action.site:
         return [(f"site:{action.host or action.site}", "write")]
     if action.kind == "search":

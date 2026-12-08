@@ -917,9 +917,9 @@ class Agent:
         ctx = run.ctx
         if out is not None:
             out.append(run)
-        # A link the person sent is theirs, not the model's. A scheduled run's text is its schedule, which the
-        # model wrote, and its wakeup's words: neither shows an address (SPEC §5.2 "Made-up addresses"); both have
-        # what the topic was shown.
+        # A link the person sent is theirs, not the model's. A scheduled run's text is its schedule and its
+        # wakeup's words: neither shows an address (SPEC §5.2.27); both have what the topic was shown, the
+        # addresses its schedule's card or the person approved among them (`_spawn`).
         if not quiet:
             addresses.remember(ctx.task.seen_urls, text)
         if kind == "scheduled":  # its wakeup first; its first message is what the wakeup found (SPEC §4.1)
@@ -1019,7 +1019,10 @@ class Agent:
             page = getattr(browser, "page", None)  # the browser's own (SPEC §3.3): the same in every run
             # The topic's own, kept from run to run (grants.py): a scheduled run has what the topic was shown and
             # allowed
-            state = scopes.spawn(kind, page=page, grants=grants.load(account, topic), **given)
+            held = grants.load(account, topic)
+            schedule = (topics.get(account, topic) or {}).get("schedule") if topic else None
+            addresses.remember(held.seen_urls, " ".join((schedule or {}).get("addresses") or []))  # SPEC §4.1.55
+            state = scopes.spawn(kind, page=page, grants=held, **given)
         ctx = ToolContext(account, approvals, self.config, state, browser, send)
         depth = parent.depth + 1 if parent is not None else 0
         run = Run(account, ctx, prompt, tools, store, write, parent=parent, sub=sub, depth=depth)

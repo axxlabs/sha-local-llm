@@ -86,7 +86,7 @@ async def test_a_wakeup_has_what_its_topic_was_shown_opened_and_allowed_after_a_
     n = max(e["n"] for e in topics.all_topics(fe))
     kept = fe.vault.read_json(grants.path(fe, n))
     assert kept["allowed"] == ["open:parcel.example"] and kept["opened"] == ["parcel.example"]
-    assert kept["shown"] == [SHOWN, HOME]
+    assert kept["shown"] == [SHOWN]  # the home page it opened isn't shown: its host is opened
 
     restart()
     scheduled(fe, n)
@@ -95,19 +95,17 @@ async def test_a_wakeup_has_what_its_topic_was_shown_opened_and_allowed_after_a_
     llm.call("for_each", items=[SHOWN], instruction="Open it.")
     llm.call("open", url=SHOWN)
     llm.answer("opened")
-    llm.call("open", url=OTHER)  # never shown: the model put it together
     llm.answer("in transit")  # the wakeup's reply; its scheduled run reports it
     llm.call("check_result", outcome="waiting", message="in transit")
     await wake(agent, runner)
     assert len([m for m in chat.sent if m.card]) == cards_before  # nobody was asked
-    first, wakeup, item, made_up = states[0], states[1], states[2], states[3]
+    first, wakeup, item = states[0], states[1], states[2]
     assert wakeup.grants is not first.grants and wakeup.kind == "wakeup"  # read from disk, not handed over
     assert wakeup.allowed == {"open:parcel.example"} and "parcel.example" in wakeup.opened_hosts
     assert addresses.key(SHOWN) in wakeup.seen_urls
-    assert item.grants is wakeup.grants and item.kind == "item" and made_up.grants is wakeup.grants
+    assert item.grants is wakeup.grants and item.kind == "item"
     opened = [e["result"] for e in fe.read_transcript() if e.get("kind") == "tool" and e.get("name") == "open"]
     assert opened[1] == f"opened {HOME} (run)" and opened[2] == f"opened {SHOWN} (run)"
-    assert opened[3].startswith(f"URL blocked: {OTHER} wasn't seen previously")
 
 
 @pytest.mark.made_up_rule
@@ -221,3 +219,168 @@ def test_shown_addresses_keep_the_newest(accounts, monkeypatch):
     assert addresses.made_up("https://a.example/p/0", seen) and not addresses.made_up("https://a.example/p/4", seen)
     addresses.remember(seen, "see https://a.example/p/9")  # never full: the oldest goes
     assert addresses.key("https://a.example/p/9") in seen and addresses.key("https://a.example/p/3") not in seen
+
+
+# ---- an address nothing showed: its card, the tick, the schedule's own addresses
+
+MESSAGING = "https://www.linkedin.com/messaging/"
+
+
+async def card_of(chat):
+    """The next card the person gets."""
+    m = await chat.next()
+    while not m.card:
+        m = await chat.next()
+    return m
+
+
+def opens(fe) -> list[str]:
+    return [e["result"] for e in fe.read_transcript() if e.get("kind") == "tool" and e.get("name") == "open"]
+
+
+@pytest.mark.made_up_rule
+@pytest.mark.open_rule
+async def test_a_schedules_own_address_opens_in_its_wakeup_after_its_grants_are_deleted(
+    rig, agent, llm, chat, accounts
+):
+    """Seen: a daily check's own address, /messaging/, was refused in its wakeup after the grants files were
+    deleted. The schedule keeps the addresses its card approved (SPEC §4.1.55, §5.2.55)."""
+    runner, _ = rig
+    fe = person(accounts)
+    n = topics.new(fe, title="LinkedIn")
+    scheduled(fe, n)
+    topics.update(fe, n, lambda e: {**e, "schedule": {**e["schedule"], "addresses": [MESSAGING]}})
+    grants.forget(fe, n)  # the grants file is gone
+    restart()
+    llm.call("open", url=MESSAGING)
+    llm.answer("no new messages")
+    llm.call("check_result", outcome="waiting", message="nothing new")
+    await wake(agent, runner)
+    assert not [m for m in chat.sent if m.card] and opens(fe) == [f"opened {MESSAGING} (run)"]
+
+
+@pytest.mark.made_up_rule
+@pytest.mark.open_rule
+async def test_a_schedule_with_no_addresses_asks_for_its_address_in_its_wakeup(rig, agent, llm, chat, accounts):
+    """A schedule from before the field shows nothing: the wakeup's open waits on the card (SPEC §4.1.57)."""
+    import asyncio
+
+    runner, _ = rig
+    fe = person(accounts)
+    n = topics.new(fe, title="LinkedIn")
+    scheduled(fe, n)
+    llm.call("open", url=MESSAGING)
+    llm.answer("no new messages")
+    llm.call("check_result", outcome="waiting", message="nothing new")
+    waking = asyncio.create_task(wake(agent, runner))
+    card = await card_of(chat)
+    assert card.card["title"] == "Open linkedin.com?" and card.card["fields"][0]["value"] == MESSAGING
+    await agent.approval_reply(fe, card.card["id"], "approve")
+    await waking
+    assert opens(fe) == [f"opened {MESSAGING} (card)"]
+
+
+@pytest.mark.made_up_rule
+@pytest.mark.open_rule
+async def test_the_tick_opens_that_address_in_every_run_and_no_tick_asks_again(rig, agent, llm, chat, accounts):
+    """SPEC §5.2.58-59: approved with no tick, the same address asks again; ticked, it opens with no card in every
+    later run of the topic, its wakeups included; another address of the site still asks."""
+    import asyncio
+
+    runner, _ = rig
+    fe = person(accounts)
+    n = topics.new(fe, title="Parcel")
+    for always in (False, True):
+        llm.call("open", url=OTHER)
+        llm.answer("ok")
+        asking = asyncio.create_task(agent.inbound(fe, "check the parcel", topic=n))
+        card = await card_of(chat)
+        assert card.card["fields"][0]["value"] == OTHER and card.card["always_for"] == guard.THIS_ADDRESS
+        await agent.approval_reply(fe, card.card["id"], "approve", always=always)
+        await asking
+        await settle(agent)
+    kept = fe.vault.read_json(grants.path(fe, n))
+    assert kept["allowed"] == [f"address:{addresses.canon(OTHER)}"] and kept["shown"] == []
+    restart()
+    scheduled(fe, n)
+    cards = len([m for m in chat.sent if m.card])
+    llm.call("open", url=OTHER + "/")  # the same address, however written
+    llm.answer("in transit")
+    llm.call("check_result", outcome="waiting", message="in transit")
+    await wake(agent, runner)
+    assert len([m for m in chat.sent if m.card]) == cards and opens(fe)[-1] == f"opened {OTHER}/ (run)"
+    task = scopes.spawn("request", grants=grants.load(fe, n), topic=n)
+    ctx = ToolContext(fe, None, None, task)
+    assert guard.check(ctx, guard.open_action(OTHER + "?x=1"), "open").why == "address"  # another address asks
+
+
+@pytest.mark.made_up_rule
+@pytest.mark.open_rule
+async def test_an_items_open_of_an_address_nothing_showed_asks(rig, agent, llm, chat, accounts):
+    """for_each starts its items; the item's open shows the card (SPEC §5.2.29)."""
+    import asyncio
+
+    fe = person(accounts)
+    llm.call("for_each", items=[OTHER], instruction="Open it.")
+    llm.call("open", url=OTHER)
+    llm.answer("opened")
+    llm.answer("Done.")
+    asking = asyncio.create_task(say(agent, "open the parcel page"))
+    card = await card_of(chat)
+    assert card.card["title"] == "Open parcel.example?" and card.card["fields"][0]["value"] == OTHER
+    await agent.approval_reply(fe, card.card["id"], "decline")
+    await asking
+    await settle(agent)
+    assert opens(fe)[0].startswith(guard.STOPPED)
+
+
+@pytest.mark.made_up_rule
+@pytest.mark.open_rule
+async def test_write_privately_skips_the_address_card_and_read_only_or_open_any_does_not(accounts):
+    """SPEC §5.7.12: an address nothing showed carries what sha wrote, so only Write Privately or higher skips
+    its card; "open any site" covers plain home pages only."""
+    from sha_local import actions
+    from sha_local.tools import trust
+
+    fe = person(accounts)
+    ctx = ToolContext(fe, None, None, scopes.spawn("request"))
+    action = guard.open_action(OTHER)
+    assert guard.check(ctx, action, "open").why == "address"
+    actions.set_opens_any(fe, True, via="security")
+    assert guard.check(ctx, action, "open").why == "address"
+    trust.set_level(fe, "site:parcel.example", "read")
+    assert guard.check(ctx, action, "open").outcome == "card"
+    assert guard.check(ctx, guard.open_action(HOME), "open").outcome == "run"  # Read Only: its home page
+    trust.set_level(fe, "site:parcel.example", "write")
+    assert guard.check(ctx, action, "open") == guard.Verdict("run", "trusted")
+
+
+@pytest.mark.made_up_rule
+async def test_a_wakeup_that_reads_a_page_adds_nothing_to_its_schedules_addresses(rig, agent, llm, chat, accounts):
+    """SPEC §4.1.56: only the schedule's card and the person's edit write its addresses."""
+    runner, _ = rig
+    fe = person(accounts)
+    n = topics.new(fe, title="Parcel")
+    scheduled(fe, n)
+    topics.update(fe, n, lambda e: {**e, "schedule": {**e["schedule"], "addresses": [SHOWN]}})
+    llm.call("show", url=OTHER)  # a page that links another address
+    llm.answer("in transit")
+    llm.call("check_result", outcome="waiting", message="in transit")
+    await wake(agent, runner)
+    assert background.schedule_of(fe, n)["addresses"] == [SHOWN]
+    assert background.edit(fe, n, {"prompt": f"Open {OTHER} and read it."}) == ""
+    assert background.schedule_of(fe, n)["addresses"] == [OTHER]
+
+
+def test_opened_hosts_keep_the_newest_in_the_order_opened(accounts):
+    fe = person(accounts)
+    n = topics.new(fe)
+    held = grants.load(fe, n)
+    for i in range(grants.MAX_OPENED + 1):
+        held.opened_hosts.add(f"h{i:03}.example")
+    held.opened_hosts.add("h000.example")  # opened again: the newest
+    grants.save(fe, n, held)
+    kept = fe.vault.read_json(grants.path(fe, n))["opened"]
+    assert len(kept) == grants.MAX_OPENED and kept[-1] == "h000.example" and kept[0] == "h002.example"
+    restart()
+    assert list(grants.load(fe, n).opened_hosts.order) == kept
