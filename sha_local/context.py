@@ -3,8 +3,8 @@
 """The model's context for one continuous chat (SPEC §4): what a prompt holds, and how it's kept within the window.
 
 Layers, in this order:
-  1. system prompt (static, byte-identical for every request and account), then the person's own rules when they
-     wrote some (the same on each of their requests), + tool definitions
+  1. system prompt (static, byte-identical for every request and account), then the person's Custom System
+     Prompt when they wrote one (the same on each of their requests), + tool definitions
   2. a <context> message: today's date, the person and their profile (approved facts)
   3. the turns of the topic going on now: the person's messages and sha's final answers, each with its request's
      details (thinking, tool calls, stubs of their results, its notes)
@@ -72,10 +72,10 @@ TURN_NOTES = "[sha's notes from this request:\n{text}]"
 SHOT_CUT = "[an earlier screenshot, cut]"
 
 
-# The person's own rules, after the system prompt (SPEC §3.5.19-28): last, so they're read after sha's, and still
+# The person's Custom System Prompt, after sha's (SPEC §3.5.19-28): last, so it's read after sha's rules, and still
 # before anything that changes per request, so each person's prompt cache holds. Safety is code anyway (the gate,
-# the cards): the rules can't turn it off.
-RULES_HEAD = "# The user's own rules"
+# the cards): it can't turn that off.
+RULES_HEAD = "# Custom system prompt"
 RULES = RULES_HEAD + "\n\nWritten by the user. Safety above comes first.\n\n{text}"
 
 
@@ -509,7 +509,7 @@ def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:
             base, sep, rules = text.partition("\n\n" + RULES_HEAD)
             parts.append({"label": "System prompt (the same on every request)", "chars": len(base), "text": ""})
             if sep:
-                parts.append({"label": "The person's own rules", "text": (RULES_HEAD + rules).strip()})
+                parts.append({"label": "Custom System Prompt", "text": (RULES_HEAD + rules).strip()})
             continue
         if i == 1 and text.startswith("<context>"):
             parts.append({"label": "Context: today, the person, what sha remembers", "text": text})
@@ -538,13 +538,13 @@ def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:
     return {"kind": "prompt", "messages": _sections(parts), "tools": tools, "tokens": estimate(msgs)}
 
 
-_ALONE = ("System prompt", "The person's own rules", "Context", "Cut here", "sha's notes on this topic", "This message")
+_ALONE = ("System prompt", "Custom System Prompt", "Context", "Cut here", "sha's notes on this topic", "This message")
 
 # The prompt bar's parts (SPEC §7.4.40-42), in its order, from the full record's sections.
 PARTS = ("system", "rules", "tools", "context", "topic", "notes", "request")
 _PART_OF = (
     ("System prompt", "system"),
-    ("The person's own rules", "rules"),
+    ("Custom System Prompt", "rules"),
     ("Context", "context"),
     ("The topic", "topic"),
     ("Cut here", "topic"),

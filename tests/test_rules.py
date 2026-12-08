@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The person's own rules (SPEC §3.5.19-28): kept encrypted on this computer, per person, at the end of their system
-message, in every run of theirs (a request, a scheduled run, a sub-task); capped on both sides."""
+"""The person's Custom System Prompt (SPEC §3.5.19-28): kept encrypted on this computer, per person, at the end of
+their system message, in every run of theirs (a request, a scheduled run, a sub-task); capped on both sides."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from .conftest import person, say, settle
 from .test_background import idle, runner, waiting_topic  # noqa: F401 (runner: a fixture)
 from .test_channel import Rig
 
-RULE = "Before sending, posting or submitting anything for me, show the draft and ask."
+RULE = "As an assistant, you should show me each draft and ask before sending it."
 
 
 def build(account) -> list[dict]:
@@ -31,7 +31,7 @@ def test_the_rules_close_the_system_message_and_none_adds_nothing(accounts):
     assert build(fe)[0]["content"] == context.system_prompt()  # no rules: the system prompt alone
     fe.set_rules(RULE)
     system = build(fe)[0]["content"]
-    assert system == context.system_prompt() + "\n\n# The user's own rules\n\n" + (
+    assert system == context.system_prompt() + "\n\n# Custom system prompt\n\n" + (
         "Written by the user. Safety above comes first.\n\n" + RULE
     )
     assert system.startswith(context.system_prompt())  # sha's prompt, its safety rules included, comes first
@@ -76,7 +76,7 @@ def test_the_context_bar_counts_the_rules_as_their_own_part(accounts):
     assert kinds[:2] == ["system", "rules"]
     record = context.prompt_record(msgs, 1, [])["messages"]
     assert record[0]["chars"] == len(context.system_prompt())
-    assert record[1]["label"] == "The person's own rules" and record[1]["text"].endswith(RULE)
+    assert record[1]["label"] == "Custom System Prompt" and record[1]["text"].endswith(RULE)
     fe.set_rules("")
     kinds = [k for k, _ in context.prompt_parts([*build(fe), {"role": "user", "content": "hi"}], 1, [], 1000)]
     assert "rules" not in kinds

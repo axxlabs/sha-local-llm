@@ -36,8 +36,9 @@ from .vault import Vault
 TASK: ContextVar[str | None] = ContextVar("sha_task", default=None)
 
 VERSION = 2
-# The person's own rules for sha (SPEC §3.5.19-28): at the end of their system message. 2,000 characters (~600 tokens)
-# is room for a dozen rules while every request still reads it, and a small model still follows a list that short.
+# The person's Custom System Prompt, their rules for sha (SPEC §3.5.19-28): at the end of their system message.
+# 2,000 characters (~600 tokens) is room for a dozen rules while every request still reads it, and a small model
+# still follows a list that short.
 RULES_CHARS = 2_000
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
@@ -119,7 +120,7 @@ class Account:
     seq: int = 0
     devices: dict[str, Device] = field(default_factory=dict)
     history_days: int | None = None  # how long the computer keeps this person's history; None: forever (§3.8.10-15)
-    rules: str = ""  # their own rules, at the end of their system message (SPEC §3.5.19-28); in rules.json
+    rules: str = ""  # their Custom System Prompt, at the end of their system message (SPEC §3.5.19-28); in rules.json
 
     @property
     def address(self) -> str:
