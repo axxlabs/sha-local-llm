@@ -5,8 +5,9 @@
 The model names a chat; this code opens WhatsApp Web if it isn't open, finds the chat in the chat list (scrolled a
 screen at a time, never typed into the search box: on a chat site everything typed is the person's, SPEC §5.2
 rule 2), clicks it with the mouse brought there first, and waits for the chat's header and message box to name it.
-Reading gives the latest messages; sending is a card like any message typed on a site, then the text typed one key
-at a time and checked as sent. Seen 2026-11-29: opening one chat through the page took a request's 40 steps.
+Reading gives the latest messages; sending is a card like any message typed on a site, then the text pasted in one
+piece, the Send button clicked and the message checked as sent (tools/chat_send.py). Seen 2026-11-29: opening one
+chat through the page took a request's 40 steps.
 
 The code runs through `browser_run_code_unsafe`, a tool the model can't call. Only validated values go into it:
 the chat's name and the text as JSON string literals, numbers made here. Its results echo the code, so they're
@@ -17,14 +18,13 @@ from __future__ import annotations
 
 import json
 import logging
-import random
 import re
 
 from .. import messages
 from ..approvals import Field
 from ..policy import chats
 from ..policy.gate import Action, explain
-from . import guard
+from . import chat_send, guard
 from .browser import SIGNED_NOTE
 from .browser_page import code_result, page_facts, place, screenshot
 from .registry import Outside, Tool, ToolContext, ToolResult, params, string
@@ -38,7 +38,6 @@ READ_SCREENS = 4  # of a chat, scrolling up for older messages
 DEFAULT_COUNT, MAX_COUNT = 20, 50
 MAX_TEXT = 4000
 OPEN_WAIT_MS = 10000  # for a clicked chat to open
-SENT_WAIT_MS = 10000  # for a sent message to show in the chat
 TIMEOUT = 120  # seconds for one piece of harness code: the list is scrolled at a person's pace
 
 NOT_LINKED = (
@@ -184,38 +183,20 @@ def read_code(count: int, screens: int = READ_SCREENS) -> str:
     )
 
 
+BOX = "page.locator('#main footer div[contenteditable=\"true\"]').last()"
+
+
 def send_code(chat: str, text: str) -> str:
-    """Type the text into the open chat's message box, one key at a time (a new line as Shift+Enter), then Enter;
-    the box must be named for the chat when it has a name. Returns the latest message of the person's own."""
-    fast = len(text) > 300
-    pause = "15 + Math.floor(Math.random() * 45)" if fast else "40 + Math.floor(Math.random() * 110)"
-    rng = random.Random()
-    return (
-        "async (page) => { "
-        f"const text = JSON.parse({_literal(text)}), chat = JSON.parse({_literal(chat)}); "
-        "const norm = (t) => (t || '').normalize('NFC').replace(/\\s+/g, ' ').trim().toLowerCase(); "
-        "const box = page.locator('#main footer div[contenteditable=\"true\"]').last(); "
-        "if (!(await box.count())) return JSON.stringify({ error: 'no message box' }); "
+    """Paste the text into the open chat's message box and click Send (tools/chat_send.py); the box must be named
+    for the chat when it has a name. Returns the latest message of the person's own."""
+    check = (
+        f"const chat = JSON.parse({_literal(chat)}); "
         "const label = (await box.getAttribute('aria-label')) || (await box.getAttribute('aria-placeholder')) || "
         "(await box.getAttribute('title')) || ''; "
         "const m = label.match(/^\\s*type a message to (.+?)\\s*$/i); "
         "if (m && norm(m[1]) !== norm(chat)) return JSON.stringify({ error: 'the message box is for ' + m[1] }); "
-        + _MOVE
-        + "const b = await box.boundingBox(); if (!b) return JSON.stringify({ error: 'no message box' }); "
-        "await move(b.x + b.width / 2, b.y + b.height / 2); await box.click({ timeout: 5000 }); "
-        "const texts = () => page.evaluate(() => Array.from(document.querySelectorAll('#main [role=\"row\"]'))"
-        ".map((r) => { const t = r.querySelector('span.selectable-text'); return t ? t.innerText : ''; })); "
-        "const head = norm(text).slice(0, 40); const like = (all) => all.filter((t) => norm(t).startsWith(head)); "
-        "const before = like(await texts()).length; "
-        "await page.keyboard.press('ControlOrMeta+A'); await page.keyboard.press('Backspace'); "
-        "for (const ch of text) { if (ch === '\\n') await page.keyboard.press('Shift+Enter'); "
-        f"else await page.keyboard.type(ch); await page.waitForTimeout({pause}); }} "
-        f"await page.waitForTimeout({rng.randint(200, 500)}); await page.keyboard.press('Enter'); "
-        f"const until = Date.now() + {int(SENT_WAIT_MS)}; let now = like(await texts()); "
-        "while (now.length <= before && Date.now() < until) { "
-        "await page.waitForTimeout(500); now = like(await texts()); } "
-        "return JSON.stringify({ sent: now.length > before ? now[now.length - 1] : '' }); }"
     )
+    return chat_send.code(SITE, BOX, text, check)
 
 
 async def _run(session, code: str):
@@ -376,9 +357,8 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
         log.warning("whatsapp send: %s", type(e).__name__)
         return ToolResult(FAILED.format(what="the message couldn't be typed") + " Check the chat first.", error=True)
     if sent.get("error"):
-        return ToolResult(FAILED.format(what=str(sent["error"])[:120]), error=True)
-    shown = " ".join(str(sent.get("sent") or "").split())
-    if not shown or not shown.startswith(" ".join(final.split())[:40]):
+        return ToolResult(FAILED.format(what=chat_send.why(str(sent["error"]))), error=True)
+    if not chat_send.shown_as_sent(str(sent.get("sent") or ""), final):
         return ToolResult(
             f"The message was typed in “{name}”, but it doesn't show as sent yet. Read the chat to check before "
             "saying it went.",

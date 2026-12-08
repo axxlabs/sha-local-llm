@@ -24,7 +24,7 @@ from ..policy import chats
 from ..policy.browser import TYPING, classify, form_for, is_message_box, offered, open_action, opens
 from ..policy.gate import explain
 from ..policy.urls import site_of
-from . import guard, human
+from . import chat_send, guard, human
 from .browser_page import (
     NO_FACTS,
     SECRET_FIELD,
@@ -44,7 +44,6 @@ from .browser_signin import browser_human_check, browser_login
 from .page_view import browser_read_more
 from .registry import Registry, Tool, ToolContext, ToolResult, params, string
 
-log = logging.getLogger("sha.browser")
 log = logging.getLogger("sha.browser")
 
 
@@ -198,6 +197,8 @@ def make_handler(name: str):
                 return ToolResult(NO_CHAT.format(site=action.site), error=True)
             if chat:  # elsewhere, unread: the card names the site only, and nothing trusts it
                 action = replace(action, chat=chat, chat_id=profile if chat == chats.clean(header) else "")
+        if chat_message(action) and name != "browser_type":  # one way in for a chat message: no keys (SPEC §3.4)
+            return ToolResult(f"On {action.site}, put a message in with browser_type.", error=True)
         verdict = guard.check(ctx, action, name)  # SPEC §5.2: the one place that decides
         if verdict.outcome == "block":
             return guard.blocked(verdict.why)
@@ -240,6 +241,8 @@ def make_handler(name: str):
 async def ran(session, name: str, args: dict, action, ctx: ToolContext) -> ToolResult:
     """Run an action that may go out (it passed the gate, with or without a card), and say what went, in the same
     words either way (SPEC §5.1)."""
+    if name == "browser_type" and chat_message(action):
+        return await send_chat(session, args, action, ctx)
     what = entered(name, args, ctx)  # before the page changes: its labels are this page's
     result = await run_approved(session, name, args, ctx)
     if action.kind == "open":
@@ -250,6 +253,41 @@ async def ran(session, name: str, args: dict, action, ctx: ToolContext) -> ToolR
         result.text = what + "\n\n" + result.text
     if not result.error:  # the request's record (SPEC §4.2.25-29)
         result.did = (what or name.removeprefix("browser_")) + (f" (on {action.site})" if action.site else "")
+    return result
+
+
+NO_PASTE = "Not typed: the browser didn't run the paste. Check the chat before trying again."
+
+
+def chat_message(action) -> bool:
+    """A message to a chat the page named, on a site whose Send button the harness knows: pasted in one piece and
+    sent by that button (tools/chat_send.py), never typed key by key."""
+    return action.kind == "send" and action.what != "post" and bool(action.chat) and chat_send.handles(action.site)
+
+
+async def send_chat(session, args: dict, action, ctx: ToolContext) -> ToolResult:
+    """Paste the approved message into its box and click Send; `slowly` and `submit` don't apply. Nothing falls
+    back to the browser's own typing: there each new line is Enter, which sends on a chat."""
+    text = chat_send.normalise(str(args.get("text", "")))
+    try:
+        code = chat_send.code(action.site, chat_send.ref_box(str(args.get("target", ""))), text)
+        got = json.loads(code_result(await session.call("browser_run_code_unsafe", {"code": code}, timeout=60)))
+    except Exception as e:
+        log.warning("chat send: %s", type(e).__name__)
+        return ToolResult(NO_PASTE, error=True)
+    if err := str(got.get("error") or ""):
+        return ToolResult(f"{'Not typed' if err == 'not typed' else 'Not sent'}: {chat_send.why(err)}.", error=True)
+    if not chat_send.shown_as_sent(str(got.get("sent") or ""), text):
+        return ToolResult(
+            f"Put in and Send clicked, but it doesn't show as sent on {action.site} yet. Check the chat before saying "
+            "it went.",
+            error=True,
+        )
+    result = await call_with_snapshot(session, "browser_snapshot", {}, ctx)
+    what = f"Sent to {action.chat}: “{text}”."
+    result.text = what + (SIGNED_NOTE if messages.ALREADY_SIGNED.search(text) else "") + "\n\n" + result.text
+    if not result.error:
+        result.did = f"{what} (on {action.site})"
     return result
 
 

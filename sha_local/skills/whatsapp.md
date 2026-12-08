@@ -21,6 +21,6 @@ Browser fallback (not linked, chat not found, error):
 - A QR code: show_screenshot captioned "Scan this with WhatsApp on your phone: Settings → Linked devices → Link a device", browser_wait_for 30 seconds, snapshot. Still not linked: say so, stop. Never ask for a code or number.
 - "Use here": ask first; it closes their other WhatsApp Web.
 - Open the chat from the list or search, then use the tools with its name.
-- No tools: read by snapshot; send by checking the name, typing, and pressing Enter.
+- No tools: read by snapshot; send by checking the name, then browser_type into the message box (it sends).
 
 - A signature will be added automatically, do not remove it.

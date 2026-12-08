@@ -88,7 +88,7 @@ def signature(name: str, medium: str = "email") -> str:
 
 def signed(text: str, name: str = "", medium: str = "email", limit: int | None = None) -> str:
     """Text for someone else, ending with the signature (never twice), within `limit` characters with the
-    signature kept whole. On a messaging site a new line is typed as Shift+Enter, so it doesn't send early."""
+    signature kept whole. A chat message is pasted whole, so a new line never sends it early (tools/chat_send.py)."""
     text = text.strip()
     if ALREADY_SIGNED.search(text):
         return text[:limit] if limit else text

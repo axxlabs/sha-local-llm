@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+from typing import ClassVar
 
 import mcp.types as mt
 import pytest
@@ -50,6 +51,10 @@ SUBMITTED = "await page.keyboard.press('Enter'); return 'ok'; }"
 
 class FakeContext:
     open_chat = "Sam"  # the chat open on WhatsApp Web (policy/chats.py)
+    linkedin_chat = ""  # the conversation around LinkedIn's message box ("": none read)
+    # A chat's message box (tools/chat_send.py): whether it takes a paste, an inserted text, and has a Send button.
+    # Enter there sends: every Enter typed is one message.
+    editor: ClassVar[dict] = {"paste": True, "insert": True, "button": True}
     title = ""  # the page's title, in its tab line and its result text: the page writes it
 
     def __init__(self) -> None:
@@ -64,6 +69,7 @@ class FakeContext:
         self.order: list[str] = []  # fields typed or filled, in order
         self.banner = False  # a cookie banner over the page
         self.closed = False
+        self.chat_sent: list[str] = []  # messages a chat's message box sent, one per send
 
     def run_code(self, code: str) -> mt.CallToolResult:
         """What Playwright MCP's browser_run_code_unsafe does with the harness's fixed code."""
@@ -77,6 +83,10 @@ class FakeContext:
                 else self.open_chat
             )
             return text_result("### Result\n" + json.dumps(json.dumps({"chat": name})) + echo)
+        if "ClipboardEvent('paste'" in code:  # a chat message: pasted, then Send clicked
+            return text_result("### Result\n" + json.dumps(json.dumps(self.chat_send(code))) + echo)
+        if "msg-overlay-bubble-header__title" in code:  # LinkedIn's conversation around its message box
+            return text_result("### Result\n" + json.dumps(json.dumps({"chat": self.linkedin_chat})) + echo)
         if code == signins.COOKIE_DOMAINS:
             domains = sorted({c["domain"] for c in self.cookies})
             return text_result("### Result\n" + json.dumps(json.dumps(domains)) + echo)
@@ -105,6 +115,20 @@ class FakeContext:
         else:
             return text_result("### Error\nunknown harness code", error=True)
         return text_result('### Result\n"ok"' + echo)
+
+    def chat_send(self, code: str) -> dict:
+        ref = re.search(r"aria-ref=(\w+)", code).group(1)
+        text = json.loads(json.loads(LITERAL.search(code).group(1)))
+        if re.search(r"press\('(?:Shift\+)?Enter'\)|insertLineBreak", code):  # Enter sends here
+            self.chat_sent.extend(text.split("\n"))
+            return {"error": "a key pressed"}
+        if not (self.editor["paste"] or (self.editor["insert"] and "execCommand('insertText'" in code)):
+            return {"error": "not typed"}
+        if not self.editor["button"]:
+            return {"error": "no send button"}
+        self.fields[ref] = text
+        self.chat_sent.append(text)
+        return {"sent": text, "how": "paste" if self.editor["paste"] else "insertText"}
 
     def submitted(self, ref: str) -> None:
         """A sign-in form sent: the next step, or the site's home page signed in."""
@@ -212,6 +236,8 @@ class FakeContext:
             return text_result(self.snapshot())
         if name == "browser_type":
             self.fields[args["target"]] = args["text"]
+            if args["target"] == "e2" and ("whatsapp" in self.url or "linkedin" in self.url):  # Enter sends
+                self.chat_sent.extend(args["text"].split("\n"))
             if args.get("submit"):
                 self.submitted(args["target"])
             return text_result(f"### Ran Playwright code\n```js\nawait page.fill('{args['text']}');\n```")

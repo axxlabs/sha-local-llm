@@ -101,6 +101,7 @@ async def test_typing_and_clicks_go_at_human_pace(setup, llm, chat, accounts):
     ctx = fake.contexts[-1]
     assert ctx.moves[:1] == ["e4"] and ctx.calls.count("browser_click") == 1  # the mouse got there first
     assert ctx.fields == {"e1": "fe@example.com"} and "browser_type" not in ctx.calls
+    assert not any("ClipboardEvent" in c for c in ctx.codes)  # a field that isn't a chat's: typed as before
 
 
 def test_only_element_references_go_into_harness_code():
@@ -398,11 +399,11 @@ async def test_on_whatsapp_web_the_message_box_is_always_a_card_and_the_page_is_
     await agent.approval_reply(fe, card.card["id"], "approve")
     await settle(agent)
     assert fake.contexts[-1].fields == {"e1": "Sam", "e2": signed}
-    typed = [c for c in fake.contexts[-1].codes if "aria-ref=e2" in c and "keyboard.type" in c][-1]
-    assert "press('Shift+Enter')" in typed and "press('Enter')" not in typed  # a new line mustn't send it early
+    assert fake.contexts[-1].chat_sent == [signed]  # pasted and sent by its button (tools/chat_send.py)
+    assert not any("aria-ref=e2" in c and "keyboard.type" in c for c in fake.contexts[-1].codes)
     assert sum(1 for m in chat.sent if m.card) == 2
     # Seen: the model took the signature for a mistake and tried to have it deleted: it's told it's meant.
-    typed_result = next(r for r in tool_results(llm) if r.startswith("Typed: “On my way"))
+    typed_result = next(r for r in tool_results(llm) if r.startswith("Sent to Sam: “On my way"))
     assert "added by sha on purpose and approved by the person" in typed_result
     assert "on purpose" not in next(r for r in tool_results(llm) if r.startswith("Typed: “Sam"))
     from sha_local.messages import signed as sign
@@ -471,6 +472,95 @@ async def test_a_message_box_on_any_site_is_a_signed_card(setup, llm, chat, acco
     await agent.approval_reply(fe, card.card["id"], "approve")
     await settle(agent)
     assert fake.contexts[-1].fields == {"e1": "Sam", "e2": signed}
+
+
+async def chat_message(agent, llm, chat, fe, text: str, **extra) -> None:
+    """A message typed into WhatsApp Web's message box, approved on its card."""
+    llm.call("browser_navigate", url="https://web.whatsapp.com/")
+    llm.call("browser_type", element="Message", target="e2", text=text, **extra)
+    llm.answer("Done.")
+    await agent.inbound(fe, "message Sam")
+    card = await chat.next()
+    await agent.approval_reply(fe, card.card["id"], "approve")
+    await settle(agent)
+
+
+async def test_a_chat_message_with_new_lines_goes_as_one_message(setup, llm, chat, accounts):
+    """Seen 2026-12-08: a WhatsApp message typed key by key went as one message per line (Enter sends there, by
+    the person's setting). Every line break is pasted with the text; `slowly` doesn't type it key by key; no key
+    is pressed to send (SPEC §3.4.93-100)."""
+    agent, _, fake = setup
+    fe = person(accounts)
+    await chat_message(agent, llm, chat, fe, "Hi Sam\r\nline two\rline three\n\nafter a blank\u2028end", slowly=True)
+    ctx = fake.contexts[-1]
+    [sent] = ctx.chat_sent
+    assert sent.startswith("Hi Sam\nline two\nline three\n\nafter a blank\nend") and "\r" not in sent
+    assert "browser_type" not in ctx.calls  # never the browser's own typing, where each new line is Enter
+    pasted = next(c for c in ctx.codes if "ClipboardEvent('paste'" in c)
+    assert "insertText" in pasted and not re.search(r"press\('(?:Shift\+)?Enter'\)", pasted)
+
+
+async def test_a_paste_the_editor_ignores_goes_in_as_inserted_text(setup, llm, chat, accounts, monkeypatch):
+    monkeypatch.setattr(FakeContext, "editor", {"paste": False, "insert": True, "button": True})
+    agent, _, fake = setup
+    fe = person(accounts)
+    await chat_message(agent, llm, chat, fe, "one\ntwo")
+    assert len(fake.contexts[-1].chat_sent) == 1 and fake.contexts[-1].chat_sent[0].startswith("one\ntwo")
+
+
+@pytest.mark.parametrize(
+    ("editor", "said"),
+    [
+        ({"paste": False, "insert": False, "button": True}, "Not typed: the message box took neither"),
+        ({"paste": True, "insert": True, "button": False}, "Not sent: no Send button"),
+    ],
+)
+async def test_a_chat_message_that_cant_be_put_in_or_sent_is_an_error(
+    setup, llm, chat, accounts, monkeypatch, editor, said
+):
+    """Nothing falls back to typing key by key, or to Enter."""
+    monkeypatch.setattr(FakeContext, "editor", editor)
+    agent, _, fake = setup
+    fe = person(accounts)
+    await chat_message(agent, llm, chat, fe, "one\ntwo")
+    ctx = fake.contexts[-1]
+    assert ctx.chat_sent == [] and "browser_type" not in ctx.calls and "e2" not in ctx.fields
+    assert any(r.startswith(said) for r in tool_results(llm))
+
+
+async def test_a_message_in_a_linkedin_conversation_is_pasted_and_sent(setup, llm, chat, accounts, monkeypatch):
+    """LinkedIn's message box in a conversation the page names: the same one way in as WhatsApp's."""
+    monkeypatch.setattr(FakeContext, "linkedin_chat", "Sam Smith")
+    agent, _, fake = setup
+    fe = person(accounts)
+    llm.call("browser_navigate", url="https://www.linkedin.com/messaging/")
+    llm.call("browser_type", element="message", target="e2", text="Thanks\nsee you then", slowly=True)
+    llm.answer("Sent.")
+    await agent.inbound(fe, "reply to Sam on LinkedIn")
+    card = await chat.next()
+    if card.card["title"].startswith("Open"):  # a site new to the topic
+        await agent.approval_reply(fe, card.card["id"], "approve", [card.card["fields"][0]["value"]])
+        card = await chat.next()
+    assert card.card["title"] == "Send this message to Sam Smith on linkedin.com?"
+    await agent.approval_reply(fe, card.card["id"], "approve")
+    await settle(agent)
+    ctx = fake.contexts[-1]
+    assert len(ctx.chat_sent) == 1 and ctx.chat_sent[0].startswith("Thanks\nsee you then")
+    assert "browser_type" not in ctx.calls
+    pasted = next(c for c in ctx.codes if "ClipboardEvent('paste'" in c)
+    assert "msg-form__send-button" in pasted
+
+
+async def test_a_chat_message_goes_in_only_by_browser_type(setup, llm, chat, accounts):
+    agent, _, fake = setup
+    fe = person(accounts)
+    llm.call("browser_navigate", url="https://web.whatsapp.com/")
+    llm.call("browser_fill_form", fields=[{"name": "Message", "type": "textbox", "target": "e2", "value": "a\nb"}])
+    llm.answer("Couldn't.")
+    await agent.inbound(fe, "message Sam")
+    await settle(agent)
+    assert fake.contexts[-1].chat_sent == [] and not any(m.card for m in chat.sent)
+    assert any(r.startswith("On whatsapp.com, put a message in with browser_type.") for r in tool_results(llm))
 
 
 def test_the_mouse_bends_inside_the_element_so_a_hover_button_stays():

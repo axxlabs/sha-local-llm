@@ -68,7 +68,7 @@ class FakeWhatsApp:
         if "data-pre-plain-text" in code:
             return result({"messages": self.messages})
         if "contenteditable" in code:
-            text = json.loads(json.loads(code.split("const text = JSON.parse(", 1)[1].split("), chat", 1)[0]))
+            text = json.loads(json.loads(code.split("const text = JSON.parse(", 1)[1].split("); ", 1)[0]))
             self.typed.append(text)
             return result({"sent": text if self.sent_shows else ""})
         raise AssertionError(code[:80])
@@ -186,6 +186,32 @@ def test_a_chat_signature_follows_the_message_on_the_same_line():
     signed = messages.signed("Hi", "Fe", medium="chat")
     assert signed == "Hi (Written by sha, Fe's Private AI Assistant)" and "\n" not in signed
     assert messages.signed(signed, "Fe", medium="chat") == signed  # never twice
+
+
+def test_a_message_is_pasted_whole_and_sent_by_the_send_button():
+    """Seen 2026-12-08: typed key by key, each new line went as a message of its own (Enter sends on WhatsApp Web
+    by the person's setting). The text goes in as one paste, line breaks made one kind; no Enter key at all."""
+    code = whatsapp.send_code("Sam", "a\r\nb\rc\u2029d")
+    text = json.loads(json.loads(code.split("const text = JSON.parse(", 1)[1].split("); ", 1)[0]))
+    assert text == "a\nb\nc\nd"
+    assert "ClipboardEvent('paste'" in code and "execCommand('insertText'" in code
+    assert "Enter" not in code and "keyboard.type" not in code
+    assert 'data-icon=\\"send\\"' in json.dumps(code) and "await send.click(" in code
+    assert "type a message to" in code  # the box must be the chat's
+
+
+async def test_a_message_the_box_doesnt_take_is_not_sent(accounts, config):
+    class Refusing(FakeWhatsApp):
+        async def call(self, name, args, timeout=90):
+            if name == "browser_run_code_unsafe" and "ClipboardEvent" in args["code"]:
+                self.codes.append(args["code"])
+                return result({"error": "not typed"})
+            return await super().call(name, args, timeout)
+
+    wa = Refusing()
+    ok = FakeApprovals(Decision(True, values=["hi\nthere", "Sam"]))
+    got = await whatsapp.whatsapp_send({"chat": "Sam", "text": "hi"}, ctx_with(accounts, config, wa, ok))
+    assert got.error and "took neither the paste nor the inserted text; nothing was sent" in got.text and not got.did
 
 
 async def test_a_message_that_doesnt_show_as_sent_isnt_called_sent(accounts, config):
