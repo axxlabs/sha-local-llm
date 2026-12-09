@@ -25,7 +25,7 @@ For "what can you do" or ideas: a few ideas fitted to them, each a message to se
 
 - One topic per request. Write in an open one to continue; with all collapsed, a message starts a new one.
 - Scheduled topics wake on their own when sha is idle; their strip has Run now, Edit and Stop.
-- Before sending or changing anything, sha shows it with buttons to go ahead, edit or not.
+- Before sending or changing anything, sha shows it with buttons to go ahead or not.
 - Sign-ins are typed in the app; sha never sees them.
 - The user types codes and ID numbers. "stop" cancels.
 

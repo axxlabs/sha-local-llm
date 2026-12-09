@@ -4,7 +4,7 @@
 
 The tools describe an action; this module asks the gate with what the task knows, writes trusted runs to the
 audit, shows the card when the gate says so, and words the outcome the same way whatever happened: the model
-never learns whether a card was shown, approved as it was, edited, or skipped because of trust.
+never learns whether a card was shown and approved or skipped because of trust.
 
 This is the only module that shows cards (`ask`): every tool reaches the person through it, so every card is
 audited and declined the same way (no tool calls `approvals.ask` itself).
@@ -45,7 +45,7 @@ def facts(ctx: ToolContext) -> Facts:
 def allow_key(action: Action) -> str:
     """What an "always" tick on this action's card covers: the same kind of action, to the same place or people."""
     if action.kind == "send" and action.site:  # a chat message: "always" only for the chat the page named
-        who = f"{action.chat}#{action.chat_id}" if action.chat_id else action.chat
+        who = action.chat
         if not who and chats.anyone(action.site):
             who = chats.ANYONE
         return f"message:{action.site}:{who}" if who else ""
@@ -141,16 +141,14 @@ async def ask(
     declined: str = "",
     allow: str = "",
     allow_for: str = "",
-    keep: bool = True,
 ) -> tuple[Decision, ToolResult | None]:
     """Show a card. (decision, None) when approved; (decision, the result to return) when not. `why`: the gate's
     reason, for the card's (i) (policy.gate.explain); without it, the kind's own (approvals.KINDS). `allow`: the
     action's `allow_key`, for the card's "Always allow for this task" tick (none on cards the person fills in:
-    a sign-in, a human check); `allow_for`: what it covers, named on the tick (a site). `keep=False`: the caller
-    keeps the grant itself, from the values the card was approved with (send)."""
+    a sign-in, a human check); `allow_for`: what it covers, named on the tick (a site)."""
     named = {"always_for": allow_for} if allow_for else {}
     decision = await ctx.approvals.ask(ctx.account, kind, title, fields, image, why=why, always=bool(allow), **named)
-    if decision.approved and decision.always and allow and keep:
+    if decision.approved and decision.always and allow:
         remember(ctx, allow)
     return decision, (None if decision.approved else stopped(decision, then, declined))
 
@@ -196,9 +194,8 @@ async def send(
     not the card's, as changing an event.
 
     `build` makes the one value from the card's values (SPEC §5.1.11): the gate reads it, the card shows it, the
-    action uses it (`decision.built`). After the card it runs again on the final values; the "always" key comes
-    from that, and text it could not read brings the card back, marked (SPEC §5.1.12, §5.2.54). A builder that
-    gives a string: nothing runs, and that is the result."""
+    action uses it (`decision.built`); text it could not read is marked on the card, which then always shows
+    (SPEC §5.2.54). A builder that gives a string: nothing runs, and that is the result."""
     out = build([f.value for f in fields]) if build else Outgoing()
     if isinstance(out, str):
         return Decision(False, reason="invalid"), ToolResult(out, error=True)
@@ -209,28 +206,13 @@ async def send(
         return Decision(False, reason="blocked"), blocked(verdict.why)
     if verdict.outcome == "run":
         return Decision(True, [f.value for f in fields], built=out.data), None
-    while True:
-        shown = fields + ([Field(NOT_READ, ", ".join(out.unread), "info")] if out.unread else [])
-        decision, refused = await ask(ctx, kind, title, shown, image, then=then, allow=allow_key(action), keep=False)
-        if refused:
-            return decision, refused
-        if build is None:  # nothing to build again: the values as answered
-            if decision.always and (key := allow_key(action)):
-                remember(ctx, key)
-            return decision, None
-        final = [decision.values[i] if i < len(decision.values) else f.value for i, f in enumerate(fields)]
-        out = build(final)
-        if isinstance(out, str):
-            return Decision(False, reason="invalid"), ToolResult(out, error=True)
-        action = Action("send", what=what or kind, to=out.to)
-        fields = _as_built([replace(f, value=v) for f, v in zip(fields, final, strict=True)], out)
-        if out.unread:  # the edit left text the reader could not read: the card again, with it marked
-            continue
-        if decision.always and (key := allow_key(action)):
-            remember(ctx, key)
-        decision.values = [f.value for f in fields]
-        decision.built = out.data
-        return decision, None
+    shown = fields + ([Field(NOT_READ, ", ".join(out.unread), "info")] if out.unread else [])
+    decision, refused = await ask(ctx, kind, title, shown, image, then=then, allow=allow_key(action))
+    if refused:
+        return decision, refused
+    decision.values = [f.value for f in fields]
+    decision.built = out.data
+    return decision, None
 
 
 async def open_address(
@@ -239,7 +221,6 @@ async def open_address(
     """Opening an address, in the browser or by fetch_url, through the gate (SPEC §5.2.24-32): the gate's verdict,
     and the result to return instead when it doesn't open. `later`: an address written now for a later run (a
     schedule's prompt): only one nothing showed asks now; a home page asks when it opens."""
-    url = ctx.task.short_urls.get(url, url)  # copied from the view, shortened: the address the page had
     action = open_action(url)
     # Later, with "open any" on: no address card now; the schedule's own card shows every address (SPEC §5.2.66)
     if later and decide(action, facts(ctx)).why in ("open", "open_any"):

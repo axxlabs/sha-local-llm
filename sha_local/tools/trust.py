@@ -53,7 +53,7 @@ def dests(action: Action) -> list[tuple[str, str]]:
     if action.kind == "send" and action.what == "post" and action.site:  # a public post: the site's highest level
         return [(f"site:{action.host or action.site}", "post")]
     if action.kind == "send" and action.site:  # a message typed on a site
-        who = f"{action.chat}#{action.chat_id}" if action.chat_id else action.chat
+        who = action.chat
         if not who and chats.anyone(action.site):
             who = chats.ANYONE
         return [(f"chat:{action.site}:{who}", "message")] if who else []
@@ -211,12 +211,9 @@ def label(dest: str) -> tuple[str, str]:
     kind, _, rest = dest.partition(":")
     if kind == "site":
         return rest, "site"
-    if kind == "chat":  # "linkedin.com:Rachel Hu#ACoAAB…": the profile id stays in the key, the name is shown
+    if kind == "chat":  # "whatsapp.com:Natalia"
         site, _, chat = rest.partition(":")
-        if chat == chats.ANYONE:
-            return f"Anyone on {site}", site
-        name, mark, profile = chat.rpartition("#")
-        return (name if mark and chats.PROFILE.match(profile) else chat), site
+        return (f"Anyone on {site}" if chat == chats.ANYONE else chat), site
     if kind == "email":
         return rest, "email"
     if kind.startswith("email_"):

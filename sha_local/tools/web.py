@@ -4,8 +4,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
-import re
 from urllib.parse import urlencode, urlsplit
 
 import httpx
@@ -14,7 +12,7 @@ import trafilatura
 from .. import RELEASE_NUMBER
 from ..approvals import Field
 from ..policy.gate import Action, explain
-from ..policy.urls import check_url, host_of, public_address
+from ..policy.urls import check_url, public_address
 from . import guard
 from .registry import Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
@@ -58,7 +56,7 @@ async def fetch_url(args: dict, ctx: ToolContext) -> ToolResult:
 
 
 async def web_search(args: dict, ctx: ToolContext) -> ToolResult:
-    """Google's own results page, read in the person's browser (SPEC §3.4.23-24): its answer box first
+    """Google's own results page, read in the person's browser (SPEC §3.4.23): its answer box first
     (directions, weather, opening hours, prices…), then the results. A list of links from a search proxy never
     had those (seen: a drive time took three cards and a typed search on google.com)."""
     query = " ".join(str(args.get("query", "")).split())
@@ -74,10 +72,9 @@ async def web_search(args: dict, ctx: ToolContext) -> ToolResult:
     if verdict.outcome == "card":  # SPEC §5.2.7-16: the words that would go out, shown first
         fields = [Field("Search", query)]
         why = explain(verdict.why)
-        decision, refused = await guard.ask(ctx, "action", "Search Google for this?", fields, why=why, allow="search")
+        _, refused = await guard.ask(ctx, "action", "Search Google for this?", fields, why=why, allow="search")
         if refused:
             return refused
-        query = " ".join(decision.values[0].split()) or query
     from .browser_page import call_with_snapshot
 
     url = google_url(query)
@@ -91,28 +88,7 @@ async def web_search(args: dict, ctx: ToolContext) -> ToolResult:
         f"Google's results for “{query}” (its answer box, when it has one, comes first; read a result with "
         f"fetch_url on its reference, e.g. e12):\n{result.text}"
     )
-    keep_search(ctx, query, result)
     return result
-
-
-KEPT_SEARCHES = 20
-
-
-def keep_search(ctx: ToolContext, query: str, result: ToolResult) -> None:
-    """Each search as the browser gave it and as the model got it, encrypted with the account's data (the last
-    KEPT_SEARCHES), to look at when the model misreads results (2026-12-04, the owner: "make it so google search
-    results are saved before sending to the model so you can look at it")."""
-    if ctx.account is None:
-        return
-    folder = ctx.account.dir / "searches"
-    folder.mkdir(mode=0o700, exist_ok=True)
-    stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%S%fZ")
-    ctx.account.vault.write_json(
-        folder / f"{stamp}.json",
-        {"query": query, "topic": ctx.task.topic, "browser": result.full or result.text, "model": result.text},
-    )
-    for old in sorted(folder.glob("*.json"))[:-KEPT_SEARCHES]:
-        old.unlink(missing_ok=True)
 
 
 def google_url(query: str) -> str:
@@ -148,42 +124,6 @@ async def get_once(url: str, ip: str | None = None) -> Fetched:
             if len(body) > MAX_PAGE_BYTES:
                 break
         return Fetched(url, r.status_code, r.headers.get("content-type", ""), bytes(body), None)
-
-
-BLOCKED_STATUSES = {401, 403, 405, 406, 408, 429, 451, 503}
-
-
-async def read_with_browser(url: str, ctx: ToolContext, why: str) -> ToolResult:
-    """Many sites block plain HTTP clients but not a real browser. The URL was already checked."""
-    if ctx.browser is None:
-        return ToolResult(f"Couldn't read {url}: {why}. Try the browser tools.", error=True)
-    from .browser_page import CANT_TELL, call_with_snapshot, http_status
-
-    # In a tab of its own, closed after: the page in view and its refs stay as they were (2026-12-04: a fetch_url
-    # read with the browser left Google's results, the rest of the batch's refs then resolved on the new site, and
-    # a Google redirect showed as an address on banking.senate.gov)
-    task = ctx.task
-    kept = (task.page_url, dict(task.ref_lines), task.last_snapshot, task.sign_in_page, task.challenge_page)
-    tabs = (await call_with_snapshot(ctx.browser, "browser_tabs", {"action": "list"}, ctx)).text
-    current = next((int(m.group(1)) for m in re.finditer(r"^- (\d+): \(current\)", tabs, re.M)), None)
-    await ctx.browser.call("browser_tabs", {"action": "new"})
-    result = await call_with_snapshot(ctx.browser, "browser_navigate", {"url": url}, ctx)
-    status = http_status(result.text)
-    landed = task.page_url or url  # after redirects: the page facts (browser_page.read_page)
-    if task.challenge_page:  # an "are you human?" check: the person does it on a card, in this tab (SPEC §3.4)
-        task.opened_hosts.add(host_of(landed))
-        return result
-    await ctx.browser.call("browser_tabs", {"action": "close"})
-    if current is not None:
-        await ctx.browser.call("browser_tabs", {"action": "select", "index": current})
-    task.page_url, task.ref_lines, task.last_snapshot, task.sign_in_page, task.challenge_page = kept
-    if result.error or (status and status >= 400):
-        also = f"answered HTTP {status} to the browser too" if status else "and the browser failed too"
-        return ToolResult(f"Couldn't read {url}: {why}, {also}. {CANT_TELL}", error=True)
-    task.opened_hosts.add(host_of(landed))
-    task.parts_url, task.parts_fence = landed, "yaml"  # its parts, read on with browser_read_more
-    result.text = f"(Read with the browser because {why}.)\n{result.text}"
-    return result
 
 
 async def get_public(url: str) -> tuple[Fetched | None, ToolResult | None]:
@@ -238,13 +178,11 @@ async def show_image(args: dict, ctx: ToolContext) -> ToolResult:
 
 
 async def read(url: str, ctx: ToolContext) -> ToolResult:
-    """An address that passed the gate, read: plain HTTP first, the browser when the site needs one."""
+    """An address that passed the gate, read over plain HTTP."""
     page, refused = await get_public(url)
     if refused:
         return refused
     assert page is not None
-    if page.status in BLOCKED_STATUSES:
-        return await read_with_browser(url, ctx, f"the site refused a simple request (HTTP {page.status})")
     if page.status >= 400:
         return ToolResult(f"The page returned HTTP {page.status}.", error=True)
     final_url, ctype, body = page.url, page.ctype, page.body
@@ -260,7 +198,7 @@ async def read(url: str, ctx: ToolContext) -> ToolResult:
     meta = trafilatura.extract_metadata(html)
     text = trafilatura.extract(html, url=final_url, include_tables=True, include_links=False, favor_recall=True)
     if not text:
-        return await read_with_browser(final_url, ctx, "the page has no readable text without JavaScript")
+        return ToolResult(f"{final_url} has no readable text without JavaScript.", error=True)
     title = (meta.title if meta and meta.title else "") or final_url
     date = f"\nPage date: {meta.date}" if meta and meta.date else ""
     return ToolResult(

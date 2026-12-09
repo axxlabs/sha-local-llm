@@ -15,30 +15,26 @@ from dataclasses import dataclass
 
 from .. import messages
 from ..approvals import Field
-from ..tools import chat_send
 from .gate import Action
 from .urls import check_url, host_of
 
-BLOCK = {
-    "browser_evaluate",  # arbitrary JavaScript
-    "browser_run_code_unsafe",  # arbitrary Playwright code
-    "browser_file_upload",  # local files
-}
-HIDE = {  # not offered: rarely useful, and every definition costs prompt tokens on every request
-    "browser_console_messages",
-    "browser_network_requests",
-    "browser_network_request",
-    "browser_emulate_media",
-    "browser_resize",
-    "browser_drag",
-    "browser_drop",
-    "browser_mouse_move_xy",
-    "browser_mouse_drag_xy",
-    "browser_mouse_down",
-    "browser_mouse_up",
-    # Closing the browser drops the context with everything it remembers: the next call opens a blank one, and
-    # saving that after the task would sign the person out everywhere. The harness closes it when idle.
-    "browser_close",
+# The Playwright tools the model gets (SPEC §3.4.4), and only these: a tool a newer image adds isn't offered until
+# it's added here. Every other one is blocked (browser_run_code_unsafe is the harness's own, for its fixed code).
+OFFERED = {
+    "browser_navigate",
+    "browser_navigate_back",
+    "browser_snapshot",
+    "browser_click",
+    "browser_hover",
+    "browser_type",
+    "browser_fill_form",
+    "browser_select_option",
+    "browser_press_key",
+    "browser_handle_dialog",
+    "browser_wait_for",
+    "browser_take_screenshot",
+    "browser_mouse_click_xy",
+    "browser_mouse_wheel",
 }
 AUTO = {
     "browser_click",
@@ -48,7 +44,6 @@ AUTO = {
     "browser_mouse_wheel",
     "browser_snapshot",
     "browser_take_screenshot",
-    "browser_find",
     "browser_wait_for",
 }
 SAFE_KEYS = {
@@ -70,8 +65,7 @@ SAFE_KEYS = {
 
 
 # A message box (SPEC §5.2.17-23), on any site: typing into it sends a message to someone, so it's a `send`, a
-# card every time, trusted or not. Told by the page's own label of the field, never by a list of sites (seen
-# 2026-11-26: LinkedIn wasn't on the list, and its messages went unsigned, as ordinary typing).
+# card every time, trusted or not. Told by the page's own label of the field, never by a list of sites.
 MESSAGE_BOX = re.compile(
     r"\bmessag|\bmsg\b|\breply\b|\brespon[sd]|\bcomment|\bcompose|\bwrite\b|\bchat\b|\binmail\b|"
     r"mensag|mensaje|escrev|escrib|respost|respond|comentár|comentar|nachricht|antwort|réponse|répond|commentaire|"
@@ -140,12 +134,12 @@ def search_box(name: str, labels: list[str]) -> bool:
 
 
 def offered(name: str) -> bool:
-    return name not in BLOCK and name not in HIDE
+    return name in OFFERED
 
 
 # Each browser tool that can carry words out, in one place (SPEC §5.2, §5.3): when a call of it types, the card
-# that shows it, how the approved values go back into its arguments, which page elements it targets, and what was
-# entered, said back to the model as plain fact. Adding or changing such a tool is one entry here.
+# that shows it, which page elements it targets, and what was entered, said back to the model as plain fact.
+# Adding or changing such a tool is one entry here.
 
 
 def _fill_fields(args: dict) -> list[dict]:
@@ -164,8 +158,6 @@ def _fill_form(args: dict, where: str) -> Form:
 def _type_form(args: dict, where: str) -> Form:
     el = args.get("element")
     title = f"Type into {el}{where}?" if el else f"Type this{where}?"
-    # Several lines, kept as they are, so an edit doesn't lose them (seen: a WhatsApp message's line breaks
-    # lost when it was edited on a one-line field).
     return Form(title, [Field("Text", str(args.get("text", "")), "longtext")])
 
 
@@ -181,7 +173,6 @@ def _filled(args: dict, labels: list[str]) -> str:
 class Typing:
     types: Callable[[dict], bool]  # whether this call carries words out (else it's a read)
     form: Callable[[dict, str], Form]  # the card: (args, " on <site>")
-    apply: Callable[[dict, list[str]], dict]  # the approved values back into the arguments
     entered: Callable[[dict, list[str]], str]  # what went, said as fact: (args, the targets' page labels)
     targets: Callable[[dict], list[str]] = lambda a: [str(a.get("target", ""))]  # elements typed into: checked
     checks_targets: bool = True  # the targets must be in the latest snapshot and not a sign-in field
@@ -191,13 +182,11 @@ TYPING: dict[str, Typing] = {
     "browser_type": Typing(
         types=lambda a: True,
         form=_type_form,
-        apply=lambda a, v: {**a, "text": v[0]},
         entered=lambda a, _: f"Typed: “{a.get('text', '')}”.",
     ),
     "browser_fill_form": Typing(
         types=lambda a: True,
         form=_fill_form,
-        apply=lambda a, v: {**a, "fields": [{**f, "value": x} for f, x in zip(a.get("fields") or [], v, strict=False)]},
         entered=_filled,
         targets=lambda a: [str(f.get("target", "")) for f in _fill_fields(a)],
     ),
@@ -206,7 +195,6 @@ TYPING: dict[str, Typing] = {
         form=lambda a, where: Form(
             f"Choose in “{a.get('element') or 'a list'}”{where}?", [Field("Option", ", ".join(a.get("values") or []))]
         ),
-        apply=lambda a, v: {**a, "values": [x.strip() for x in v[0].split(",") if x.strip()]},
         entered=lambda a, _: "Chose: " + ", ".join(str(v) for v in a.get("values") or []) + ".",
     ),
     "browser_press_key": Typing(
@@ -214,34 +202,30 @@ TYPING: dict[str, Typing] = {
         form=lambda a, where: Form(
             f"Press the key “{a.get('key', '')}”{where}?", [Field("Key", str(a.get("key", "")))]
         ),
-        apply=lambda a, v: {**a, "key": v[0]},
         entered=lambda a, _: f"Pressed: {a.get('key', '')}.",
         checks_targets=False,
     ),
     "browser_handle_dialog": Typing(
         types=lambda a: bool(a.get("promptText")),
         form=lambda a, where: Form(f"Answer the page's pop-up{where}?", [Field("Text", str(a.get("promptText", "")))]),
-        apply=lambda a, v: {**a, "promptText": v[0]},
         entered=lambda a, _: f"Answered the pop-up: “{a.get('promptText', '')}”.",
         checks_targets=False,
     ),
 }
 
 
-def opens(name: str, args: dict) -> bool:
-    """The call opens an address: the address goes through the gate's open rules (guard.open)."""
-    return name == "browser_navigate" or (
-        name == "browser_tabs" and args.get("action") == "new" and bool(args.get("url"))
-    )
+def opens(name: str) -> bool:
+    """The call opens an address: the address goes through the gate's open rules (guard.open_address)."""
+    return name == "browser_navigate"
 
 
 def classify(name: str, args: dict, page_site: str = "", labels: list[str] | None = None) -> Action:
     """A browser tool call as an action for the gate (SPEC §5.2). `page_site` is the current page's site, read
     from the browser's own address, and `labels` the page's own labels of the elements it types into, never
     the model's words. Typing on a messaging site is a send (rule 2)."""
-    if name in BLOCK or name in HIDE:
+    if name not in OFFERED:
         return Action("block", reason="this action is disabled")
-    if opens(name, args):
+    if opens(name):
         return open_action(str(args.get("url", "")))
     if name in TYPING:
         if not TYPING[name].types(args):
@@ -253,7 +237,7 @@ def classify(name: str, args: dict, page_site: str = "", labels: list[str] | Non
         return Action("type", page_site)
     if name == "browser_click" and labels and commits(labels[0]):
         return Action("other", page_site, what="commit")
-    if name in AUTO or name == "browser_tabs":
+    if name in AUTO:
         return Action("read")
     return Action("other", page_site)
 
@@ -271,30 +255,34 @@ class Form:
     title: str
     fields: list[Field]
 
-    def apply(self, name: str, args: dict, values: list[str]) -> dict:
-        """The approved values, placed back into the tool's arguments."""
-        if name in TYPING:
-            return TYPING[name].apply(args, values)
-        if name == "browser_click":  # nothing on its card to change
-            return args
-        return json.loads(values[0])
+
+def signed(name: str, args: dict, labels: list[str], signer: str, pasted: bool) -> dict:
+    """A message's text, signed in `signer`'s name in code (SPEC §3.4): browser_type's text, or each message box a
+    form fills. `pasted`: a chat message, pasted in one piece (tools/browser.py's chat_message)."""
+    medium = "chat" if pasted else "typed"
+    if name == "browser_type":
+        return {**args, "text": messages.signed(str(args.get("text", "")), signer, medium=medium)}
+    if name == "browser_fill_form":
+        fields = [
+            {**f, "value": messages.signed(str(f.get("value", "")), signer, medium=medium)}
+            if is_message_box(label)
+            else f
+            for f, label in zip(_fill_fields(args), labels, strict=False)
+        ]
+        return {**args, "fields": fields}
+    return args
 
 
-def form_for(name: str, args: dict, site: str, signer: str = "", chat: str = "", post: bool = False) -> Form:
-    """The card for a browser call. `signer`: it types into a message box, signed in that name in code
-    (SPEC §3.4), on the card, so the person sees the signature and can change it."""
+def form_for(name: str, args: dict, site: str, send: bool = False, chat: str = "", post: bool = False) -> Form:
+    """The card for a browser call, its values as they run. `send`: it types into a message box (signed, `signed`)."""
     where = f" on {site}" if site else ""
     if name in TYPING:
         form = TYPING[name].form(args, where)
-        if signer and post:  # everyone who sees the person's profile reads it
+        if send and post:  # everyone who sees the person's profile reads it
             form.title = f"Make a public post on {site}?"
-        elif signer:
+        elif send:
             form.title = f"Send this message to {chat} on {site}?" if chat else f"Send this message on {site}?"
-            pasted = bool(chat) and chat_send.handles(site)  # tools/browser.py's chat_message
-            for f in form.fields:
-                if f.label == "Text" or MESSAGE_BOX.search(f.label):
-                    f.value = messages.signed(f.value, signer, medium="chat" if pasted else "typed")
-            if chat and not post:  # last, so the edited values still map to the call's fields in order
+            if chat:
                 form.fields.append(Field("To", chat, "info"))
         return form
     if name == "browser_click":

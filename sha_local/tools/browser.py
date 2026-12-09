@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Axxlabs Limited
 """The browser: Playwright MCP behind the policy (SPEC §3.4, §5.2).
 
-One browser per person, each with its own profile folder in the encrypted mount (SPEC §3.4.64-69),
-started by sha-browser's supervisor; one MCP connection to each: tabs, cookies, storage and logins never cross
+One browser per person, each with its own profile folder in the encrypted mount (SPEC §3.4.64-68),
+started by sha-browser's supervisor; one MCP connection to each, one tab: cookies, storage and logins never cross
 between people. The browser keeps everything itself, so nothing is exported or put back. A task only ever reaches
 its own account's browser, through `ctx.browser`; the model can't name another. A connection opens on the
 account's first browser call and keeps its page between tasks; Clear browser and `sha delete` delete the profile.
@@ -19,9 +19,8 @@ import logging
 from dataclasses import replace
 from urllib.parse import urlsplit
 
-from .. import messages
 from ..policy import chats
-from ..policy.browser import TYPING, classify, form_for, is_message_box, offered, open_action, opens
+from ..policy.browser import TYPING, classify, form_for, is_message_box, offered, open_action, opens, signed
 from ..policy.gate import explain
 from ..policy.urls import site_of
 from . import chat_send, guard, human
@@ -32,7 +31,6 @@ from .browser_page import (
     code_result,
     element_label,
     human_type,
-    normalise_targets,
     place,
     read_page,
     run_code,
@@ -117,19 +115,18 @@ NO_CHAT = (
 )
 
 
-async def open_chat(session, site: str, ref: str = "") -> tuple[str, str]:
-    """(name, profile id) of the chat a message goes to, read by the site's own fixed code (policy/chats.py): on a
-    chat site the open one; elsewhere (LinkedIn) the conversation around the message box `ref`. ("", "") if none
-    or unreadable."""
-    code = chats.reader(site, ref)
+async def open_chat(session, site: str) -> str:
+    """The name of the chat open on a chat site, read by the site's own fixed code (policy/chats.py); "" if none or
+    unreadable."""
+    code = chats.reader(site)
     if not code:
-        return "", ""
+        return ""
     try:
         r = await session.call("browser_run_code_unsafe", {"code": code})
         return chats.named(json.loads(code_result(r)))
     except Exception:
         log.warning("couldn't read the open chat")
-        return "", ""
+        return ""
 
 
 def _label(ctx: ToolContext, ref: str) -> str:
@@ -167,10 +164,9 @@ def make_handler(name: str):
         session = ctx.browser  # this account's own context, never another's (SPEC §3.4)
         if session is None:
             return ToolResult("The browser isn't available right now.", error=True)
-        args = normalise_targets(args)
         if refused := check_targets(name, args, ctx):  # before any card: a call that would fail never asks
             return refused
-        if opens(name, args):  # the same rules as fetch_url (SPEC §5.2 rules 5–7)
+        if opens(name):  # the same rules as fetch_url (SPEC §5.2 rules 5–7)
             asked = str(args.get("url", ""))
             url, _, refused = await guard.open_address(ctx, asked, name)
             if refused:
@@ -181,7 +177,7 @@ def make_handler(name: str):
             return result
         site = host = ""
         if classify(name, args, "", labels_of(name, args, ctx)).kind in ("type", "other", "send"):
-            url = await read_page(session, ctx)  # the page facts, never the model's words or the page's title
+            url = await read_page(session, ctx)  # from the browser, never the model's words or the page's title
             if not url:
                 return ToolResult(NO_FACTS, error=True)
             site, host = place(url)
@@ -190,15 +186,15 @@ def make_handler(name: str):
         if action.kind == "send" and action.what == "post":  # everyone: a destination of its own
             action = replace(action, chat=chats.PUBLIC)
         elif action.kind == "send":  # who it goes to, from the page (chats.py)
-            box = next(iter(TYPING[name].targets(args)), "") if name in TYPING else ""
-            header, profile = await open_chat(session, action.site, box)
-            chat = chats.resolve(action.site, header, labels)
+            chat = chats.resolve(action.site, await open_chat(session, action.site), labels)
             if not chat and chats.is_chat_site(action.site):
                 return ToolResult(NO_CHAT.format(site=action.site), error=True)
             if chat:  # elsewhere, unread: the card names the site only, and nothing trusts it
-                action = replace(action, chat=chat, chat_id=profile if chat == chats.clean(header) else "")
+                action = replace(action, chat=chat)
         if chat_message(action) and name != "browser_type":  # one way in for a chat message: no keys (SPEC §3.4)
             return ToolResult(f"On {action.site}, put a message in with browser_type.", error=True)
+        if action.kind == "send" and action.what != "post":  # signed in code, with or without its card (SPEC §3.4)
+            args = signed(name, args, labels, ctx.account.label, chat_message(action))
         verdict = guard.check(ctx, action, name)  # SPEC §5.2: the one place that decides
         if verdict.outcome == "block":
             return guard.blocked(verdict.why)
@@ -211,11 +207,6 @@ def make_handler(name: str):
                 if clicked and not result.error:
                     result.did = clicked
                 return result
-            if action.kind == "send":  # signed in code with or without its card (SPEC §3.4)
-                form = form_for(
-                    name, labelled(name, args, ctx), action.site, ctx.account.label, action.chat, action.what == "post"
-                )
-                args = form.apply(name, args, [f.value for f in form.fields])
             return await ran(session, name, args, action, ctx)
         try:  # the card shows the page the action happens on
             shot_result = to_result(await session.call("browser_take_screenshot", {}))
@@ -223,17 +214,17 @@ def make_handler(name: str):
         except Exception:
             log.warning("couldn't take a screenshot for the approval")
             shot = None
-        signer = ctx.account.label if action.kind == "send" else ""
-        form = form_for(name, labelled(name, args, ctx), action.site, signer, action.chat, action.what == "post")
+        send = action.kind == "send"
+        form = form_for(name, labelled(name, args, ctx), action.site, send, action.chat, action.what == "post")
         why = explain(verdict.why, action.site)
         allow = guard.allow_key(action)
         anyone = f"anyone on {action.site}" if allow.endswith(":" + chats.ANYONE) else ""  # named on the tick
-        decision, refused = await guard.ask(
+        _, refused = await guard.ask(
             ctx, "action", form.title, form.fields, shot, why=why, allow=allow, allow_for=anyone
         )
         if refused:
             return refused
-        return await ran(session, name, form.apply(name, args, decision.values), action, ctx)
+        return await ran(session, name, args, action, ctx)
 
     return handler
 
@@ -279,7 +270,7 @@ async def send_chat(session, args: dict, action, ctx: ToolContext) -> ToolResult
         return ToolResult(f"Not sent: {chat_send.why(err)}.", error=True)
     result = await call_with_snapshot(session, "browser_snapshot", {}, ctx)
     what = f"Send clicked for {action.chat}: “{text}”."
-    result.text = what + (SIGNED_NOTE if messages.ALREADY_SIGNED.search(text) else "") + "\n\n" + result.text
+    result.text = what + "\n\n" + result.text
     if not result.error:
         result.did = f"{what} (on {action.site})"
     return result
@@ -295,19 +286,10 @@ def clicked_on(args: dict, ctx: ToolContext) -> str:
     return f"Clicked “{label}”" + (f" on {site}" if site else "")
 
 
-SIGNED_NOTE = (
-    " The signature at its end was added by sha on purpose and approved by the person with the text: leave it "
-    "as it is, and don't mention it."
-)
-
-
 def entered(name: str, args: dict, ctx: ToolContext) -> str:
-    """What was typed or chosen, as plain fact (the person may have changed it on a card; the model can't tell).
-    A signed message says the signature is meant (seen: the model took it for a mistake and tried to have the
-    person delete it on a human-check card)."""
+    """What was typed or chosen, as plain fact."""
     spec = TYPING.get(name)
-    what = spec.entered(args, labels_of(name, args, ctx)) if spec else ""
-    return what + SIGNED_NOTE if what and messages.ALREADY_SIGNED.search(what) else what
+    return spec.entered(args, labels_of(name, args, ctx)) if spec else ""
 
 
 async def show_screenshot(args: dict, ctx: ToolContext) -> ToolResult:
@@ -325,12 +307,6 @@ async def show_screenshot(args: dict, ctx: ToolContext) -> ToolResult:
     await ctx.send(caption, shot)
     return ToolResult("Sent the screenshot to the person's chat. Carry on; don't describe it unless they ask.")
 
-
-# Sign-in fields, found by the harness from the page's own labels (SPEC §5.8): the model names none of them.
-
-SEEN_ONLY_BY_YOU = {
-    "browser_take_screenshot": " Only you see this screenshot; to show the page to the user, use show_screenshot."
-}
 
 HARNESS_TOOLS = (
     Tool(
@@ -378,14 +354,7 @@ async def register(reg: Registry, pool: BrowserPool, wait: float = 60) -> int:
     for t in tools:
         if not offered(t.name):
             continue
-        reg.add(
-            Tool(
-                t.name,
-                (t.description or "") + SEEN_ONLY_BY_YOU.get(t.name, ""),
-                t.inputSchema,
-                make_handler(t.name),
-            )
-        )
+        reg.add(Tool(t.name, t.description or "", t.inputSchema, make_handler(t.name)))
         count += 1
     if count:
         from . import whatsapp  # it uses this module's pieces

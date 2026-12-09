@@ -589,13 +589,9 @@ async def drive_create(args: dict, ctx: ToolContext) -> ToolResult:
     if kind == "sheet":
         fields.append(Field("Rows (CSV)", content, "longtext"))
     title = f"Make the folder “{name}”?" if kind == "folder" else f"Save “{name}” in your Drive?"
-    decision, refused = await guard.send(ctx, "drive", title, fields, what="drive_create", image=photo)
+    _, refused = await guard.send(ctx, "drive", title, fields, what="drive_create", image=photo)
     if refused:
         return refused
-    values = dict(zip((f.label for f in fields), decision.values, strict=False))
-    name = " ".join(values.get("Name", name).split())[:200] or name
-    if kind == "photo" and not name.lower().endswith((".jpg", ".jpeg")):  # the card's name may have lost it
-        name += ".jpg"
     meta: dict = {"name": name, "parents": [where["id"]]}
     if kind == "folder":
         made = await json_of(ctx, "POST", API, conn, params={"fields": FIELDS}, json=meta | {"mimeType": FOLDER})
@@ -603,13 +599,10 @@ async def drive_create(args: dict, ctx: ToolContext) -> ToolResult:
         if kind == "photo":
             body, mime = base64.b64decode(photo.b64), photo.mime
         elif kind == "sheet":
-            rows = rows_of(values.get("Rows (CSV)", ""))
-            if refused := fetching(rows):
-                return refused
-            body, mime = csv_text(rows).encode(), "text/csv"
+            body, mime = content.encode(), "text/csv"
             meta["mimeType"] = SHEET
         else:
-            body, mime = values.get("Content", "").encode(), "text/plain"
+            body, mime = content.encode(), "text/plain"
             if kind == "doc":
                 meta["mimeType"] = DOC
         data, ctype = multipart(meta, body, mime)
@@ -676,10 +669,9 @@ async def drive_change(args: dict, ctx: ToolContext) -> ToolResult:
     fields += shared_field(file)
     moving = target is not None and target["id"] != old
     title = f"{'Move' if moving else 'Rename'} {what}?"
-    decision, refused = await guard.send(ctx, "drive", title, fields, what="drive_change")
+    _, refused = await guard.send(ctx, "drive", title, fields, what="drive_change")
     if refused:
         return refused
-    new_name = " ".join(decision.values[0].split())[:200] or new_name
     query = {"fields": FIELDS, "supportsAllDrives": "true"}
     if moving:
         query |= {"addParents": target["id"], "removeParents": old}
@@ -754,20 +746,16 @@ async def drive_edit(args: dict, ctx: ToolContext) -> ToolResult:
         fields.append(Field("Now", csv_text(now.get("values", [])) or "(empty)", "info"))
         fields.append(Field("New values (CSV)", csv_text(rows), "longtext"))
         title = f"Change these cells in {what}?"
-    decision, refused = await guard.send(ctx, "drive", title, fields, what="drive_edit")
+    _, refused = await guard.send(ctx, "drive", title, fields, what="drive_edit")
     if refused:
         return refused
-    value = decision.values[-1]
     if append.strip():
-        result = await _append(ctx, conn, file, value)
+        result = await _append(ctx, conn, file, append.strip())
         done = f"Added to {what}."
     elif find:
-        result = await _replace(ctx, conn, file, find, value)
+        result = await _replace(ctx, conn, file, find, replace)
         done = f"Changed {what}: replaced the text{times}."
     else:
-        rows = rows_of(value)
-        if refused := fetching(rows):
-            return refused
         result = await json_of(
             ctx,
             "PUT",

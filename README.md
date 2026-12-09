@@ -4,8 +4,8 @@
 [sha app](https://github.com/axxlabs/sha-app) on your phone or laptop. Every message is **end-to-end
 encrypted** between your device and your computer (hybrid post-quantum pairing, then a Double Ratchet). The
 model, your mail tokens and your conversation history stay on your computer. Before anything leaves with your
-words or data in it (typing into a website, an email), it shows you a card with the exact content: Approve,
-Edit, Decline.
+words or data in it (typing into a website, an email), it shows you a card with the exact content: Approve or
+Decline.
 
 What it does: searches and reads the web (citing pages), uses websites in its own browser (bookings, forms,
 screenshots sent to your chat), signs in to sites when you want (you type your password on a card; the model
@@ -87,7 +87,7 @@ the configuration in `~/.config/sha/config.toml`.
 ## Email (Gmail)
 
 Each person can connect their own Gmail. sha then searches and reads it, and writes, replies and saves drafts;
-every email is shown to them in full, editable, and goes only when they approve. After a task has read mail,
+every email is shown to them in full and goes only when they approve. After a task has read mail,
 every web search and page address in that task is shown first too, so a message can't steer sha into sending
 their data somewhere. sha can also archive, label and mark emails, and find, read and organise files in Google Drive,
 each change shown first. Nothing deletes mail or files for good, shares a file, or changes mailbox settings. The

@@ -139,6 +139,5 @@ class Browser:
         await self.agent.stop(account, quiet=True)
         if self.agent.browser is not None:
             await self.agent.browser.forget(account.id)
-        signins.clear(account)
         account.audit({"browser_cleared": True, "via": via})
         log.info("browser cleared for an account: its profile deleted")

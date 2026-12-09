@@ -32,7 +32,7 @@ from .items import Image
 from .live import call_numbers
 from .llm import ContextOverflow, Model, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
-from .tools import background, each, results, scopes, signins
+from .tools import background, each, results, scopes
 from .tools.registry import Registry, ToolContext, ToolResult, redacted
 
 log = logging.getLogger("sha.agent")
@@ -602,19 +602,6 @@ class Agent:
         finally:
             live = self.session(account)
             live.task, live.topic, live.wake, live.posted = None, 0, False, False
-            await self.note_page(account)
-
-    # ---- the person's browser (SPEC §3.4.64-69: it keeps everything in its own profile)
-
-    async def note_page(self, account: Account) -> None:
-        """After a task: note the page that's open, where a new, blank window picks up."""
-        session = self.browser.open_session(account.id) if self.browser is not None else None
-        if session is None:
-            return
-        try:
-            await signins.remember_page(account, session)
-        except Exception:
-            log.warning("couldn't note the browser's page")
 
     async def _run(self, account: Account, text: str, topic: int, job: Job | None = None) -> None:
         live = self.session(account)

@@ -15,19 +15,14 @@ import json
 import random
 import re
 
-# Sites whose message boxes send this way: how to find the Send button from the box `box`, and how a sent message
-# is checked. Fixed code. WhatsApp Web's button carries a send icon (its label is in the person's language);
-# LinkedIn's is the conversation form's submit button.
+# Sites whose message boxes send this way: how to find the Send button. Fixed code. WhatsApp Web's button carries
+# a send icon (its label is in the person's language).
 SEND_BUTTON = {
     "whatsapp.com": (
         "page.locator('#main footer').locator('button:has([data-icon=\"send\"]), "
         'button:has([data-icon="wds-ic-send-filled"]), [role="button"]:has([data-icon="send"]), '
         '[role="button"]:has([data-icon="wds-ic-send-filled"]), button[aria-label="Send"], '
         'button[aria-label="Enviar"]\').last()'
-    ),
-    "linkedin.com": (
-        "box.locator('xpath=ancestor::form[1]').locator('button.msg-form__send-button, button.msg-form__send-btn, "
-        'button[type="submit"]\').first()'
     ),
 }
 

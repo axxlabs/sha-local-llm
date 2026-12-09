@@ -25,8 +25,7 @@ from ..approvals import Field
 from ..policy import chats
 from ..policy.gate import Action, explain
 from . import chat_send, guard
-from .browser import SIGNED_NOTE
-from .browser_page import code_result, page_facts, place, screenshot
+from .browser_page import code_result, page_url, place, screenshot
 from .registry import Outside, Tool, ToolContext, ToolResult, params, string
 
 log = logging.getLogger("sha.whatsapp")
@@ -251,13 +250,13 @@ async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str
     if not name:
         return ToolResult("Give the chat's name as WhatsApp shows it, e.g. 'Sam Smith'.", error=True)
     try:
-        if place((await page_facts(session)).url)[0] != SITE:  # the page facts (SPEC 5.2.50-52)
+        if place(await page_url(session))[0] != SITE:  # the page's address (SPEC 5.2.50-52)
             _, _, refused = await guard.open_address(ctx, HOME, tool)  # a home page (SPEC §5.2.24-32)
             if refused:
                 return refused
             await session.call("browser_navigate", {"url": HOME})
             guard.opened(ctx, HOME)
-            if place((await page_facts(session)).url)[0] != SITE:
+            if place(await page_url(session))[0] != SITE:
                 return ToolResult(FAILED.format(what="the browser isn't on it"), error=True)
         state = json.loads(await _run(session, LOAD)).get("state")
         if state == "qr":
@@ -506,12 +505,10 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
     if verdict.outcome == "block":
         return guard.blocked(verdict.why)
     signed = messages.signed(text, ctx.account.label, medium="chat")  # in code, with or without its card (§3.4)
-    if verdict.outcome == "run":
-        final = signed
-    else:
+    if verdict.outcome != "run":
         fields = [Field("Text", signed, "longtext"), Field("To", name, "info")]
         title = f"Send this message to {name} on {SITE}?"
-        decision, refused = await guard.ask(
+        _, refused = await guard.ask(
             ctx,
             "action",
             title,
@@ -522,23 +519,22 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
         )
         if refused:
             return refused
-        final = str(decision.values[0] if decision.values else signed).strip()
         # A card can wait for hours: the chat is opened and checked again before anything is typed.
         again = await open_chat(ctx, name, "whatsapp_send")
         if isinstance(again, ToolResult):
             return again
         session, name = again
     try:
-        sent = json.loads(await _run(session, send_code(name, final)))
+        sent = json.loads(await _run(session, send_code(name, signed)))
     except Exception as e:
         log.warning("whatsapp send: %s", type(e).__name__)
         return ToolResult(FAILED.format(what="the message couldn't be typed") + " Check the chat first.", error=True)
     if sent.get("error"):
         return ToolResult(FAILED.format(what=chat_send.why(str(sent["error"]))), error=True)
-    short = " ".join(final.split())
+    short = " ".join(signed.split())
     short = short if len(short) <= 160 else short[:160] + "…"
     return ToolResult(
-        f"Send clicked in “{name}” on WhatsApp: “{final}”.{SIGNED_NOTE}",
+        f"Send clicked in “{name}” on WhatsApp: “{signed}”.",
         did=f"Clicked Send on a WhatsApp message to {name}: “{short}”",
     )
 

@@ -207,10 +207,6 @@ class BrowserPool:
     def is_open(self, account_id: str) -> bool:
         return account_id in self._sessions
 
-    def open_session(self, account_id: str) -> BrowserSession | None:
-        s = self._sessions.get(account_id)
-        return s if s is not None and s.ready.is_set() else None
-
     async def close(self, account_id: str, browser_too: bool = False) -> None:
         """Close the connection; `browser_too`: the person's browser as well (its profile stays on disk)."""
         s = self._sessions.pop(account_id, None)

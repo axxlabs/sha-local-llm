@@ -67,9 +67,7 @@ async def for_each(args: dict, ctx: ToolContext) -> ToolResult:
             if not address and ctx.task.last_snapshot:  # with no page in view it's an id that looks like one
                 return ToolResult(f"No link {by_ref.group(1)} on the page in view. Give its address.", error=True)
             items[n] = address or item
-    # An address copied from the view, shortened, is the one the page had (as `open_address` reads it). One no page
-    # showed asks at the item's first open (SPEC §5.2.29).
-    items = [ctx.task.short_urls.get(item, item) for item in items]
+    # One no page showed asks at the item's first open (SPEC §5.2.29).
     items = [addresses.shown_for(item, ctx.task.seen_urls) or item for item in items]  # as the gate opens it
     return await ctx.each(items, instruction)
 

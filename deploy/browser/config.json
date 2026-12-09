@@ -19,6 +19,7 @@
       "timezoneId": "@TIMEZONE@",
       "viewport": null
     },
-    "initScript": ["/etc/sha-browser/init.js"]
+    "initScript": ["/etc/sha-browser/init.js"],
+    "initPage": ["/etc/sha-browser/one-tab.cjs"]
   }
 }

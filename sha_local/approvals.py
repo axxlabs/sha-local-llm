@@ -4,8 +4,8 @@
 
 A tool call that needs approval becomes an approval card in the app. The task waits on a future that only the
 person's reply can resolve: the model has no tool, message or argument that reaches this module. Declines,
-expiry, `stop` and errors never run the action (default deny), and what the person approved, edits included,
-is exactly what runs.
+expiry, `stop` and errors never run the action (default deny), and what the person approved is exactly what
+runs. A card has two answers: approve or decline.
 
 Each card's state is a record on disk (cards.py): open, then closed once, before anything else happens. The app
 draws a topic's open card from that record, never from what it finds in its cache (SPEC §5.3.10-15).
@@ -24,8 +24,6 @@ from .accounts import Account
 from .items import Image
 
 MAX_VALUE = 2000
-MAX_LONG = 10_000  # longtext fields: an email's message
-EDITABLE = ("text", "longtext", "secret", "taps")  # inputs on the card
 MASK = "••••"
 TAPS = re.compile(r"(?:\d{1,5},\d{1,5}(?:;\d{1,5},\d{1,5}){0,19})?")  # a check card's taps: "x,y;x,y", or none
 
@@ -34,8 +32,8 @@ TAPS = re.compile(r"(?:\d{1,5},\d{1,5}(?:;\d{1,5},\d{1,5}){0,19})?")  # a check 
 class Field:
     label: str
     value: str
-    # text | longtext | bool | info (shown, not editable) | secret (typed by the person, masked) |
-    # taps (points the person tapped on a check card's screenshot)
+    # text | longtext (several lines) | bool (✓ or —) | info. On a card the person fills in (KINDS' open_inputs):
+    # text and secret (masked) are typed by the person, taps are the points tapped on a check card's screenshot
     kind: str = "text"
 
 
@@ -74,70 +72,70 @@ class Out(Protocol):
 
 @dataclass(frozen=True)
 class Kind:
-    """One kind of card, all it needs in one place: its icon, its buttons (yes, edit, no), why it's shown when the
-    caller doesn't say more (the (i) on the card, SPEC §7.4), and whether its inputs are open from the start (the
-    person types or taps). Cards of the browser and of opening addresses take their reason from the gate's rule
+    """One kind of card, all it needs in one place: its icon, its buttons (yes, no), why it's shown when the
+    caller doesn't say more (the (i) on the card, SPEC §7.4), and whether the person fills in its inputs (types or
+    taps). Cards of the browser and of opening addresses take their reason from the gate's rule
     instead (policy.gate.WHY)."""
 
     icon: str
-    buttons: tuple[str, str, str]
+    buttons: tuple[str, str]
     why: str = ""
     open_inputs: bool = False
 
 
 KINDS = {
-    "action": Kind("✋", ("Approve", "Edit", "Decline")),
+    "action": Kind("✋", ("Approve", "Decline")),
     "email": Kind(
         "✉️",
-        ("Send", "Edit", "Don't send"),
+        ("Send", "Don't send"),
         "An email goes out, signed as written by sha. Check the recipients and the text: nothing private goes out.",
     ),
     "draft": Kind(
         "✉️",
-        ("Save draft", "Edit", "Don't save"),
+        ("Save draft", "Don't save"),
         "This saves a draft in the mailbox; nothing is sent. Check the recipients and the text.",
     ),
     "calendar": Kind(
         "📅",
-        ("Save", "Edit", "Don't"),
+        ("Save", "Don't"),
         "Saving an event can send invitations to its guests. Check the guests and the details: nothing private "
         "goes out.",
     ),
     "calendar_delete": Kind(
         "📅",
-        ("Delete it", "Edit", "Keep it"),
+        ("Delete it", "Keep it"),
         "Deleting an event cannot be undone, and its guests may get a message. Check that it is the right event.",
     ),
     "email_change": Kind(
         "✉️",
-        ("Do it", "Edit", "Don't"),
+        ("Do it", "Don't"),
         "This changes the listed emails: archive, labels, read, spam or trash. Check the list.",
     ),
     "drive": Kind(
         "📄",
-        ("Save", "Edit", "Don't"),
+        ("Save", "Don't"),
         "This writes a file to Drive. Check the text, the folder and who can see the file.",
     ),
     "drive_trash": Kind(
         "📄",
-        ("Move to trash", "Edit", "Keep it"),
+        ("Move to trash", "Keep it"),
         "This moves the file to the trash, and Drive deletes it after 30 days. Check that it is the right file.",
     ),
     "task": Kind(
         "⏳",
-        ("Start", "Edit", "Don't"),
+        ("Start", "Don't"),
         "This runs later, with nobody watching. Check what it does and when.",
     ),
     "signin": Kind(
         "🔑",
-        ("Sign in", "Edit", "Don't"),
+        ("Sign in", "Don't"),
         "Text typed here goes into the sign-in form of the site: the model never sees it, and the chat does not "
         "keep it. Check that it is the expected site. With save ticked, sha signs in on this site by itself next time.",
         open_inputs=True,
     ),
     "check": Kind(
         "🧩",
-        ("Send taps", "Edit", "Give up"),
+        ("Send taps", "Give up"),
         "The site checks for a person (a puzzle or a tap). Only a person can answer: sha taps where the "
         "screenshot gets tapped.",
         open_inputs=True,
@@ -152,8 +150,6 @@ def masked(fields: list[Field], values: list[str]) -> list[str]:
 
 def card(p: Pending) -> dict:
     kind = KINDS.get(p.kind, KINDS["action"])
-    yes, edit, no = kind.buttons
-    editable = any(f.kind in EDITABLE for f in p.fields)
     out = {
         "t": "approval",
         "id": p.id,
@@ -164,12 +160,12 @@ def card(p: Pending) -> dict:
             {
                 "label": f.label,
                 "value": "" if f.kind == "secret" else f.value,
-                "editable": f.kind in EDITABLE,
+                "editable": kind.open_inputs and f.kind != "info",
                 "kind": f.kind,
             }
             for f in p.fields
         ],
-        "buttons": [yes, edit, no] if editable and not kind.open_inputs else [yes, no],
+        "buttons": list(kind.buttons),
     }
     if p.image is not None:
         out["image"] = p.image.to_dict()
@@ -183,26 +179,15 @@ def card(p: Pending) -> dict:
 
 
 def checked_values(fields: list[Field], values: list) -> list[str] | None:
-    """Values edited in the card: same count; only text fields may change; booleans stay booleans."""
+    """What the person typed or tapped on a card they fill in: same count; info fields unchanged."""
     if not isinstance(values, list) or len(values) != len(fields):
         return None
-    out = []
     for f, v in zip(fields, values, strict=True):
-        if not isinstance(v, str) or len(v) > (MAX_LONG if f.kind == "longtext" else MAX_VALUE):
+        if not isinstance(v, str) or len(v) > MAX_VALUE:
             return None
-        if f.kind == "taps":
-            if not TAPS.fullmatch(v):
-                return None
-            out.append(v)
-        elif f.kind in EDITABLE:
-            out.append(v)
-        elif f.kind == "bool" and v.lower() in ("true", "false"):
-            out.append(v.lower())
-        elif v == f.value:
-            out.append(v)
-        else:
+        if (f.kind == "taps" and not TAPS.fullmatch(v)) or (f.kind == "info" and v != f.value):
             return None
-    return out
+    return list(values)
 
 
 class Approvals:
@@ -270,26 +255,34 @@ class Approvals:
         note: str = "",
         always: bool = False,
     ) -> None:
-        """A tap on a card: approve (with the values as edited in the card) or decline. A tap on a card that isn't
-        open gets its state again, in its own topic (SPEC §5.3)."""
+        """A tap on a card: approve or decline; on a card the person fills in, approve carries what they typed or
+        tapped. Values on any other card come from an older app's edit: cards have two answers, so the card is
+        declined. A tap on a card that isn't open gets its state again, in its own topic (SPEC §5.3)."""
         p = self._pending.get(account.address)
         if p is None or approval_id != p.id:
             await self._stale(account, approval_id)
             return
+        shown = [f.value for f in p.fields]
+        if decision == "approve" and not KINDS.get(p.kind, KINDS["action"]).open_inputs and values not in (None, shown):
+            await self._say(account, p.id, messages.NOT_EDITABLE)
+            decision = "decline"
         if decision == "approve":
-            final = [f.value for f in p.fields] if values is None else checked_values(p.fields, values)
+            final = shown if values is None else checked_values(p.fields, values)
             if final is None:
-                token = topics.TOPIC.set((cards.get(account, p.id) or {}).get("topic") or None)  # in its topic
-                try:
-                    await self.out.text(account, messages.EDIT_UNCLEAR)
-                finally:
-                    topics.TOPIC.reset(token)
+                await self._say(account, p.id, messages.EDIT_UNCLEAR)
                 return
             cards.close(account, p.id, "approved")
             self._resolve(p, Decision(True, final, always=always and p.always))
         elif decision == "decline":
             cards.close(account, p.id, "declined")
             self._resolve(p, Decision(False, note=str(note)[:MAX_VALUE].strip(), reason="declined"))
+
+    async def _say(self, account: Account, approval_id: str, text: str) -> None:
+        token = topics.TOPIC.set((cards.get(account, approval_id) or {}).get("topic") or None)  # in its topic
+        try:
+            await self.out.text(account, text)
+        finally:
+            topics.TOPIC.reset(token)
 
     async def _stale(self, account: Account, approval_id: str) -> None:
         card = cards.get(account, approval_id)

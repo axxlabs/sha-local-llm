@@ -28,9 +28,10 @@ Volume=@PROFILES_ENC@:/profiles.enc
 Volume=@KEY_RUN@/profiles-key:/run/sha/profiles-key:ro
 Volume=@DEPLOY@/browser/start.sh:/etc/sha-browser/start.sh:ro
 Volume=@DEPLOY@/browser/supervisor.mjs:/etc/sha-browser/supervisor.mjs:ro
-# Written by `sha install` from deploy/browser/config.json: launch arguments, language, timezone, init script.
+# Written by `sha install` from deploy/browser/config.json: launch arguments, language, timezone, init scripts.
 Volume=@BROWSER_CONFIG@:/etc/sha-browser/config.json:ro
 Volume=@DEPLOY@/browser/init.js:/etc/sha-browser/init.js:ro
+Volume=@DEPLOY@/browser/one-tab.cjs:/etc/sha-browser/one-tab.cjs:ro
 Environment=TZ=@TIMEZONE@
 Environment=LANG=@LANG@
 

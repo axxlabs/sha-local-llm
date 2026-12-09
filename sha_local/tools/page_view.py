@@ -7,13 +7,12 @@ The snapshot is the format models working through Playwright MCP were trained on
 `/url:` lines, nesting. sha's own view (words and `[label](ref)`, 2026-11 to 2026-12-04) was a quarter of the size
 but a format no model had seen, and it lost what nesting says (Google's result titles came apart from their
 links, and the model wrote addresses instead). A long page comes in parts it reads on with browser_read_more,
-never cut. The harness keeps the whole snapshot for its own checks (refs, labels, sign-in forms, cookie banners)."""
+never cut. The harness keeps the whole snapshot for its own checks (refs, labels, sign-in forms)."""
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from urllib.parse import urljoin
 
 from ..context import CHARS_PER_TOKEN
 from .registry import Outside, ToolContext, ToolResult
@@ -34,9 +33,6 @@ ACTIONABLE = {
 POINTER = " [cursor=pointer]"
 REF_ATTR = re.compile(r" \[ref=[^\]]+\]")
 ROLE = re.compile(r'^(\w+)( "(?:[^"\\]|\\.)*")?((?: \[[^\]]*\])*)(:?)(.*)$')
-URL_LINE = re.compile(r'^/url: (["\']?)(.*)\1$')
-LONG_URL = 80  # an address longer than this is shortened
-SHORT_VALUE = 24  # a query value up to this long stays
 
 
 @dataclass
@@ -91,22 +87,7 @@ def emit(nodes: list[Node], depth: int = 0) -> list[str]:
     return out
 
 
-def shorten(url: str) -> str:
-    """An address as the model reads it: past LONG_URL characters, the query keeps its short values and the rest
-    is "…" (Google's tracking, its /goto tokens: 39% of a results page, 2026-12-04); a long fragment is "#…"."""
-    if len(url) <= LONG_URL:
-        return url
-    base, _, fragment = url.partition("#")
-    path, q, query = base.partition("?")
-    kept = [p for p in query.split("&") if p and len(p.partition("=")[2]) <= SHORT_VALUE] if q else []
-    cut = q and len(kept) < len([p for p in query.split("&") if p])
-    out = path + ("?" + "&".join(kept) if kept else "?" if cut else "") + ("…" if cut and kept else "…" if cut else "")
-    if fragment:
-        out += "#" + fragment if len(fragment) <= SHORT_VALUE else "#…"
-    return out if out != url else url
-
-
-def prune(snapshot: str, short: dict[str, str] | None = None) -> str:
+def prune(snapshot: str) -> str:
     """Playwright's snapshot as it is (its YAML: roles, names, references, `/url:` lines, nesting), less what says
     nothing (2026-12-04, the owner: "YAML consistency must be kept… compress by removing useless lines"; a view of
     sha's own, words and `[label](ref)`, was a format no model had seen, and lost which title a link had):
@@ -114,32 +95,23 @@ def prune(snapshot: str, short: dict[str, str] | None = None) -> str:
     - a leaf with no name and no text (`- generic [ref=e3]`, `- img`) goes;
     - a text that an enclosing element's name already says goes (a result's title under its link);
     - `[ref=…]` stays only where it's acted on: what is clicked or typed into, or marked `[cursor=pointer]`;
-    - `[cursor=pointer]` goes where the role already says it's clicked (a link, a button);
-    - a long `/url:` keeps its path and short query values, the rest "…" (`short`: each shortened address → the
-      page's own, so one copied from the view still opens the link the page had).
+    - `[cursor=pointer]` goes where the role already says it's clicked (a link, a button).
     Every line kept is Playwright's, those attributes aside; only indentation changes."""
-    return "\n".join(emit(_prune(tree(snapshot), [], short)))
+    return "\n".join(emit(_prune(tree(snapshot), [])))
 
 
-def _prune(nodes: list[Node], names: list[str], short: dict[str, str] | None) -> list[Node]:
+def _prune(nodes: list[Node], names: list[str]) -> list[Node]:
     out: list[Node] = []
     for node in nodes:
         p = node.parsed()
         if p is None:
-            if m := URL_LINE.match(node.line):
-                quote, url = m.group(1), m.group(2)
-                cut = shorten(url)
-                if cut != url:
-                    if short is not None:
-                        short[cut] = url
-                    node = Node(f"/url: {quote}{cut}{quote}", node.children)
             out.append(node)
             continue
         role, name, attrs, _, text = p
         pointer = POINTER in attrs
         if not name and not text and not pointer:
             if role in WRAPPERS and node.children:
-                out += _prune(node.children, names, short)
+                out += _prune(node.children, names)
                 continue
             if role in EMPTY_LEAVES and not node.children:
                 continue
@@ -150,19 +122,19 @@ def _prune(nodes: list[Node], names: list[str], short: dict[str, str] | None) ->
             line = REF_ATTR.sub("", line, count=1)
         if role in ACTIONABLE and pointer:
             line = line.replace(POINTER, "", 1)
-        out.append(Node(line, _prune(node.children, [*names, name] if name else names, short)))
+        out.append(Node(line, _prune(node.children, [*names, name] if name else names)))
     return out
 
 
-def view(text: str, short: dict[str, str] | None = None) -> tuple[str, list[str]]:
+def view(text: str) -> tuple[str, list[str]]:
     """A browser result for the model: its snapshot pruned, and the parts of a long page after the first."""
     m = YAML.search(text)
     if not m:
-        if len(text) > PART_CHARS:  # not a page (a find, a script's output): only the start
+        if len(text) > PART_CHARS:  # not a page (a script's output): only the start
             return text[:PART_CHARS] + "\n[… cut to fit]", []
         return text, []
     head, tail = text[: m.start()], text[m.end() :]
-    parts = split(prune(m.group(1), short), PART_CHARS)
+    parts = split(prune(m.group(1)), PART_CHARS)
     first = head + "```yaml\n" + parts[0] + "\n```" + tail
     if len(parts) > 1:
         first += more(1, len(parts))
@@ -198,14 +170,10 @@ def more(shown: int, total: int) -> str:
 
 
 def for_model(ctx: ToolContext, result: ToolResult) -> None:
-    """After the harness read the whole page (refs, sign-in forms, banners): what the model gets of it."""
-    short: dict[str, str] = {}
-    text, parts = view(result.text, short)
+    """After the harness read the whole page (refs, sign-in forms): what the model gets of it."""
+    text, parts = view(result.text)
     result.text = text
-    base = ctx.task.page_url  # the page facts (browser_page.read_page)
-    for cut, url in short.items():  # an address copied from the view opens the page's own (guard.open_address)
-        ctx.task.short_urls[urljoin(base, cut)] = urljoin(base, url)
-    if parts:  # a page with no snapshot (a tab list, a find) leaves the parts of the last page as they were
+    if parts:  # a page with no snapshot leaves the parts of the last page as they were
         ctx.task.page_parts, ctx.task.parts_url, ctx.task.parts_fence = parts, ctx.task.page_url, "yaml"
 
 

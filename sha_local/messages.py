@@ -61,6 +61,7 @@ def split_replies(text: str) -> tuple[str, list[str]]:
 CUT_NOTE = "Older messages here are out of sha's view now; it reads them again when it needs to."
 
 EDIT_UNCLEAR = "I couldn't use those values. Check the card and tap Approve or Decline again."
+NOT_EDITABLE = "Cards can't be edited now, so that one was declined. Update the app, and tell me what to change."
 
 HELP = """**sha** is a truly private personal assistant, and it runs on your own computer. Ask me anything: \
 I look things up, read web pages, book things on websites (signing in when you want: you type your password on \
@@ -69,15 +70,15 @@ for you in the background (a reply, a delivery, a price, or something to do at a
 about you.
 
 Before anything leaves this computer with your words or data in it (typing into a website, an email) and before \
-I save something about you, I'll show it to you with buttons: **Approve**, **Edit** or **Decline**.
+I save something about you, I'll show it to you with buttons: **Approve** or **Decline**.
 
 Say **stop** to cancel what I'm doing. What I remember about you, the sites my browser keeps and your background \
 tasks are in the app's Settings and Tasks.
 
 Open source (AGPL-3.0): {source}"""
 
-# What sha writes for someone else is signed, in code (SPEC §3.4): on the card, so the person sees it and can
-# change it. One signature per medium, and one way to tell it's already there.
+# What sha writes for someone else is signed, in code (SPEC §3.4): on the card, so the person sees it. One
+# signature per medium, and one way to tell it's already there.
 SIGNATURES = {
     "email": "Written by sha\n- {name}'s Private AI Assistant",
     # A message on a site: plain (WhatsApp's italics showed as underscores elsewhere)
@@ -172,9 +173,7 @@ CALL_WORDS = {
     "browser_snapshot": lambda a: "Read the page",
     "browser_read_more": lambda a: "Read more of the page",
     "browser_take_screenshot": lambda a: "Looked at the page",
-    "browser_find": lambda a: f"Looked for “{a.get('text', '')}” on the page",
     "browser_wait_for": lambda a: "Waited for the page",
-    "browser_tabs": lambda a: "Looked at the browser's tabs",
     "browser_hover": lambda a: "Pointed at something on the page",
     "browser_mouse_wheel": lambda a: "Scrolled the page",
     "browser_mouse_click_xy": lambda a: "Clicked on the page",

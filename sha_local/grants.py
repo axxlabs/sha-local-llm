@@ -2,12 +2,11 @@
 # Copyright (C) 2026 Axxlabs Limited
 """A topic's grants, kept (SPEC §5.2, §5.3): what the topic may do without asking, the same in every run in it.
 
-What the person ticked "always allow" on, the addresses the topic was shown, the ones its page views shortened
-and the sites it opened belong to the topic, not to one run: a wakeup, which runs later and after a restart, has
-them as the request that set it up did. One file per topic in the account's encrypted data:
+What the person ticked "always allow" on, the addresses the topic was shown and the sites it opened belong to the
+topic, not to one run: a wakeup, which runs later and after a restart, has them as the request that set it up did.
+One file per topic in the account's encrypted data:
 
-    grants/<topic>.json: {"allowed": [key…], "shown": [address…], "short": {as read: as the page had it},
-                          "opened": [host…]}
+    grants/<topic>.json: {"allowed": [key…], "shown": [address…], "mail": [address…], "opened": [host…]}
 
 `shown` is in the order the addresses were shown and `opened` in the order the hosts were opened, the newest last;
 each list keeps its newest. "Always allow"
@@ -28,7 +27,6 @@ from .tools.scopes import Grants, Hosts
 
 DIR = "grants"
 MAX_SHOWN = 5_000  # addresses kept per topic, the newest
-MAX_SHORT = 1_000
 MAX_OPENED = 500
 
 # The grants a run holds now, by account and topic: whoever asks meanwhile gets the same object, so a change made
@@ -54,7 +52,6 @@ def load(account, topic: int) -> Grants:
         grants.seen_urls.note(str(url))
     for url in data.get("mail") or []:
         grants.mail_urls.note(str(url))
-    grants.short_urls.update(data.get("short") or {})
     _LIVE[(account.id, topic)] = grants
     return grants
 
@@ -73,7 +70,6 @@ def save(account, topic: int, grants: Grants) -> None:
         "allowed": sorted(grants.allowed),
         "shown": shown,
         "mail": from_mail,
-        "short": dict(list(grants.short_urls.items())[-MAX_SHORT:]),
         "opened": opened[-MAX_OPENED:],
     }
     file = path(account, topic)

@@ -52,7 +52,7 @@ def when_of(value, zone: ZoneInfo) -> dt.datetime | dt.date | None:
 
 
 def editable(value: dt.datetime | dt.date) -> str:
-    """As tools take it and cards show it, so an edit on the card reads back the same way."""
+    """As tools take it and cards show it, so a card's value reads back the same way."""
     return value.strftime(INPUT) if isinstance(value, dt.datetime) else value.isoformat()
 
 

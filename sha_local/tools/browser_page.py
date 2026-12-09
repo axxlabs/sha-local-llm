@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The page as the harness reads it (SPEC §3.4): snapshots, the page facts, element labels, cookie banners,
-sign-in forms and "are you human?" checks, and the notes the model gets about them.
+"""The page as the harness reads it (SPEC §3.4): snapshots, the page's address, element labels, sign-in forms and
+"are you human?" checks, and the notes the model gets about them.
 
-The page's address comes only from `page_facts`: fixed code in the browser, never the title or text of a page
+The page's address comes only from `page_url`: fixed code in the browser, never the title or text of a page
 (SPEC 5.2.50-52)."""
 
 from __future__ import annotations
@@ -12,20 +12,18 @@ import contextlib
 import json
 import logging
 import re
-from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
 import mcp.types as mt
 
 from ..items import IMAGE_TYPES, Image
 from ..policy.urls import host_of, site_of
-from . import human, signins
+from . import human
 from .page_view import for_model
 from .registry import Outside, ToolContext, ToolResult
 
 log = logging.getLogger("sha.browser")
 
-HTTP_STATUS = re.compile(r"^- HTTP status: (\d{3})", re.M)
 # A sign-in form on the page, from the page's own snapshot (SPEC §3.4.91-92): a password field, or an email
 # or username field with a "Sign in" / "Log in" button or heading, or on a sign-in address.
 PASSWORD_FIELD = re.compile(
@@ -41,19 +39,6 @@ CHALLENGE = re.compile(
     r"checking if the site connection is secure|confirm you are (?:a )?human",
     re.I,
 )
-# A cookie banner (SPEC §3.4.72-73): a short button that turns the optional cookies down, near the
-# word "cookie" in the page's own snapshot. The harness clicks it before the model or a card sees the page.
-REJECT_BUTTON = re.compile(r'^\s*- button "([^"]{1,40})"[^\n]*\[ref=((?:f\d+)?e\d+)\]', re.M)
-REJECT_NAME = re.compile(
-    r"^(?:reject|decline|refuse|deny|(?:use |allow |accept )?(?:only )?(?:strictly )?(?:necessary|essential)\b|"
-    r"only (?:allow|accept|use) (?:strictly )?(?:necessary|essential)\b|continue without accepting)",
-    re.I,
-)
-COOKIE_NEAR = 40  # lines around the button where the banner says "cookie"
-CANT_TELL = (
-    "Cause unknown: don't guess one or build another address. Find the page from the site's home page or a web "
-    "search; if that fails, tell the user and give the link."
-)
 
 
 def to_result(r: mt.CallToolResult) -> ToolResult:
@@ -64,26 +49,12 @@ def to_result(r: mt.CallToolResult) -> ToolResult:
         elif isinstance(c, mt.ImageContent) and c.mimeType in IMAGE_TYPES:
             images.append(Image(mime=c.mimeType, b64=c.data))
     text = "\n".join(texts)
-    status = http_status(text)
-    if status and status >= 400:
-        text = f"The site answered HTTP {status}. {CANT_TELL}\n{text}"
     return ToolResult(text, images, kind="page", error=bool(r.isError), full=text)
-
-
-def http_status(text: str) -> int | None:
-    """The page's HTTP status as Playwright MCP reports it, if it did."""
-    m = HTTP_STATUS.search(text)
-    return int(m.group(1)) if m else None
 
 
 FACTS = "async (page) => page.url()"  # fixed harness code: the page's address, as the browser has it
 FACTS_TIMEOUT = 30  # seconds
 NO_FACTS = "Not done: the page's address couldn't be read."
-
-
-@dataclass(frozen=True)
-class PageFacts:
-    url: str
 
 
 def code_result(r: mt.CallToolResult):
@@ -95,26 +66,25 @@ def code_result(r: mt.CallToolResult):
     return json.loads(body)
 
 
-async def page_facts(session) -> PageFacts:
-    """The page's facts, read by fixed code in the browser (SPEC 5.2.50-51): the one reader of its address. Raises
-    when the browser doesn't run the code; nothing falls back to text."""
+async def page_url(session) -> str:
+    """The page's address, read by fixed code in the browser (SPEC 5.2.50-51): its one reader. Raises when the
+    browser doesn't run the code; nothing falls back to text."""
     url = code_result(await session.call("browser_run_code_unsafe", {"code": FACTS}, timeout=FACTS_TIMEOUT))
     if not isinstance(url, str):
-        raise RuntimeError("the page facts aren't an address")
-    return PageFacts(url)
+        raise RuntimeError("the page's address isn't a string")
+    return url
 
 
 async def read_page(session, ctx: ToolContext) -> str:
-    """The page's address now, from `page_facts`, kept on the account's page state; "" when it can't be read
-    (whoever needs it then refuses: SPEC 5.2.52). Another page: its elements and banners are forgotten."""
+    """The page's address now, from `page_url`, kept on the account's page state; "" when it can't be read
+    (whoever needs it then refuses: SPEC 5.2.52). Another page: its elements are forgotten."""
     try:
-        url = (await page_facts(session)).url
+        url = await page_url(session)
     except Exception:
-        log.warning("couldn't read the page facts")
+        log.warning("couldn't read the page's address")
         url = ""
     if url != ctx.task.page_url:
         ctx.task.page_url, ctx.task.ref_lines = url, {}
-        ctx.task.banners_tried = {b for b in ctx.task.banners_tried if b[0] == url}  # another page's
     return url
 
 
@@ -125,31 +95,9 @@ def place(url: str) -> tuple[str, str]:
 
 
 SNAPSHOT_LINK = re.compile(r"### Snapshot\s*\n- \[Snapshot\]\([^)]*\)")
-# The model writes references as "e23", "[ref=e23]", "ref=f8e31"…: the browser wants "e23" / "f8e31".
-REF_TARGET = re.compile(r"^[\[(]?\s*(?:ref\s*[=:]\s*)?((?:f\d+)?e\d+)\s*[\])]?$")
-# A whole line of the page view, or of a snapshot, given as the target: its reference, in brackets after the name
-# (seen: `textbox "Type a message to Meta AI" (f146e910)` sent three times, refused each time).
-REF_AT_END = re.compile(r"[\[(]\s*(?:ref\s*[=:]\s*)?((?:f\d+)?e\d+)\s*[\])]")
 # A field only the sign-in card may fill: its page label says password or code (SPEC §3.4.91-92).
 SECRET_FIELD = re.compile(r"pass ?word|passcode|\bpin\b|one[- ]time|verification code|security code|\botp\b|2fa", re.I)
 YAML_BLOCK = re.compile(r"```yaml\n(.*?)(?:```|\Z)", re.S)  # tolerant of a snapshot cut to fit
-
-
-def normalise_targets(args: dict) -> dict:
-    """The model often writes "[ref=e23]", or the element's whole line, where the browser wants "e23"."""
-
-    def fix(v):
-        if not isinstance(v, str):
-            return v
-        if m := REF_TARGET.match(v.strip()):
-            return m.group(1)
-        refs = REF_AT_END.findall(v)
-        return refs[-1] if refs else v
-
-    out = {k: fix(v) if k in ("target", "ref") else v for k, v in args.items()}
-    if isinstance(out.get("fields"), list):
-        out["fields"] = [{**f, "target": fix(f.get("target"))} if isinstance(f, dict) else f for f in out["fields"]]
-    return out
 
 
 def element_label(snapshot: str, ref: str) -> str:
@@ -189,15 +137,6 @@ async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext) -
     """Run a browser tool; when the result only links to its snapshot file, fetch the snapshot inline."""
     result = to_result(await session.call(name, args))
     url = await read_page(session, ctx)  # once after each browser call (SPEC 5.2.50)
-    if name != "browser_navigate" and (last := blank_window(ctx, url)):
-        # A new window starts blank (the browser restarted): the page that was open goes back, in code (SPEC §3.4).
-        from . import guard
-
-        reopened = await call_with_snapshot(session, "browser_navigate", {"url": last}, ctx)
-        if not reopened.error:
-            guard.opened(ctx, last)
-            reopened.text = f"The browser had restarted, so sha opened the page that was open last.\n\n{reopened.text}"
-            return reopened
     if refused := await landed_privately(session, url):
         return refused
     if SNAPSHOT_LINK.search(result.text):
@@ -209,7 +148,6 @@ async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext) -
             result.text = SNAPSHOT_LINK.sub(
                 lambda _: "### Snapshot\n" + snap.text.split("### Snapshot", 1)[-1].strip(), result.text
             )
-    await close_cookie_banner(session, ctx, result)
     annotate(ctx, result)
     if not result.error:
         result.outside = page_outside(result.full or result.text, ctx.task.page_url)
@@ -221,9 +159,9 @@ SECTION = re.compile(r"^### (.+)$", re.M)
 
 
 def page_outside(text: str, base: str) -> list[Outside]:
-    """A browser result's outside content (SPEC 5.2.46-49): the page's snapshot, its links resolved on the page
-    facts. Only the Snapshot section: "Ran Playwright code" repeats the call's arguments, and the page's title
-    and the tab list are text the page wrote around no link."""
+    """A browser result's outside content (SPEC 5.2.46-49): the page's snapshot, its links resolved on the page's
+    address. Only the Snapshot section: "Ran Playwright code" repeats the call's arguments, and the page's title
+    is text the page wrote around no link."""
     heads = list(SECTION.finditer(text))
     out = []
     for n, head in enumerate(heads):
@@ -232,54 +170,6 @@ def page_outside(text: str, base: str) -> list[Outside]:
         body = text[head.end() : heads[n + 1].start() if n + 1 < len(heads) else len(text)]
         out += [Outside(m.group(1), base=base) for m in YAML_BLOCK.finditer(body)]
     return out
-
-
-def cookie_banner(snapshot: str) -> tuple[str, str] | None:
-    """The reference and name of a cookie banner's "reject" button in a snapshot, if the page shows one."""
-    lines = snapshot.splitlines()
-    for i, line in enumerate(lines):
-        m = REJECT_BUTTON.match(line)
-        if not m or not REJECT_NAME.match(m.group(1).strip()):
-            continue
-        if any("cookie" in near.lower() for near in lines[max(0, i - COOKIE_NEAR) : i + COOKIE_NEAR]):
-            return m.group(2), m.group(1).strip()
-    return None
-
-
-async def close_cookie_banner(session, ctx: ToolContext, result: ToolResult) -> None:
-    """Close a cookie banner in code, turning the optional cookies down (SPEC §3.4.72-73).
-
-    Left to the model, a banner could stay over the page, and a sign-in card's typing then lands on it. Tried once
-    per page and button; the page the model gets is the one after. Looked for in the whole page: a banner is often
-    the last thing on it, past where a long page is cut to fit (seen on evri.com)."""
-    m = YAML_BLOCK.search(result.full or result.text)
-    found = cookie_banner(m.group(1)) if m else None
-    if found is None:
-        return
-    ref, label = found
-    url = ctx.task.page_url
-    if (url, ref) in ctx.task.banners_tried:
-        return
-    ctx.task.banners_tried.add((url, ref))
-    try:
-        await run_code(session, human.move_code(ref))
-        click = await session.call("browser_click", {"element": f'"{label}" on the cookie banner', "target": ref})
-        snap = to_result(await session.call("browser_snapshot", {}))
-    except Exception:
-        log.warning("couldn't close a cookie banner")
-        return
-    if click.isError or snap.error or "### Page" not in snap.text:
-        log.info("closing a cookie banner didn't work")
-        return
-    log.info("closed a cookie banner")
-    head = result.text.split("### Page", 1)[0]
-    result.text = (
-        f'(A cookie banner was over this page; sha closed it with "{label}". This is the page now.)\n\n'
-        + head
-        + "### Page"
-        + snap.text.split("### Page", 1)[1]
-    )
-    result.full = result.text  # the page after the banner, whole, for the harness (refs, links)
 
 
 REF_IN_LINE = re.compile(r"\[ref=((?:f\d+)?e\d+)\]")
@@ -323,13 +213,6 @@ def annotate(ctx: ToolContext, result: ToolResult) -> None:
         note_challenge(ctx, result, m.group(1))
 
 
-def blank_window(ctx: ToolContext, url: str) -> str:
-    """The page that was open last, when the browser shows a new window's blank page; "" otherwise."""
-    if url != "about:blank" or ctx.account is None:
-        return ""
-    return signins.last_page(ctx.account)
-
-
 def note_challenge(ctx: ToolContext, result: ToolResult, snapshot: str) -> None:
     """An "are you human?" check on the page: noted for the end-of-request check (SPEC §3.5.13-18)."""
     host = urlsplit(ctx.task.page_url).hostname or ""
@@ -337,9 +220,7 @@ def note_challenge(ctx: ToolContext, result: ToolResult, snapshot: str) -> None:
         ctx.task.challenge_page = ""
         return
     ctx.task.challenge_page = site_of(host)
-    # Challenge pages often answer 403 or 429: that's the check, not a page that won't load.
-    result.text = re.sub(r"^The site answered HTTP \d{3}\. " + re.escape(CANT_TELL) + "\n", "", result.text)
-    result.error = False
+    result.error = False  # challenge pages often answer 403 or 429: that's the check, not a page that won't load
 
 
 def is_sign_in_form(snapshot: str, url: str) -> bool:

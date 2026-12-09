@@ -55,7 +55,6 @@ class Page:
     parts_fence: str = "yaml"  # a page's snapshot is YAML; fetch_url's text is text
     sign_in_page: str = ""  # the site, when the latest page is a sign-in form (SPEC §3.4.91-92)
     challenge_page: str = ""  # the site, when the latest page shows an "are you human?" check
-    banners_tried: set[tuple[str, str]] = field(default_factory=set)  # cookie banners closed: (page, button)
 
 
 class Hosts(set):
@@ -89,8 +88,6 @@ class Grants:
     # Addresses an email showed (its text, its links): never shown ones; opening one asks every time, whatever the
     # trust, unless a page or the person showed it too (SPEC §5.2)
     mail_urls: set[tuple] = field(default_factory=addresses.Seen)
-    # Addresses the page view shortened, as the model read them → as the page had them (tools/page_view.shorten)
-    short_urls: dict[str, str] = field(default_factory=dict)
     # hosts opened in the topic, "www." left off (SPEC §5.2): per host, so one opened page on a shared host
     # (a.github.io) or one of Google's doesn't vouch for every other one there
     opened_hosts: set[str] = field(default_factory=Hosts)
@@ -184,12 +181,10 @@ TABLE: dict[str, dict[str, str]] = {
     "parts_fence": _ALL,
     "sign_in_page": _ALL,
     "challenge_page": _ALL,
-    "banners_tried": _ALL,
     # Grants
     "allowed": _ALL,
     "seen_urls": _ALL,
     "mail_urls": _ALL,
-    "short_urls": _ALL,
     "opened_hosts": _ALL,
     # Tree
     "root": _TREE,
