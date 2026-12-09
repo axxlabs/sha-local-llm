@@ -460,14 +460,14 @@ def memory_limits(ram: int) -> dict[str, str]:
 def render_models_ini(config: Config) -> str:
     """deploy/models.ini with every preset, whether their files are here yet or not (SPEC §3.2): the model servers
     list them all and load one once its files are here, so a model downloaded from the app needs no restart. Any
-    may be tried: one that doesn't load falls back. Each preset is there at each context (`contexts`), with its
-    prompt cache's size for this machine (`cache_ram`). `models_inis` splits it between the model servers."""
+    may be tried: one that doesn't load falls back. Each preset is there at the one context (`one_context`), with
+    its prompt cache's size for this machine (`cache_ram`). `models_inis` splits it between the model servers."""
     lines = (DEPLOY / "models.ini").read_text().splitlines()
     from . import RELEASE_NUMBER
 
     if RELEASE_NUMBER is None and LOCAL_PRESETS.exists():
         lines += ["", *local_presets(LOCAL_PRESETS.read_text())]
-    return cache_ram(contexts("\n".join(lines).rstrip("\n") + "\n"), config)
+    return cache_ram(one_context("\n".join(lines).rstrip("\n") + "\n"), config)
 
 
 SERVER_SETTING = re.compile(r"^server\s*=\s*(\S*)$")
@@ -476,9 +476,9 @@ NO_START = re.compile(r"^load-on-startup\s*=")
 
 def split_models_ini(text: str) -> dict[str, str]:
     """Each model server's presets file (by its `server =` in `llm_servers`) from one rendered models.ini: what's
-    above the presets and `[*]` in each, each preset (its 128k copy too) in its server's only, without its
-    `server =` line. A preset without one is the first server's. No `load-on-startup`: a model server loads nothing
-    at start, and the agent loads the household's preset (SPEC §3.2). A preset's notes, above it, go with it."""
+    above the presets and `[*]` in each, each preset in its server's only, without its `server =` line. A preset
+    without one is the first server's. No `load-on-startup`: a model server loads nothing at start, and the agent
+    loads the household's preset (SPEC §3.2). A preset's notes, above it, go with it."""
     parts = sections(text)
     for before, after in itertools.pairwise(parts):  # the comments right above a preset are its notes
         end = len(before)
@@ -548,45 +548,20 @@ def sections(text: str) -> list[list[str]]:
 
 
 CONTEXT_SETTING = re.compile(r"^(?:c|ctx-size|parallel)\s*=")
-COPY_TITLE = "; {} at {} (Settings → Model → Context)."
-COPY_NOTE = re.compile(r"^; \S+ at \d+k \(Settings → Model → Context\)\.$")
 
 
-def contexts(text: str) -> str:
-    """Each preset once for each context of `models.CONTEXTS` (SPEC §3.2): its own name at 64k, `<name>-128k` at
-    128k, each `parallel = 1` so one request holds the whole context; a context or slots of the preset's own are
-    dropped. The household's setting picks which one loads (`ModelChoice`); `fit` decides what stays on the card.
-    The copy follows its preset, without its notes or `load-on-startup`; the comments after a preset are the next
-    one's."""
+def one_context(text: str) -> str:
+    """Each preset at the context of every request (`models.CONTEXT`, SPEC §3.2.40-44), with `parallel = 1` so one
+    request holds the whole of it; a context or slots of the preset's own are dropped. `fit` decides what stays on
+    the card."""
     from . import models
 
     out: list[str] = []
-    parts = sections(text)
-    names = {m.group(1) for part in parts if part and (m := PRESET.match(part[0].strip()))}
-    copies = {models.preset_id(n, c) for n in names for c in models.CONTEXTS if c != models.CONTEXT_DEFAULT}
-    for section in parts:
-        name = PRESET.match(section[0].strip()) if section else None
-        if not name:
-            out += section
-            continue
-        body = [x for x in section[1:] if not CONTEXT_SETTING.match(x.strip())]
-        end = len(body)
-        while end and (not body[end - 1].strip() or body[end - 1].lstrip().startswith((";", "#"))):
-            end -= 1
-        own, rest = body[:end], [*body[end:], ""]
-        after = [x for x, nxt in itertools.pairwise(rest) if not COPY_NOTE.match(x) and not COPY_NOTE.match(nxt)]
-        if name.group(1) in copies:  # written already (a second pass): written again from its preset
-            out += after
-            continue
-        for context, tokens in models.CONTEXTS.items():
-            preset = models.preset_id(name.group(1), context)
-            if preset == name.group(1):
-                out += [f"[{preset}]", f"c = {tokens}", "parallel = 1", *own]
-            else:  # the same settings, without the notes
-                copy = [x for x in own if x.strip() and not x.lstrip().startswith((";", "#", "load-on-startup"))]
-                out += ["", COPY_TITLE.format(name.group(1), context), f"[{preset}]"]
-                out += [f"c = {tokens}", "parallel = 1", *copy]
-        out += after
+    for section in sections(text):
+        if section and PRESET.match(section[0].strip()):
+            body = [x for x in section[1:] if not CONTEXT_SETTING.match(x.strip())]
+            section = [section[0], f"c = {models.CONTEXT}", "parallel = 1", *body]
+        out += section
     return "\n".join(out).rstrip("\n") + "\n"
 
 
@@ -603,9 +578,8 @@ def cache_ram(text: str, config: Config) -> str:
         settings = [i for i, x in enumerate(section) if "=" in x and not x.lstrip().startswith((";", "#"))]
         if not name or not settings or any(section[i].strip().startswith("cache-ram") for i in settings):
             continue
-        at = {models.preset_id(m, c): m for m in MODEL_FILES for c in models.CONTEXTS}  # a shipped one, either context
-        if shipped := at.get(name.group(1)):
-            size = models.model_size(shipped)
+        if name.group(1) in MODEL_FILES:
+            size = models.model_size(name.group(1))
         else:
             files = [config.models_dir / Path(m.group(1)).name for x in section if (m := PRESET_FILE.match(x.strip()))]
             size = sum(f.stat().st_size for f in files) if files and all(f.is_file() for f in files) else 0

@@ -152,7 +152,7 @@ class Job:
 
 @dataclass
 class CacheStats:
-    """How much of each model call's prompt the model server had cached, by kind of call (SPEC §3.2.35-38):
+    """How much of each model call's prompt the model server had cached, by kind of call (SPEC §3.2.36-38):
     a run's first call (where a switch of person or topic costs), its later steps, a wakeup's first call and later
     steps, and the title question. Since the agent started; every call is logged too."""
 
@@ -352,10 +352,6 @@ class Agent:
         person, maybe for days, leaves the model free."""
         return any(self.state(a).model_busy for a in self.sessions)
 
-    def working(self) -> bool:
-        """A task runs for someone: a request or a check, waiting on a card or not."""
-        return any(self.state(a).kind != "idle" for a in list(self.sessions))
-
     def idle(self, now: float | None = None) -> bool:
         """Nobody typed or answered a card for background.IDLE_AFTER seconds (SPEC §3.4.86-90)."""
         return (time.time() if now is None else now) - self.last_input >= background.IDLE_AFTER
@@ -402,7 +398,6 @@ class Agent:
         # A topic checking on its own goes on (2026-11-30: "a bg task shouldn't stop when a message comes"): the
         # message waits for it, as for any run in another topic, and runs right after (`_start`). Only Stop or
         # "stop" in its topic stops it.
-        self.llm.wrote(account.address)  # their cache slot is the newest to keep (SPEC §3.2)
         account.transcript({"kind": "user", "text": text, "image": bool(image)})
         if image is not None:
             # A photo is never a command: it goes to the running task, or starts one (SPEC §6.5).
@@ -763,8 +758,8 @@ class Agent:
                 )
                 window = await self.llm.context_tokens(self.config.context_tokens)
                 topics.set_prompt(account, topic, parts, window, session.last_cache)
-            # The task's last request, still cached in the person's slot: the topic's title and memory entry are
-            # asked at its end, so they cost only their own words (SPEC §3.2.35-38, §5.4, §7.4).
+            # The task's last request, still in the prompt cache: the topic's title and memory entry are
+            # asked at its end, so they cost only their own words (SPEC §3.2.36-38, §5.4, §7.4).
             prompt, self.session(account).last_prompt = self.session(account).last_prompt, None
             if answer and topic:
                 await self._topic(account, topic, answer, prompt, text, waits=not ended)
@@ -1592,7 +1587,7 @@ def with_images(text: str, images: list[Image]) -> list[dict]:
 
 def after_task(prompt: list[dict], answer: str, question: str) -> list[dict]:
     """A question asked at the end of the task's own last request (its title, a summary): the model server's
-    cached prompt still matches, so it costs only the new words (SPEC §3.2.35-38)."""
+    cached prompt still matches, so it costs only the new words (SPEC §3.2.36-38)."""
     return [*prompt, {"role": "assistant", "content": answer}, {"role": "user", "content": question}]
 
 

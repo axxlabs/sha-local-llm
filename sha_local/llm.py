@@ -100,36 +100,6 @@ def split_call(content: str) -> tuple[str, bool]:
     return (content[: m.start()].strip(), True) if m else (content, False)
 
 
-class Slots:
-    """Which of the model server's cache slots each person uses (SPEC §3.2.35-38).
-
-    Every request starts with the same system prompt and tools, so the server's own choice (the slot whose cache
-    matches best) put everyone in one slot, and each person's request threw out the other's conversation. Here each
-    active person keeps a slot of their own, and everything done for them (the title, the summary) is asked at the
-    end of their own cached prompt, in their slot. A new person always gets a slot: when all are taken, the person
-    whose last message is oldest gives theirs up until they write again."""
-
-    def __init__(self, count: int, last: dict[str, float]) -> None:
-        self.count = count
-        self.owner: dict[int, str] = {}  # slot → person
-        self.last = last  # person → when they last wrote (kept by the client)
-
-    def of(self, who: str) -> int | None:
-        if self.count < 2:  # one slot: nothing to choose
-            return None
-        for slot, owner in self.owner.items():
-            if owner == who:
-                return slot
-        mine = range(self.count)
-        free = [s for s in mine if s not in self.owner]
-        slot = free[0] if free else min(mine, key=lambda s: self.last.get(self.owner[s], 0.0))
-        if slot in self.owner:
-            log.info("cache slot %d moves to another person (theirs was the oldest message)", slot)
-        self.owner[slot] = who
-        self.last.setdefault(who, time.monotonic())
-        return slot
-
-
 class Model(Protocol):
     """What the agent needs from the model server (the real one is `LLM`; tests give a scripted one)."""
 
@@ -146,7 +116,6 @@ class Model(Protocol):
     ) -> Reply: ...
     def turn(self, who: str) -> contextlib.AbstractAsyncContextManager: ...
     def paused(self, who: str) -> contextlib.AbstractAsyncContextManager: ...
-    def wrote(self, who: str) -> None: ...
     def queued(self, who: str) -> bool: ...
     async def context_tokens(self, cap: int) -> int: ...
 
@@ -158,75 +127,52 @@ class LLM:
         # The model servers (SPEC §3.2): Prism ML's llama.cpp, then upstream llama.cpp's, if any.
         self.urls = [url.rstrip("/"), *([upstream.rstrip("/")] if upstream else [])]
         self.where: dict[str, str] = {}  # preset → the server that lists it (`ModelChoice.available`)
-        self.model = model  # the household's model (its prompt file, its records)
-        self.preset: str | None = None  # the model server's preset of it at the household's context (`ModelChoice`)
+        self.model = model  # the household's model: the preset every request names (`ModelChoice`)
         self.client = httpx.AsyncClient(timeout=timeout)
         self.lock = asyncio.Lock()
         # Who's using the model and who's waiting for it: one request at a time on the GPU (SPEC §3.3).
         self.holder: str | None = None
         self.waiting: dict[str, int] = {}
         self.turn_owner: str | None = None  # whose task holds the model now (SPEC §3.3)
-        self.slots: Slots | None = None  # read from the server on the first call (SPEC §3.2.35-38)
-        self.last_wrote: dict[str, float] = {}  # person → when they last wrote: who keeps a slot
         self.contexts: dict[str, int] = {}  # model → its context size, from its preset (SPEC §3.2)
         self.windows: dict[str, int] = {}  # model → what one request may hold, as the server itself says
 
     @property
-    def served(self) -> str:
-        """The preset every request names: the model at the household's context."""
-        return self.preset or self.model
-
-    @property
     def url(self) -> str:
         """The model server of the preset every request names: the one that lists it, else the first."""
-        return self.where.get(self.served, self.urls[0])
+        return self.where.get(self.model, self.urls[0])
 
-    async def _slots(self) -> Slots:
-        """The server's slots, asked once; until it answers (the model still loading), the server chooses."""
-        if self.slots is not None:
-            return self.slots
+    async def _window(self) -> None:
+        """The window of the loaded model's slot (`/props`), asked until the server answers: what one request may
+        hold, which may be less than its preset's context."""
+        if self.model in self.windows:
+            return
         try:
-            r = await self.client.get(self.url.removesuffix("/v1") + "/props", params={"model": self.served})
-            props = r.json() if r.status_code == 200 else None
-            count = int(props.get("total_slots", 0)) if props is not None else None
-            # One slot's own window: smaller than the preset's when the server splits its context between slots
-            # (seen 2026-12-02: 34,655 tokens refused by a 32,768 slot of a 131,072 context)
+            r = await self.client.get(self.url.removesuffix("/v1") + "/props", params={"model": self.model})
+            props = r.json() if r.status_code == 200 else {}
             n_ctx = ((props or {}).get("default_generation_settings") or {}).get("n_ctx")
-            if isinstance(n_ctx, int) and not isinstance(n_ctx, bool) and n_ctx > 0:
-                self.windows[self.served] = n_ctx
         except (httpx.HTTPError, ValueError, AttributeError):
-            count = None
-        if count is None:
-            return Slots(0, self.last_wrote)  # ask again next time
-        self.slots = Slots(count, self.last_wrote)
-        log.info("model server: %d cache slots", count)
-        return self.slots
-
-    def wrote(self, who: str) -> None:
-        """The person sent a message: their slot is the newest one to keep."""
-        self.last_wrote[who] = time.monotonic()
+            return
+        if isinstance(n_ctx, int) and not isinstance(n_ctx, bool) and n_ctx > 0:
+            self.windows[self.model] = n_ctx
+            log.info("model server: %s holds %d tokens in one request", self.model, n_ctx)
 
     async def context_tokens(self, cap: int) -> int:
-        """How many tokens the current model's context holds, at most `cap`: each preset of models.ini sets its own
-        (a model that only fits on the card with a shorter one). Read from the server's preset list, which names
-        every preset loaded or not; until it answers, `cap`. Never more than what the server says one request may
-        hold (its slot's window from `/props`, or the size it gave when it refused a prompt)."""
-        if self.served not in self.contexts:
+        """How many tokens the current model's context holds, at most `cap` (SPEC §3.2.11): read from the server's
+        preset list, which names every preset loaded or not; until it answers, `cap`. Never more than what the
+        server says one request may hold (its slot's window from `/props`, or the size it gave when it refused a
+        prompt)."""
+        if self.model not in self.contexts:
             try:
                 r = await self.client.get(f"{self.url}/models", timeout=10)
                 for m in r.json().get("data", []):
-                    if isinstance(m, dict) and m.get("id") == self.served:
+                    if isinstance(m, dict) and m.get("id") == self.model:
                         found = re.search(r"^ctx-size = (\d+)$", (m.get("status") or {}).get("preset", ""), re.M)
                         if found:
-                            self.contexts[self.served] = int(found.group(1))
+                            self.contexts[self.model] = int(found.group(1))
             except (httpx.HTTPError, ValueError, AttributeError):
                 pass
-        return min(cap, self.contexts.get(self.served, cap), self.windows.get(self.served, cap))
-
-    def forget_slots(self) -> None:
-        """Another model is loaded: its slots start empty, and may be a different number."""
-        self.slots = None
-        self.windows.clear()
+        return min(cap, self.contexts.get(self.model, cap), self.windows.get(self.model, cap))
 
     async def _acquire(self, who: str) -> None:
         if who:
@@ -284,20 +230,17 @@ class LLM:
         tool_choice: str = "auto",
         thinking: bool = True,
     ) -> Reply:
-        body = {"model": self.served, "messages": messages, "max_tokens": max_tokens}
+        body = {"model": self.model, "messages": messages, "max_tokens": max_tokens}
         if tools:
             body["tools"] = tools
             body["tool_choice"] = tool_choice
         if not thinking:
             # No thinking, by the sampler: a budget of 0 closes the thinking block at once, and the prompt is
-            # rendered as for any other call, so the cached prompt still matches (SPEC §3.2.35-38). The
+            # rendered as for any other call, so the cached prompt still matches (SPEC §3.2.36). The
             # template's own switch (`enable_thinking`) rewrites the start of the system prompt in some templates
             # (Qwen3.8's reasoning-effort line): seen, every title call read its whole prompt again (0% cached).
             body["reasoning_budget_tokens"] = 0
-        slots = await self._slots()
-        slot = slots.of(who) if who else None
-        if slot is not None:
-            body["id_slot"] = slot
+        await self._window()
         mine = bool(who) and self.turn_owner == who  # their task holds the model: no waiting between its steps
         if not mine:
             await self._acquire(who or "")
@@ -337,7 +280,7 @@ class LLM:
         try:
             r = await self.client.get(f"{self.url}/models", timeout=10)
             for m in r.json().get("data", []):
-                if isinstance(m, dict) and m.get("id") == self.served:
+                if isinstance(m, dict) and m.get("id") == self.model:
                     return bool((m.get("status") or {}).get("failed"))
         except (httpx.HTTPError, ValueError, AttributeError):
             pass
@@ -361,7 +304,7 @@ class LLM:
                 continue
             if too_long := overflow(r.status_code, r.text):
                 if too_long.window:
-                    self.windows[self.served] = too_long.window
+                    self.windows[self.model] = too_long.window
                 raise too_long
             if r.status_code >= 400:
                 raise ModelUnavailable(f"HTTP {r.status_code}: {r.text[:300]}")

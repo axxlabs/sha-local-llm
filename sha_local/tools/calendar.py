@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""Google Calendar through its REST API (SPEC §3.4.49-51).
+"""Google Calendar through its REST API (SPEC §3.4.49-51, §3.4.132-133).
 
 The same Google connection as email (tools/google.py): one OAuth client per computer, one token per person, looked
 up from the account running the task. Reading is `read`; adding,
@@ -58,7 +58,7 @@ async def call(ctx: ToolContext, method: str, path: str, conn: dict | None = Non
         return ToolResult(f"Google Calendar answered HTTP {e.response.status_code}.", error=True)
 
 
-# ---- which calendar: the name the person used, looked up in their own list, never an id from the model
+# ---- which calendar: the account and the name the model gave, looked up in the person's own list, never an id
 
 
 @dataclass(frozen=True)
@@ -66,61 +66,82 @@ class Cal:
     id: str
     name: str
     writable: bool = True
-    conn: dict | None = field(default=None, compare=False)  # the connected account it's in (SPEC §3.4)
-    several: bool = False  # the person has several connected accounts: say which one
+    conn: dict = field(default_factory=dict, compare=False)  # the connected account it's in (SPEC §3.4)
 
     @property
     def events(self) -> str:
         return f"/calendars/{quote(self.id, safe='')}/events"
 
     @property
+    def account(self) -> str:
+        return self.conn.get("email", "")
+
+    @property
     def label(self) -> str:
+        """For the person, on a card."""
         if self.id == "primary":
-            return f"your calendar ({self.conn['email']})" if self.conn else "your calendar"
-        return f"the “{self.name}” calendar" + (f" ({self.conn['email']})" if self.conn else "")
+            return f"your calendar ({self.account})"
+        return f"the “{self.name}” calendar ({self.account})"
+
+    @property
+    def where(self) -> str:
+        """For the model: the calendar's name and its account (SPEC §3.4.132)."""
+        return f"calendar “{self.name}”, account {self.account}"
 
 
-def own(ctx: ToolContext, conn: dict | None = None) -> Cal:
-    """The primary calendar of a connected account (the first one by default)."""
-    conn = conn or google.pick(ctx.account, scope=google.EVENTS)
-    several = len(google.connections(ctx.account, google.EVENTS)) > 1
-    return Cal("primary", conn["email"] if conn else "your calendar", True, conn, several)
+def own(conn: dict) -> Cal:
+    """The primary calendar of a connected account, named by its address."""
+    return Cal("primary", conn["email"], True, conn)
 
 
-async def calendars(ctx: ToolContext) -> list[Cal] | ToolResult:
-    """Every calendar of every connected account with the calendar (SPEC §3.4.46-48); the own ones named by
-    their address. An account given the events but not the list of calendars has its own calendar only."""
+def accounts(ctx: ToolContext, account) -> list[dict] | ToolResult:
+    """The connections with the calendar (SPEC §3.4.46-48): all of them, or the one whose address the model gave."""
     conns = google.connections(ctx.account, google.EVENTS)
     if not conns:
         return ToolResult(google.unavailable(ctx.account, google.EVENTS), error=True)
-    several = len(conns) > 1
+    wanted = " ".join(str(account or "").split())
+    if not wanted:
+        return conns
+    conn = google.pick(ctx.account, wanted, google.EVENTS)
+    if conn is None:
+        return ToolResult(f"No account “{wanted}”. The accounts: {', '.join(c['email'] for c in conns)}.", error=True)
+    return [conn]
+
+
+async def calendars(ctx: ToolContext, conns: list[dict]) -> list[Cal] | ToolResult:
+    """Every calendar of these accounts. An account given the events but not the list of calendars has its own
+    calendar only."""
     cals: list[Cal] = []
     for conn in conns:
         if not google.granted(conn, google.CALENDARS):
-            cals.append(own(ctx, conn))
+            cals.append(own(conn))
             continue
         found = await call(ctx, "GET", "/users/me/calendarList", conn, params={"maxResults": 250})
         if isinstance(found, ToolResult):
-            if not several:
+            if len(conns) == 1:
                 return found
             continue
         for c in found.get("items", []):
             if not (isinstance(c, dict) and c.get("id")):
                 continue
             if c.get("primary"):
-                cals.append(own(ctx, conn))
+                cals.append(own(conn))
                 continue
             title = c.get("summaryOverride") or c.get("summary") or c["id"]
-            cals.append(Cal(c["id"], title, c.get("accessRole") in ("owner", "writer"), conn, several))
+            cals.append(Cal(c["id"], title, c.get("accessRole") in ("owner", "writer"), conn))
     return cals
 
 
-async def which(ctx: ToolContext, name) -> Cal | ToolResult:
-    """The calendar the person named ("Family"), or their own when none was named."""
-    name = " ".join(str(name or "").split())
+async def which(ctx: ToolContext, args: dict) -> Cal | ToolResult:
+    """The calendar of the `account` and `calendar` arguments (SPEC §3.4.133): without a name, the account's own
+    calendar; without an account, the first one's."""
+    conns = accounts(ctx, args.get("account"))
+    if isinstance(conns, ToolResult):
+        return conns
+    name = " ".join(str(args.get("calendar") or "").split())
     if name.lower() in OWN:
-        return own(ctx)
-    cals = await calendars(ctx)
+        return own(conns[0])
+    cals = await calendars(ctx, conns)
     if isinstance(cals, ToolResult):
         return cals
     wanted = name.lower().removesuffix(" calendar").strip()
@@ -130,24 +151,12 @@ async def which(ctx: ToolContext, name) -> Cal | ToolResult:
     ):
         if len(match) == 1:
             return match[0]
-    names = ", ".join(f"“{c.name}”" for c in cals) or "none"
-    return ToolResult(
-        f"There's no single calendar called “{name}”. The user's calendars: {names}. Use one of these names, or ask "
-        "the user which one.",
-        error=True,
-    )
+    names = "; ".join(c.where for c in cals) or "none"
+    return ToolResult(f"No single calendar “{name}”. The calendars: {names}.", error=True)
 
 
 def read_only(cal: Cal) -> ToolResult:
-    return ToolResult(
-        f"{cal.label.capitalize()} is read-only for the user: they can see it but not change it.", error=True
-    )
-
-
-CALENDAR_ARG = string(
-    "Optional: the calendar's name as the user said it, e.g. 'Family', or one of their addresses for that account's "
-    "own calendar; their own (first account) if not given"
-)
+    return ToolResult(f"Read-only for the user: {cal.where}.", error=True)
 
 
 # ---- times
@@ -223,34 +232,36 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
     query |= {"orderBy": "startTime", "maxResults": MAX_EVENTS}
     if words:
         query["q"] = words
-    if args.get("calendar"):
-        cal = await which(ctx, args.get("calendar"))
-        cals = cal if isinstance(cal, ToolResult) else [cal]
-    else:
-        cals = await calendars(ctx)  # every calendar of every account (SPEC §3.4): "Family" too
+    conns = accounts(ctx, args.get("account"))
+    if isinstance(conns, ToolResult):
+        return conns
+    # Every calendar of every account unless one is named (SPEC §3.4.50)
+    cals = await (which(ctx, args) if args.get("calendar") else calendars(ctx, conns))
     if isinstance(cals, ToolResult):
         return cals
-    out, empty, failed, outside = [], [], [], []
+    cals = cals if isinstance(cals, list) else [cals]
+    rows, empty, failed, outside = [], [], [], []
     for cal in cals:
         found = await call(ctx, "GET", cal.events, cal.conn, params=query)
         if isinstance(found, ToolResult):
             if len(cals) == 1:
                 return found
-            failed.append(cal.label)
+            failed.append(cal.where)
             continue
         events = found.get("items", [])
-        if events:  # always under its calendar: the answer says which account (SPEC §3.4)
-            lines = [describe(e, tz) for e in events]
-            outside += [Outside(line) for line in lines]  # the events as Google has them
-            out.append(f"Events in {cal.label}:\n" + "\n".join(lines))
-        else:
-            empty.append(cal.label)
+        for e in events:
+            line = describe(e, tz)
+            outside.append(Outside(line))  # the event as Google has it
+            rows.append((from_api(e.get("start", {}), tz), f"{line}, {cal.where}"))
+        if not events:
+            empty.append(cal.where)
+    out = [line for _, line in sorted(rows, key=lambda r: r[0])]
     span = f"from {dates.editable(start)} to {dates.editable(end)}"
     if empty:
         out.append(f"No events {span} in: " + "; ".join(empty) + ".")
     if failed:
         out.append("Couldn't read: " + "; ".join(failed) + ".")
-    return ToolResult("\n\n".join(out), outside=outside)
+    return ToolResult("\n".join(out), outside=outside)
 
 
 # ---- changing (a send: always a card, SPEC §5.2)
@@ -289,7 +300,7 @@ async def calendar_add(args: dict, ctx: ToolContext) -> ToolResult:
     if start is None:
         return ToolResult("Give start as 'YYYY-MM-DD HH:MM' (local time), or 'YYYY-MM-DD' for a whole day.", error=True)
     end = dates.when_of(args.get("end"), tz) if args.get("end") else None
-    cal = await which(ctx, args.get("calendar"))
+    cal = await which(ctx, args)
     if isinstance(cal, ToolResult):
         return cal
     if not cal.writable:
@@ -314,7 +325,7 @@ async def calendar_add(args: dict, ctx: ToolContext) -> ToolResult:
     made = await call(ctx, "POST", cal.events, cal.conn, params={"sendUpdates": sends}, json=body)
     if isinstance(made, ToolResult):
         return made
-    added = f"Added to {cal.label}: " + describe(made, tz) + ("; invitations sent." if sends == "all" else ".")
+    added = f"Added: {describe(made, tz)}, {cal.where}" + ("; invitations sent." if sends == "all" else ".")
     return ToolResult(added, did=added)
 
 
@@ -325,12 +336,13 @@ async def _event(ctx: ToolContext, args: dict) -> tuple[Cal, dict] | ToolResult:
     event_id = str(args.get("id", ""))
     if not re.fullmatch(r"[A-Za-z0-9_\-]{1,1024}", event_id):
         return ToolResult("Give the event's id from calendar_list.", error=True)
-    cal = await which(ctx, args.get("calendar"))
+    cal = await which(ctx, args)
     if isinstance(cal, ToolResult):
         return cal
     event = await call(ctx, "GET", f"{cal.events}/{event_id}", cal.conn)
     if isinstance(event, ToolResult) and "HTTP 404" in event.text:
-        everywhere = await calendars(ctx)
+        conns = accounts(ctx, "")
+        everywhere = await calendars(ctx, conns) if isinstance(conns, list) else []
         for other in everywhere if isinstance(everywhere, list) else []:
             if other.id == cal.id and other.conn == cal.conn:
                 continue
@@ -386,7 +398,7 @@ async def calendar_update(args: dict, ctx: ToolContext) -> ToolResult:
     done = await call(ctx, "PATCH", f"{cal.events}/{event['id']}", cal.conn, params={"sendUpdates": sends}, json=body)
     if isinstance(done, ToolResult):
         return done
-    changed = "Changed: " + describe(done, tz) + ("; guests were told." if sends == "all" else ".")
+    changed = f"Changed: {describe(done, tz)}, {cal.where}" + ("; guests were told." if sends == "all" else ".")
     return ToolResult(changed, did=changed)
 
 
@@ -408,27 +420,30 @@ async def calendar_delete(args: dict, ctx: ToolContext) -> ToolResult:
     )
     if isinstance(done, ToolResult):
         return done
-    deleted = f"Deleted “{event.get('summary', '')}” from {cal.label}."
+    deleted = f"Deleted “{event.get('summary', '')}”, {cal.where}."
     return ToolResult(deleted, did=deleted)
 
 
 WHEN = "Local time 'YYYY-MM-DD HH:MM', or 'YYYY-MM-DD' for a whole day"
+ACCOUNT_ARG = string("Optional: the account's address; the first account if not given")
+CALENDAR_ARG = string("Optional: the calendar's name; the account's own calendar if not given")
+EVENT_ACCOUNT = string("Optional: the event's account, from calendar_list")
+EVENT_CALENDAR = string("Optional: the event's calendar, from calendar_list")
 
 
 def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "calendar_list",
-            "The user's Google Calendars (all of them, or one of theirs by name): events from start to end (one "
-            "day if no end; with words to match and no end, a year before and after start), optionally matching "
-            "words. Returns ids, titles, times, places and guests. Use it for 'am I free…?', 'what's on…?', and "
-            "before booking anything at a time.",
+            "Events of the user's Google calendars from start to end (one day without end; with query and no end, a "
+            "year either side of start). Each event has its id, account and calendar.",
             params(
                 ["start"],
                 start=string(WHEN),
                 end=string("Optional, the same format; a date means through the end of that day"),
-                query=string("Optional words to match, e.g. 'dentist'"),
-                calendar=CALENDAR_ARG,
+                query=string("Optional words to match"),
+                account=string("Optional: the account's address; all accounts if not given"),
+                calendar=string("Optional: the calendar's name; all calendars if not given"),
             ),
             calendar_list,
         )
@@ -436,15 +451,16 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "calendar_add",
-            "Add an event to the user's own calendar. Guests get an invitation from the user's address.",
+            "Add an event to a calendar of the user. Guests get an invitation from the account's address.",
             params(
                 ["title", "start"],
-                title=string("What it is, e.g. 'Dinner at Flat Iron'"),
+                title=string("What it is"),
                 start=string(WHEN),
                 end=string("Optional; an hour after the start (or one day) if not given"),
                 location=string("Optional place or address"),
-                notes=string("Optional details, e.g. the booking reference"),
+                notes=string("Optional details"),
                 guests=string("Optional guests' email addresses, comma-separated"),
+                account=ACCOUNT_ARG,
                 calendar=CALENDAR_ARG,
             ),
             calendar_add,
@@ -453,7 +469,7 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "calendar_update",
-            "Change an event in the user's calendar by its id from calendar_list; give only what changes.",
+            "Change an event by its id from calendar_list; give only what changes.",
             params(
                 ["id"],
                 id=string("The event's id"),
@@ -463,7 +479,8 @@ def register(reg: Registry) -> None:
                 location=string("Optional new place"),
                 notes=string("Optional new details"),
                 guests=string("Optional: the full new guest list, comma-separated"),
-                calendar=string("The calendar the event is on, if not the user's own (as in calendar_list)"),
+                account=EVENT_ACCOUNT,
+                calendar=EVENT_CALENDAR,
             ),
             calendar_update,
         )
@@ -471,11 +488,12 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "calendar_delete",
-            "Delete an event from the user's calendar by its id from calendar_list.",
+            "Delete an event by its id from calendar_list.",
             params(
                 ["id"],
                 id=string("The event's id"),
-                calendar=string("The calendar the event is on, if not the user's own (as in calendar_list)"),
+                account=EVENT_ACCOUNT,
+                calendar=EVENT_CALENDAR,
             ),
             calendar_delete,
         )
