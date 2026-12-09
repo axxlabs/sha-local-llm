@@ -58,7 +58,7 @@ from ..protocol import (
     Revoke,
     b64,
 )
-from ..tools import background, browser_screen, google, google_connect, trust
+from ..tools import background, browser_screen, google, google_connect, knowledge, trust
 from . import crypto, webpush
 
 log = logging.getLogger("sha.channel")
@@ -102,6 +102,11 @@ def trace(records: list[dict], seq: int, budget: int = REPLY_BYTES) -> list[dict
 def texts_frame(account: Account) -> dict:
     """The person's texts as the Prompt pane shows them (SPEC §3.5.19-38)."""
     return {"t": "rules", "text": account.rules, "wakeups": account.wakeup_rules}
+
+
+def knowledge_list(account: Account) -> dict:
+    """The Memory pane's entries (SPEC §7.4)."""
+    return {"t": "knowledge", "entries": knowledge.entries(account)}
 
 
 def security_list(account: Account) -> dict:
@@ -292,6 +297,11 @@ class Channel:
         """Security changed (trust.WATCHERS: a card counted, a trust set, a link): every device of the person gets the
         list, so an open pane follows (SPEC §5.7)."""
         self._spawn(self.to_devices(account, security_list(account)))
+
+    def knowledge_changed(self, account: Account) -> None:
+        """An entry added or deleted (knowledge.WATCHERS): every device of the person gets the entries, so an open
+        Memory pane follows."""
+        self._spawn(self.to_devices(account, knowledge_list(account)))
 
     def topic_changed(self, account: Account, entry: dict) -> None:
         """A topic's title, state or schedule changed (topics.WATCHERS): every device gets its `topic` item, which
@@ -735,6 +745,10 @@ class Channel:
         """The Prompt pane, opened: the person's texts."""
         await r.reply(texts_frame(r.account))
 
+    async def _knowledge(self, r: Request) -> None:
+        """The Memory pane, opened: the knowledge database's entries."""
+        await r.reply(knowledge_list(r.account))
+
     async def _rules_old(self, r: Request) -> None:
         """An app from before `rules_request` (SPEC §10.2.10): its Prompt pane asks with `memories_request`, and
         `memory_forget` from it changes nothing. Its two texts, and empty lists where it showed memories."""
@@ -1089,6 +1103,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "search": Channel._search,
     "rules_request": Channel._rules,
     "rules_set": Channel._rules_set,
+    "knowledge_request": Channel._knowledge,
     "memories_request": Channel._rules_old,  # older apps' Prompt pane (SPEC §10.2.10)
     "memory_forget": Channel._rules_old,
     "stats_watch": Channel._stats_watch,

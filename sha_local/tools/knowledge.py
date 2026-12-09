@@ -7,6 +7,7 @@ deletes by id; no card, no app screen."""
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 from .. import search
 from .registry import Registry, Tool, ToolContext, ToolResult, params, string
@@ -15,14 +16,22 @@ FILE = "knowledge.json"
 VALUE_CHARS = 2_000
 MAX_FOUND = 12_000  # characters knowledge_search returns: the best matches first
 _WORD = re.compile(r"\w+")
+# Told of every change: the channel sends the entries to the person's devices, so an open Memory pane stays current.
+WATCHERS: list[Callable[[object], None]] = []
 
 
 def _load(account) -> dict:
     return account.vault.read_json(account.dir / FILE, None) or {"last": 0, "entries": []}
 
 
+def entries(account) -> list[dict]:
+    return _load(account)["entries"]
+
+
 def _save(account, data: dict) -> None:
     account.vault.write_json(account.dir / FILE, data)
+    for watcher in WATCHERS:
+        watcher(account)
 
 
 def words(text: str) -> set[str]:
@@ -45,7 +54,7 @@ async def knowledge_search(args: dict, ctx: ToolContext) -> ToolResult:
     wanted = words(str(args.get("text", ""))[: search.MAX_QUERY])
     if not wanted:
         return ToolResult("text: words to find.", error=True)
-    found = [(len(wanted & words(e["value"])), e) for e in _load(ctx.account)["entries"]]
+    found = [(len(wanted & words(e["value"])), e) for e in entries(ctx.account)]
     found = sorted((f for f in found if f[0]), key=lambda f: -f[0])
     out, size = [], 0
     for i, (_, e) in enumerate(found):

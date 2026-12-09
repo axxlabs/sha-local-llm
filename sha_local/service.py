@@ -107,6 +107,7 @@ class Service:
         self.background.paused = lambda: self.follower.mismatch() is not None  # wrong-version mode (SPEC §3.9)
         topics.WATCHERS.append(self.channel.topic_changed)
         trust.WATCHERS.append(self.channel.security_changed)
+        knowledge.WATCHERS.append(self.channel.knowledge_changed)
         self.channel.background = self.background  # Run now starts a check at once
         self.started = time.time()
 
