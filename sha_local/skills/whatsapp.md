@@ -18,7 +18,7 @@ Only what was asked, at a person's pace.
 Browser fallback (not linked, chat not found, error):
 
 - Open https://web.whatsapp.com, wait for the chats, snapshot.
-- A QR code: show_screenshot captioned "Scan this with WhatsApp on your phone: Settings → Linked devices → Link a device", browser_wait_for 30 seconds, snapshot. Still not linked: say so, stop. Never ask for a code or number.
+- A QR code: browser_hand_to_the_user; the user links WhatsApp there. Still not linked: say so, stop.
 - "Use here": ask first; it closes their other WhatsApp Web.
 - Open the chat from the list or search, then use the tools with its name.
 - No tools: read by snapshot; send by checking the name, then browser_type into the message box (it sends).

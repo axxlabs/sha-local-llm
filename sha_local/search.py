@@ -43,7 +43,7 @@ def item_text(item: dict) -> str:
         return str(item.get("text", ""))
     if t == "approval":
         fields = item.get("fields") or []
-        values = " ".join(str(f.get("value", "")) for f in fields if isinstance(f, dict) and f.get("kind") != "secret")
+        values = " ".join(str(f.get("value", "")) for f in fields if isinstance(f, dict))
         return f"{item.get('title', '')} {values}"
     return ""
 

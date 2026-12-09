@@ -27,19 +27,9 @@ import dataclasses
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from ..approvals import MASK
 from ..items import Image
 from ..markers import neutralise
 from ..policy import addresses
-
-MIN_SECRET = 3  # shorter values aren't masked in results: they'd blank out ordinary text
-
-
-def redact(text: str, secrets: list[str]) -> str:
-    """Hide what the person typed on a sign-in card, wherever it shows up again (SPEC §5.8)."""
-    for s in sorted({s for s in secrets if len(s) >= MIN_SECRET}, key=len, reverse=True):
-        text = text.replace(s, MASK)
-    return text
 
 
 @dataclass
@@ -53,8 +43,6 @@ class Page:
     page_parts: list[str] = field(default_factory=list)  # the latest long page or text, part by part
     parts_url: str = ""  # whose parts they are: the page in view, or a page fetch_url read
     parts_fence: str = "yaml"  # a page's snapshot is YAML; fetch_url's text is text
-    sign_in_page: str = ""  # the site, when the latest page is a sign-in form (SPEC §3.4.91-92)
-    challenge_page: str = ""  # the site, when the latest page shows an "are you human?" check
 
 
 class Hosts(set):
@@ -117,18 +105,11 @@ class Tree:
     # What it changed, one line per action that worked, set by the registry from each result's `did`: kept with
     # the request's answer, so a later request knows, even when this one stopped before saying so (SPEC §4).
     record: list[str] = field(default_factory=list)
-    # Values the person typed on a sign-in card: never shown again. The registry hides them in every tool result,
-    # and the agent in every transcript record (SPEC §5.8): tools add them, nothing else reads them. In memory only.
-    secrets: list[str] = field(default_factory=list)
     photos: list[Image] = field(default_factory=list)  # photos the person sent in it, in order ("photo 1")
     budget: Budget = field(default_factory=Budget)
     # Whether a message from the person waits to be read: asked before every model call, at any depth (SPEC §3.3)
     message: Callable[[], bool] = _no_message
-    login_tried: bool = False  # browser_login ran (whatever happened)
-    human_check_offered: bool = False  # a check card was shown
-    human_check_asked: bool = False  # browser_human_check was refused once with no check found (it asks again)
-    checked: set[str] = field(default_factory=set)  # the end-of-run checks that sent a draft back: once each
-    browsed: bool = False  # it read the browser's page: only then do the end-of-run checks speak of it
+    browsed: bool = False  # it read the browser's page: only then is the page's site this run's (skills.py)
     cuts: int = 0  # cuts of its prompts so far (the context bar)
     unnoted: int = 0  # of them, cuts of results with no notes kept (SPEC §4.2)
 
@@ -179,8 +160,6 @@ TABLE: dict[str, dict[str, str]] = {
     "page_parts": _ALL,
     "parts_url": _ALL,
     "parts_fence": _ALL,
-    "sign_in_page": _ALL,
-    "challenge_page": _ALL,
     # Grants
     "allowed": _ALL,
     "seen_urls": _ALL,
@@ -189,14 +168,9 @@ TABLE: dict[str, dict[str, str]] = {
     # Tree
     "root": _TREE,
     "record": _TREE,
-    "secrets": _TREE,
     "budget": _TREE,
     "photos": _TREE,
     "message": _TREE,
-    "login_tried": _TREE,
-    "human_check_offered": _TREE,
-    "human_check_asked": _TREE,
-    "checked": _TREE,
     "browsed": _TREE,
     "cuts": _TREE,
     "unnoted": _TREE,
@@ -299,14 +273,12 @@ class ChildResult:
         return self.outcome not in (ERROR, STOPPED)
 
 
-def result(
-    outcome: str, text: str = "", reason: str = "", changed=(), secrets=(), report: dict | None = None
-) -> ChildResult:
-    """A child's result: its texts neutralised and its sign-in values hidden here, once."""
+def result(outcome: str, text: str = "", reason: str = "", changed=(), report: dict | None = None) -> ChildResult:
+    """A child's result: its texts neutralised here, once."""
 
     def safe(value):
         if isinstance(value, str):
-            return redact(neutralise(value), list(secrets))
+            return neutralise(value)
         if isinstance(value, list):
             return [safe(v) for v in value]
         if isinstance(value, dict):

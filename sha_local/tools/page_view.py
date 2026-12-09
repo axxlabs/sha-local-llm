@@ -7,7 +7,7 @@ The snapshot is the format models working through Playwright MCP were trained on
 `/url:` lines, nesting. sha's own view (words and `[label](ref)`, 2026-11 to 2026-12-04) was a quarter of the size
 but a format no model had seen, and it lost what nesting says (Google's result titles came apart from their
 links, and the model wrote addresses instead). A long page comes in parts it reads on with browser_read_more,
-never cut. The harness keeps the whole snapshot for its own checks (refs, labels, sign-in forms)."""
+never cut. The harness keeps the whole snapshot for its own checks (refs, labels)."""
 
 from __future__ import annotations
 
@@ -170,7 +170,7 @@ def more(shown: int, total: int) -> str:
 
 
 def for_model(ctx: ToolContext, result: ToolResult) -> None:
-    """After the harness read the whole page (refs, sign-in forms): what the model gets of it."""
+    """After the harness read the whole page (refs, labels): what the model gets of it."""
     text, parts = view(result.text)
     result.text = text
     if parts:  # a page with no snapshot leaves the parts of the last page as they were

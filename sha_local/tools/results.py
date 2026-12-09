@@ -7,7 +7,7 @@ The prompt holds a result until a cut (context.cut) leaves a stub in its place: 
 kept per topic in the account's encrypted data (`results/<topic>.jsonl`, an append-only log like the transcript),
 the newest KEPT of each topic, for as long as the topic's turns are in the context.
 
-A stored result is what the model was given: already neutralised and with sign-in values hidden (`Registry.call`).
+A stored result is what the model was given: already neutralised (`Registry.call`).
 Short results (under MIN_CHARS) aren't stored: they stay whole in the task and in the request's details.
 """
 

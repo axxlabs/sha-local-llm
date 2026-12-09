@@ -175,7 +175,7 @@ class Typing:
     form: Callable[[dict, str], Form]  # the card: (args, " on <site>")
     entered: Callable[[dict, list[str]], str]  # what went, said as fact: (args, the targets' page labels)
     targets: Callable[[dict], list[str]] = lambda a: [str(a.get("target", ""))]  # elements typed into: checked
-    checks_targets: bool = True  # the targets must be in the latest snapshot and not a sign-in field
+    checks_targets: bool = True  # the targets must be in the latest snapshot and not a password or code field
 
 
 TYPING: dict[str, Typing] = {

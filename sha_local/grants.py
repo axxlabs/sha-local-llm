@@ -11,8 +11,7 @@ One file per topic in the account's encrypted data:
 `shown` is in the order the addresses were shown and `opened` in the order the hosts were opened, the newest last;
 each list keeps its newest. "Always allow"
 never lapses: it goes with the topic (Delete topic, Clear history). Loaded when a run starts, saved when it
-ends and at each "always" tick. This module is the only reader and writer of the files. Sign-in values are never
-here: they stay in memory, for one request or wakeup (SPEC §5.8).
+ends and at each "always" tick. This module is the only reader and writer of the files.
 """
 
 from __future__ import annotations

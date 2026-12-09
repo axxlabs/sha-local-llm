@@ -167,8 +167,7 @@ async def show_image(args: dict, ctx: ToolContext) -> ToolResult:
     picture = image(page.body)
     if picture is None:
         return ToolResult(
-            f"{page.url} isn't an image ({page.ctype or 'unknown type'}). Use the image's own address, or "
-            "show_screenshot for a page.",
+            f"{page.url} isn't an image ({page.ctype or 'unknown type'}). Use the image's own address.",
             error=True,
         )
     guard.opened(ctx, url)
@@ -249,7 +248,7 @@ def register(reg: Registry) -> None:
         Tool(
             "show_image",
             "Send the user an image from the web in the chat, by the image's own address (a product, a place, a "
-            "photo found while browsing). A whole page: show_screenshot.",
+            "photo found while browsing).",
             params(["url"], url=string("The image's full http(s) address"), caption=string("A short caption")),
             show_image,
         )

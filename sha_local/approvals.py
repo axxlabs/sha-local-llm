@@ -14,7 +14,6 @@ draws a topic's open card from that record, never from what it finds in its cach
 from __future__ import annotations
 
 import asyncio
-import re
 import secrets
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -24,16 +23,13 @@ from .accounts import Account
 from .items import Image
 
 MAX_VALUE = 2000
-MASK = "••••"
-TAPS = re.compile(r"(?:\d{1,5},\d{1,5}(?:;\d{1,5},\d{1,5}){0,19})?")  # a check card's taps: "x,y;x,y", or none
 
 
 @dataclass
 class Field:
     label: str
     value: str
-    # text | longtext (several lines) | bool (✓ or —) | info. On a card the person fills in (KINDS' open_inputs):
-    # text and secret (masked) are typed by the person, taps are the points tapped on a check card's screenshot
+    # text | longtext (several lines) | bool (✓ or —) | info
     kind: str = "text"
 
 
@@ -58,7 +54,7 @@ class Pending:
     image: Image | None
     future: asyncio.Future
     why: str = ""  # why this card is shown (the (i)); "" → the kind's own reason (KINDS)
-    always: bool = False  # it offers "Always allow for this topic" (an action's card; not one the person fills in)
+    always: bool = False  # it offers "Always allow for this topic" (an action's card)
     always_for: str = ""  # what the tick covers, named on it: a site ("Always allow for this topic for x.com")
 
 
@@ -72,15 +68,13 @@ class Out(Protocol):
 
 @dataclass(frozen=True)
 class Kind:
-    """One kind of card, all it needs in one place: its icon, its buttons (yes, no), why it's shown when the
-    caller doesn't say more (the (i) on the card, SPEC §7.4), and whether the person fills in its inputs (types or
-    taps). Cards of the browser and of opening addresses take their reason from the gate's rule
-    instead (policy.gate.WHY)."""
+    """One kind of card, all it needs in one place: its icon, its buttons (yes, no), and why it's shown when the
+    caller doesn't say more (the (i) on the card, SPEC §7.4). Cards of the browser and of opening addresses take
+    their reason from the gate's rule instead (policy.gate.WHY)."""
 
     icon: str
     buttons: tuple[str, str]
     why: str = ""
-    open_inputs: bool = False
 
 
 KINDS = {
@@ -131,26 +125,7 @@ KINDS = {
         ("Open browser", "No"),
         "What you type goes to the site only; sha never sees it. Check the site's name.",
     ),
-    "signin": Kind(
-        "🔑",
-        ("Sign in", "Don't"),
-        "Text typed here goes into the sign-in form of the site: the model never sees it, and the chat does not "
-        "keep it. Check that it is the expected site. With save ticked, sha signs in on this site by itself next time.",
-        open_inputs=True,
-    ),
-    "check": Kind(
-        "🧩",
-        ("Send taps", "Give up"),
-        "The site checks for a person (a puzzle or a tap). Only a person can answer: sha taps where the "
-        "screenshot gets tapped.",
-        open_inputs=True,
-    ),
 }
-
-
-def masked(fields: list[Field], values: list[str]) -> list[str]:
-    """Values as they may be written down (audit): secrets never are."""
-    return [MASK if f.kind == "secret" and v else v for f, v in zip(fields, values, strict=False)]
 
 
 def card(p: Pending) -> dict:
@@ -164,8 +139,7 @@ def card(p: Pending) -> dict:
         "fields": [
             {
                 "label": f.label,
-                "value": "" if f.kind == "secret" else f.value,
-                "editable": kind.open_inputs and f.kind != "info",
+                "value": f.value,
                 "kind": f.kind,
             }
             for f in p.fields
@@ -181,18 +155,6 @@ def card(p: Pending) -> dict:
         if p.always_for:
             out["always_for"] = p.always_for
     return out
-
-
-def checked_values(fields: list[Field], values: list) -> list[str] | None:
-    """What the person typed or tapped on a card they fill in: same count; info fields unchanged."""
-    if not isinstance(values, list) or len(values) != len(fields):
-        return None
-    for f, v in zip(fields, values, strict=True):
-        if not isinstance(v, str) or len(v) > MAX_VALUE:
-            return None
-        if (f.kind == "taps" and not TAPS.fullmatch(v)) or (f.kind == "info" and v != f.value):
-            return None
-    return list(values)
 
 
 class Approvals:
@@ -217,14 +179,12 @@ class Approvals:
         p = Pending(
             secrets.token_hex(4), account, kind, title, fields, image, asyncio.get_running_loop().create_future()
         )
-        p.why, p.always = why, always and not KINDS.get(kind, KINDS["action"]).open_inputs
+        p.why, p.always = why, always
         p.always_for = always_for if p.always else ""
         topic = topics.TOPIC.get() or 0
         cards.open_card(account, p.id, topic, kind, title)
         self._pending[account.address] = p
-        account.audit(
-            {"approval": p.id, "kind": kind, "title": title, "asked": masked(fields, [f.value for f in fields])}
-        )
+        account.audit({"approval": p.id, "kind": kind, "title": title, "asked": [f.value for f in fields]})
         state = "stopped"
         try:
             await self.out.card(account, card(p))
@@ -244,7 +204,7 @@ class Approvals:
             {
                 "approval": p.id,
                 "decision": "approved" if decision.approved else decision.reason,
-                "final": masked(fields, decision.values),
+                "final": decision.values,
                 "note": decision.note,
                 **({"always": True} if decision.always else {}),
             }
@@ -260,24 +220,20 @@ class Approvals:
         note: str = "",
         always: bool = False,
     ) -> None:
-        """A tap on a card: approve or decline; on a card the person fills in, approve carries what they typed or
-        tapped. Values on any other card come from an older app's edit: cards have two answers, so the card is
-        declined. A tap on a card that isn't open gets its state again, in its own topic (SPEC §5.3)."""
+        """A tap on a card: approve or decline. Changed values come from an older app's edit: cards have two answers
+        and carry no input, so the card is declined. A tap on a card that isn't open gets its state again, in its
+        own topic (SPEC §5.3)."""
         p = self._pending.get(account.address)
         if p is None or approval_id != p.id:
             await self._stale(account, approval_id)
             return
         shown = [f.value for f in p.fields]
-        if decision == "approve" and not KINDS.get(p.kind, KINDS["action"]).open_inputs and values not in (None, shown):
+        if decision == "approve" and values not in (None, shown):
             await self._say(account, p.id, messages.NOT_EDITABLE)
             decision = "decline"
         if decision == "approve":
-            final = shown if values is None else checked_values(p.fields, values)
-            if final is None:
-                await self._say(account, p.id, messages.EDIT_UNCLEAR)
-                return
             cards.close(account, p.id, "approved")
-            self._resolve(p, Decision(True, final, always=always and p.always))
+            self._resolve(p, Decision(True, shown, always=always and p.always))
         elif decision == "decline":
             cards.close(account, p.id, "declined")
             self._resolve(p, Decision(False, note=str(note)[:MAX_VALUE].strip(), reason="declined"))

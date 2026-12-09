@@ -35,13 +35,11 @@ from .browser_page import (
     place,
     read_page,
     run_code,
-    screenshot,
     to_result,
 )
 from .browser_pool import BrowserPool
-from .browser_signin import browser_human_check, browser_login
 from .page_view import browser_read_more
-from .registry import Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import Registry, Tool, ToolContext, ToolResult, params
 
 log = logging.getLogger("sha.browser")
 
@@ -101,11 +99,7 @@ def check_targets(name: str, args: dict, ctx: ToolContext) -> ToolResult | None:
             return ToolResult(NOT_ON_PAGE.format(ref=ref or "That element"), error=True)
         label = element_label(ctx.task.ref_lines[ref], ref)
         if SECRET_FIELD.search(label):
-            return ToolResult(
-                f"“{label}” is a sign-in field: never fill it yourself. Call browser_login instead: it signs the user "
-                "in, and you never see their details.",
-                error=True,
-            )
+            return ToolResult(f"“{label}” is a sign-in field. Call browser_hand_to_the_user.", error=True)
     return None
 
 
@@ -293,22 +287,6 @@ def entered(name: str, args: dict, ctx: ToolContext) -> str:
     return spec.entered(args, labels_of(name, args, ctx)) if spec else ""
 
 
-async def show_screenshot(args: dict, ctx: ToolContext) -> ToolResult:
-    """Send the person a screenshot of their browser's current page (SPEC §3.4)."""
-    if ctx.browser is None or ctx.send is None:
-        return ToolResult("The browser isn't available right now.", error=True)
-    if not ctx.browser.is_open() or not (await read_page(ctx.browser, ctx)).startswith("http"):
-        return ToolResult("No page is open in the browser: open one with browser_navigate first.", error=True)
-    shot = await screenshot(ctx.browser)
-    if shot is None:
-        return ToolResult(
-            "The browser didn't return a screenshot. Try once more after the page has loaded.", error=True
-        )
-    caption = " ".join(str(args.get("caption", "") or "").split())[:300]
-    await ctx.send(caption, shot)
-    return ToolResult("Sent the screenshot to the person's chat. Carry on; don't describe it unless they ask.")
-
-
 HANDED = "The user is done. The page now:\n\n"
 
 
@@ -336,34 +314,11 @@ async def browser_hand_to_the_user(args: dict, ctx: ToolContext) -> ToolResult:
 
 HARNESS_TOOLS = (
     Tool(
-        "show_screenshot",
-        "Send the user a screenshot of the browser's current page in the chat, so they see it themselves. Use it "
-        "when they ask to see a page or a screenshot, or when a result is clearer as a picture (a map, a seat "
-        "plan, a confirmation). Describing a page is not the same as showing it.",
-        params(caption=string("A short caption, optional")),
-        show_screenshot,
-    ),
-    Tool(
         "browser_read_more",
         "Read the next part of a long page: the page says when it has more parts. Read on before you say "
         "something isn't on the page.",
         params(["part"], part={"type": "integer", "description": "The part to read, e.g. 2"}),
         browser_read_more,
-    ),
-    Tool(
-        "browser_login",
-        "When the page asks the user to sign in (or for a one-time code), sign them in: call it on the page with "
-        "the sign-in form. You never see their details. Returns whether they're signed in now and the page.",
-        params(),
-        browser_login,
-    ),
-    Tool(
-        "browser_human_check",
-        'When the page shows an "are you human?" check you can\'t pass with one click (a picture puzzle, "verify '
-        'you are human", a check that came back), let the user do it: they see the page and tap where to '
-        "click. Never try to solve a picture puzzle yourself.",
-        params(),
-        browser_human_check,
     ),
     Tool(
         "browser_hand_to_the_user",

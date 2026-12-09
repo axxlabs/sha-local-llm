@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any
 
 from .. import logs
@@ -22,7 +22,7 @@ from ..items import Image
 from ..llm import ModelUnavailable
 from ..markers import neutralise
 from ..policy import addresses
-from .scopes import TaskState, redact
+from .scopes import TaskState
 
 __all__ = [
     "MAIL",
@@ -33,8 +33,6 @@ __all__ = [
     "ToolContext",
     "ToolResult",
     "params",
-    "redact",
-    "redacted",
     "string",
 ]
 
@@ -81,19 +79,6 @@ class ToolResult:
 
 
 MAX_DID = 300  # characters of one line of a request's record
-
-
-def redacted(value: Any, secrets: list[str]) -> Any:
-    """A record with every string in it redacted (for the transcript)."""
-    if not secrets:
-        return value
-    if isinstance(value, str):
-        return redact(value, secrets)
-    if isinstance(value, list):
-        return [redacted(v, secrets) for v in value]
-    if isinstance(value, dict):
-        return {k: redacted(v, secrets) for k, v in value.items()}
-    return value
 
 
 @dataclass
@@ -205,15 +190,11 @@ class Registry:
             logs.failed(log, "tool %s failed", name)
             return ToolResult(f"{name} failed: {type(e).__name__}: {str(e)[:300]}", error=True)
         result.text = neutralise(result.text)  # no harness marker comes from outside (SPEC §9.3)
-        if ctx.task.secrets:
-            result.text = redact(result.text, ctx.task.secrets)
-            result.why = redact(result.why, ctx.task.secrets)
-            result.outside = [replace(o, text=redact(o.text, ctx.task.secrets)) for o in result.outside]
         if not result.error:
             # The one place that records shown addresses: from outside parts only (SPEC 5.2.27, 5.2.46-49)
             for part in result.outside:
                 seen = ctx.task.mail_urls if part.origin == MAIL else ctx.task.seen_urls
                 addresses.remember(seen, part.text, base=part.base)
             if line := " ".join(result.did.split()):
-                ctx.task.record.append(redact(f"{name}: {line}", ctx.task.secrets)[:MAX_DID])
+                ctx.task.record.append(f"{name}: {line}"[:MAX_DID])
         return result

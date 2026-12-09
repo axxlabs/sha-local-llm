@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from . import actions, cards, checks, context, dates, grants, live, logs, markers, messages, skills, titles, topics
+from . import actions, cards, context, dates, grants, live, logs, markers, messages, skills, titles, topics
 from .accounts import TASK, Account, Accounts
 from .approvals import Approvals
 from .config import Config
@@ -33,7 +33,7 @@ from .live import call_numbers
 from .llm import ContextOverflow, Model, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
 from .tools import background, each, results, scopes
-from .tools.registry import Registry, ToolContext, ToolResult, redacted
+from .tools.registry import Registry, ToolContext, ToolResult
 
 log = logging.getLogger("sha.agent")
 
@@ -706,7 +706,6 @@ class Agent:
             if why:
                 answer = messages.not_done(why)
             state = runs[0].ctx.task if runs else None
-            typed = state.secrets if state is not None else []
             how = scopes.ERROR if why else scopes.OK
             if not answer.strip() and not wake:
                 # After an approved card there may be nothing to add; if they've heard nothing at all, say something
@@ -714,10 +713,10 @@ class Agent:
                 answer = "" if self.session(account).sent > sent_before or record else "…"
             self.run_mark(account, topic, None)  # ended: before the answer, so no refresh can land after it
             asked = text
-            done = scopes.result(how, answer, why, record, typed)
+            done = scopes.result(how, answer, why, record)
             if wake:
                 if not check:  # the wakeup didn't end (the model down, an error): a check that didn't finish
-                    done = scopes.result(scopes.ERROR, "", why or messages.NO_REPORT, record, typed)
+                    done = scopes.result(scopes.ERROR, "", why or messages.NO_REPORT, record)
                     await self._post_check(account, topic, done, check, record)
                 return await self._followed(account, topic, answer, text, check, record, steps, notes, why), state
             if answer or record:
@@ -829,12 +828,12 @@ class Agent:
         steps_shown = False
 
         async def record(entry: dict, sub: dict | None = None) -> None:
-            """The task's transcript: what the person typed on a sign-in card never shows (SPEC §5.8). Each record
-            also goes to the app as it happens, for the run's full record (SPEC §7.4.37-39), a background check's
-            too. `sub`: it's of one item of a `for_each` ({"n", "of", "item"}): nested under that call in the
-            record, and not among the steps later requests see (the item's result is)."""
+            """The task's transcript. Each record also goes to the app as it happens, for the run's full record (SPEC
+            §7.4.37-39), a background check's too. `sub`: it's of one item of a `for_each` ({"n", "of", "item"}):
+            nested under that call in the record, and not among the steps later requests see (the item's result
+            is)."""
             nonlocal steps_shown
-            entry = redacted({**entry, **({"sub": sub} if sub else {})}, run.ctx.task.secrets)
+            entry = {**entry, **({"sub": sub} if sub else {})}
             account.transcript(entry)
             if steps is not None and not sub and (step := turn_step(entry)):
                 steps.append(step)
@@ -930,10 +929,7 @@ class Agent:
             numbers = call_numbers(reply)  # `live` is the session here
             self.session(account).last_cache = {k: numbers[k] for k in ("cached", "new")}
             if not reply.tool_calls:  # it completes (SPEC §3.3.3); a message that came meanwhile starts its own
-                answer = reply.content or ""
-                if await self._claim_check(run, answer):
-                    continue
-                return answer, text, ""
+                return reply.content or "", text, ""
             # Words with a tool call are said to the person, and the work goes on (2026-11-30): talking no longer
             # means ending the task, so the model has no reason to stop and announce a plan. Not in a wakeup.
             said = messages.split_replies(reply.content or "")[0].strip()
@@ -1086,23 +1082,6 @@ class Agent:
             await self.out.context(run.account, value)
         except Exception:  # the bar is never a reason for a task to fail
             logs.failed(log, "context bar not sent")
-
-    async def _claim_check(self, run: Run, answer: str | None) -> bool:
-        """The end-of-run checks (SPEC §3.5.13-18), for any run that answers: the first that fails and hasn't spoken
-        in this tree sends the draft back, once. True when it did: the run goes on. `answer` None: the draft is a
-        wakeup's `report` call, in the prompt already."""
-        task = run.ctx.task
-        draft = checks.Draft(task, "browser_login" in self.registry.names())
-        failed = next((c for c in checks.CLAIM_CHECKS if c.name not in task.checked and c.failed(draft)), None)
-        if failed is None:
-            return False
-        task.checked.add(failed.name)
-        log.info(failed.log)
-        await run.record({"kind": "check", "name": failed.name})
-        if answer is not None:
-            run.prompt.add({"role": "assistant", "content": answer})
-        run.prompt.add({"role": "user", "content": failed.retry_for(draft)})
-        return True
 
     async def _notes(self, run: Run, question: str, step: list[dict] | None = None, found: dict | None = None) -> str:
         """Ask the model what to keep (before a cut: `context.BEFORE_CUT`; at the step limit: `AT_LIMIT`), at the
@@ -1466,7 +1445,7 @@ class Agent:
         def done(
             outcome: str, text: str = "", reason: str = "", handle: str = "", report: dict | None = None
         ) -> tuple[scopes.ChildResult, str]:
-            return scopes.result(outcome, text, reason, task.record[before:], task.secrets, report), handle
+            return scopes.result(outcome, text, reason, task.record[before:], report), handle
 
         wakeup, asked = kind == WAKEUP, False  # a wakeup ends with `report`, asked for once (SPEC §3.5.18)
         try:
@@ -1491,21 +1470,16 @@ class Agent:
                     text = messages.split_replies(reply.content or "")[0].strip()
                     if not text:
                         return done(scopes.ERROR, reason=messages.STEP_LIMIT if last else messages.NO_RESULT)
-                    if not last and await self._claim_check(run, text):
-                        continue
                     whole, _ = done(scopes.OK, text)
                     if len(whole.text) <= chars:
                         return whole, ""
                     # Too long for the call's result: stored whole first, as the model may read it (what a tool
-                    # result is: neutralised, sign-in values hidden), and the cut names its handle (SPEC §4
+                    # result is: neutralised), and the cut names its handle (SPEC §4
                     # "Results are stored whole")
                     handle = parent.store.put(*kept, whole.text)
                     return done(scopes.OK, whole.text[:chars] + each.CUT.format(handle=handle), handle=handle)
                 await self._tools(run, reply)
-                if task.report:  # the wakeup's outcome: it ends here, after the end-of-run checks
-                    if not last and await self._claim_check(run, None):
-                        task.report.clear()
-                        continue
+                if task.report:  # the wakeup's outcome: it ends here
                     return done(scopes.OK, task.report["message"], report=task.report)
                 if last:  # its last call, a report that was refused
                     return done(scopes.ERROR, reason=messages.STEP_LIMIT)

@@ -60,17 +60,16 @@ def split_replies(text: str) -> tuple[str, list[str]]:
 # Said in a topic when more of it left the model's view (SPEC §4.1.29-34).
 CUT_NOTE = "Older messages here are out of sha's view now; it reads them again when it needs to."
 
-EDIT_UNCLEAR = "I couldn't use those values. Check the card and tap Approve or Decline again."
 NOT_EDITABLE = "Cards can't be edited now, so that one was declined. Update the app, and tell me what to change."
 
 HELP = """**sha** is a truly private personal assistant, and it runs on your own computer. Ask me anything: \
-I look things up, read web pages, book things on websites (signing in when you want: you type your password on \
-a card, and I never see it), search and write your email (once it's connected), keep checking on things \
+I look things up, read web pages, book things on websites (you sign in yourself in Browser, in the ⋯ menu, and I \
+never see your password), search and write your email (once it's connected), keep checking on things \
 for you in the background (a reply, a delivery, a price, or something to do at a time), and remember what matters \
 about you.
 
-Before anything leaves this computer with your words or data in it (typing into a website, an email) and before \
-I save something about you, I'll show it to you with buttons: **Approve** or **Decline**.
+Before anything leaves this computer with your words or data in it (typing into a website, an email), I'll show \
+it to you with buttons: **Approve** or **Decline**.
 
 Say **stop** to cancel what I'm doing. What I remember about you, the sites my browser keeps and your background \
 tasks are in the app's Settings and Tasks.
@@ -118,10 +117,7 @@ TOOL_LABELS = {
     "skill_read": "skill",
     "create_scheduled_topic": "schedule",
     "topic_next_check": "schedule",
-    "show_screenshot": "screenshot",
     "show_image": "image",
-    "browser_login": "sign-in",
-    "browser_human_check": "human check",
     "browser_hand_to_the_user": "hand-over",
     "current_time": None,
     "message_user": None,
@@ -182,7 +178,6 @@ CALL_WORDS = {
     "browser_mouse_wheel": lambda a: "Scrolled the page",
     "browser_mouse_click_xy": lambda a: "Clicked on the page",
     "browser_press_key": lambda a: f"Pressed {a.get('key', 'a key')}",
-    "show_screenshot": lambda a: "Sent you a screenshot",
     "show_image": lambda a: f"Sent you an image from {_host(a.get('url', ''))}",
     "email_search": lambda a: "Searched your email",
     "email_read": lambda a: "Read an email",
@@ -196,8 +191,6 @@ CALL_WORDS = {
     "topic_stop": lambda a: "Stopped this topic checking on its own",
     "topic_next_check": lambda a: f"Moved the next check to {a.get('at', '')}",
     "report": lambda a: "Wrote the check's report",
-    "browser_login": lambda a: "Signed in",
-    "browser_human_check": lambda a: "Asked you to do a human check",
     "browser_hand_to_the_user": lambda a: "Handed you the browser",
     "for_each": lambda a: f"Worked through {len(a.get('items') or [])} items, one at a time",
     "delegate": lambda a: f"Did a sub-task: {_brief(a.get('instruction', ''))}",
@@ -237,8 +230,8 @@ def call_line(name: str, args: dict, failed: bool) -> str:
     return line + (" (didn't work)" if failed else "")
 
 
-# Why a call didn't work, on its ✗ line's tip (SPEC §6.5.34, §7.4.122-124): from its result as the model read it
-# (secrets already taken out), in one short line.
+# Why a call didn't work, on its ✗ line's tip (SPEC §6.5.34, §7.4.122-124): from its result as the model read it,
+# in one short line.
 MAX_WHY = 80
 DECLINED = "Declined"
 _HTTP = re.compile(r"\bHTTP (\d{3})\b")

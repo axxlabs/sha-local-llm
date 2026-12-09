@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The page as the harness reads it (SPEC §3.4): snapshots, the page's address, element labels, sign-in forms and
-"are you human?" checks, and the notes the model gets about them.
+"""The page as the harness reads it (SPEC §3.4): snapshots, the page's address, secret fields and element labels.
 
 The page's address comes only from `page_url`: fixed code in the browser, never the title or text of a page
 (SPEC 5.2.50-52)."""
@@ -23,22 +22,6 @@ from .page_view import for_model
 from .registry import Outside, ToolContext, ToolResult
 
 log = logging.getLogger("sha.browser")
-
-# A sign-in form on the page, from the page's own snapshot (SPEC §3.4.91-92): a password field, or an email
-# or username field with a "Sign in" / "Log in" button or heading, or on a sign-in address.
-PASSWORD_FIELD = re.compile(
-    r'^\s*- textbox "[^"]*(?:password|passcode|passwort|mot de passe|senha|contrase)', re.I | re.M
-)
-USER_FIELD = re.compile(r'^\s*- textbox "[^"]*(?:e-?mail|username|user name|user id|login)', re.I | re.M)
-SIGN_IN_CONTROL = re.compile(r'^\s*- (?:button|heading)\b[^\n]*"[^"]*\b(?:sign ?in|log ?in|login)\b', re.I | re.M)
-SIGN_IN_ADDRESS = re.compile(r"/(?:log-?in|sign-?in|signin|sign_in|auth(?:enticate)?)(?:[/?#.]|$)", re.I)
-# An "are you human?" check on the page (SPEC §3.4.82-85), from the page's own snapshot.
-CHALLENGE = re.compile(
-    r"i['’]?m not a robot|verify (?:that )?(?:you are|you['’]re) (?:a )?human|are you (?:a )?(?:robot|human)|"
-    r"press (?:&|and) hold|captcha|unusual traffic|security challenge|checking your browser|"
-    r"checking if the site connection is secure|confirm you are (?:a )?human",
-    re.I,
-)
 
 
 def to_result(r: mt.CallToolResult) -> ToolResult:
@@ -135,7 +118,8 @@ def place(url: str) -> tuple[str, str]:
 
 
 SNAPSHOT_LINK = re.compile(r"### Snapshot\s*\n- \[Snapshot\]\([^)]*\)")
-# A field only the sign-in card may fill: its page label says password or code (SPEC §3.4.91-92).
+# A field the model never types into: its page label says password or code (SPEC 5.2.45). The person does, in the
+# Browser panel.
 SECRET_FIELD = re.compile(r"pass ?word|passcode|\bpin\b|one[- ]time|verification code|security code|\botp\b|2fa", re.I)
 YAML_BLOCK = re.compile(r"```yaml\n(.*?)(?:```|\Z)", re.S)  # tolerant of a snapshot cut to fit
 
@@ -251,34 +235,6 @@ def annotate(ctx: ToolContext, result: ToolResult) -> None:
     remember_refs(ctx, result.text)
     if m := YAML_BLOCK.search(result.text):
         ctx.task.last_snapshot = m.group(1)
-        note_sign_in_form(ctx, result, m.group(1))
-        note_challenge(ctx, result, m.group(1))
-
-
-def note_challenge(ctx: ToolContext, result: ToolResult, snapshot: str) -> None:
-    """An "are you human?" check on the page: noted for the end-of-request check (SPEC §3.5.13-18)."""
-    host = urlsplit(ctx.task.page_url).hostname or ""
-    if not host or not CHALLENGE.search(snapshot):
-        ctx.task.challenge_page = ""
-        return
-    ctx.task.challenge_page = site_of(host)
-    result.error = False  # challenge pages often answer 403 or 429: that's the check, not a page that won't load
-
-
-def is_sign_in_form(snapshot: str, url: str) -> bool:
-    if PASSWORD_FIELD.search(snapshot):
-        return True
-    return bool(USER_FIELD.search(snapshot)) and bool(
-        SIGN_IN_CONTROL.search(snapshot) or SIGN_IN_ADDRESS.search(urlsplit(url).path)
-    )
-
-
-def note_sign_in_form(ctx: ToolContext, result: ToolResult, snapshot: str) -> None:
-    """A sign-in form on the page: noted for the end-of-request check (SPEC §3.5.13-18). The page is what counts,
-    not an earlier sign-in: a session the browser remembered can have ended."""
-    url = ctx.task.page_url
-    host = urlsplit(url).hostname or ""
-    ctx.task.sign_in_page = site_of(host) if host and is_sign_in_form(snapshot, url) else ""
 
 
 async def run_code(session, code: str) -> bool:

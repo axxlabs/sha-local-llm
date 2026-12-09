@@ -40,10 +40,7 @@ OPEN_WAIT_MS = 500  # for a clicked chat to name itself (SPEC §3.4.121)
 OPEN_POLL_MS = 80
 TIMEOUT = 120  # seconds for one piece of harness code
 
-NOT_LINKED = (
-    "WhatsApp Web isn't linked to the user's phone in this browser. Follow the whatsapp skill's linking steps with "
-    "the browser (show_screenshot of the QR code), then call this again."
-)
+NOT_LINKED = "WhatsApp Web isn't linked in this browser. Call browser_hand_to_the_user, then this again."
 NOT_LOADED = "WhatsApp Web didn't load its chats in 45 seconds. Try again, or use the browser."
 FAILED = "WhatsApp Web didn't do what was expected ({what}). Use the browser instead (the whatsapp skill)."
 
