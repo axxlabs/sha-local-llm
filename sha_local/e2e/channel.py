@@ -100,8 +100,8 @@ def trace(records: list[dict], seq: int, budget: int = REPLY_BYTES) -> list[dict
 
 
 def texts_frame(account: Account) -> dict:
-    """The person's texts as the Prompt pane shows them (SPEC §3.5.19-42)."""
-    return {"t": "rules", "text": account.rules, "wakeups": account.wakeup_rules, "about": account.about}
+    """The person's texts as the Prompt pane shows them (SPEC §3.5.19-38)."""
+    return {"t": "rules", "text": account.rules, "wakeups": account.wakeup_rules}
 
 
 def security_list(account: Account) -> dict:
@@ -748,15 +748,15 @@ class Channel:
         await r.reply(reply)
 
     async def _rules_set(self, r: Request) -> None:
-        """The person's texts (SPEC §3.5.19-42): Your Prompt (`text`), Wakeups (`wakeups`) and About me (`about`), each
-        optional, so an older app, which sends fewer, leaves the others as they are. Kept on this computer, for their
-        next run. Over the limit is refused, never cut, and then none changes. Each of their devices gets all."""
-        given = {k: r.msg[k] for k in ("text", "wakeups", "about") if k in r.msg}
-        clean = {k: clean_rules(v) for k, v in given.items()}
-        if not clean or any(v is None for v in clean.values()):
+        """The person's texts (SPEC §3.5.19-38): Your Prompt (`text`) and Wakeups (`wakeups`), each optional, so an
+        app that sends fewer leaves the others as they are, and one that sends others (an older app's `about`) changes
+        nothing with them. Kept on this computer, for their next run. Over the limit is refused, never cut, and then
+        none changes. Each of their devices gets all."""
+        clean = {k: clean_rules(r.msg[k]) for k in ("text", "wakeups") if k in r.msg}
+        if any(v is None for v in clean.values()):
             await r.reply({"t": "error", "code": "bad_value"})
             return
-        r.account.set_rules(clean.get("text"), clean.get("wakeups"), clean.get("about"))
+        r.account.set_rules(clean.get("text"), clean.get("wakeups"))
         await self.to_devices(r.account, texts_frame(r.account))
 
     async def _topic(self, r: Request) -> None:

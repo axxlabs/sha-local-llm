@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Axxlabs Limited
+"""The knowledge database (SPEC §3.4): each account's entries, in `knowledge.json`: {"last": the last id given,
+"entries": [{"id", "value"}]}. Ids count up from 1 and are never given again. The model adds, searches by words and
+deletes by id; no card, no app screen."""
+
+from __future__ import annotations
+
+import re
+
+from .. import search
+from .registry import Registry, Tool, ToolContext, ToolResult, params, string
+
+FILE = "knowledge.json"
+VALUE_CHARS = 2_000
+MAX_FOUND = 12_000  # characters knowledge_search returns: the best matches first
+_WORD = re.compile(r"\w+")
+
+
+def _load(account) -> dict:
+    return account.vault.read_json(account.dir / FILE, None) or {"last": 0, "entries": []}
+
+
+def _save(account, data: dict) -> None:
+    account.vault.write_json(account.dir / FILE, data)
+
+
+def words(text: str) -> set[str]:
+    """The words of a text, folded as the app's filter folds them."""
+    return set(_WORD.findall(search.fold(text)))
+
+
+async def knowledge_add(args: dict, ctx: ToolContext) -> ToolResult:
+    value = str(args.get("value", "")).strip()
+    if not value or len(value) > VALUE_CHARS:
+        return ToolResult(f"value: 1 to {VALUE_CHARS:,} characters.", error=True)
+    data = _load(ctx.account)
+    n = data["last"] + 1
+    _save(ctx.account, {"last": n, "entries": [*data["entries"], {"id": n, "value": value}]})
+    return ToolResult(f"Added {n}.", did=f"Added to knowledge: {value}")
+
+
+async def knowledge_search(args: dict, ctx: ToolContext) -> ToolResult:
+    """The entries that share a word with the text, the most shared words first (SPEC §3.4)."""
+    wanted = words(str(args.get("text", ""))[: search.MAX_QUERY])
+    if not wanted:
+        return ToolResult("text: words to find.", error=True)
+    found = [(len(wanted & words(e["value"])), e) for e in _load(ctx.account)["entries"]]
+    found = sorted((f for f in found if f[0]), key=lambda f: -f[0])
+    out, size = [], 0
+    for i, (_, e) in enumerate(found):
+        line = f"[{e['id']}] {e['value']}"
+        if size + len(line) > MAX_FOUND:
+            out.append(f"[{len(found) - i} more not shown]")
+            break
+        out.append(line)
+        size += len(line) + 1
+    return ToolResult("\n".join(out) if out else "No entry matches.")
+
+
+async def knowledge_delete(args: dict, ctx: ToolContext) -> ToolResult:
+    eid = str(args.get("id", "")).strip().strip("[]")
+    data = _load(ctx.account)
+    gone = next((e for e in data["entries"] if str(e["id"]) == eid), None)
+    if gone is None:
+        return ToolResult(f"No entry has id {eid}.", error=True)
+    _save(ctx.account, {**data, "entries": [e for e in data["entries"] if e is not gone]})
+    return ToolResult(f"Deleted {eid}.", did=f"Deleted from knowledge: {gone['value']}")
+
+
+def register(reg: Registry) -> None:
+    reg.add(
+        Tool(
+            "knowledge_add",
+            "Add an entry to the knowledge database.",
+            params(["value"], value=string("What to keep")),
+            knowledge_add,
+        )
+    )
+    reg.add(
+        Tool(
+            "knowledge_search",
+            "Search the knowledge database: entries that share a word with the text, with their ids.",
+            params(["text"], text=string("Words to find")),
+            knowledge_search,
+        )
+    )
+    reg.add(
+        Tool(
+            "knowledge_delete",
+            "Delete one knowledge database entry.",
+            params(["id"], id={"type": "integer", "description": "The entry's id"}),
+            knowledge_delete,
+        )
+    )

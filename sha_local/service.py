@@ -30,6 +30,7 @@ from .tools import (
     drive,
     each,
     google,
+    knowledge,
     mail,
     trust,
     web,
@@ -52,7 +53,7 @@ def machine_facts() -> tuple[int, int] | None:
 
 
 # Every tool but the browser's (those come from its image: `browser.register`)
-TOOL_MODULES = (web, each, mail, calendar, drive, background, conversation, skills)
+TOOL_MODULES = (web, each, mail, calendar, drive, background, conversation, knowledge, skills)
 
 
 class Service:

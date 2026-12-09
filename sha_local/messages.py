@@ -71,8 +71,8 @@ about you.
 Before anything leaves this computer with your words or data in it (typing into a website, an email), I'll show \
 it to you with buttons: **Approve** or **Decline**.
 
-Say **stop** to cancel what I'm doing. What I remember about you, the sites my browser keeps and your background \
-tasks are in the app's Settings and Tasks.
+Say **stop** to cancel what I'm doing. The sites my browser keeps and your background tasks are in the app's \
+Settings and Tasks.
 
 Open source (AGPL-3.0): {source}"""
 
@@ -186,6 +186,7 @@ CALL_WORDS = {
     "skill_read": lambda a: skill_line(str(a.get("name", "")).strip().lower()),
     "topic_search": lambda a: f"Searched {_topic(a.get('number'))} for “{a.get('text', '')}”",
     "message_user": lambda a: "Sent you a message",
+    "knowledge_search": lambda a: f"Searched the knowledge for “{a.get('text', '')}”",
     "topic_rename": lambda a: f"Renamed this topic to “{' '.join(str(a.get('title', '')).split())}”",
     "create_scheduled_topic": lambda a: f"Set this topic to check on its own: {a.get('waiting_for', '')}",
     "topic_stop": lambda a: "Stopped this topic checking on its own",

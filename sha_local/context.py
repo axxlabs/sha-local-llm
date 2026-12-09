@@ -4,7 +4,7 @@
 
 Layers, in this order:
   1. system prompt (static, byte-identical for every request and account) + tool definitions
-  2. a <context> message: the person's About me, who they are, the topics going on in the background
+  2. a <context> message: who the person is, the topics going on in the background
   3. the turns of the topic going on now: the person's messages and sha's final answers, each with its request's
      details (thinking, tool calls, stubs of their results, its notes)
   4. the current run: its tool calls and results
@@ -108,16 +108,11 @@ def estimate(messages: list[dict]) -> int:
     return int(total)
 
 
-# The person's About me (SPEC §3.5.39-42): in tags, at the start of the block, only when there is one.
-ABOUT = "<about_user>\n{text}\n</about_user>\n"
-
-
 def context_block(account: Account, household: str) -> str:
     """No date or time (SPEC §4.2.43): the block stays the same from one day to the next, and each message has its
     own (`date_line`)."""
     return (
         "<context>\n"
-        f"{ABOUT.format(text=account.about) if account.about else ''}"
         f"You are talking with: {account.label} ({account.address.split(':', 1)[0]} chat). Household: {household}.\n"
         "\n"
         f"{active_topics(account)}"
@@ -519,7 +514,7 @@ def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:
             parts.append({"label": "System prompt (the same on every request)", "chars": len(text), "text": ""})
             continue
         if i == 1 and text.startswith("<context>"):
-            parts.append({"label": "Context: About me, the person, the topics going on", "text": text})
+            parts.append({"label": "Context: the person, the topics going on", "text": text})
             continue
         if i == 2 and role == "assistant" and text == "Understood.":
             continue
