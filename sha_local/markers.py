@@ -18,10 +18,10 @@ from pathlib import Path
 
 # Each: a pattern for the marker, however it's spaced or cased, and what it becomes.
 SYSTEM_PROMPT = Path(__file__).parent / "prompts" / "system.md"
-PROMPT_TAGS = sorted({*re.findall(r"</?([a-z_]+)>", SYSTEM_PROMPT.read_text()), "preferences"})
+PROMPT_TAGS = sorted({*re.findall(r"</?([a-z_-]+)>", SYSTEM_PROMPT.read_text()), "preferences"})
 
 _MARKERS = [
-    *((re.compile(rf"<\s*(/?)\s*{tag}\s*>", re.I), rf"‹\1{tag}›") for tag in PROMPT_TAGS),
+    *((re.compile(rf"<\s*(/?)\s*{re.escape(tag)}\s*>", re.I), rf"‹\1{tag}›") for tag in PROMPT_TAGS),
     (re.compile(r"\[\s*this\s+topic\s+woke\s+up", re.I), "(quoted text) this topic woke up"),
     (re.compile(r"\[\s*sha['’]s\s+record", re.I), "(quoted text) sha's record"),
     (re.compile(r"\[\s*sha\s+added\s+the", re.I), "(quoted text) sha added the"),
