@@ -36,6 +36,11 @@ def _save(account, data: dict) -> None:
         watcher(account)
 
 
+def clear(account) -> None:
+    """Every entry deleted, by the person (the Memory pane's Clear): ids carry on from the last one given."""
+    _save(account, {**_load(account), "entries": []})
+
+
 def words(text: str) -> set[str]:
     """The words of a text, folded as the app's filter folds them."""
     return set(_WORD.findall(search.fold(text)))

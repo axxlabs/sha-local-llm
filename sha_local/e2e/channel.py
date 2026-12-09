@@ -754,6 +754,10 @@ class Channel:
         """The Memory pane, opened: the knowledge database's entries."""
         await r.reply(knowledge_list(r.account))
 
+    async def _knowledge_clear(self, r: Request) -> None:
+        """The Memory pane's Clear: every entry goes; each device gets the empty list (knowledge.WATCHERS)."""
+        knowledge.clear(r.account)
+
     async def _rules_old(self, r: Request) -> None:
         """An app from before `rules_request` (SPEC §10.2.10): its Prompt pane asks with `memories_request`, and
         `memory_forget` from it changes nothing. Its two texts, and empty lists where it showed memories."""
@@ -1109,6 +1113,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "rules_request": Channel._rules,
     "rules_set": Channel._rules_set,
     "knowledge_request": Channel._knowledge,
+    "knowledge_clear": Channel._knowledge_clear,
     "prompt_request": Channel._prompt,
     "memories_request": Channel._rules_old,  # older apps' Prompt pane (SPEC §10.2.10)
     "memory_forget": Channel._rules_old,
