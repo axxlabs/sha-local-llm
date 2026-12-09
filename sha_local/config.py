@@ -110,8 +110,15 @@ def host_language() -> str:
 
 # Presets no release ships any more, to the one a saved choice (`[models] model`, model.json) now means.
 RENAMED = {
-    old: "bonsai-2-9b-ptq1"  # Qwen3.6 35B and Qwen3.8 27B removed; then Qwen3.5 4B, Bonsai 2 9B in its place
-    for old in ("qwen3.6-35b-12gb", "qwen3.6-35b", "qwen3.6-35b-8gb", "qwen3.8-27b", "qwen3.5-4b")
+    old: "bonsai-2.5-27b-ptq1"  # Qwen3.6 35B, Qwen3.8 27B, Qwen3.5 4B, then Bonsai 2 9B removed
+    for old in (
+        "qwen3.6-35b-12gb",
+        "qwen3.6-35b",
+        "qwen3.6-35b-8gb",
+        "qwen3.8-27b",
+        "qwen3.5-4b",
+        "bonsai-2-9b-ptq1",
+    )
 }
 
 
@@ -154,7 +161,7 @@ class Config:
     llm_upstream_url: str = field(  # the second model server, upstream llama.cpp (SPEC §3.2)
         default_factory=lambda: os.environ.get("SHA_LLM_UPSTREAM_URL", "http://sha-llm-upstream:8081/v1")
     )
-    llm_model: str = field(default_factory=lambda: os.environ.get("SHA_LLM_MODEL", "bonsai-2-9b-ptq1"))
+    llm_model: str = field(default_factory=lambda: os.environ.get("SHA_LLM_MODEL", "bonsai-2.5-27b-ptq1"))
     browser_url: str = field(default_factory=lambda: os.environ.get("SHA_BROWSER_URL", "http://sha-browser:8930"))
     data_key_file: Path = field(default_factory=lambda: Path(os.environ.get("SHA_DATA_KEY_FILE", "/run/sha/data-key")))
     context_tokens: int = field(default_factory=lambda: int(os.environ.get("SHA_CONTEXT_TOKENS", "131072")))
