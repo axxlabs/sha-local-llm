@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
 """The knowledge database (SPEC §3.4): each account's entries, in `knowledge.json`: {"last": the last id given,
-"entries": [{"id", "value"}]}. Ids count up from 1 and are never given again. The model adds, searches by words and
-deletes by id; no card, no app screen."""
+"entries": [{"id", "value", "tags"}]}. Ids count up from 1 and are never given again. The model adds, searches by
+words and deletes by id, with no card; the app's Memory pane only shows the entries."""
 
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ from .registry import Registry, Tool, ToolContext, ToolResult, params, string
 
 FILE = "knowledge.json"
 VALUE_CHARS = 2_000
+TAGS = 10  # tags of one entry, at most
+TAG_CHARS = 40  # of one tag
 MAX_FOUND = 12_000  # characters knowledge_search returns: the best matches first
 _WORD = re.compile(r"\w+")
 # Told of every change: the channel sends the entries to the person's devices, so an open Memory pane stays current.
@@ -43,22 +45,26 @@ async def knowledge_add(args: dict, ctx: ToolContext) -> ToolResult:
     value = str(args.get("value", "")).strip()
     if not value or len(value) > VALUE_CHARS:
         return ToolResult(f"value: 1 to {VALUE_CHARS:,} characters.", error=True)
+    given = args.get("tags")
+    tags = [" ".join(str(t).split()) for t in given] if isinstance(given, list) else []
+    if not 0 < len(tags) <= TAGS or not all(0 < len(t) <= TAG_CHARS for t in tags):
+        return ToolResult(f"tags: 1 to {TAGS}, each 1 to {TAG_CHARS} characters.", error=True)
     data = _load(ctx.account)
     n = data["last"] + 1
-    _save(ctx.account, {"last": n, "entries": [*data["entries"], {"id": n, "value": value}]})
+    _save(ctx.account, {"last": n, "entries": [*data["entries"], {"id": n, "value": value, "tags": tags}]})
     return ToolResult(f"Added {n}.", did=f"Added to knowledge: {value}", notice=True)
 
 
 async def knowledge_search(args: dict, ctx: ToolContext) -> ToolResult:
-    """The entries that share a word with the text, the most shared words first (SPEC §3.4)."""
+    """The entries whose value or tags share a word with the text, the most shared words first (SPEC §3.4)."""
     wanted = words(str(args.get("text", ""))[: search.MAX_QUERY])
     if not wanted:
         return ToolResult("text: words to find.", error=True)
-    found = [(len(wanted & words(e["value"])), e) for e in entries(ctx.account)]
+    found = [(len(wanted & words(" ".join([e["value"], *e["tags"]]))), e) for e in entries(ctx.account)]
     found = sorted((f for f in found if f[0]), key=lambda f: -f[0])
     out, size = [], 0
     for i, (_, e) in enumerate(found):
-        line = f"[{e['id']}] {e['value']}"
+        line = f"[{e['id']}] {e['value']}" + (f" (tags: {', '.join(e['tags'])})" if e["tags"] else "")
         if size + len(line) > MAX_FOUND:
             out.append(f"[{len(found) - i} more not shown]")
             break
@@ -82,14 +88,18 @@ def register(reg: Registry) -> None:
         Tool(
             "knowledge_add",
             "Saves a fact about the user.",
-            params(["value"], value=string("What to keep")),
+            params(
+                ["value", "tags"],
+                value=string("What to keep"),
+                tags={"type": "array", "items": {"type": "string"}, "description": "Words to find it by"},
+            ),
             knowledge_add,
         )
     )
     reg.add(
         Tool(
             "knowledge_search",
-            "Finds saved facts about the user by keyword.",
+            "Finds saved facts about the user by keyword or tag.",
             params(["text"], text=string("Words to find")),
             knowledge_search,
         )
