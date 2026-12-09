@@ -553,11 +553,6 @@ COPY_NOTE = re.compile(r"^; \S+ at \d+k \(Settings → Model → Context\)\.$")
 
 
 def contexts(text: str) -> str:
-    """Each preset once for each context of `models.CONTEXTS` (SPEC §3.2): its own name at 64k, `<name>-128k` at
-    128k, each `parallel = 1` so one request holds the whole context; a context or slots of the preset's own are
-    dropped. The household's setting picks which one loads (`ModelChoice`); `fit` decides what stays on the card.
-    The copy follows its preset, without its notes or `load-on-startup`; the comments after a preset are the next
-    one's."""
     from . import models
 
     out: list[str] = []
@@ -575,14 +570,14 @@ def contexts(text: str) -> str:
             end -= 1
         own, rest = body[:end], [*body[end:], ""]
         after = [x for x, nxt in itertools.pairwise(rest) if not COPY_NOTE.match(x) and not COPY_NOTE.match(nxt)]
-        if name.group(1) in copies:  # written already (a second pass): written again from its preset
+        if name.group(1) in copies:
             out += after
             continue
         for context, tokens in models.CONTEXTS.items():
             preset = models.preset_id(name.group(1), context)
             if preset == name.group(1):
                 out += [f"[{preset}]", f"c = {tokens}", "parallel = 1", *own]
-            else:  # the same settings, without the notes
+            else:
                 copy = [x for x in own if x.strip() and not x.lstrip().startswith((";", "#", "load-on-startup"))]
                 out += ["", COPY_TITLE.format(name.group(1), context), f"[{preset}]"]
                 out += [f"c = {tokens}", "parallel = 1", *copy]
@@ -603,7 +598,7 @@ def cache_ram(text: str, config: Config) -> str:
         settings = [i for i, x in enumerate(section) if "=" in x and not x.lstrip().startswith((";", "#"))]
         if not name or not settings or any(section[i].strip().startswith("cache-ram") for i in settings):
             continue
-        at = {models.preset_id(m, c): m for m in MODEL_FILES for c in models.CONTEXTS}  # a shipped one, either context
+        at = {models.preset_id(m, c): m for m in MODEL_FILES for c in models.CONTEXTS}
         if shipped := at.get(name.group(1)):
             size = models.model_size(shipped)
         else:

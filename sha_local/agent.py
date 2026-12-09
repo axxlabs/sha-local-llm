@@ -348,7 +348,6 @@ class Agent:
         return any(self.state(a).model_busy for a in self.sessions)
 
     def working(self) -> bool:
-        """A task runs for someone: a request or a check, waiting on a card or not."""
         return any(self.state(a).kind != "idle" for a in list(self.sessions))
 
     def idle(self, now: float | None = None) -> bool:

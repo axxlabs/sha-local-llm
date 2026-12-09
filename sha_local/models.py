@@ -136,15 +136,11 @@ def cache_ram(size: int, vram: int, ram: int, device: str) -> int | None:
     return min(max(left, CACHE_RAM_MIB[0]), CACHE_RAM_MIB[1])
 
 
-# The context of every request (SPEC §3.2): a setting of the household, the same for every model; each preset is in
-# models.ini once for each (`sha install`), one slot each, so a request holds the whole of it. `fit` then decides
-# what of the model stays on the card.
 CONTEXTS = {"64k": 65536, "128k": 131072}
 CONTEXT_DEFAULT = "64k"
 
 
 def preset_id(model: str, context: str) -> str:
-    """The model server's preset of a model at a context: the model's id at 64k, `<id>-128k` at 128k."""
     return model if context == CONTEXT_DEFAULT else f"{model}-{context}"
 
 
@@ -221,7 +217,7 @@ LOAD_TIMEOUT = 240  # seconds a model may take to load, by the model server's ow
 LOAD_POLL = 2
 UNLOAD_TIMEOUT = 60  # seconds the other server may take to stop its model before a load goes on anyway
 HELD = ("loaded", "loading", "sleeping")  # states in which a preset's process holds memory
-IDLE_POLL = 5  # seconds between looks for no task running, before a context change
+IDLE_POLL = 5
 
 
 def _model_name(listed: dict) -> str:
@@ -316,9 +312,9 @@ class ModelChoice:
         self.models_dir = models_dir  # None: files aren't checked (no models folder here)
         self.machine = machine  # (VRAM MiB, RAM GiB), stamped in the unit by `sha install`; None: unknown
         self.device = device
-        self.cap = cap  # the most the agent puts in one request (SHA_CONTEXT_TOKENS)
-        self.busy: Callable[[], bool] = lambda: False  # a task runs (the service sets it): a context change waits
-        self.want: str | None = None  # a context chosen and not in use yet: it waits until nothing runs
+        self.cap = cap
+        self.busy: Callable[[], bool] = lambda: False
+        self.want: str | None = None
         self._changing: asyncio.Task | None = None
         self.downloads = None  # downloads.Downloads, set by the service
         self._listed: tuple[float, set[str]] = (0.0, set())
@@ -333,7 +329,7 @@ class ModelChoice:
         self.llm.model = household_model(saved, default)
         context = saved.get("context")
         self.context = context if context in CONTEXTS else CONTEXT_DEFAULT
-        self.llm.preset = None  # the model at 64k until start() has the context's
+        self.llm.preset = None
         # Hot-staging: a saved local preset, tried by start() if the model server lists it.
         self._saved_local = chosen if RELEASE_NUMBER is None and chosen and chosen not in MODELS else None
 
@@ -407,7 +403,7 @@ class ModelChoice:
             for k, m in self.models.items()
         ]
         out = {"t": "model", "current": self.current, "choices": choices}
-        if preset_id(self.current, "128k") in listed:  # this models.ini has the contexts (`sha install`)
+        if preset_id(self.current, "128k") in listed:
             tokens = await self.llm.context_tokens(self.cap)
             out["context"] = {"value": self.context, "tokens": tokens if self.llm.served in listed else 0}
             if self.want and self.want != self.context:
@@ -465,7 +461,6 @@ class ModelChoice:
             return "cancelled"
 
     async def _preset(self, model: str, context: str) -> str:
-        """The model's preset at this context; its own at 64k where models.ini has no contexts (an older install)."""
         preset = preset_id(model, context)
         return preset if preset in await self.available() else model
 
@@ -477,17 +472,12 @@ class ModelChoice:
         log.info("model set to %s (%s)", model, preset)
 
     def choose_context(self, context: str) -> bool:
-        """Settings → Model → Context (SPEC §3.2): the household's context, kept as `want` until nothing runs
-        (`change_context`). False: no such context."""
         if context not in CONTEXTS:
             return False
         self.want = context if context != self.context else None
         return True
 
     async def change_context(self) -> bool:
-        """Load the model at the context wanted once no task runs (a request, a check, or one waiting on a card), so
-        no run's window changes under it; the model server starts the preset again. True when it changed. One that
-        doesn't load leaves the context before, loaded again. One change at a time: a later choice joins it."""
         if self._changing is not None:
             return False
         self._changing = asyncio.current_task()

@@ -128,7 +128,7 @@ class LLM:
         self.urls = [url.rstrip("/"), *([upstream.rstrip("/")] if upstream else [])]
         self.where: dict[str, str] = {}  # preset → the server that lists it (`ModelChoice.available`)
         self.model = model  # the household's model (its prompt file, its records)
-        self.preset: str | None = None  # the model server's preset of it at the household's context (`ModelChoice`)
+        self.preset: str | None = None
         self.client = httpx.AsyncClient(timeout=timeout)
         self.lock = asyncio.Lock()
         # Who's using the model and who's waiting for it: one request at a time on the GPU (SPEC §3.3).
@@ -140,7 +140,6 @@ class LLM:
 
     @property
     def served(self) -> str:
-        """The preset every request names: the model at the household's context."""
         return self.preset or self.model
 
     @property

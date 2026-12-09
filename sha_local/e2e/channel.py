@@ -708,8 +708,6 @@ class Channel:
         return outcome
 
     async def _model_context(self, r: Request) -> None:
-        """Settings → Model → Context (SPEC §3.2): 64k or 128k for every request of the household. Every device hears
-        it waiting, and again once the model server has it, when no task runs."""
         if self.models is None:
             await r.reply({"t": "error", "code": "unknown_type"})
             return
