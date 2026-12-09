@@ -5,7 +5,7 @@
 Every file is encrypted at rest through the data folder's vault (SPEC §3.8.17-31).
 
 An account is a person on this computer: a random id, a display name, a random routing tag (the gateway counts
-tags for billing and learns nothing else), memories, the transcript and the context. Each device of the account
+tags for billing and learns nothing else), the transcript and the context. Each device of the account
 has its own file under `devices/` (mode 0600) with its public keys, push subscription, binding certificate and
 ratchet state.
 """
@@ -36,7 +36,8 @@ from .vault import Vault
 TASK: ContextVar[str | None] = ContextVar("sha_task", default=None)
 
 VERSION = 2
-# The person's texts (SPEC §3.5.19-33), Your Prompt and Wakeups: each once, at the start of a run's first user message.
+# The person's texts (SPEC §3.5.19-42): Your Prompt and Wakeups, each once at the start of a run's first user message;
+# About me, at the start of the <context> block.
 # 2,000 characters (~600 tokens) is room for a dozen rules while every request still reads it, and a small model
 # still follows a list that short.
 RULES_CHARS = 2_000
@@ -120,8 +121,9 @@ class Account:
     seq: int = 0
     devices: dict[str, Device] = field(default_factory=dict)
     history_days: int | None = None  # how long the computer keeps this person's history; None: forever (§3.8.10-15)
-    rules: str = ""  # their Your Prompt text, at the start of a topic's first user message (SPEC §3.5.19-33)
-    wakeup_rules: str = ""  # their Wakeups text, at the start of each wakeup's brief (SPEC §3.5.19-33); in rules.json
+    rules: str = ""  # their Your Prompt text, at the start of a topic's first user message (SPEC §3.5.19-38)
+    wakeup_rules: str = ""  # their Wakeups text, at the start of each wakeup's brief (SPEC §3.5.19-38); in rules.json
+    about: str = ""  # their About me text, at the start of the <context> block (SPEC §3.5.39-42); in rules.json
 
     @property
     def address(self) -> str:
@@ -149,14 +151,15 @@ class Account:
             },
         )
 
-    def set_rules(self, text: str | None = None, wakeups: str | None = None) -> None:
-        """Keep the person's texts (already `clean_rules`), encrypted like every file here: Your Prompt (`text`) and
-        Wakeups (`wakeups`); None leaves that one as it is. Both empty: the file goes."""
+    def set_rules(self, text: str | None = None, wakeups: str | None = None, about: str | None = None) -> None:
+        """Keep the person's texts (already `clean_rules`), encrypted like every file here: Your Prompt (`text`),
+        Wakeups (`wakeups`) and About me (`about`); None leaves that one as it is. All empty: the file goes."""
         self.rules = self.rules if text is None else text
         self.wakeup_rules = self.wakeup_rules if wakeups is None else wakeups
+        self.about = self.about if about is None else about
         path = self.dir / "rules.json"
-        if self.rules or self.wakeup_rules:
-            self.vault.write_json(path, {"text": self.rules, "wakeups": self.wakeup_rules})
+        if self.rules or self.wakeup_rules or self.about:
+            self.vault.write_json(path, {"text": self.rules, "wakeups": self.wakeup_rules, "about": self.about})
         elif path.exists():
             path.unlink()
 
@@ -236,9 +239,8 @@ class Account:
         changed = results.older(self, cutoff) or changed
         conv = self.load_context()
         turns = [t for t in conv.get("turns", []) if not _before(t.get("t", t.get("ts")), cutoff)]
-        topics = [e for e in conv.get("topics", []) if not _before(e.get("ts"), cutoff)]
-        if len(turns) != len(conv.get("turns", [])) or len(topics) != len(conv.get("topics", [])):
-            conv["turns"], conv["topics"] = turns, topics
+        if len(turns) != len(conv.get("turns", [])):
+            conv["turns"] = turns
             self.save_context(conv)
             changed = True
         return changed
@@ -280,20 +282,13 @@ class Account:
         self.vault.rewrite(path, kept)
 
     def load_context(self) -> dict:
-        """The turns of the topic going on and the topic memory (SPEC §4, §5.4)."""
-        conv = self.vault.read_json(self.dir / "context.json", None) or {"turns": [], "topics": []}
+        """The kept turns of the topics (SPEC §4)."""
+        conv = self.vault.read_json(self.dir / "context.json", None) or {"turns": []}
         conv.setdefault("turns", [])
-        conv.setdefault("topics", [])
         return conv
 
     def save_context(self, context: dict) -> None:
         self.vault.write_json(self.dir / "context.json", context)
-
-    def load_memory(self) -> list[dict]:
-        return self.vault.read_json(self.dir / "memory.json", [])
-
-    def save_memory(self, items: list[dict]) -> None:
-        self.vault.write_json(self.dir / "memory.json", items)
 
 
 class Accounts:
@@ -318,6 +313,7 @@ class Accounts:
             kept = vault.read_json(d / "rules.json", None) or {}
             acct.rules = clean_rules(kept.get("text")) or ""
             acct.wakeup_rules = clean_rules(kept.get("wakeups")) or ""
+            acct.about = clean_rules(kept.get("about")) or ""
             for df in sorted((d / "devices").glob("*.json")) if (d / "devices").exists() else []:
                 device = Device(**vault.read_json(df))
                 acct.devices[device.dev] = device

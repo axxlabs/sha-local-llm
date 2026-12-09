@@ -128,14 +128,6 @@ KINDS = {
         ("Start", "Edit", "Don't"),
         "This runs later, with nobody watching. Check what it does and when.",
     ),
-    "memory": Kind(
-        "🧠",
-        ("Save", "Edit", "Don't"),
-        "sha keeps this text for future chats. Check that it is correct and fine to keep.",
-    ),
-    "forget": Kind(
-        "🧠", ("Forget it", "Edit", "Keep it"), "Forgetting cannot be undone. Check that it is the right fact."
-    ),
     "signin": Kind(
         "🔑",
         ("Sign in", "Edit", "Don't"),

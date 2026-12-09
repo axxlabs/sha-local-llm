@@ -10,20 +10,16 @@ from .. import dates, topics
 from .registry import Registry, Tool, ToolContext, ToolResult, params, string
 
 MAX_HITS = 8
-MAX_TOPICS = 5
 MAX_READ = 12_000  # characters of a topic read back: its newest messages when it's longer
 
 
 async def conversation_search(args: dict, ctx: ToolContext) -> ToolResult:
-    """The memory entries of earlier topics (what was found and done, with its details), then what was said
-    (SPEC §3.4.9): the topics aren't in every request's context, so this is how the model finds them."""
+    """What was said in earlier topics (SPEC §3.4.9): the topics aren't in every request's context, so this is how
+    the model finds them."""
     words = [w for w in str(args.get("query", "")).lower().split() if len(w) > 2]
     if not words:
         return ToolResult("Give some keywords to search for.", error=True)
     score = lambda text: sum(w in text.lower() for w in words)  # noqa: E731
-    topics = sorted(ctx.account.load_context()["topics"], key=lambda e: -e.get("ts", 0))
-    found = [e for e in topics if score(f"{e.get('title', '')} {e['text']}")]
-    found.sort(key=lambda e: -score(f"{e.get('title', '')} {e['text']}"))  # stable: newest first among equals
     hits = []
     for e in reversed(ctx.account.read_transcript()):
         if e.get("kind") not in ("user", "answer"):
@@ -32,28 +28,20 @@ async def conversation_search(args: dict, ctx: ToolContext) -> ToolResult:
             hits.append((n, e))
         if len(hits) >= 200:
             break
-    if not found and not hits:
+    if not hits:
         return ToolResult("Nothing in our earlier conversation matches.")
     hits.sort(key=lambda x: -x[0])
-    out = []
-    if found:
-        out.append("Your memory of earlier topics (best matches first):")
-        for e in found[:MAX_TOPICS]:
-            day = dates.say(dt.date.fromtimestamp(e["ts"])) if e.get("ts") else "earlier"
-            label = f"topic {e['n']}"
-            out.append(f"- [{label}] {day}, {e.get('title') or 'Untitled'}:\n  " + e["text"].replace("\n", "\n  "))
-    if hits:
-        out.append("What was said (newest matches first):")
-        out += [
-            f"{e.get('ts', '')[:16]} {'User' if e['kind'] == 'user' else 'sha'}: {e['text'][:500]}"
-            for _, e in hits[:MAX_HITS]
-        ]
+    out = ["What was said (newest matches first):"]
+    out += [
+        f"{e.get('ts', '')[:16]} {'User' if e['kind'] == 'user' else 'sha'}: {e['text'][:500]}"
+        for _, e in hits[:MAX_HITS]
+    ]
     return ToolResult("\n".join(out))
 
 
 async def topic_read(args: dict, ctx: ToolContext) -> ToolResult:
-    """One topic, read back (SPEC §4.1, §4.1.1-5): its messages, your memory of it, and whether it
-    checks on its own. Read only: the topic you're working in stays the one in view."""
+    """One topic, read back (SPEC §4.1, §4.1.1-5): its messages, and whether it checks on its own. Read only: the
+    topic you're working in stays the one in view."""
     try:
         n = int(str(args.get("number", "")).strip().lstrip("#"))
     except ValueError:
@@ -76,10 +64,7 @@ async def topic_read(args: dict, ctx: ToolContext) -> ToolResult:
     if len(body) > MAX_READ:
         body = "(earlier messages cut)\n" + body[-MAX_READ:]
     head = f"Topic {n}" + (f": {entry['title']}" if entry.get("title") else "")
-    memory = next((e["text"] for e in account.load_context()["topics"] if e.get("n") == n), "")
     out = [head, "", body]
-    if memory:
-        out += ["", "Your memory of it:", memory]
     if s := entry.get("schedule"):
         from . import background
 
@@ -122,8 +107,7 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "conversation_search",
-            "Search earlier topics of this conversation with the user: your memory of each (what was asked, "
-            "found and done, with codes, addresses and dates) and the messages themselves.",
+            "Search the messages of earlier topics of this conversation with the user.",
             params(["query"], query=string("Keywords")),
             conversation_search,
         )
@@ -132,7 +116,7 @@ def register(reg: Registry) -> None:
         Tool(
             "topic_read",
             'Read an earlier topic by its number, as the user sees it on the chat\'s folded lines ("topic 12"): its '
-            "messages, your memory of it, and whether it checks on its own. Read only: you stay in the topic you're "
+            "messages, and whether it checks on its own. Read only: you stay in the topic you're "
             "working in.",
             params(["number"], number={"type": "integer", "description": "The topic's number"}),
             topic_read,

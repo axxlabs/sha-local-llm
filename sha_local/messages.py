@@ -133,7 +133,6 @@ TOOL_GROUPS = (
     ("browser_", "browser"),
     ("email_", "email"),
     ("calendar_", "calendar"),
-    ("memory_", "memory"),
     ("topic_", "topics"),
     ("whatsapp_", "WhatsApp"),
 )

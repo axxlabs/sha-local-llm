@@ -3,17 +3,17 @@
 **sha, a self-hosted assistant.** It runs on your own computer, and you talk to it from the
 [sha app](https://github.com/axxlabs/sha-app) on your phone or laptop. Every message is **end-to-end
 encrypted** between your device and your computer (hybrid post-quantum pairing, then a Double Ratchet). The
-model, your memories, your mail tokens and your conversation history stay on your computer. Before anything
-leaves with your words or data in it (typing into a website, an email) and before sha saves something about
-you, it shows you a card with the exact content: Approve, Edit, Decline.
+model, your mail tokens and your conversation history stay on your computer. Before anything leaves with your
+words or data in it (typing into a website, an email), it shows you a card with the exact content: Approve,
+Edit, Decline.
 
 What it does: searches and reads the web (citing pages), uses websites in its own browser (bookings, forms,
 screenshots sent to your chat), signs in to sites when you want (you type your password on a card; the model
 never sees it) and stays signed in: each person's browser remembers cookies and site data like their own does,
 encrypted on this computer, until they forget a site or clear it in Settings. When a site still asks "are you
 human?", you tap the check on a card. It reads and writes your Gmail, reads photos you send
-(receipts, tickets), reminds you, runs tasks on a schedule and watches for changes (quiet until there's news),
-and remembers what you approve. Each person in the household has their own account, memories, browser and mail.
+(receipts, tickets), reminds you, runs tasks on a schedule and watches for changes (quiet until there's news).
+Each person in the household has their own account, browser and mail.
 
 This repo is the part that runs on your computer. Messages reach it through an
 [sha gateway](https://github.com/axxlabs/sha-gateway): the one Axxlabs hosts, or your own. Messages are
@@ -67,7 +67,7 @@ sha pair Ana                          # shows a QR code: scan it with Ana's phon
 ```
 
 `sha status`, `sha logs`, `sha accounts`, `sha devices <name>`, `sha revoke <name> <device>`,
-`sha memory list <name>`, `sha doctor` and `sha --help` for the rest.
+`sha doctor` and `sha --help` for the rest.
 To keep it running while you're logged out: `loginctl enable-linger $USER`.
 
 ## How it runs
@@ -78,7 +78,7 @@ To keep it running while you're logged out: `loginctl enable-linger $USER`.
 | `sha-llm-upstream` | upstream llama.cpp: Qwen4. One model loaded across both | internal only: no internet, no LAN |
 | `sha-search` | SearXNG | internet |
 | `sha-browser` | Playwright MCP, Chromium in a virtual display (Xvfb) with your household's language and timezone, so sites see an ordinary browser; a separate browser per person, each with its own profile (cookies, site data, everything a site stores) in an encrypted folder (gocryptfs, unlocked from sha's data key) | internet |
-| `sha-agent` | this repo: agent loop, tools, policy, approvals, memories, end-to-end encryption, tunnel | both |
+| `sha-agent` | this repo: agent loop, tools, policy, approvals, end-to-end encryption, tunnel | both |
 
 All are rootless Podman containers managed by systemd Quadlet units (`deploy/quadlet/`), with capabilities
 dropped and read-only file systems where the image allows. Your data lives in `~/.local/share/sha/`;

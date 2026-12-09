@@ -39,8 +39,6 @@ NAMES = {
     "drive_edit": "Drive: change what's in a file",
     "drive_change": "Drive: rename and move",
     "drive_trash": "Drive: move to the trash",
-    "memory": "Memory: save facts about you",
-    "forget": "Memory: forget facts",
 }
 SAME = {"calendar_change": "calendar"}  # one destination for both
 

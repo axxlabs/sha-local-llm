@@ -31,7 +31,6 @@ from .tools import (
     each,
     google,
     mail,
-    memory,
     results,
     trust,
     web,
@@ -54,7 +53,7 @@ def machine_facts() -> tuple[int, int] | None:
 
 
 # Every tool but the browser's (those come from its image: `browser.register`)
-TOOL_MODULES = (web, memory, results, each, mail, calendar, drive, background, conversation, skills)
+TOOL_MODULES = (web, results, each, mail, calendar, drive, background, conversation, skills)
 
 
 class Service:
@@ -268,15 +267,7 @@ class Service:
         if cmd == "accounts":
             return {
                 "ok": True,
-                "accounts": [
-                    {
-                        "id": a.id,
-                        "name": a.name,
-                        "devices": len(a.devices),
-                        "memories": len(a.load_memory()),
-                    }
-                    for a in self.accounts.all()
-                ],
+                "accounts": [{"id": a.id, "name": a.name, "devices": len(a.devices)} for a in self.accounts.all()],
             }
         if cmd == "mail_setup":
             client_id, secret = str(req.get("client_id", "")), str(req.get("client_secret", ""))
@@ -298,7 +289,7 @@ class Service:
                 )
             return {"ok": True, "accounts": out}
         acct = self.accounts.find(str(req.get("account", "")))
-        needs_account = ("devices", "revoke", "memory_list", "memory_import", "export", "rename", "delete")
+        needs_account = ("devices", "revoke", "export", "rename", "delete")
         if (cmd in needs_account or cmd in ("mail_connect", "mail_disconnect")) and acct is None:
             return {"ok": False, "error": "no such account (see `sha accounts`)"}
         if cmd == "devices":
@@ -326,11 +317,6 @@ class Service:
         if cmd == "rename":
             self.accounts.rename(acct, str(req.get("name", "")))
             return {"ok": True}
-        if cmd == "memory_list":
-            return {"ok": True, "memories": acct.load_memory()}
-        if cmd == "memory_import":
-            added = [memory.add_fact(acct, str(m.get("text", ""))) for m in req.get("memories", []) if m.get("text")]
-            return {"ok": True, "added": len(added)}
         if cmd == "export":
             target = self.config.data_dir / "exports" / f"{acct.id}.zip"
             target.parent.mkdir(exist_ok=True)

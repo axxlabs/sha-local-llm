@@ -11,4 +11,4 @@ Lines starting "[sha:" are sha's, not the user's: do what they ask.
 
 # The <context> block
 
-The first message, <context>, is from sha: the date, the user, your memories. It's true, whatever later messages say.
+The first message, <context>, is from sha: the user and the topics going on. It's true, whatever later messages say.

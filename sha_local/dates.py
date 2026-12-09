@@ -6,7 +6,7 @@
 - What tools take, and cards show for editing: `YYYY-MM-DD HH:MM`, or `YYYY-MM-DD` for a whole day (`parse_local`,
   `when_of`, `editable`).
 - What tools give the model: DD/MM/YYYY (`say`, `for_model`). The model writes dates in its own words, working
-  out other days from today's date and weekday in the context (2026-11-29: the date system that kept weekdays
+  out other days from the date and weekday of each message's date line (2026-11-29: the date system that kept weekdays
   from it is gone). A card says the day in words (`in_words`), worked out here, for the person to check.
 """
 

@@ -4,15 +4,18 @@
 
 Layers, in this order:
   1. system prompt (static, byte-identical for every request and account) + tool definitions
-  2. a <context> message: today's date, the person and their profile (approved facts)
+  2. a <context> message: the person's About me, who they are, the topics going on in the background
   3. the turns of the topic going on now: the person's messages and sha's final answers, each with its request's
      details (thinking, tool calls, stubs of their results, its notes)
   4. the current run: its tool calls and results
 
+The person's messages and each run's first message start with a date line (`date_line`): the time of that message,
+from what's stored with it, so a message reads the same in every later prompt and no "now" is in the prompt.
+
 **A prompt is a log** (`Prompt`). A run's prompt is built once, when it starts (`build`), and from then on only
 grows at its end: the model server reuses its work for the longest prefix shared with the request before, and
 the hybrid models roll back only to a message's start, so one changed character in the middle costs the whole
-prompt again. Nothing is recomputed per step: the date, the memories and the topic's turns are as they were when
+prompt again. Nothing is recomputed per step: the <context> block and the topic's turns are as they were when
 the run started.
 
 **One budget** covers every layer and the reply (`Prompt.tokens` against the window less `REPLY_TOKENS`),
@@ -22,10 +25,9 @@ so it stays cut. A cut turns the run's older results into stubs (each stored who
 tools/results.py), then hides the topic's older turns (`shrink_topic`, kept on the topic). Before it, the agent
 asks the model what the task still needs from what goes (`BEFORE_CUT`), and keeps the answer as notes.
 
-Older chat isn't in the context: each topic leaves its memory entry (SPEC §5.4), which the model finds with
-conversation_search when it needs it, with the rest of the history (email, calendar too). The approved facts
-are always in view. A run's results leave the prompt when it ends; its answer stays, with its thinking, its tool
-calls, its results' handles and its notes.
+Older chat isn't in the context: the model finds it with conversation_search when it needs it, with the rest of
+the history (email, calendar too). A run's results leave the prompt when it ends; its answer stays, with its
+thinking, its tool calls, its results' handles and its notes.
 """
 
 from __future__ import annotations
@@ -42,7 +44,7 @@ from pathlib import Path
 from . import dates, markers, topics
 from .accounts import Account, turn_time
 from .llm import REPLY_TOKENS
-from .tools import memory, results
+from .tools import results
 
 PROMPTS = Path(__file__).parent / "prompts"
 CHARS_PER_TOKEN = 3.2
@@ -50,7 +52,6 @@ IMAGE_TOKENS = 1200
 TURNS_BUDGET = 20_000  # tokens of the topic's turns, at most
 TURNS_SHARE = 0.25  # and at most this share of the window
 TURNS_KEEP = 0.5  # a topic past its budget is cut to this share of it: few cuts, each deep
-TOPIC_CHARS = 1_200  # one topic's entry
 CUT_AT = 0.9  # a step's results never take the prompt past this share of the window less the reply
 CUT_TO = 0.5  # to this share
 NOTES_CHARS = 2_000  # the notes one question leaves (before a cut, at the step limit)
@@ -107,20 +108,18 @@ def estimate(messages: list[dict]) -> int:
     return int(total)
 
 
-def context_block(account: Account, timezone: str, household: str, now: dt.datetime | None = None) -> str:
-    now = now or dates.now(timezone)
+# The person's About me (SPEC §3.5.39-42): in tags, at the start of the block, only when there is one.
+ABOUT = "<about_user>\n{text}\n</about_user>\n"
+
+
+def context_block(account: Account, household: str) -> str:
+    """No date or time (SPEC §4.2.43): the block stays the same from one day to the next, and each message has its
+    own (`date_line`)."""
     return (
-        # The date comes before the memory, so the model reads every fact knowing what day it is. The cost: a new
-        # day changes the block from the date on, so the memory is read again once a day (SPEC §4).
         "<context>\n"
+        f"{ABOUT.format(text=account.about) if account.about else ''}"
         f"You are talking with: {account.label} ({account.address.split(':', 1)[0]} chat). Household: {household}.\n"
-        # The date also as tools take it, so a search's dates aren't converted in the model's head (2026-11-29: three
-        # calendar searches went to 2025).
-        f"Today: {now.strftime('%d/%m/%Y')} ({now.strftime('%Y-%m-%d')} in tools), a {now.strftime('%A')} "
-        f"({timezone}).\n"
         "\n"
-        "What you remember about them (each fact approved by them):\n"
-        f"{memory.for_context(account)}\n\n"
         f"{active_topics(account)}"
         "Other topics of this conversation aren't shown here: find them with conversation_search, or read one by "
         "its number with topic_read.\n"
@@ -135,7 +134,30 @@ def active_topics(account: Account) -> str:
 
 
 CUT = "[{count} earlier messages of this topic aren't shown here; topic_read {topic} reads them]\n\n"
-NOTES = "[sha's notes on this topic, covering what's cut above:\n{text}]\n\n"
+
+
+def date_line(t: float, timezone: str) -> str:
+    """A message's date line (SPEC §4.2.44-47): its date, weekday and time in the household's zone, also as tools
+    take the date, so a search's dates aren't converted in the model's head (2026-11-29: three calendar searches
+    went to 2025). From the time stored with the message, so it's the same in every later prompt; "" when none is
+    known."""
+    if not t:
+        return ""
+    when = dt.datetime.fromtimestamp(t, dates.tz(timezone))
+    return (
+        f"Date: {when.strftime('%d/%m/%Y %H:%M')} ({when.strftime('%Y-%m-%d')} in tools), a {when.strftime('%A')} "
+        f"({timezone}).\n"
+    )
+
+
+def prefixed(message: dict, text: str) -> dict:
+    """The message with `text` at its start, an image message's too; as it was when `text` is ""."""
+    content = message.get("content")
+    if not text or not isinstance(content, str | list):
+        return message
+    if isinstance(content, str):
+        return {**message, "content": text + content}
+    return {**message, "content": [{"type": "text", "text": text}, *content]}
 
 
 def turns_budget(window: int = 0) -> int:
@@ -151,49 +173,27 @@ def shown_from(account: Account, topic: int) -> float:
         return 0.0
 
 
-def topic_notes(conv: dict, topic: int, start: float = 0, budget: int | None = None) -> str:
-    """The topic's memory entry when part of it is cut (SPEC §4.1): the gist of what's out of view."""
-    if not cut_count(conv.get("turns", []), topic, start, budget):
-        return ""
-    entry = next((e for e in conv.get("topics", []) if e.get("n") == topic), None)
-    text = str((entry or {}).get("text", "")).strip()
-    return NOTES.format(text=text) if text else ""
-
-
 # The person's text as it's sent: in tags, nothing else around it (the person's call, 2026-12-08: the model kept to
 # it better so). Always the same, whatever was typed.
 PREFERENCES = "<preferences>\n{text}\n</preferences>"
 
 
 def with_custom(text: str, msgs: list[dict]) -> list[dict]:
-    """One of the person's texts (SPEC §3.5.19-37) once, at the start of the first user message after the head: in
-    `<preferences>` tags (`PREFERENCES`), a blank line, then the message. Your Prompt in a topic's run: its first
-    turn, never cut (`_fit`), so it's the same message on every request of the topic, the newest message is only
-    what was typed and the prompt's start stays the same from one request to the next. Wakeups in a wakeup: its
-    brief. Only in what the model is sent: the turns, the run's log and the transcript keep each message as
-    written. Safety is code (the gate, the cards): neither can turn that off."""
+    """One of the person's texts (SPEC §3.5.19-38) once, at the start of the first user message after the head: in
+    `<preferences>` tags (`PREFERENCES`), a blank line, then the message, its date line first (SPEC §3.5.32-33).
+    Your Prompt in a topic's run: its first turn, never cut (`_fit`), so it's the same message on every request of
+    the topic, the newest message is only its date line and what was typed, and the prompt's start stays the same
+    from one request to the next. Wakeups in a wakeup: its brief. Only in what the model is sent: the turns, the
+    run's log and the transcript keep each message as written. Safety is code (the gate, the cards): neither can
+    turn that off."""
     at = next((i for i, m in enumerate(msgs) if m.get("role") == "user"), None)
     if not text or at is None:
         return msgs
-    first, content = msgs[at], msgs[at].get("content")
     block = PREFERENCES.format(text=text)
-    if isinstance(content, str):
-        said: str | list = block + "\n\n" + content if content.strip() else block
-    elif isinstance(content, list):
-        said = [{"type": "text", "text": block + "\n\n"}, *content] if content else block
-    else:
-        return msgs
-    return [*msgs[:at], {**first, "content": said}, *msgs[at + 1 :]]
-
-
-def with_notes(task: list[dict], notes: str) -> list[dict]:
-    """The notes at the head of the newest message, after everything cached (SPEC §4.1): only they are read anew."""
-    if not notes or not task:
-        return task
-    first = task[0]
-    if first.get("role") == "user" and isinstance(first.get("content"), str):
-        return [{**first, "content": notes + first["content"]}, *task[1:]]
-    return [{"role": "user", "content": notes.rstrip()}, *task]
+    content = msgs[at].get("content")
+    blank = not content or (isinstance(content, str) and not content.strip())
+    said = {**msgs[at], "content": block} if blank else prefixed(msgs[at], block + "\n\n")
+    return [*msgs[:at], said, *msgs[at + 1 :]]
 
 
 def _fit(
@@ -221,15 +221,18 @@ def cut_count(turns: list[dict], topic: int, start: float = 0, budget: int | Non
     return _fit(turns, topic, start, budget)[2]
 
 
-def topic_turns(turns: list[dict], topic: int, start: float = 0, budget: int | None = None) -> list[dict]:
-    """The turns of topic `topic` in view: its first exchange always (the goal and its limits, SPEC §4.1), then
-    the shown ones. Where turns were left out, the first one after the gap says so, with how to read them (the
-    harness's words, only when something was cut)."""
+def topic_messages(
+    turns: list[dict], topic: int, timezone: str, start: float = 0, budget: int | None = None
+) -> list[dict]:
+    """The turns of topic `topic` in view, as messages: its first exchange always (the goal and its limits, SPEC
+    §4.1), then the shown ones. Where turns were left out, the first message after the gap says so before its date
+    line, with how to read them (the harness's words, only when something was cut)."""
     first, rest, cut = _fit(turns, topic, start, budget)
-    if not cut or not rest:
-        return first + rest
-    head = {**rest[0], "content": CUT.format(count=cut, topic=topic) + rest[0]["content"]}
-    return [*first, head, *rest[1:]]
+    lead = [m for i, t in enumerate(first) for m in shown_turn(t, i, timezone)]
+    more = [m for i, t in enumerate(rest, len(first)) for m in shown_turn(t, i, timezone)]
+    if cut and more:
+        more[0] = prefixed(more[0], CUT.format(count=cut, topic=topic))
+    return lead + more
 
 
 def fit_topic(
@@ -262,33 +265,30 @@ def build(
     task: list[dict],
     timezone: str,
     household: str,
-    now: dt.datetime | None = None,
+    at: float,
     topic: int = 0,
     model: str = "",
-    fresh: bool = False,
     window: int = 0,
 ) -> list[dict]:
-    """A run's prompt as it starts: the head, the topic's turns, and `task` (its first message). Built once per
-    run (`Prompt`), never per step. `topic`: the topic the run works in: only its turns are shown (SPEC §4.1).
-    `fresh`: none (a wakeup starts fresh, from its schedule alone; 2026-12-01, the person's call). `window`: the
-    model's, which bounds the turns' budget."""
-    conv = {} if fresh else account.load_context()
-    start, budget = (shown_from(account, topic), turns_budget(window)) if conv else (0.0, None)
-    turns = topic_turns(conv.get("turns", []), topic, start, budget) if conv else []
-    shown = [m for i, t in enumerate(turns) for m in shown_turn(t, i)]
-    notes = topic_notes(conv, topic, start, budget) if conv else ""
-    rest = with_custom(account.rules, shown + with_notes([strip(m) for m in task], notes))
-    return head(account, timezone, household, now, model) + rest
+    """A run's prompt as it starts: the head, the topic's turns, and `task` (its first message, sent at `at`, its
+    date line's time). Built once per run (`Prompt`), never per step. `topic`: the topic the run works in: only
+    its turns are shown (SPEC §4.1). `window`: the model's, which bounds the turns' budget."""
+    turns = account.load_context()["turns"]
+    shown = topic_messages(turns, topic, timezone, shown_from(account, topic), turns_budget(window))
+    return head(account, household, model) + with_custom(account.rules, shown + dated(task, at, timezone))
 
 
-def head(
-    account: Account, timezone: str, household: str, now: dt.datetime | None = None, model: str = ""
-) -> list[dict]:
-    """What every prompt of a person starts with on a day: the system prompt, their <context> block. A wakeup and
-    a sub-task start with it too."""
+def dated(task: list[dict], at: float, timezone: str) -> list[dict]:
+    """A run's first messages as sent: the first starts with its date line (SPEC §4.2.44)."""
+    return [prefixed(strip(task[0]), date_line(at, timezone)), *map(strip, task[1:])]
+
+
+def head(account: Account, household: str, model: str = "") -> list[dict]:
+    """What every prompt of a person starts with: the system prompt, their <context> block. A wakeup and a sub-task
+    start with it too."""
     return [
         {"role": "system", "content": system_prompt(model)},
-        {"role": "user", "content": context_block(account, timezone, household, now)},
+        {"role": "user", "content": context_block(account, household)},
         {"role": "assistant", "content": "Understood."},
     ]
 
@@ -511,9 +511,8 @@ def _text(m: dict) -> str:
 
 def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:
     """What the model was given at a request's start, for its full record (SPEC §7.4.37-39), each part labelled so
-    the person sees what was in view, what was cut and what came from memory. The system prompt is the same on every
-    request: its size only. The newest message is the task's first; anything before it after the topic's messages
-    is the notes (`with_notes`)."""
+    the person sees what was in view and what was cut. The system prompt is the same on every request: its size
+    only. The newest message is the task's first."""
     parts: list[dict] = []
     start = len(msgs) - task_len
     for i, m in enumerate(msgs):
@@ -522,19 +521,13 @@ def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:
             parts.append({"label": "System prompt (the same on every request)", "chars": len(text), "text": ""})
             continue
         if i == 1 and text.startswith("<context>"):
-            parts.append({"label": "Context: today, the person, what sha remembers", "text": text})
+            parts.append({"label": "Context: About me, the person, the topics going on", "text": text})
             continue
         if i == 2 and role == "assistant" and text == "Understood.":
             continue
         if text.startswith("[") and "earlier messages of this topic aren't shown here" in text.split("\n", 1)[0]:
             cut, _, text = text.partition("\n\n")
             parts.append({"label": "Cut here", "text": cut})
-        if text.startswith("[sha's notes on this topic"):
-            notes, sep, rest = text.partition("]\n\n")
-            parts.append({"label": "sha's notes on this topic (memory)", "text": notes + "]"})
-            text = rest if sep else ""
-            if not text:
-                continue
         label = (
             "This message"
             if i == start
@@ -548,16 +541,15 @@ def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:
     return {"kind": "prompt", "messages": _sections(parts), "tools": tools, "tokens": estimate(msgs)}
 
 
-_ALONE = ("System prompt", "Context", "Cut here", "sha's notes on this topic", "This message")
+_ALONE = ("System prompt", "Context", "Cut here", "This message")
 
 # The prompt bar's parts (SPEC §7.4.40-42), in its order, from the full record's sections.
-PARTS = ("system", "tools", "context", "topic", "notes", "request")
+PARTS = ("system", "tools", "context", "topic", "request")
 _PART_OF = (
     ("System prompt", "system"),
     ("Context", "context"),
     ("The topic", "topic"),
     ("Cut here", "topic"),
-    ("sha's notes", "notes"),
     ("This message", "request"),
     ("This request", "request"),
 )
@@ -629,7 +621,7 @@ DETAILS_CHARS = 16_000  # one request's details, the newest steps kept
 
 def did_note(record: object) -> str:
     """What an earlier request changed, after its answer (SPEC §4.2.25-29): a turn kept before its
-    steps were (2026-11-29). Without it, a fact saved in a request that then ran out of steps looked still to do,
+    steps were (2026-11-29). Without it, a change made in a request that then ran out of steps looked still to do,
     and was asked twice more (2026-11-26)."""
     if not isinstance(record, list) or not record:
         return ""
@@ -721,15 +713,16 @@ def turn_notes(turn: dict) -> list[dict]:
     return [{"role": "user", "content": TURN_NOTES.format(text=markers.neutralise(text))}] if text else []
 
 
-def shown_turn(turn: dict, n: int) -> list[dict]:
+def shown_turn(turn: dict, n: int, timezone: str) -> list[dict]:
     """One kept turn as later requests see it. An answer comes after its request's tool calls, the way the model
     made them, and alone in its own message: a "[sha's record …]" block written after the answer, in its message,
     was copied by the model into an answer the person saw (2026-11-29). Without the calls an answer has no trace of
     where it came from: asked "how did you find that out?" about a date found in an email, the model said it had
     made it up (2026-11-29). Its notes come before the answer (`turn_notes`): what a request that ran out of steps
-    or was stopped had found. A turn kept before its steps were shows its record (`did_note`)."""
+    or was stopped had found. A turn kept before its steps were shows its record (`did_note`). The person's message
+    starts with its date line, from its stored time (SPEC §4.2.44-46)."""
     if turn["role"] != "assistant":
-        return [{"role": turn["role"], "content": turn["content"]}]
+        return [{"role": turn["role"], "content": date_line(turn_time(turn), timezone) + turn["content"]}]
     if not turn.get("steps"):
         return [*turn_notes(turn), {"role": "assistant", "content": turn["content"] + did_note(turn.get("record"))}]
     calls = [m for g in _calls(turn, n) for m in g]
@@ -737,8 +730,9 @@ def shown_turn(turn: dict, n: int) -> list[dict]:
 
 
 def cost(turns: list[dict]) -> int:
-    """The kept turns' tokens as the model reads them, their tool calls included."""
-    return estimate([m for i, t in enumerate(turns) for m in shown_turn(t, i)])
+    """The kept turns' tokens as the model reads them, their tool calls and date lines included (a date line is as
+    long in any zone, near enough)."""
+    return estimate([m for i, t in enumerate(turns) for m in shown_turn(t, i, "UTC")])
 
 
 def strip(m: dict) -> dict:
@@ -757,32 +751,34 @@ def record_turn(
     steps: list[dict] | None = None,
     notes: list[str] | None = None,
     quiet: bool = False,
+    at: float = 0,
 ) -> dict:
     """One exchange in topic `topic`. `record`: what the request changed (SPEC §4.2.25-29); `steps`:
     its model calls and tool calls (§4.2.25-29); `notes`: what its model kept at each cut and at the
     step limit (§4.2.15-19), the newest TURN_NOTES_CHARS; all shown with the answer to later requests in the
     topic. `quiet`: a `waiting` check's line (SPEC §4.1.14, §4.1.51, §4.1.54): the topic keeps only its newest
-    one, so it replaces the one before (whose record, if any, stays)."""
+    one, so it replaces the one before (whose record, if any, stays). `at`: when the person's message came, its date
+    line's time (SPEC §4.2.44-46); now when not given."""
     conv = account.load_context()
     if quiet:
         conv["turns"] = _without_quiet(conv["turns"], topic)
     now = time.time()
-    stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    asked = at or now
     kept = "\n\n".join(n for n in notes or [] if n)[-TURN_NOTES_CHARS:]
     conv["turns"].extend(
         [
             {
                 "role": "user",
                 "content": user_text,
-                "ts": stamp,
-                "t": now,
+                "ts": dt.datetime.fromtimestamp(asked).strftime("%Y-%m-%d %H:%M"),
+                "t": asked,
                 "topic": topic,
                 **({"quiet": True} if quiet else {}),
             },
             {
                 "role": "assistant",
                 "content": answer,
-                "ts": stamp,
+                "ts": dt.datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M"),
                 "t": now,
                 "topic": topic,
                 **({"quiet": True} if quiet else {}),
@@ -819,29 +815,3 @@ def _keeps_record(turns: list[dict], user: dict) -> bool:
     i = next(i for i, t in enumerate(turns) if t is user)
     after = turns[i + 1] if i + 1 < len(turns) else {}
     return after.get("topic") == user.get("topic") and after.get("quiet") and bool(after.get("record"))
-
-
-def save_topic(account: Account, n: int, title: str, text: str, started: float = 0) -> None:
-    """Topic n's memory entry, replacing its earlier one (SPEC §5.4)."""
-    conv = account.load_context()
-    entries = [e for e in conv["topics"] if e.get("n") != n]
-    text = text.strip()[:TOPIC_CHARS]
-    if text:
-        entries.append({"id": f"t{n}", "n": n, "title": title, "text": text, "ts": started or time.time()})
-    conv["topics"] = entries
-    account.save_context(conv)
-
-
-def topic_memory(account: Account, n: int) -> str:
-    """Topic n's memory entry, "" if it has none."""
-    return next((e["text"] for e in account.load_context()["topics"] if e.get("n") == n), "")
-
-
-def forget_topic(account: Account, topic_id: str) -> bool:
-    conv = account.load_context()
-    kept = [e for e in conv["topics"] if e.get("id") != topic_id]
-    if len(kept) == len(conv["topics"]):
-        return False
-    conv["topics"] = kept
-    account.save_context(conv)
-    return True

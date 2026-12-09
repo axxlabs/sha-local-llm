@@ -673,6 +673,7 @@ class Agent:
     ) -> tuple[scopes.ChildResult, scopes.TaskState | None]:
         """One request or scheduled run (`kind`), from its first model call to what's kept of it. Its result, the
         same shape for each (`scopes.ChildResult`), and its state. A scheduled run's `text` is its wakeup's brief."""
+        at = time.time()  # the message's time: its date line's, in this run and as its turn is kept (SPEC §4.2.44-46)
         sent_before = self.session(account).sent
         wake = quiet = kind == "scheduled"  # quiet: no "working…"; its ✓ lines and cards still show
         record: list[str] = []  # what it changed, kept with its answer (SPEC §4.2.25-29)
@@ -699,7 +700,7 @@ class Agent:
         try:
             try:
                 answer, text, why = await self.solve(
-                    account, text, kind, topic, record, check if wake else None, steps, notes, runs
+                    account, text, kind, topic, record, check if wake else None, steps, notes, runs, at
                 )
             except asyncio.CancelledError:
                 self.run_mark(account, topic, None)
@@ -709,8 +710,8 @@ class Agent:
                         background.interrupted(account, topic)
                     if own := record[check.get("record_at", 0) :]:
                         context.record_turn(account, topic, AFTER_CHECK, messages.STOPPED, own, steps, notes)
-                else:  # what it did before it stopped stays known (seen: a fact saved twice more)
-                    context.record_turn(account, topic, text, messages.STOPPED, record, steps, notes)
+                else:  # what it did before it stopped stays known (seen: one change made twice more)
+                    context.record_turn(account, topic, text, messages.STOPPED, record, steps, notes, at=at)
                 raise
             except Exception as e:
                 why = why_ended(e)
@@ -721,7 +722,7 @@ class Agent:
             typed = state.secrets if state is not None else []
             how = scopes.ERROR if why else scopes.OK
             if not answer.strip() and not wake:
-                # After "✅ Save" there may be nothing to add; if they've heard nothing at all, say something
+                # After an approved card there may be nothing to add; if they've heard nothing at all, say something
                 # (its ✓ lines are something).
                 answer = "" if self.session(account).sent > sent_before or record else "…"
             self.run_mark(account, topic, None)  # ended: before the answer, so no refresh can land after it
@@ -737,7 +738,7 @@ class Agent:
                 await self.send(account, answer, run=run)
             answer = messages.split_replies(answer)[0]  # the buttons aren't part of what was said
             account.transcript({"kind": "answer", "text": answer, **({"why": why} if why else {})})
-            context.record_turn(account, topic, asked, answer, record, steps, notes)
+            context.record_turn(account, topic, asked, answer, record, steps, notes, at=at)
             session = self.session(account)
             if topic and session.last_tokens and session.last_prompt:
                 parts = context.prompt_parts(
@@ -745,8 +746,8 @@ class Agent:
                 )
                 window = await self.llm.context_tokens(self.config.context_tokens)
                 topics.set_prompt(account, topic, parts, window, session.last_cache)
-            # The task's last request, still in the prompt cache: the topic's title and memory entry are
-            # asked at its end, so they cost only their own words (SPEC §3.2.36-38, §5.4, §7.4).
+            # The task's last request, still in the prompt cache: the topic's title is asked at its end, so it
+            # costs only its own words (SPEC §3.2.36-38, §5.4, §7.4).
             prompt, self.session(account).last_prompt = self.session(account).last_prompt, None
             if answer and topic:
                 await self._topic(account, topic, answer, prompt, text, waits=not why)
@@ -772,9 +773,8 @@ class Agent:
         asked: str = "",
         waits: bool = True,
     ) -> None:
-        """Name the topic and write its memory entry, what the model will know of it once its messages leave the
-        context (§5.4); `waits`: whether the model may say its answer waits for the person's reply (the topic then
-        shows under Needs input, SPEC §4.1). A check's waiting is its report's question.
+        """Name the topic (§5.4); `waits`: whether the model may say its answer waits for the person's reply (the
+        topic then shows under Needs input, SPEC §4.1). A check's waiting is its report's question.
 
         Asked at the end of the task's own last request, so the model server's cached prompt still matches and
         it costs only the new words; the question and the reply are never part of the conversation."""
@@ -791,12 +791,8 @@ class Agent:
         self.cache.add("title", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
         found = titles.parse("" if reply.calls else reply.content or "")  # a reply that calls a tool is no title
         named = (topics.get(account, topic) or {}).get("named")  # the person named it: the model doesn't rename it
-        entry = (
-            topics.set_title(account, topic, found.title) if found.title and not named else topics.get(account, topic)
-        )
-        title = (entry or {}).get("title", "")
-        memory = found.memory if found.memory is not None else context.topic_memory(account, topic)
-        context.save_topic(account, topic, title, memory)
+        if found.title and not named:
+            topics.set_title(account, topic, found.title)
         if waits and found.waiting:
             topics.wait_on_person(account, topic, answer)
 
@@ -811,6 +807,7 @@ class Agent:
         steps: list[dict] | None = None,
         notes: list[str] | None = None,
         out: list[Run] | None = None,
+        at: float = 0,
     ) -> tuple[str, str, str]:
         """Returns the answer, everything the person said during the task, and why it didn't complete (its step
         limit; "" when it completed).
@@ -822,8 +819,10 @@ class Agent:
         its turns are in view, and its grants hold (SPEC §4.1, §5.3).
         `steps`: filled with its model calls and tool calls, as later requests in the topic see them (SPEC §4
         "Request details"). `notes`: filled with what its model kept at each cut and at the step limit (SPEC §4
-        "Notes"). `out`: given the run once it started."""
+        "Notes"). `out`: given the run once it started. `at`: when its first message came (its date line); a
+        scheduled run's is when its wakeup's report came."""
         quiet = kind == "scheduled"
+        at = at or time.time()
 
         first: dict = {"role": "user", "content": text}
         photos_sent: list[Image] = []  # the task's photos, in order: a tool can save one (drive_create)
@@ -869,6 +868,7 @@ class Agent:
                 start,
                 self.config.timezone,
                 self.config.household_name,
+                at,
                 topic=topic,
                 model=self.llm.model,
                 window=window,
@@ -906,6 +906,7 @@ class Agent:
             done, n = await self._wakeup(run, text)
             if done.ok:
                 first["content"] = background.scheduled_prompt(done.report, n)
+            at = time.time()
             # Nothing sent yet: the prompt is still being built, with the topic's turns from before this check
             prompt.opening = prompt.open(prompt.task[:1])
             answered = getattr(ctx.approvals, "answered", 0) > 0
@@ -927,7 +928,8 @@ class Agent:
                 )
             )
             for extra in extras:
-                prompt.add({"role": "user", "content": NEW_MESSAGE.format(text=extra)})
+                said = context.date_line(time.time(), self.config.timezone) + extra
+                prompt.add({"role": "user", "content": NEW_MESSAGE.format(text=said)})
                 addresses.remember(ctx.task.seen_urls, extra)
                 text = f"{text}\n\n{extra}"
                 take_photos(prompt.task[-1])
@@ -1455,10 +1457,11 @@ class Agent:
         tool's name and what it was given) and cut there, the cut naming the handle, which is returned too."""
         head = parent.prompt.opening[: context.HEAD]
         # A wakeup's brief opens with the person's Wakeups text; a sub-task's with neither text: its parent, which
-        # wrote its brief, read Your Prompt (SPEC §3.5.19-33)
+        # wrote its brief, read Your Prompt (SPEC §3.5.19-38). Then its date line: when it started (SPEC §4.2.44).
         own = parent.account.wakeup_rules if kind == WAKEUP else ""
+        at, zone = time.time(), self.config.timezone
         prompt = context.Prompt(
-            lambda start: head + context.with_custom(own, [context.strip(m) for m in start]),
+            lambda start: head + context.with_custom(own, context.dated(start, at, zone)),
             [{"role": "user", "content": ask}],
             parent.prompt.window,
             tool_tokens=parent.prompt.tool_tokens,

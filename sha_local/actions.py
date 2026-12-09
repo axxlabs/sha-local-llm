@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The person's own actions on what sha keeps for them (SPEC §3.4, §3.8, §5.4, §5.7, §5.8).
+"""The person's own actions on what sha keeps for them (SPEC §3.4, §3.8, §5.7, §5.8).
 
-Forgetting a memory or a site, trusting a kind of card, clearing the browser, disconnecting an account,
+Forgetting a site, trusting a kind of card, clearing the browser, disconnecting an account,
 stopping or changing a topic's schedule: each is one function here, whether the person did it in Settings or with a chat
 command, so both do the same thing and write the same audit line (`via`: "settings" or "chat"). These are the
 person's own actions, never the model's: no card, and no tool reaches them.
@@ -13,7 +13,6 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from . import context
 from . import topics as topic_list
 from .accounts import Account
 from .tools import background, google, signins, trust
@@ -22,30 +21,6 @@ if TYPE_CHECKING:
     from .agent import Agent
 
 log = logging.getLogger("sha.actions")
-
-
-def memories(account: Account) -> list[dict]:
-    """The person's profile facts, for the app: id and text only."""
-    return [{"id": m.get("id"), "text": m.get("text")} for m in account.load_memory()]
-
-
-def topics(account: Account) -> list[dict]:
-    """The topic memory, newest first, for the app (SPEC §5.4)."""
-    entries = sorted(account.load_context()["topics"], key=lambda e: e.get("ts", 0), reverse=True)
-    return [{"id": e["id"], "title": e.get("title", ""), "text": e["text"], "ts": int(e.get("ts", 0))} for e in entries]
-
-
-def forget_memory(account: Account, memory_id: str, via: str) -> bool:
-    """A profile fact, or a topic's entry (ids starting with "t")."""
-    items = account.load_memory()
-    if memory_id.startswith("t") and context.forget_topic(account, memory_id):
-        account.audit({"memory_forgotten": memory_id, "via": via})
-        return True
-    if not memory_id or not any(m.get("id") == memory_id for m in items):
-        return False
-    account.save_memory([m for m in items if m.get("id") != memory_id])
-    account.audit({"memory_forgotten": memory_id, "via": via})
-    return True
 
 
 def set_trust(account: Account, dest: str, level: str, via: str) -> bool:
@@ -93,14 +68,13 @@ async def disconnect_email(account: Account, email: str, via: str) -> bool:
 
 
 def delete_topic(account: Account, n: int, via: str) -> bool:
-    """The person's Delete topic (SPEC §4.1): it goes with its messages, its turns, its memory entry and whatever it
-    was checking on. False if there's no such topic."""
+    """The person's Delete topic (SPEC §4.1): it goes with its messages, its turns and whatever it was checking
+    on. False if there's no such topic."""
     if topic_list.remove(account, n) is None:
         return False
     account.forget_topic(n)
     conv = account.load_context()
     conv["turns"] = [t for t in conv["turns"] if t.get("topic") != n]
-    conv["topics"] = [e for e in conv["topics"] if e.get("n") != n]
     account.save_context(conv)
     account.audit({"topic_deleted": n, "via": via})
     return True

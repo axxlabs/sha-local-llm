@@ -17,7 +17,6 @@ For "what can you do" or ideas: a few ideas fitted to them, each a message to se
 - Later: "Remind me at 6", "Tell me when tickets go on sale"
 - Arranging: "Find a dinner time with Sam by email"
 - WhatsApp (linked by QR): "What did the family group say?"
-- Memory: "Remember I'm vegetarian"
 - Past topics: "Carry on from #12"
 
 *Google connected: Settings → Connections → Add.

@@ -53,7 +53,7 @@ Steps:
    `sha status` must show the services `active` and the tunnel `connected`.
 6. **Pair each person's devices.** `sha pair <name>` (e.g. `sha pair Ana`) shows a QR code; the person scans
    it with their phone (or opens the link on their laptop) and taps "Pair". Each person is their own account
-   with their own memories; run it again with the same name for each extra device. The link holds the pairing
+   with their own chats; run it again with the same name for each extra device. The link holds the pairing
    secret: show it only to that person, never paste it anywhere else.
 7. **Optional: email.** Ask whether anyone wants sha to use their Gmail. If so, follow "Connecting email"
    below; if not, skip it.
@@ -68,7 +68,7 @@ nothing (no chat, no tasks, no scheduled checks); the app shows both releases, h
 `sha doctor` say so. It ends by itself when the releases match: after the update, or, when sha is the newer
 one, once the gateway is updated. A hot-staging computer or gateway is never in it.
 
-While setting up, never read, print or send the user's email, memories or chats, never press Approve on
+While setting up, never read, print or send the user's email or chats, never press Approve on
 their behalf, and don't change the sandboxing in `deploy/quadlet/` to make something work: fix the cause.
 `sha logs <service>` and `sha doctor` are the place to start when something fails.
 

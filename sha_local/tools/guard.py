@@ -190,7 +190,7 @@ async def send(
     image: Image | None = None,
     build: Builder | None = None,
 ) -> tuple[Decision, ToolResult | None]:
-    """Something that goes out in the person's name or changes what they keep (an email, an event, a memory, a
+    """Something that goes out in the person's name or changes what they keep (an email, an event, a
     change in Drive): a `send` for the gate (SPEC §5.2.17-23), a card unless the person trusts that kind to those
     people in Security, or ticked "always" on one for the same kind and people in this task. `what`: the kind when
     not the card's, as changing an event.

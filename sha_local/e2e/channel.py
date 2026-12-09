@@ -99,6 +99,11 @@ def trace(records: list[dict], seq: int, budget: int = REPLY_BYTES) -> list[dict
     return events
 
 
+def texts_frame(account: Account) -> dict:
+    """The person's texts as the Prompt pane shows them (SPEC §3.5.19-42)."""
+    return {"t": "rules", "text": account.rules, "wakeups": account.wakeup_rules, "about": account.about}
+
+
 def security_list(account: Account) -> dict:
     """Security's list and its one switch (SPEC §5.7)."""
     return {"t": "security", "items": trust.listing(account), "open_any": trust.opens_any(account)}
@@ -708,32 +713,33 @@ class Channel:
         if isinstance(seq, int) and seq > 0:
             await r.reply({"t": "trace", "seq": seq, "events": trace(r.account.read_transcript(), seq)})
 
-    async def _memories(self, r: Request) -> None:
-        """The Prompt pane: the person's rules, then what sha remembers; Forget is the person's own action, so no card
-        (SPEC §5.4)."""
-        if r.msg.get("t") == "memory_forget":
-            actions.forget_memory(r.account, clean_text(r.msg.get("id"), 64) or "", via="settings")
-        await r.reply(
-            {
-                "t": "memories",
-                "items": actions.memories(r.account),
-                "topics": actions.topics(r.account),
-                "rules": r.account.rules,
-                "wakeups": r.account.wakeup_rules,
-            }
-        )
+    async def _rules(self, r: Request) -> None:
+        """The Prompt pane, opened: the person's texts."""
+        await r.reply(texts_frame(r.account))
+
+    async def _rules_old(self, r: Request) -> None:
+        """An app from before `rules_request` (SPEC §10.2.10): its Prompt pane asks with `memories_request`, and
+        `memory_forget` from it changes nothing. Its two texts, and empty lists where it showed memories."""
+        reply = {
+            "t": "memories",
+            "items": [],
+            "topics": [],
+            "rules": r.account.rules,
+            "wakeups": r.account.wakeup_rules,
+        }
+        await r.reply(reply)
 
     async def _rules_set(self, r: Request) -> None:
-        """The person's texts (SPEC §3.5.19-33): Your Prompt (`text`) and Wakeups (`wakeups`), each optional, so an
-        app from before Wakeups, which sends `text` alone, leaves Wakeups as it is. Kept on this computer, for their
-        next run. Over the limit is refused, never cut, and then neither changes. Each of their devices gets both."""
-        given = {k: r.msg[k] for k in ("text", "wakeups") if k in r.msg}
+        """The person's texts (SPEC §3.5.19-42): Your Prompt (`text`), Wakeups (`wakeups`) and About me (`about`), each
+        optional, so an older app, which sends fewer, leaves the others as they are. Kept on this computer, for their
+        next run. Over the limit is refused, never cut, and then none changes. Each of their devices gets all."""
+        given = {k: r.msg[k] for k in ("text", "wakeups", "about") if k in r.msg}
         clean = {k: clean_rules(v) for k, v in given.items()}
         if not clean or any(v is None for v in clean.values()):
             await r.reply({"t": "error", "code": "bad_value"})
             return
-        r.account.set_rules(clean.get("text"), clean.get("wakeups"))
-        await self.to_devices(r.account, {"t": "rules", "text": r.account.rules, "wakeups": r.account.wakeup_rules})
+        r.account.set_rules(clean.get("text"), clean.get("wakeups"), clean.get("about"))
+        await self.to_devices(r.account, texts_frame(r.account))
 
     async def _topic(self, r: Request) -> None:
         """A topic's strip (SPEC §7.4.10-25): Run now, Edit its schedule, Stop; and Delete topic. The
@@ -1061,10 +1067,11 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "model_download": Channel._model_download,
     "model_download_cancel": Channel._model_download,
     "trace_request": Channel._trace,
-    "memories_request": Channel._memories,
     "search": Channel._search,
-    "memory_forget": Channel._memories,
+    "rules_request": Channel._rules,
     "rules_set": Channel._rules_set,
+    "memories_request": Channel._rules_old,  # older apps' Prompt pane (SPEC §10.2.10)
+    "memory_forget": Channel._rules_old,
     "stats_watch": Channel._stats_watch,
     "topic_idle": Channel._topic,
     "topic_stop": Channel._topic,

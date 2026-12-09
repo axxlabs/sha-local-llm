@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Axxlabs Limited
 """The `sha` command (SPEC §3.9).
 
-Host side: init, install, start/stop, pairing, accounts, memories, export, doctor. They talk to the running
+Host side: init, install, start/stop, pairing, accounts, export, doctor. They talk to the running
 agent through its Unix socket in the data folder. `sha run` is the agent itself (the container's entrypoint).
 """
 
@@ -813,7 +813,7 @@ def cmd_accounts(a) -> None:
     if not accounts:
         print("No accounts yet. Pair someone's phone with `sha pair <name>`.")
     for x in accounts:
-        print(f"{x['id'][:8]}  {x['name'] or '-':20} {x['devices']} device(s)  {x['memories']} memories")
+        print(f"{x['id'][:8]}  {x['name'] or '-':20} {x['devices']} device(s)")
 
 
 def cmd_devices(a) -> None:
@@ -958,18 +958,6 @@ def cmd_mail(a) -> None:
     if missing:
         print(f"Not given: {'; '.join(missing)}. sha says so if asked for one; connect again to add it.")
     print("Every email sent, event changed or file written still needs their approval, each time.")
-
-
-def cmd_memory(a) -> None:
-    if a.action == "list":
-        for m in admin({"cmd": "memory_list", "account": a.account})["memories"]:
-            print(f"[{m['id']}] {m['text']}  ({m['updated']})")
-    elif a.action == "import":
-        items = json.loads(Path(a.file).read_text())
-        n = admin({"cmd": "memory_import", "account": a.account, "memories": items})["added"]
-        print(f"Imported {n} memories.")
-    elif a.action == "export":
-        print(json.dumps(admin({"cmd": "memory_list", "account": a.account})["memories"], indent=1, ensure_ascii=False))
 
 
 def cmd_export(a) -> None:
@@ -1457,11 +1445,6 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("account")
     s.add_argument("name")
     s.set_defaults(fn=cmd_rename)
-    s = sub.add_parser("memory", help="list, import or export an account's memories")
-    s.add_argument("action", choices=["list", "import", "export"])
-    s.add_argument("account")
-    s.add_argument("file", nargs="?")
-    s.set_defaults(fn=cmd_memory)
     s = sub.add_parser("preflight", help="check this computer before installing sha")
     s.add_argument("--models", default="~/sha-models", help="where the model files will go")
     s.add_argument(
