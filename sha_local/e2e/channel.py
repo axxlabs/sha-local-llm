@@ -745,6 +745,11 @@ class Channel:
         """The Prompt pane, opened: the person's texts."""
         await r.reply(texts_frame(r.account))
 
+    async def _prompt(self, r: Request) -> None:
+        """The Prompt pane's view of what the model receives (SPEC §7.4): its parts in order, each labelled."""
+        if self.agent is not None:
+            await r.reply({"t": "prompt", "parts": self.agent.preview(r.account)})
+
     async def _knowledge(self, r: Request) -> None:
         """The Memory pane, opened: the knowledge database's entries."""
         await r.reply(knowledge_list(r.account))
@@ -1104,6 +1109,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "rules_request": Channel._rules,
     "rules_set": Channel._rules_set,
     "knowledge_request": Channel._knowledge,
+    "prompt_request": Channel._prompt,
     "memories_request": Channel._rules_old,  # older apps' Prompt pane (SPEC §10.2.10)
     "memory_forget": Channel._rules_old,
     "stats_watch": Channel._stats_watch,

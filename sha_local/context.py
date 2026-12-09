@@ -290,6 +290,27 @@ def head(account: Account, household: str, model: str = "") -> list[dict]:
 HEAD = 3  # messages in `head`
 
 
+def preview(account: Account, household: str, timezone: str, model: str, tools: list[dict]) -> list[dict]:
+    """What the model receives, for the Prompt pane (SPEC §7.4): `head`, then a new topic's first message as `build`
+    makes it and a wakeup's as `_child` does, each part labelled, the run's own words as placeholders. The tools:
+    each one's name and description. Nothing here calls the model."""
+    system, block, understood = head(account, household, model)
+    now = time.time()
+
+    def first(own: str, words: str) -> str:
+        return with_custom(own, dated([{"role": "user", "content": words}], now, timezone))[0]["content"]
+
+    listed = "\n".join(f"{t['function']['name']}: {t['function']['description']}" for t in tools)
+    return [
+        {"label": "System prompt", "text": system["content"]},
+        {"label": "Tools", "text": listed},
+        {"label": "Context", "text": block["content"]},
+        {"label": "Reply", "text": understood["content"]},
+        {"label": "A topic's first message", "text": first(account.rules, "(the message)")},
+        {"label": "Or a wakeup's first message", "text": first(account.wakeup_rules, "(the wakeup's brief)")},
+    ]
+
+
 @dataclass
 class Prompt:
     """One run's prompt, as a log (SPEC §4): `opening` (the head, the topic's turns, the run's first message),

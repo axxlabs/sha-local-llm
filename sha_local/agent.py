@@ -998,6 +998,11 @@ class Agent:
             ctx.each, ctx.delegate = items, one
         return run
 
+    def preview(self, account: Account) -> list[dict]:
+        """The Prompt pane's view of a request's prompt (context.preview), with a request's tools."""
+        c = self.config
+        return context.preview(account, c.household_name, c.timezone, self.llm.model, self.registry.specs())
+
     def tool_list(self, kind: str, depth: int = 0, wakeup: bool = False) -> list[dict]:
         """A run's tools (SPEC §4.2): one list for a request and a scheduled run; a run of another kind has none it
         could only fail with. `report` only in a wakeup, at the end; no `create_scheduled_topic` in a wakeup or
