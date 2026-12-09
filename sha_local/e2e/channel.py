@@ -68,6 +68,8 @@ MAX_TEXT = 20_000
 SYNC_LIMIT = 500
 HISTORY_LIMIT = 50
 REPLY_BYTES = 1_500_000  # items in one sync or history reply, as JSON: well inside a 2 MB ratchet message
+FULL_RESULT_PART_CHARS = REPLY_BYTES // 6
+FULL_RESULT_ID = re.compile(r"^[0-9a-f]{16}$")
 
 
 TRACE_KINDS = ("user", "prompt", "model", "tool", "check", "cut", "item", "stopped", "answer")
@@ -761,6 +763,30 @@ class Channel:
         if isinstance(seq, int) and seq > 0:
             await r.reply({"t": "trace", "seq": seq, "events": trace(r.account.read_transcript(), seq)})
 
+    async def _full_result(self, r: Request) -> None:
+        topic, result_id, at = r.msg.get("topic"), r.msg.get("id"), r.msg.get("at", 0)
+        valid = (
+            isinstance(topic, int)
+            and not isinstance(topic, bool)
+            and topic > 0
+            and isinstance(result_id, str)
+            and FULL_RESULT_ID.match(result_id)
+            and isinstance(at, int)
+            and not isinstance(at, bool)
+            and at >= 0
+        )
+        if not valid:
+            await r.reply({"t": "error", "code": "bad_value"})
+            return
+        reply = {"t": "full_result", "topic": topic, "id": result_id, "at": at}
+        text = r.account.full_result(topic, result_id)
+        if text is None:
+            await r.reply({**reply, "missing": True})
+            return
+        part = text[at : at + FULL_RESULT_PART_CHARS]
+        end = at + len(part)
+        await r.reply({**reply, "text": part, "chars": len(text), **({"next": end} if end < len(text) else {})})
+
     async def _rules(self, r: Request) -> None:
         """The Prompt pane, opened: the person's texts."""
         await r.reply(texts_frame(r.account))
@@ -1129,6 +1155,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "model_download": Channel._model_download,
     "model_download_cancel": Channel._model_download,
     "trace_request": Channel._trace,
+    "full_result_request": Channel._full_result,
     "search": Channel._search,
     "rules_request": Channel._rules,
     "rules_set": Channel._rules_set,

@@ -39,6 +39,7 @@ log = logging.getLogger("sha.agent")
 
 
 MAX_RECORDED = 20_000  # characters of a model call's text or thinking kept in the transcript
+RECORD_RESULT_CHARS = 4_000
 
 
 def model_record(model: str, reply) -> dict:
@@ -1137,7 +1138,8 @@ class Agent:
                     "name": call.name,
                     "label": messages.tool_label(call.name) or "",
                     "args": _short(call.arguments),
-                    "result": result.text[:4000],
+                    "result": result.text[:RECORD_RESULT_CHARS],
+                    **account.keep_full_result(result.text, RECORD_RESULT_CHARS),
                     "error": result.error,
                     **({"opened": result.url} if result.url else {}),
                     # What it changed, as the record has it (SPEC §4.2.25-29)

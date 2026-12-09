@@ -36,6 +36,7 @@ from .vault import Vault
 TASK: ContextVar[str | None] = ContextVar("sha_task", default=None)
 
 VERSION = 2
+FULL_RESULTS = "full-results"
 # The person's texts (SPEC §3.5.19-38): Your Prompt and Wakeups, each once at the start of a run's first user message.
 # 2,000 characters (~600 tokens) is room for a dozen rules while every request still reads it, and a small model
 # still follows a list that short.
@@ -186,6 +187,31 @@ class Account:
         entry = {**entry, "topic": topic} if (topic := TOPIC.get()) and "topic" not in entry else entry
         self.vault.append(self.dir / "transcript.jsonl", _log_line(entry))
 
+    def full_results_file(self, topic: int) -> Path:
+        return self.dir / FULL_RESULTS / f"{topic}.jsonl"
+
+    def full_results_files(self) -> list[Path]:
+        folder = self.dir / FULL_RESULTS
+        return sorted(folder.glob("*.jsonl")) if folder.exists() else []
+
+    def keep_full_result(self, text: str, shown_chars: int) -> dict:
+        from .topics import TOPIC
+
+        topic = TOPIC.get()
+        if len(text) <= shown_chars or not isinstance(topic, int) or topic <= 0:
+            return {}
+        result_id = secrets.token_hex(8)
+        self.vault.append(self.full_results_file(topic), _log_line({"id": result_id, "text": text}))
+        return {"full": {"topic": topic, "id": result_id, "chars": len(text)}}
+
+    def full_result(self, topic: int, result_id: str) -> str | None:
+        path = self.full_results_file(topic)
+        for record in self.vault.records(path):
+            entry = json.loads(record)
+            if entry.get("id") == result_id:
+                return str(entry.get("text", ""))
+        return None
+
     def audit(self, entry: dict) -> None:
         self.vault.append(self.dir / "audit.jsonl", _log_line(entry))
 
@@ -219,8 +245,7 @@ class Account:
                 return e["item"]["seq"]
         return self.seq + 1
 
-    def _keep_log(self, name: str, cutoff: float) -> bool:
-        path = self.dir / name
+    def _keep_log(self, path: Path, cutoff: float) -> bool:
         records = self.vault.records(path)
         kept = [r for r in records if not _older(r, cutoff)]
         if len(kept) == len(records):
@@ -233,8 +258,9 @@ class Account:
         if not self.history_days:
             return False
         cutoff = (time.time() if now is None else now) - self.history_days * 86400
-        changed = self._keep_log("transcript.jsonl", cutoff)
-        changed = self._keep_log("audit.jsonl", cutoff) or changed
+        changed = False
+        for path in (self.dir / "transcript.jsonl", self.dir / "audit.jsonl", *self.full_results_files()):
+            changed = self._keep_log(path, cutoff) or changed
         conv = self.load_context()
         turns = [t for t in conv.get("turns", []) if not _before(t.get("t", t.get("ts")), cutoff)]
         if len(turns) != len(conv.get("turns", [])):
@@ -244,22 +270,23 @@ class Account:
         return changed
 
     def clear_history(self) -> None:
-        """Delete the transcript, the audit, the conversation context and every topic, with
+        """Delete the transcript, the full results, the audit, the conversation context and every topic, with
         whatever they were checking on (SPEC §3.8.17-31). Sequence and topic numbers carry on."""
         from . import cards, grants, topics
 
         grants.clear(self)
-        for name in ("transcript.jsonl", "audit.jsonl"):
-            self.vault.rewrite(self.dir / name, [])
+        for path in (self.dir / "transcript.jsonl", self.dir / "audit.jsonl", *self.full_results_files()):
+            self.vault.rewrite(path, [])
         (self.dir / "context.json").unlink(missing_ok=True)
         topics.clear(self)
         cards.clear(self)
 
     def forget_topic(self, n: int) -> None:
-        """Delete topic n's chat items from the transcript (the person's Delete topic, SPEC §4.1)."""
+        """Delete topic n's chat items from the transcript, and its full results (Delete topic, SPEC §4.1)."""
         from . import grants
 
         grants.forget(self, n)
+        self.vault.rewrite(self.full_results_file(n), [])
         path = self.dir / "transcript.jsonl"
         kept = []
         for line in self.vault.records(path):
@@ -374,11 +401,12 @@ class Accounts:
             return None
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as out, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-            for f in sorted(acct.dir.iterdir()):
+            for f in [*sorted(acct.dir.iterdir()), *acct.full_results_files()]:
                 if not f.is_file() or f.name.endswith(".tmp"):
                     continue
+                name = f.relative_to(acct.dir).as_posix()
                 if f.suffix == ".jsonl":
-                    z.writestr(f.name, b"".join(r + b"\n" for r in self.vault.records(f)))
+                    z.writestr(name, b"".join(r + b"\n" for r in self.vault.records(f)))
                 else:
-                    z.writestr(f.name, self.vault.read(f) or b"")
+                    z.writestr(name, self.vault.read(f) or b"")
         return target
