@@ -58,7 +58,7 @@ from ..protocol import (
     Revoke,
     b64,
 )
-from ..tools import background, google, google_connect, trust
+from ..tools import background, browser_screen, google, google_connect, trust
 from . import crypto, webpush
 
 log = logging.getLogger("sha.channel")
@@ -214,6 +214,7 @@ class Channel:
         history_days: int = 30,
         push_preview: bool = False,
         models=None,
+        browser=None,
     ) -> None:
         self.accounts = accounts
         self.identity = load_or_create_identity(accounts.vault, keys_dir / "e2e.json")
@@ -235,6 +236,7 @@ class Channel:
         self.gateway_pin = ""
         self.gateway_features: frozenset[str] = frozenset()  # from the gateway's hello (SPEC §6.5)
         self.models = models  # the household's model choice (models.ModelChoice), for Settings
+        self.screens = browser_screen.Screens(browser, self)  # the Browser panels' view (SPEC §5.8)
         self.drafts: dict[str, reports.Draft] = {}  # by account id: the report the person is looking at (§7.7)
         self._report_waiters: dict[str, asyncio.Future] = {}
         self.signins = google_connect.Pending()  # Connect in the app, waiting for the pasted address (§3.4)
@@ -293,8 +295,9 @@ class Channel:
 
     def topic_changed(self, account: Account, entry: dict) -> None:
         """A topic's title, state or schedule changed (topics.WATCHERS): every device gets its `topic` item, which
-        replaces the one before it (SPEC §4.1, §6.5)."""
+        replaces the one before it (SPEC §4.1, §6.5). A run that started or ended changes the Browser panel's input."""
         self._spawn(self.publish(account, {"t": "topic", **topics.for_app(entry)}))
+        self.screens.changed(account)
 
     async def steps(self, account: Account, check: bool = False, counts: tuple[int, int] | None = None) -> None:
         """A run's record (SPEC §7.4.37-39): a chat item, no push, where its work starts; again at its end with its
@@ -477,6 +480,7 @@ class Channel:
             self.online.discard(frame.dev)
             self.watching.discard(frame.dev)
             self._last_stats.pop(frame.dev, None)
+            self.screens.drop(frame.dev)
 
     def on_cert(self, frame: CertIssued) -> None:
         waiter = self._cert_waiters.pop(frame.id, None)
@@ -487,6 +491,7 @@ class Channel:
         self.online.clear()
         self.watching.clear()
         self._last_stats.clear()
+        self.screens.drop_all()
 
     # ---- what devices ask for
 
@@ -507,6 +512,7 @@ class Channel:
         )
         self.watching.clear()
         self._last_stats.clear()
+        self.screens.drop_all()
         if self.agent is not None:
             await self.agent.halt_all(messages.WRONG_VERSION)
         for account in self.accounts.all():
@@ -566,6 +572,15 @@ class Channel:
             self._last_stats.pop(r.device.dev, None)  # the next reading goes, changed or not
         else:
             self.watching.discard(r.device.dev)
+
+    async def _browser_view(self, r: Request) -> None:
+        """The Browser panel opened (`on`) or closed on this device (SPEC §5.8): the account's own browser only."""
+        if isinstance(on := r.msg.get("on"), bool):
+            await self.screens.view(r.account, r.device, on)
+
+    async def _browser_input(self, r: Request) -> None:
+        """The panel drew image `ack`."""
+        self.screens.ack(r.account, r.device, r.msg.get("ack"))
 
     async def _stop(self, r: Request) -> None:
         """Stop, in the message box or the strip: the run of that topic only, never another's (SPEC §3.3)."""
@@ -929,6 +944,7 @@ class Channel:
     async def revoke(self, account: Account, dev: str) -> None:
         self.accounts.remove_device(account, dev)
         self.online.discard(dev)
+        self.screens.drop(dev)
         with contextlib.suppress(ConnectionError):
             await self.send_frame(Revoke(dev=dev))
 
@@ -1073,6 +1089,8 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "memories_request": Channel._rules_old,  # older apps' Prompt pane (SPEC §10.2.10)
     "memory_forget": Channel._rules_old,
     "stats_watch": Channel._stats_watch,
+    "browser_view": Channel._browser_view,
+    "browser_input": Channel._browser_input,
     "topic_idle": Channel._topic,
     "topic_stop": Channel._topic,
     "topic_run": Channel._topic,

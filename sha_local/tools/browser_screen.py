@@ -1,0 +1,248 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Axxlabs Limited
+"""The Browser panel's view (SPEC §3.4 "Browser view", §5.8, §6.5 "Browser frames"): a person's page as images,
+pulled from the browser container's streamer while a device of theirs shows the panel, and sent to those devices
+only. Nothing is kept but the newest image, in memory, while someone watches."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+import json
+import logging
+import time
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
+
+import httpx
+
+from .. import logs
+from ..accounts import Account, Device
+from ..policy.urls import check_url, resolves_privately
+from .browser_page import landed_privately, page_url
+from .browser_pool import BrowserPool
+
+log = logging.getLogger("sha.screen")
+
+SLOW = 1.0  # s between images to a device that only watches (SPEC §5.8)
+ACK_WAIT = 30  # s without an acknowledgement: the device stopped watching
+RETRY = 3  # s before a stream that ended starts again
+
+
+@dataclass
+class Viewer:
+    device: Device
+    sent: int = 0  # the last image sent
+    acked: int = 0  # the last image it drew
+    at: float = 0.0  # when the last image went
+
+
+@dataclass
+class Screen:
+    """One account's stream, while a device of theirs shows the panel."""
+
+    account: Account
+    viewers: dict[str, Viewer] = field(default_factory=dict)  # by device
+    status: str = "starting"  # starting | live | off | blocked
+    page: dict = field(default_factory=dict)  # the streamer's state: url, back, forward, dialog
+    frame: dict | None = None  # the newest image, as its `browser_frame`
+    sent: dict = field(default_factory=dict)  # the `browser_state` last sent
+    private: dict[str, bool] = field(default_factory=dict)  # by host: it resolves to a private address
+    changed: asyncio.Event = field(default_factory=asyncio.Event)
+    task: asyncio.Task | None = None
+    run: asyncio.Task | None = None  # the account's run, watched for its end
+
+
+class Screens:
+    def __init__(self, pool: BrowserPool, channel) -> None:
+        self.pool = pool
+        self.channel = channel  # e2e.channel.Channel: its devices, and its agent's runs
+        self._screens: dict[str, Screen] = {}  # by account id
+
+    # ---- what the devices say
+
+    async def view(self, account: Account, device: Device, on: bool) -> None:
+        """The panel opened (`on`) or closed on a device (`browser_view`)."""
+        screen = self._screens.get(account.id)
+        if not on:
+            if screen is not None:
+                self._leave(screen, device.dev)
+            return
+        if screen is None:
+            screen = self._screens[account.id] = Screen(account)
+        screen.viewers[device.dev] = Viewer(device)
+        await self.channel._send(account, device, self._state(screen))
+        if screen.task is None or screen.task.done():
+            screen.task = asyncio.create_task(self._run(screen))
+        screen.changed.set()
+
+    def ack(self, account: Account, device: Device, n: object) -> None:
+        """The device drew image `n`: it may get the next."""
+        screen = self._screens.get(account.id)
+        viewer = screen.viewers.get(device.dev) if screen is not None else None
+        if viewer is not None and isinstance(n, int) and not isinstance(n, bool):
+            viewer.acked = max(viewer.acked, min(n, viewer.sent))
+            screen.changed.set()
+
+    def drop(self, dev: str) -> None:
+        """The device went offline or was removed."""
+        for screen in list(self._screens.values()):
+            self._leave(screen, dev)
+
+    def drop_all(self) -> None:
+        for screen in list(self._screens.values()):
+            for dev in list(screen.viewers):
+                self._leave(screen, dev)
+
+    def changed(self, account: Account) -> None:
+        """A run of the account started or ended (topics.WATCHERS): the panels hear whether input is on."""
+        if (screen := self._screens.get(account.id)) is not None:
+            task = asyncio.create_task(self._tell(screen))
+            self.channel._tasks.add(task)
+            task.add_done_callback(self.channel._tasks.discard)
+
+    # ---- the stream
+
+    def _leave(self, screen: Screen, dev: str) -> None:
+        screen.viewers.pop(dev, None)
+        if screen.viewers:
+            return
+        if self._screens.get(screen.account.id) is screen:
+            del self._screens[screen.account.id]
+        if screen.task is not None:
+            screen.task.cancel()
+
+    async def _run(self, screen: Screen) -> None:
+        aid = screen.account.id
+        async with httpx.AsyncClient(base_url=self.pool.url, timeout=40) as http:
+            push = asyncio.create_task(self._push(screen))
+            try:
+                while screen.viewers:
+                    try:
+                        await self._stream(screen, http)
+                        screen.status = "starting"
+                    except Exception:
+                        logs.failed(log, "the browser view isn't available for an account")
+                        screen.status = "off"
+                    screen.frame, screen.page = None, {}
+                    await self._tell(screen)
+                    await asyncio.sleep(RETRY)
+            finally:
+                push.cancel()
+                screen.frame = None
+                if aid not in self._screens:  # not opened again meanwhile
+                    with contextlib.suppress(Exception):
+                        await http.post("/screen/stop", json={"id": aid})
+                log.info("screen stopped for an account")
+
+    async def _stream(self, screen: Screen, http: httpx.AsyncClient) -> None:
+        """Images and states until the stream ends (the browser closed or restarted)."""
+        aid = screen.account.id
+        r = await http.post("/screen/start", json={"id": aid})
+        if r.status_code == 409:  # Chromium starts at its browser's first call
+            await page_url(self.pool.for_account(aid))
+            r = await http.post("/screen/start", json={"id": aid})
+        r.raise_for_status()
+        log.info("screen started for an account (%d viewers)", len(screen.viewers))
+        for viewer in screen.viewers.values():  # a new stream numbers its images afresh (the browser restarted)
+            viewer.sent = viewer.acked = 0
+        frame = state = 0
+        while True:
+            r = await http.get("/screen/next", params={"id": aid, "frame": frame, "state": state})
+            if r.status_code == 410:
+                return
+            if r.status_code == 204:
+                continue
+            r.raise_for_status()
+            page = json.loads(base64.b64decode(r.headers["X-State"]))
+            state, frame = int(page["m"]), int(r.headers["X-Frame"])
+            if page.get("url") != screen.page.get("url"):
+                shown = await self._shown(screen, str(page.get("url") or ""))
+                screen.status = "live" if shown else "blocked"
+                if not shown:
+                    screen.frame = None
+                    await landed_privately(self.pool.for_account(aid), page["url"])  # leaves a private address
+            screen.page = page
+            if r.content and screen.status == "live":
+                w, h = (int(v) for v in r.headers["X-Size"].split(","))
+                jpeg = base64.b64encode(r.content).decode()
+                screen.frame = {"t": "browser_frame", "n": frame, "w": w, "h": h, "jpeg": jpeg}
+            await self._tell(screen)
+            screen.changed.set()
+
+    async def _shown(self, screen: Screen, url: str) -> bool:
+        """A page the panel may show: none, an error page, or a public web address, as its name resolves now (SPEC
+        §5.2.35-36). Each host is looked up once per stream."""
+        if url in ("", "about:blank") or url.startswith("chrome-error://"):
+            return True
+        if check_url(url)[1] is not None:
+            return False
+        host = urlsplit(url).hostname or ""
+        if host not in screen.private:
+            screen.private[host] = await resolves_privately(host)
+        return not screen.private[host]
+
+    async def _push(self, screen: Screen) -> None:
+        """To each viewer the newest image, once it drew the one before, at most one a second. One that hasn't
+        drawn its image for 30 s stops being a viewer."""
+        while True:
+            screen.changed.clear()
+            wake: float | None = None
+            for dev, viewer in list(screen.viewers.items()):
+                now = time.monotonic()
+                if viewer.sent > viewer.acked:
+                    if now - viewer.at > ACK_WAIT:
+                        self._leave(screen, dev)
+                        continue
+                    due = viewer.at + ACK_WAIT
+                elif screen.frame is not None and screen.frame["n"] > viewer.sent:
+                    due = viewer.at + SLOW
+                    if due <= now:
+                        viewer.sent, viewer.at = screen.frame["n"], now
+                        await self.channel._send(screen.account, viewer.device, screen.frame)
+                        continue
+                else:
+                    continue
+                wake = due if wake is None else min(wake, due)
+            timeout = None if wake is None else max(0.0, wake - time.monotonic())
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(screen.changed.wait(), timeout)
+
+    # ---- the state
+
+    def _control(self, screen: Screen) -> bool:
+        """The person's input goes to the page: the account has no run (SPEC §5.8). The panels hear again when the
+        run ends."""
+        agent = self.channel.agent
+        if agent is None or agent.is_running(screen.account):
+            run = agent.session(screen.account).task if agent is not None else None
+            if run is not None and run is not screen.run:
+                screen.run = run
+                run.add_done_callback(lambda _: self.changed(screen.account))
+            return False
+        return True
+
+    def _state(self, screen: Screen) -> dict:
+        url = str(screen.page.get("url") or "") if screen.status == "live" else ""
+        state = {
+            "t": "browser_state",
+            "status": screen.status,
+            "site": (urlsplit(url).hostname or "") if url.startswith(("http://", "https://")) else "",
+            "secure": url.startswith("https://"),
+            "back": screen.page.get("back") is True,
+            "forward": screen.page.get("forward") is True,
+            "control": self._control(screen),
+        }
+        if screen.status == "live" and isinstance(dialog := screen.page.get("dialog"), dict):
+            state["dialog"] = {"kind": dialog.get("kind"), "text": str(dialog.get("text") or "")[:500]}
+        return state
+
+    async def _tell(self, screen: Screen) -> None:
+        """Every viewer gets the state when it changed."""
+        state = self._state(screen)
+        if state == screen.sent:
+            return
+        screen.sent = state
+        for viewer in list(screen.viewers.values()):
+            await self.channel._send(screen.account, viewer.device, state)

@@ -86,6 +86,7 @@ class Service:
             config.history_sync_days,
             config.push_preview,
             self.models,
+            self.browser,
         )
         self.models.downloads = Downloads(self.vault, data, config.models_dir, self.channel.download_progress)
         self.follower = update.Follower(data, config.update_auto)  # matches the gateway's release (SPEC §3.9)

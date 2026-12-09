@@ -617,8 +617,8 @@ def idle_now(quiet_seconds: int) -> bool:
 def cmd_install(a) -> None:
     if not getattr(a, "when_idle", None):
         install()
-        if stale := stale_model_servers():
-            print(f"{', '.join(stale)}: new presets, unit or image; `sha restart` applies them.")
+        if stale := stale_services():
+            print(f"{', '.join(stale)}: new image, unit or files; `sha restart` applies them.")
         return
     # One waiter at a time: it builds when it installs, so it always installs the latest code (seen: two waiters
     # queued minutes apart, the older one restarting the agent again later for nothing).
@@ -637,35 +637,41 @@ def cmd_install(a) -> None:
         if idle_now(quiet):  # still nobody: restart now
             break
         print("Someone started using sha while it was building; waiting again.", flush=True)
-    servers = stale_model_servers()
+    servers = stale_services()
     subprocess.run(["systemctl", "--user", "restart", *[f"{s}.service" for s in [*servers, "sha-agent"]]], check=True)
     print(f"Restarted {', '.join([*servers, 'the agent'])} with the new build.")
 
 
 def write_changed(path: Path, text: str) -> None:
-    """Written only when it differs, so its time says when it last changed (`stale_model_servers`)."""
+    """Written only when it differs, so its time says when it last changed (`stale_services`)."""
     if not (path.exists() and path.read_text() == text):
         path.write_text(text)
 
 
-def stale_model_servers() -> list[str]:
-    """The model servers running since before their presets, their unit or their image last changed (SPEC §3.2): a
-    server reads its presets only when it starts."""
+def stale_services() -> list[str]:
+    """The model servers and the browser running since before their image, their unit or a file mounted into them
+    last changed (SPEC §3.2, §3.4): each reads them only when it starts."""
     out = []
-    for name, (image, _, ini, _) in llm_servers().items():
+    for name in [*llm_servers(), "sha-browser"]:
+        unit = QUADLET_DIR / f"{name}.container"
         shown = subprocess.run(
             ["systemctl", "--user", "show", f"{name}.service", "-p", "ActiveEnterTimestamp", "--timestamp=unix"],
             capture_output=True,
             text=True,
         ).stdout.strip()
         started = shown.partition("=@")[2]
-        if not started.isdigit():  # not running: it reads them when it starts
+        if not started.isdigit() or not unit.exists():  # not running: it reads them when it starts
             continue
+        text = unit.read_text()
+        image = re.search(r"^Image=(.+)$", text, re.M)
         created = subprocess.run(
-            ["podman", "image", "inspect", image, "--format", "{{.Created.Unix}}"], capture_output=True, text=True
+            ["podman", "image", "inspect", image[1] if image else "", "--format", "{{.Created.Unix}}"],
+            capture_output=True,
+            text=True,
         ).stdout.strip()
-        inputs = [ini, QUADLET_DIR / f"{name}.container"]
-        changed = max([*(f.stat().st_mtime for f in inputs if f.exists()), float(created or 0)])
+        mounted = [Path(v.split(":")[0]) for v in re.findall(r"^Volume=(.+)$", text, re.M)]
+        inputs = [unit, *(f for f in mounted if f.is_file())]
+        changed = max([*(f.stat().st_mtime for f in inputs), float(created or 0)])
         if changed > int(started):
             out.append(name)
     return out
@@ -698,7 +704,7 @@ def install() -> None:
     ensure_profiles()  # each person's browser profile, encrypted (SPEC §3.4.64-69)
     for name, text in render_units(config).items():
         write_changed(QUADLET_DIR / name, text)
-    BROWSER_CONFIG.write_text(render_browser_config(config))
+    write_changed(BROWSER_CONFIG, render_browser_config(config))
     for path, text in models_inis(config).items():
         write_changed(path, text)
     remove_update_timer()

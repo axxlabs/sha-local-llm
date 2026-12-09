@@ -10,7 +10,8 @@
         "--window-size=1280,900",
         "--enable-unsafe-swiftshader",
         "--use-angle=swiftshader",
-        "--ignore-gpu-blocklist"
+        "--ignore-gpu-blocklist",
+        "--remote-debugging-port=0"
       ],
       "ignoreDefaultArgs": ["--enable-automation"]
     },

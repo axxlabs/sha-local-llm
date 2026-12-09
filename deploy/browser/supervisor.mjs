@@ -12,14 +12,26 @@
 //                                                             reading the tool definitions)
 //   POST /stop   {"id": ...}                 → {}            stops it; the profile stays
 //   POST /forget {"id": ...}                 → {}            stops it and deletes the whole profile (Clear browser)
+//
+// The screen (SPEC §3.4 "Browser view"): what the Browser panel shows, and the person's input, over each Chromium's
+// own debugging port (inside this container only), never through Playwright MCP, which would serialise it with
+// the model's calls and wait at least 0.5 s after each.
+//   POST /screen/start {"id": ...}             → {}           starts streaming that person's page (409: no browser)
+//   GET  /screen/next?id=..&frame=N&state=M    → 200/204/410  waits up to 25 s for a frame newer than N or a
+//        state newer than M: header X-State (base64 JSON {m, url, back, forward, dialog}), X-Frame (n), X-Size
+//        ("w,h", page CSS px), body the JPEG or empty. 204: nothing new; 410: no stream (start again).
+//   POST /screen/input {"id": ..., "ev": [...]} → {}           does the person's events, in order (400: a bad event)
+//   POST /screen/stop  {"id": ...}             → {}           stops streaming
+// Only the agent is served: a request a web page sent (it has an Origin header, or another Host) is refused.
 import { spawn } from "node:child_process";
-import { rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { connect } from "node:net";
 import http from "node:http";
 
 const PROFILES = "/profiles";
 const FIRST_PORT = 8931;
 const ID = /^(?:[a-f0-9]{8,64}|probe)$/;
+const HOST = "sha-browser:8930"; // the only Host the agent sends
 const browsers = new Map(); // id → { port, child, ready }
 const freePorts = [];
 let nextPort = FIRST_PORT;
@@ -58,7 +70,10 @@ async function start(id) {
   const port = freePorts.pop() ?? nextPort++;
   // A profile left locked by a browser that didn't exit cleanly (the container stopped): Chromium refuses it.
   if (id !== "probe") {
-    for (const f of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) await rm(`${PROFILES}/${id}/${f}`, { force: true });
+    // And its DevToolsActivePort, so the screen never reads a port of a browser that's gone.
+    for (const f of ["SingletonLock", "SingletonSocket", "SingletonCookie", "DevToolsActivePort"]) {
+      await rm(`${PROFILES}/${id}/${f}`, { force: true });
+    }
   }
   const child = spawn(process.execPath, args(id, port), { stdio: ["ignore", "inherit", "inherit"] });
   const entry = { port, child, ready: null };
@@ -71,6 +86,7 @@ async function start(id) {
     throw new Error("the browser didn't start in 30 s");
   })();
   child.on("exit", () => {
+    screens.get(id)?.end();
     if (browsers.get(id) === entry) browsers.delete(id);
     freePorts.push(port);
   });
@@ -79,6 +95,7 @@ async function start(id) {
 }
 
 async function stop(id) {
+  screens.get(id)?.end();
   const known = browsers.get(id);
   if (!known) return;
   browsers.delete(id);
@@ -96,31 +113,322 @@ async function forget(id) {
   await rm(`${PROFILES}/${id}`, { recursive: true, force: true });
 }
 
+// ---- The screen
+
+const QUALITY = 55; // JPEG
+const MAX_SIDE = 1280; // px
+const MAX_JPEG = 1_000_000; // bytes: a larger image is dropped
+const ACK_MS = 150; // at most one image each 150 ms, none while the page doesn't change
+const WAIT_MS = 25_000; // a /screen/next with nothing new
+const PRESS_MS = 500; // a second press within 500 ms and 4 px is a double click
+const KEYS = {
+  Enter: [13, "\r"], Backspace: [8], Tab: [9], Escape: [27], Delete: [46], ArrowUp: [38], ArrowDown: [40],
+  ArrowLeft: [37], ArrowRight: [39], Home: [36], End: [35], PageUp: [33], PageDown: [34], Space: [32, " "],
+}; // the keys the panel sends by name; and A, C, X, Z, Y with Ctrl or Meta
+const screens = new Map(); // id → Screen
+let counter = 0; // frame and state numbers, rising across this supervisor's streams
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+
+class Screen {
+  constructor(id, ws) {
+    this.id = id;
+    this.ws = ws;
+    this.calls = new Map();
+    this.seq = 0;
+    this.target = null; // the page's target id
+    this.session = null; // the CDP session on it
+    this.frame = null; // the newest image: { n, jpeg, w, h }
+    this.state = { m: ++counter, url: "", back: false, forward: false, dialog: null };
+    this.waiters = new Set();
+    this.owed = 0; // images not acknowledged yet
+    this.acking = false;
+    this.acked = 0; // when the last acknowledgement went
+    this.ackId = 0;
+    this.press = null; // the last press, for double clicks
+    this.down = 0; // the click count of a button held down, else 0
+    this.input = Promise.resolve(); // each batch after the one before
+    ws.onmessage = (m) => this.receive(JSON.parse(m.data));
+    ws.onclose = () => this.end();
+  }
+
+  send(method, params = {}, session = this.session) {
+    if (this.ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error("the browser is gone"));
+    const id = ++this.seq;
+    this.ws.send(JSON.stringify({ id, method, params, ...(session ? { sessionId: session } : {}) }));
+    return new Promise((ok, bad) => this.calls.set(id, { ok, bad }));
+  }
+
+  receive(msg) {
+    const call = msg.id !== undefined && this.calls.get(msg.id);
+    if (call) {
+      this.calls.delete(msg.id);
+      return msg.error ? call.bad(new Error(msg.error.message)) : call.ok(msg.result);
+    }
+    this.on(msg.method, msg.params ?? {}, msg.sessionId).catch(() => {}); // the page went meanwhile
+  }
+
+  async on(method, p, session) {
+    if (method === "Target.targetDestroyed" && p.targetId === this.target) return this.follow();
+    if (method === "Target.detachedFromTarget" && p.sessionId === this.session) return this.follow();
+    if (method === "Target.targetCreated" && !this.target && p.targetInfo.type === "page") return this.follow();
+    if (session !== this.session) return;
+    if (method === "Page.screencastFrame") return this.image(p);
+    if (method === "Page.frameNavigated" && !p.frame.parentId) {
+      this.set({ url: p.frame.url }); // the history isn't there yet while a page of another site commits
+      return this.history();
+    }
+    if (method === "Page.loadEventFired" || (method === "Page.navigatedWithinDocument" && p.frameId === this.target)) {
+      return this.history();
+    }
+    if (method === "Page.javascriptDialogOpening") {
+      return this.set({ dialog: { kind: p.type, text: String(p.message).slice(0, 500) } });
+    }
+    if (method === "Page.javascriptDialogClosed") return this.set({ dialog: null });
+  }
+
+  // The page the model drives: the browser's one tab (one-tab.cjs closes any other, and keeps the first).
+  async follow() {
+    this.target = this.session = null;
+    const { targetInfos } = await this.send("Target.getTargets", {}, null);
+    const pages = targetInfos.filter((t) => t.type === "page");
+    const page = pages.find((t) => !t.openerId) ?? pages[0];
+    if (!page) return this.set({ url: "", back: false, forward: false, dialog: null });
+    this.target = page.targetId;
+    const { sessionId } = await this.send("Target.attachToTarget", { targetId: page.targetId, flatten: true }, null);
+    this.session = sessionId;
+    await this.send("Page.enable");
+    const size = { maxWidth: MAX_SIDE, maxHeight: MAX_SIDE, everyNthFrame: 1 };
+    await this.send("Page.startScreencast", { format: "jpeg", quality: QUALITY, ...size });
+    await this.history();
+  }
+
+  image(p) {
+    this.owed++;
+    this.ackId = p.sessionId;
+    this.pace();
+    const jpeg = Buffer.from(p.data, "base64");
+    if (jpeg.length > MAX_JPEG) return;
+    const [w, h] = [Math.round(p.metadata.deviceWidth), Math.round(p.metadata.deviceHeight)];
+    this.frame = { n: ++counter, jpeg, w, h };
+    this.wake();
+  }
+
+  // Each image is acknowledged, the next no sooner than 150 ms after the one before: Chromium makes the next only then.
+  pace() {
+    if (this.acking || !this.owed) return;
+    this.acking = true;
+    setTimeout(() => {
+      this.acking = false;
+      this.owed--;
+      this.acked = Date.now();
+      this.send("Page.screencastFrameAck", { sessionId: this.ackId }).catch(() => {});
+      this.pace();
+    }, Math.max(0, this.acked + ACK_MS - Date.now()));
+  }
+
+  async history() {
+    const { currentIndex: i, entries } = await this.send("Page.getNavigationHistory");
+    this.set({ url: entries[i]?.url ?? "", back: i > 0, forward: i < entries.length - 1 });
+  }
+
+  set(changes) {
+    const next = { ...this.state, ...changes };
+    if (JSON.stringify(next) === JSON.stringify(this.state)) return;
+    this.state = { ...next, m: ++counter };
+    this.wake();
+  }
+
+  wake() {
+    for (const w of this.waiters) w();
+  }
+
+  end() {
+    if (screens.get(this.id) === this) screens.delete(this.id);
+    if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) this.ws.close();
+    for (const c of this.calls.values()) c.bad(new Error("the browser is gone"));
+    this.calls.clear();
+    this.wake();
+  }
+
+  // The person's events (SPEC §6.5 "Browser frames"), checked whole first: one bad event refuses the batch.
+  valid(ev) {
+    const { w, h } = this.frame ?? { w: 0, h: 0 };
+    const at = (e) => int(e[1], 0, 500) && int(e[2], 0, w - 1) && int(e[3], 0, h - 1);
+    return Array.isArray(ev) && ev.length <= 64 && ev.every((e) => Array.isArray(e) && ({
+      m: () => e.length === 4 && at(e),
+      d: () => e.length === 4 && at(e),
+      u: () => e.length === 4 && at(e),
+      w: () => e.length === 6 && at(e) && int(e[4], -10_000, 10_000) && int(e[5], -10_000, 10_000),
+      k: () => e.length === 4 && int(e[1], 0, 500) && int(e[3], 0, 15) &&
+        typeof e[2] === "string" && (Object.hasOwn(KEYS, e[2]) || (/^[ACXZY]$/.test(e[2]) && (e[3] & 6) !== 0)),
+      t: () => e.length === 3 && int(e[1], 0, 500) && typeof e[2] === "string" && e[2].length > 0 && e[2].length <= 2000,
+      b: () => e.length === 1,
+      f: () => e.length === 1,
+      j: () => (e.length === 2 || (e.length === 3 && typeof e[2] === "string" && e[2].length <= 2000)) &&
+        typeof e[1] === "boolean",
+    })[e[0]]?.());
+  }
+
+  async act(ev) {
+    for (const e of ev) {
+      if (typeof e[1] === "number") await sleep(Math.min(e[1], 50)); // a drag keeps its shape
+      await this.event(e).catch(() => {}); // an event the page didn't take (no dialog to answer): the next one goes
+    }
+  }
+
+  event(e) {
+    const [kind, , x, y] = e;
+    const mouse = (type, more) => this.send("Input.dispatchMouseEvent", { type, x, y, ...more });
+    const key = (type, more) => this.send("Input.dispatchKeyEvent", { type, ...more });
+    if (kind === "m") return mouse("mouseMoved", this.down ? { button: "left", buttons: 1 } : {});
+    if (kind === "d") {
+      const now = Date.now();
+      const near = (p) => now - p.t < PRESS_MS && Math.abs(p.x - x) <= 4 && Math.abs(p.y - y) <= 4;
+      this.down = this.press && near(this.press) ? 2 : 1;
+      this.press = this.down === 1 ? { t: now, x, y } : null;
+      return mouse("mousePressed", { button: "left", buttons: 1, clickCount: this.down });
+    }
+    if (kind === "u") {
+      const clickCount = this.down || 1;
+      this.down = 0;
+      return mouse("mouseReleased", { button: "left", buttons: 0, clickCount });
+    }
+    if (kind === "w") return mouse("mouseWheel", { deltaX: e[4], deltaY: e[5] });
+    if (kind === "k") return this.key(e[2], e[3], key);
+    if (kind === "t") return this.type(e[2], key);
+    if (kind === "b" || kind === "f") return this.go(kind === "b" ? -1 : 1);
+    if (kind === "j") return this.send("Page.handleJavaScriptDialog", { accept: e[1], promptText: e[2] ?? "" });
+  }
+
+  async key(name, modifiers, key) {
+    const named = KEYS[name];
+    const k = named
+      ? { key: name === "Space" ? " " : name, code: name, windowsVirtualKeyCode: named[0], modifiers }
+      : { key: name.toLowerCase(), code: `Key${name}`, windowsVirtualKeyCode: name.charCodeAt(0), modifiers };
+    await key("keyDown", named?.[1] ? { ...k, text: named[1] } : k);
+    await key("keyUp", k);
+  }
+
+  // Typed text: a key press per character, as a person's; a long text (a paste) at once.
+  async type(text, key) {
+    if (text.length > 32) return this.send("Input.insertText", { text });
+    for (const ch of text) {
+      await key("keyDown", { key: ch, text: ch });
+      await key("keyUp", { key: ch });
+    }
+  }
+
+  async go(by) {
+    const { currentIndex, entries } = await this.send("Page.getNavigationHistory");
+    const to = entries[currentIndex + by];
+    if (to) await this.send("Page.navigateToHistoryEntry", { entryId: to.id });
+  }
+}
+
+async function screenStart(id) {
+  if (screens.has(id)) return;
+  if (!browsers.has(id) || id === "probe") throw Object.assign(new Error("no browser"), { code: 409 });
+  let ws;
+  try {
+    const [port, path] = (await readFile(`${PROFILES}/${id}/DevToolsActivePort`, "utf8")).trim().split("\n");
+    ws = new WebSocket(`ws://127.0.0.1:${Number(port)}${path}`);
+    await new Promise((ok, bad) => {
+      ws.onopen = ok;
+      ws.onerror = () => bad(new Error("no browser"));
+    });
+  } catch {
+    throw Object.assign(new Error("no browser"), { code: 409 }); // Chromium starts at the browser's first tool call
+  }
+  if (screens.has(id)) return ws.close(); // started meanwhile by another request
+  const screen = new Screen(id, ws);
+  screens.set(id, screen);
+  try {
+    await screen.follow();
+    await screen.send("Target.setDiscoverTargets", { discover: true }, null); // a page that opens later is followed
+  } catch (e) {
+    screen.end();
+    throw e;
+  }
+}
+
+async function screenNext(q, res) {
+  const screen = screens.get(q.get("id"));
+  const [frame, state] = [Number(q.get("frame")) || 0, Number(q.get("state")) || 0];
+  const fresh = () => (screen.frame?.n ?? 0) > frame || screen.state.m > state;
+  if (screen && !fresh()) {
+    await new Promise((done) => {
+      const finish = () => {
+        clearTimeout(timer);
+        screen.waiters.delete(finish);
+        done();
+      };
+      const timer = setTimeout(finish, WAIT_MS);
+      screen.waiters.add(finish);
+      res.on("close", finish);
+    });
+  }
+  if (!screen || screens.get(screen.id) !== screen) return res.writeHead(410).end();
+  if (!fresh()) return res.writeHead(204).end();
+  const image = (screen.frame?.n ?? 0) > frame ? screen.frame : null;
+  res.writeHead(200, {
+    "Content-Type": "image/jpeg",
+    "X-State": Buffer.from(JSON.stringify(screen.state)).toString("base64"),
+    "X-Frame": String(screen.frame?.n ?? 0),
+    "X-Size": screen.frame ? `${screen.frame.w},${screen.frame.h}` : "0,0",
+  });
+  res.end(image?.jpeg);
+}
+
+async function screenInput(id, ev) {
+  const screen = screens.get(id);
+  if (!screen) throw Object.assign(new Error("no stream"), { code: 410 });
+  if (!screen.valid(ev)) throw Object.assign(new Error("bad event"), { code: 400 });
+  const done = screen.input.then(() => screen.act(ev));
+  screen.input = done;
+  await done;
+}
+
 const server = http.createServer(async (req, res) => {
   const reply = (code, body) => {
     res.writeHead(code, { "Content-Type": "application/json" });
     res.end(JSON.stringify(body));
   };
+  // A page in a browser can reach this address too: what it sends has an Origin header, or names another host.
+  if (req.headers.origin !== undefined || req.headers.host !== HOST) return reply(403, { error: "refused" });
+  const url = new URL(req.url, `http://${HOST}`);
+  const path = url.pathname;
+  if (req.method === "GET" && path === "/screen/next") {
+    const id = url.searchParams.get("id");
+    if (typeof id !== "string" || !ID.test(id)) return reply(400, { error: "bad id" });
+    return screenNext(url.searchParams, res);
+  }
   if (req.method !== "POST") return reply(405, { error: "POST only" });
+  const limit = path === "/screen/input" ? 32_000 : 1000;
   let raw = "";
   for await (const chunk of req) {
     raw += chunk;
-    if (raw.length > 1000) return reply(413, { error: "too large" });
+    if (raw.length > limit) return reply(413, { error: "too large" });
   }
-  let id;
+  let body;
   try {
-    id = JSON.parse(raw).id;
+    body = JSON.parse(raw);
   } catch {
     return reply(400, { error: "bad JSON" });
   }
+  const id = body?.id;
   if (typeof id !== "string" || !ID.test(id)) return reply(400, { error: "bad id" });
   try {
-    if (req.url === "/start") return reply(200, { port: await start(id) });
-    if (req.url === "/stop") return reply(200, (await stop(id), {}));
-    if (req.url === "/forget") return reply(200, (await forget(id), {}));
+    if (path === "/start") return reply(200, { port: await start(id) });
+    if (path === "/stop") return reply(200, (await stop(id), {}));
+    if (path === "/forget") return reply(200, (await forget(id), {}));
+    if (path === "/screen/start") return reply(200, (await screenStart(id), {}));
+    if (path === "/screen/input") return reply(200, (await screenInput(id, body.ev), {}));
+    if (path === "/screen/stop") return reply(200, (screens.get(id)?.end(), {}));
     return reply(404, { error: "unknown" });
   } catch (e) {
-    return reply(500, { error: String(e?.message ?? e) });
+    return reply(e.code ?? 500, { error: String(e?.message ?? e) });
   }
 });
 
