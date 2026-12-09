@@ -122,6 +122,7 @@ TOOL_LABELS = {
     "show_image": "image",
     "browser_login": "sign-in",
     "browser_human_check": "human check",
+    "browser_hand_to_the_user": "hand-over",
     "current_time": None,
     "message_user": None,
     "for_each": "each item in turn",
@@ -197,6 +198,7 @@ CALL_WORDS = {
     "report": lambda a: "Wrote the check's report",
     "browser_login": lambda a: "Signed in",
     "browser_human_check": lambda a: "Asked you to do a human check",
+    "browser_hand_to_the_user": lambda a: "Handed you the browser",
     "for_each": lambda a: f"Worked through {len(a.get('items') or [])} items, one at a time",
     "delegate": lambda a: f"Did a sub-task: {_brief(a.get('instruction', ''))}",
 }

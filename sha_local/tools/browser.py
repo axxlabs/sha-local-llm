@@ -19,10 +19,11 @@ import logging
 from dataclasses import replace
 from urllib.parse import urlsplit
 
+from ..approvals import Field
 from ..policy import chats
 from ..policy.browser import TYPING, classify, form_for, is_message_box, offered, open_action, opens, signed
 from ..policy.gate import explain
-from ..policy.urls import site_of
+from ..policy.urls import check_url, site_of
 from . import chat_send, guard, human
 from .browser_page import (
     NO_FACTS,
@@ -308,6 +309,31 @@ async def show_screenshot(args: dict, ctx: ToolContext) -> ToolResult:
     return ToolResult("Sent the screenshot to the person's chat. Carry on; don't describe it unless they ask.")
 
 
+HANDED = "The user is done. The page now:\n\n"
+
+
+async def browser_hand_to_the_user(args: dict, ctx: ToolContext) -> ToolResult:
+    """The person operates their browser in the Browser panel, on a card (SPEC §5.8): the run waits on it, so no
+    action of the model reaches the page meanwhile. The model gets only the page after."""
+    session = ctx.browser
+    if session is None:
+        return ToolResult("The browser isn't available right now.", error=True)
+    url = await read_page(session, ctx) if session.is_open() else ""
+    if not url.startswith("http"):
+        return ToolResult("No page is open in the browser: open one with browser_navigate first.", error=True)
+    site, why = check_url(url)
+    if why or not site:
+        return guard.blocked(why)
+    host = (urlsplit(url).hostname or site).lower().removeprefix("www.")  # the exact host (SPEC 5.8.3)
+    title = f"sha needs you in the browser: {host}"
+    _, refused = await guard.ask(ctx, "handover", title, [Field("Site", host, "info")])
+    if refused:
+        return refused
+    page = await call_with_snapshot(session, "browser_snapshot", {}, ctx)
+    page.text = HANDED + page.text
+    return page
+
+
 HARNESS_TOOLS = (
     Tool(
         "show_screenshot",
@@ -338,6 +364,12 @@ HARNESS_TOOLS = (
         "click. Never try to solve a picture puzzle yourself.",
         params(),
         browser_human_check,
+    ),
+    Tool(
+        "browser_hand_to_the_user",
+        "Hand the browser to the user: sign-ins, human checks, or when stuck. Returns the page after.",
+        params(),
+        browser_hand_to_the_user,
     ),
 )
 

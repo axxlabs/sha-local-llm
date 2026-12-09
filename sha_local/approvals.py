@@ -126,6 +126,11 @@ KINDS = {
         ("Start", "Don't"),
         "This runs later, with nobody watching. Check what it does and when.",
     ),
+    "handover": Kind(
+        "🖥",
+        ("Open browser", "No"),
+        "What you type goes to the site only; sha never sees it. Check the site's name.",
+    ),
     "signin": Kind(
         "🔑",
         ("Sign in", "Don't"),

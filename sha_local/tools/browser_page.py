@@ -75,17 +75,57 @@ async def page_url(session) -> str:
     return url
 
 
+def _keep_url(ctx: ToolContext, url: str) -> str:
+    """The page's address, kept on the account's page state. Another page: its elements are forgotten."""
+    if url != ctx.task.page_url:
+        ctx.task.page_url, ctx.task.ref_lines = url, {}
+    return url
+
+
 async def read_page(session, ctx: ToolContext) -> str:
-    """The page's address now, from `page_url`, kept on the account's page state; "" when it can't be read
-    (whoever needs it then refuses: SPEC 5.2.52). Another page: its elements are forgotten."""
+    """The page's address now, from `page_url`; "" when it can't be read (whoever needs it then refuses: SPEC
+    5.2.52)."""
     try:
         url = await page_url(session)
     except Exception:
         log.warning("couldn't read the page's address")
         url = ""
-    if url != ctx.task.page_url:
-        ctx.task.page_url, ctx.task.ref_lines = url, {}
-    return url
+    return _keep_url(ctx, url)
+
+
+# A snapshot line that carries a field's value: `- textbox "Password" [active] [ref=e8]: the value`
+VALUED = re.compile(r"^(\s*- [^\n]*?\[ref=((?:f\d+)?e\d+)\](?: \[[^\]\n]*\])*): .*$", re.M)
+# Fixed harness code: the page's address, and which of the given elements hold a secret by their type (a password,
+# or a field the page marks as a code or a password), never by their label or value. One that can't be examined
+# counts as one.
+SECRETS = (
+    "async (page) => ({ url: page.url(), secret: (await Promise.all(%s.map(async (ref) => "
+    "await page.locator('aria-ref=' + ref).evaluate((e) => e.tagName === 'INPUT' && (e.type === 'password' || "
+    "/\\b(one-time-code|current-password|new-password)\\b/i.test(e.getAttribute('autocomplete') || '')), null, "
+    "{ timeout: 2000 }).catch(() => true) ? ref : ''))).filter(Boolean) })"
+)
+
+
+async def page_facts(session, ctx: ToolContext, text: str) -> tuple[str, set[str]]:
+    """The page's address and the elements in `text` whose values are secrets (SPEC §5.8), in one call of fixed
+    code. When it fails: no address, and every value in `text` counts as a secret."""
+    refs = sorted({m.group(2) for m in VALUED.finditer(text)})
+    try:
+        got = code_result(
+            await session.call("browser_run_code_unsafe", {"code": SECRETS % json.dumps(refs)}, timeout=FACTS_TIMEOUT)
+        )
+        url, secret = got["url"], set(got["secret"])
+        if not isinstance(url, str) or not secret <= set(refs):
+            raise RuntimeError("the page facts aren't well formed")
+    except Exception:
+        log.warning("couldn't read the page's facts")
+        url, secret = "", set(refs)
+    return _keep_url(ctx, url), secret
+
+
+def hide_values(text: str, secret: set[str]) -> str:
+    """`text` without the values of the `secret` elements: their lines stay, ending at the element."""
+    return VALUED.sub(lambda m: m.group(1) if m.group(2) in secret else m.group(0), text) if secret else text
 
 
 def place(url: str) -> tuple[str, str]:
@@ -134,11 +174,9 @@ async def landed_privately(session, url: str) -> ToolResult | None:
 
 
 async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext) -> ToolResult:
-    """Run a browser tool; when the result only links to its snapshot file, fetch the snapshot inline."""
+    """Run a browser tool; when the result only links to its snapshot file, fetch the snapshot inline. No value of
+    a secret field stays in it (SPEC §5.8): cut before anything keeps or reads it."""
     result = to_result(await session.call(name, args))
-    url = await read_page(session, ctx)  # once after each browser call (SPEC 5.2.50)
-    if refused := await landed_privately(session, url):
-        return refused
     if SNAPSHOT_LINK.search(result.text):
         snap = to_result(await session.call("browser_snapshot", {}))
         if not snap.error:
@@ -148,6 +186,10 @@ async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext) -
             result.text = SNAPSHOT_LINK.sub(
                 lambda _: "### Snapshot\n" + snap.text.split("### Snapshot", 1)[-1].strip(), result.text
             )
+    url, secret = await page_facts(session, ctx, result.full or result.text)  # once per browser call (SPEC 5.2.50)
+    if refused := await landed_privately(session, url):
+        return refused
+    result.text, result.full = hide_values(result.text, secret), hide_values(result.full, secret)
     annotate(ctx, result)
     if not result.error:
         result.outside = page_outside(result.full or result.text, ctx.task.page_url)

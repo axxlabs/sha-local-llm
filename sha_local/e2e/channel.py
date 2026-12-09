@@ -349,12 +349,14 @@ class Channel:
 
     async def card(self, account: Account, card: dict) -> None:
         await self.publish(account, card, notify=True)
+        self.screens.changed(account)  # a hand-over turns the Browser panel's input on
 
     async def state(self, account: Account, approval_id: str, state: str, topic: int = 0) -> None:
         """A card's state, in the card's own topic (SPEC §5.3): drawn on the card; the topic's `open_card` says
         whether one is open."""
         item = {"t": "approval_state", "id": approval_id, "state": state, **({"topic": topic} if topic else {})}
         await self.publish(account, item)
+        self.screens.changed(account)
 
     async def waiting(self, account: Account, waits: list[dict]) -> None:
         """The topics waiting behind another topic's run, each with the one it's behind (SPEC §4.1)."""
@@ -579,8 +581,9 @@ class Channel:
             await self.screens.view(r.account, r.device, on)
 
     async def _browser_input(self, r: Request) -> None:
-        """The panel drew image `ack`."""
+        """The panel drew image `ack`, and the person's input `ev` (SPEC §5.8)."""
         self.screens.ack(r.account, r.device, r.msg.get("ack"))
+        self.screens.input(r.account, r.device, r.msg.get("ev"))
 
     async def _stop(self, r: Request) -> None:
         """Stop, in the message box or the strip: the run of that topic only, never another's (SPEC §3.3)."""

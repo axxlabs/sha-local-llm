@@ -26,6 +26,8 @@ from .browser_pool import BrowserPool
 log = logging.getLogger("sha.screen")
 
 SLOW = 1.0  # s between images to a device that only watches (SPEC §5.8)
+FAST = 0.15  # s between images while the person works the page: a hand-over, or their input in the last LIVELY s
+LIVELY = 10  # s
 ACK_WAIT = 30  # s without an acknowledgement: the device stopped watching
 RETRY = 3  # s before a stream that ended starts again
 
@@ -52,6 +54,8 @@ class Screen:
     changed: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
     run: asyncio.Task | None = None  # the account's run, watched for its end
+    events: asyncio.Queue = field(default_factory=asyncio.Queue)  # the person's input batches, in order
+    input_at: float = 0.0  # when the person last gave input
 
 
 class Screens:
@@ -85,6 +89,15 @@ class Screens:
             viewer.acked = max(viewer.acked, min(n, viewer.sent))
             screen.changed.set()
 
+    def input(self, account: Account, device: Device, ev: object) -> None:
+        """The person's pointer and keys (`browser_input` `ev`): for the page only while their input is on (SPEC
+        §5.8). Checked whole by the streamer."""
+        screen = self._screens.get(account.id)
+        if screen is None or device.dev not in screen.viewers or not isinstance(ev, list) or not ev:
+            return
+        if self._control(screen):
+            screen.events.put_nowait(ev)
+
     def drop(self, dev: str) -> None:
         """The device went offline or was removed."""
         for screen in list(self._screens.values()):
@@ -117,6 +130,7 @@ class Screens:
         aid = screen.account.id
         async with httpx.AsyncClient(base_url=self.pool.url, timeout=40) as http:
             push = asyncio.create_task(self._push(screen))
+            inputs = asyncio.create_task(self._inputs(screen, http))
             try:
                 while screen.viewers:
                     try:
@@ -130,6 +144,7 @@ class Screens:
                     await asyncio.sleep(RETRY)
             finally:
                 push.cancel()
+                inputs.cancel()
                 screen.frame = None
                 if aid not in self._screens:  # not opened again meanwhile
                     with contextlib.suppress(Exception):
@@ -171,6 +186,23 @@ class Screens:
             await self._tell(screen)
             screen.changed.set()
 
+    async def _inputs(self, screen: Screen, http: httpx.AsyncClient) -> None:
+        """Each batch to the streamer, in order, while input is still on; never through a tool, a result or the
+        transcript. Then the harness forgets the page (SPEC §5.8): the model reads it again, and no click is
+        labelled from a page the person changed."""
+        aid = screen.account.id
+        while True:
+            ev = await screen.events.get()
+            if not self._control(screen):
+                continue
+            screen.input_at = time.monotonic()
+            try:
+                (await http.post("/screen/input", json={"id": aid, "ev": ev})).raise_for_status()
+            except Exception:
+                logs.failed(log, "the person's input didn't reach the browser")
+            page = self.pool.page(aid)
+            page.ref_lines, page.last_snapshot, page.page_url = {}, "", ""
+
     async def _shown(self, screen: Screen, url: str) -> bool:
         """A page the panel may show: none, an error page, or a public web address, as its name resolves now (SPEC
         §5.2.35-36). Each host is looked up once per stream."""
@@ -184,8 +216,8 @@ class Screens:
         return not screen.private[host]
 
     async def _push(self, screen: Screen) -> None:
-        """To each viewer the newest image, once it drew the one before, at most one a second. One that hasn't
-        drawn its image for 30 s stops being a viewer."""
+        """To each viewer the newest image, once it drew the one before: at most one a second, or one each 150 ms
+        while the person works the page. One that hasn't drawn its image for 30 s stops being a viewer."""
         while True:
             screen.changed.clear()
             wake: float | None = None
@@ -197,7 +229,8 @@ class Screens:
                         continue
                     due = viewer.at + ACK_WAIT
                 elif screen.frame is not None and screen.frame["n"] > viewer.sent:
-                    due = viewer.at + SLOW
+                    lively = self._handover(screen) or (now - screen.input_at < LIVELY and self._control(screen))
+                    due = viewer.at + (FAST if lively else SLOW)
                     if due <= now:
                         viewer.sent, viewer.at = screen.frame["n"], now
                         await self.channel._send(screen.account, viewer.device, screen.frame)
@@ -211,9 +244,17 @@ class Screens:
 
     # ---- the state
 
+    def _handover(self, screen: Screen) -> str:
+        """The account's open hand-over card, or ""."""
+        agent = self.channel.agent
+        card = agent.approvals.pending_for(screen.account.address) if agent is not None else None
+        return card.id if card is not None and card.kind == "handover" else ""
+
     def _control(self, screen: Screen) -> bool:
-        """The person's input goes to the page: the account has no run (SPEC §5.8). The panels hear again when the
-        run ends."""
+        """The person's input goes to the page: a hand-over is open, or the account has no run (SPEC §5.8). The
+        panels hear again when the run ends."""
+        if self._handover(screen):  # its run waits on the card meanwhile
+            return True
         agent = self.channel.agent
         if agent is None or agent.is_running(screen.account):
             run = agent.session(screen.account).task if agent is not None else None
@@ -233,6 +274,7 @@ class Screens:
             "back": screen.page.get("back") is True,
             "forward": screen.page.get("forward") is True,
             "control": self._control(screen),
+            "handover": self._handover(screen),
         }
         if screen.status == "live" and isinstance(dialog := screen.page.get("dialog"), dict):
             state["dialog"] = {"kind": dialog.get("kind"), "text": str(dialog.get("text") or "")[:500]}
