@@ -6,10 +6,23 @@ import re
 
 STOPPED = "Stopped."
 NOTHING_TO_STOP = "Nothing is running."
-MODEL_DOWN = "My language model isn't running right now, so I can't answer. Try again in a minute."
-MODEL_FAILED = "My language model couldn't load on this computer. Choose another in Settings → Model."
-# The prompt outgrew the model's window and nothing more could be cut from it (SPEC §3.3): not "model down"
-TOO_LONG = "This is more than my model can hold at once. Ask for less, or start a new topic."
+
+# Why a run didn't complete (SPEC §3.3.1): one text, kept with the run and said in its topic (`not_done`), in a
+# check's message (`check_failed`) and to the run above a sub-task
+MODEL_DOWN = "the model isn't running"
+MODEL_FAILED = "the model couldn't load on this computer. Choose another in Settings → Model"
+TOO_LONG = "it's more than the model can hold at once. Ask for less, or start a new topic"  # nothing more to cut
+STEP_LIMIT = "it ran out of steps"
+TREE_LIMIT = "its sub-tasks used all its steps"  # the tree's budget (SPEC §3.3)
+FAILED = "something went wrong on this computer"
+NO_REPORT = "it didn't say what it found"  # a wakeup that ended without `report`
+NO_RESULT = "it gave no result"  # a sub-task's empty answer
+RESTARTED = "sha restarted"  # a run left on a topic by a process that ended (SPEC §3.3.52)
+
+
+def not_done(why: str) -> str:
+    """A run that didn't complete, as its topic says it."""
+    return f"This didn't finish: {why}."
 
 
 def load_failed(model: str, back: str) -> str:
@@ -17,7 +30,6 @@ def load_failed(model: str, back: str) -> str:
     return f"{model} couldn't load on this computer. Back on {back}."
 
 
-FAILED = "Something went wrong while working on that, sorry. I've noted the error on the computer."
 RESTARTING = (
     "sha is restarting on your computer, so anything I was working on has stopped. Give it a minute, then ask again."
 )
@@ -25,9 +37,6 @@ RESTARTING = (
 WRONG_VERSION = (
     "sha on the computer and its gateway were on different releases, so this stopped. Ask again once they match."
 )
-TOO_MANY_STEPS = "I couldn't finish that within my step limit."
-RUN_LOST = "This didn't finish: sha restarted."  # a run left on a topic by a process that ended (SPEC §3.3)
-TREE_LIMIT = "I couldn't finish that: its sub-tasks used all the steps it had."  # the tree's budget (SPEC §3.3)
 
 # Quick replies (SPEC §7.4.30-33): the model ends an answer with the replies the person may want to tap,
 # one per line in <replies>…</replies>; the app shows them as buttons and a tap sends that text.
@@ -261,16 +270,5 @@ def check_stopped(when: str, restarted: bool = False) -> str:
     return f"Check stopped{': sha restarted' if restarted else ''}." + (f" Next: {when}." if when else "")
 
 
-CHECK_WHY = {
-    "model_down": "the model wasn't running",
-    "model_failed": "the model didn't load",
-    "too_long": "it didn't fit the model's window",
-    "step_limit": "it ran out of steps",
-    "tree_limit": "its sub-tasks used all its steps",
-    "no_report": "it didn't say what it found",
-}
-
-
-def check_failed(reason: str, again: bool) -> str:
-    why = CHECK_WHY.get(reason, "something went wrong on this computer")
+def check_failed(why: str, again: bool) -> str:
     return CHECK_FAILED.format(why=why) + (CHECK_AGAIN if again else "")

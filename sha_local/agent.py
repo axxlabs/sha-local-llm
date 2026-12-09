@@ -133,7 +133,6 @@ class Session:
 
 STOP_WORDS = {"stop", "cancel", "stop it", "stop that"}
 NEW_MESSAGE = "[New message from the user while you were working]\n{text}"
-UNSENT = "[sha: your reply above wasn't sent: the user wrote again. Reply to everything in one answer.]"
 PHOTO_ONLY = "(sent a photo)"
 
 
@@ -209,15 +208,20 @@ class OutOfSteps(Exception):
     """The tree's model calls are spent (SPEC §3.3.26-31)."""
 
 
-OUT_OF_STEPS = "ran out of steps"
-# Why an item didn't finish, as its parent reads it (`ChildResult.reason`)
-ITEM_FAILED = {
-    "step_limit": OUT_OF_STEPS,
-    "tree_limit": NO_STEPS,
-    "no_result": "no result",
-    "too_long": "too long for the model's window",
-    "error": "an error on the computer",
-}
+def why_ended(e: Exception) -> str:
+    """Why a run didn't complete (SPEC §3.3.1), as the text it keeps and says: a request, a scheduled run and a
+    sub-task alike."""
+    for kind, why in (
+        (ModelFailed, messages.MODEL_FAILED),  # before ModelUnavailable: it is one
+        (ModelUnavailable, messages.MODEL_DOWN),
+        (context.TooLong, messages.TOO_LONG),  # the window, not the model
+        (OutOfSteps, messages.TREE_LIMIT),
+    ):
+        if isinstance(e, kind):
+            log.error("run ended: %s: %s", why, e)
+            return why
+    logs.failed(log, "run failed")
+    return messages.FAILED
 
 
 @dataclass
@@ -561,7 +565,7 @@ class Agent:
             self.run_mark(account, n, None)
             # A check whose report was posted: only its follow-up was lost, and its schedule stays as it is
             check = e["run"].get("by") == "schedule" and not e["run"].get("posted")
-            said = self.check_stopped(account, n, True) if check else messages.RUN_LOST
+            said = self.check_stopped(account, n, True) if check else messages.not_done(messages.RESTARTED)
             await self.say_in(account, n, said)
         return len(left)
 
@@ -694,7 +698,7 @@ class Agent:
             raise
         try:
             try:
-                answer, text = await self.solve(
+                answer, text, why = await self.solve(
                     account, text, kind, topic, record, check if wake else None, steps, notes, runs
                 )
             except asyncio.CancelledError:
@@ -708,48 +712,31 @@ class Agent:
                 else:  # what it did before it stopped stays known (seen: a fact saved twice more)
                     context.record_turn(account, topic, text, messages.STOPPED, record, steps, notes)
                 raise
-            except ModelFailed as e:
-                log.error("model failed to load: %s", e)
-                answer, ended = messages.MODEL_FAILED, "model_failed"
-            except ModelUnavailable as e:
-                log.error("model unavailable: %s", e)
-                answer, ended = messages.MODEL_DOWN, "model_down"
-            except context.TooLong as e:  # the window, not the model: said as what it is (SPEC §3.3)
-                log.error("the prompt doesn't fit the model's window: %s", e)
-                answer, ended = messages.TOO_LONG, "too_long"
-            except Exception:
-                logs.failed(log, "task failed")
-                answer, ended = messages.FAILED, "failed"
-            else:
-                ended = (
-                    "step_limit"
-                    if answer.startswith(messages.TOO_MANY_STEPS)
-                    else "tree_limit"
-                    if answer.startswith(messages.TREE_LIMIT)
-                    else ""
-                )
-            # It didn't finish: the reason is `ended` (Stop raises CancelledError above)
-            why = {"ended": ended} if ended else {}
+            except Exception as e:
+                why = why_ended(e)
+            # It didn't complete (Stop raises CancelledError above): its reason is its answer, kept and said
+            if why:
+                answer = messages.not_done(why)
             state = runs[0].ctx.task if runs else None
             typed = state.secrets if state is not None else []
-            how = scopes.ERROR if ended else scopes.OK
+            how = scopes.ERROR if why else scopes.OK
             if not answer.strip() and not wake:
                 # After "✅ Save" there may be nothing to add; if they've heard nothing at all, say something
                 # (its ✓ lines are something).
                 answer = "" if self.session(account).sent > sent_before or record else "…"
             self.run_mark(account, topic, None)  # ended: before the answer, so no refresh can land after it
             asked = text
-            done = scopes.result(how, answer, ended, record, typed)
+            done = scopes.result(how, answer, why, record, typed)
             if wake:
                 if not check:  # the wakeup didn't end (the model down, an error): a check that didn't finish
-                    done = scopes.result(scopes.ERROR, "", ended or "no_report", record, typed)
+                    done = scopes.result(scopes.ERROR, "", why or messages.NO_REPORT, record, typed)
                     await self._post_check(account, topic, done, check, record)
                 return await self._followed(account, topic, answer, text, check, record, steps, notes, why), state
             if answer or record:
                 run = "" if quiet else TASK.get() or ""
                 await self.send(account, answer, run=run)
             answer = messages.split_replies(answer)[0]  # the buttons aren't part of what was said
-            account.transcript({"kind": "answer", "text": answer, **why})
+            account.transcript({"kind": "answer", "text": answer, **({"why": why} if why else {})})
             context.record_turn(account, topic, asked, answer, record, steps, notes)
             session = self.session(account)
             if topic and session.last_tokens and session.last_prompt:
@@ -762,7 +749,7 @@ class Agent:
             # asked at its end, so they cost only their own words (SPEC §3.2.36-38, §5.4, §7.4).
             prompt, self.session(account).last_prompt = self.session(account).last_prompt, None
             if answer and topic:
-                await self._topic(account, topic, answer, prompt, text, waits=not ended)
+                await self._topic(account, topic, answer, prompt, text, waits=not why)
             return done, state
         finally:
             self.run_mark(account, topic, None)  # whatever ended it
@@ -824,8 +811,9 @@ class Agent:
         steps: list[dict] | None = None,
         notes: list[str] | None = None,
         out: list[Run] | None = None,
-    ) -> tuple[str, str]:
-        """Returns the answer and everything the person said during the task.
+    ) -> tuple[str, str, str]:
+        """Returns the answer, everything the person said during the task, and why it didn't complete (its step
+        limit; "" when it completed).
         `kind`: request or scheduled; a scheduled run is quiet, and the person's messages wait for a run of their
         own (SPEC §3.3.20). It first runs its wakeup (`_wakeup`, `text` its brief), whose report is posted
         (`_post_check`), then reads the report with the topic's turns, for follow-up work. `kept`: filled with what it
@@ -925,9 +913,8 @@ class Agent:
                 account, topic, done, check if check is not None else {}, run.ctx.task.record, answered
             )
             if check is None or check["skip"]:
-                return "", text
+                return "", text, ""
 
-        unsent = False  # the model's last reply wasn't sent: the person wrote again (SPEC §3.3)
         for _ in range(self.config.max_model_calls):
             if ctx.task.budget.left <= 0:  # its sub-tasks spent what the tree had
                 break
@@ -940,9 +927,7 @@ class Agent:
                 )
             )
             for extra in extras:
-                said = NEW_MESSAGE.format(text=extra)
-                prompt.add({"role": "user", "content": f"{UNSENT}\n\n{said}" if unsent else said})
-                unsent = False
+                prompt.add({"role": "user", "content": NEW_MESSAGE.format(text=extra)})
                 addresses.remember(ctx.task.seen_urls, extra)
                 text = f"{text}\n\n{extra}"
                 take_photos(prompt.task[-1])
@@ -955,17 +940,11 @@ class Agent:
             self.session(account).last_task_len = len(msgs) - len(prompt.opening) + 1
             numbers = call_numbers(reply)  # `live` is the session here
             self.session(account).last_cache = {k: numbers[k] for k in ("cached", "new")}
-            if not reply.tool_calls:
+            if not reply.tool_calls:  # it completes (SPEC §3.3.3); a message that came meanwhile starts its own
                 answer = reply.content or ""
-                if not quiet and self.session(account).inbox:
-                    # They wrote after the model's last call: one more call, so the answer covers it too
-                    # (SPEC §3.3), rather than a separate request after this one.
-                    prompt.add({"role": "assistant", "content": answer})
-                    unsent = True
-                    continue
                 if await self._claim_check(run, answer):
                     continue
-                return answer, text
+                return answer, text, ""
             # Words with a tool call are said to the person, and the work goes on (2026-11-30): talking no longer
             # means ending the task, so the model has no reason to stop and announce a plan. Not in a wakeup.
             said = messages.split_replies(reply.content or "")[0].strip()
@@ -976,7 +955,7 @@ class Agent:
         spent = ctx.task.budget.left <= 0  # its sub-tasks used the tree's steps
         if not quiet and not spent and (noted := await self._notes(run, context.AT_LIMIT)):
             prompt.notes.append(noted)
-        return out_of_steps(ctx.task.record, spent), text
+        return "", text, messages.TREE_LIMIT if spent else messages.STEP_LIMIT
 
     def _spawn(
         self,
@@ -1315,14 +1294,13 @@ class Agent:
             for n, item in enumerate(items, 1):
                 await self.out.act_state(parent.account, line, messages.each_progress(n, of))
                 done = await self._item(parent, {"n": n, "of": of, "item": item[:120]}, item, instruction)
-                left = WROTE if done.outcome == scopes.STOPPED else NO_STEPS if done.reason == "tree_limit" else ""
+                left = WROTE if done.outcome == scopes.STOPPED else NO_STEPS if parent.ctx.task.budget.left <= 0 else ""
                 if left:  # the rest don't start: the parent reads the message, or ends, next
                     parent.line_end = messages.each_stopped(n - 1, of)
                     out.append(ITEMS_LEFT.format(n=n, of=of, why=left))
                     return ToolResult("\n\n".join(out), error=n == 1)
                 failed += not done.ok
-                why = ITEM_FAILED.get(done.reason, done.reason)
-                out.append(f"{n}. {item}\n{done.text if done.ok else 'failed: ' + why}")
+                out.append(f"{n}. {item}\n{done.text if done.ok else 'failed: ' + done.reason}")
         except BaseException:  # Stop, or the model down: the line says where it ended
             parent.line = ""
             with contextlib.suppress(Exception):
@@ -1357,11 +1335,11 @@ class Agent:
         await self._bar(parent)  # the bar shows no sub-task running
         if done.ok:  # a cut one keeps its own handle: what a later cut of the prompt names reads it whole
             return ToolResult(done.text, handle=handle)
-        left = WROTE if done.outcome == scopes.STOPPED else NO_STEPS if done.reason == "tree_limit" else ""
+        left = WROTE if done.outcome == scopes.STOPPED else NO_STEPS if parent.ctx.task.budget.left <= 0 else ""
         if left:  # the parent reads the message, or ends, next
             parent.line_end = messages.DELEGATE_STOPPED
             return ToolResult(SUB_LEFT.format(why=left), error=True)
-        return ToolResult("failed: " + ITEM_FAILED.get(done.reason, done.reason), error=True)
+        return ToolResult("failed: " + done.reason, error=True)
 
     def _sub(self, parent: Run, sub: dict | None) -> None:
         """The sub-tasks a topic's run has started, on its run state (SPEC §3.3): set by its own calls only."""
@@ -1406,7 +1384,7 @@ class Agent:
         skip = not (done.ok and how)
         check.update(posted=True, skip=skip, shown=report if show == "report" else "", record_at=len(record))
         if not done.ok:
-            check["ended"] = done.reason or "error"  # on record, said or not
+            check["why"] = done.reason  # on record, said or not
         if text:
             await self.send(account, text)
         if not skip:
@@ -1426,16 +1404,18 @@ class Agent:
         record: list[str],
         steps: list[dict],
         notes: list[str],
-        why: dict,
+        why: str,
     ) -> scopes.ChildResult:
         """A scheduled run's end (SPEC §4.1). Its report is posted already; its own words show as a second message
-        and a turn of their own, unless it replied NONE or didn't finish (then in the transcript only)."""
-        why = why or ({"ended": check["ended"]} if check.get("ended") else {})
+        and a turn of their own, unless it replied NONE. A wakeup that didn't finish was said by its check
+        (`_post_check`): then nothing more shows; a follow-up that didn't complete says why (`answer`)."""
+        why = why or check.get("why", "")
         own = record[check.get("record_at", len(record)) :]
         said = messages.split_replies(answer)[0].strip()
-        if why or check.get("skip") or said.strip(" .*").upper() == NONE:
+        if check.get("skip") or said.strip(" .*").upper() == NONE:
             said = ""
-        account.transcript({"kind": "answer", "text": said, "job": "wake", **({} if said else {"quiet": True}), **why})
+        kept = {"why": why} if why else {}
+        account.transcript({"kind": "answer", "text": said, "job": "wake", **({} if said else {"quiet": True}), **kept})
         if said:
             await self.send(account, answer)
         if said or own:
@@ -1448,7 +1428,7 @@ class Agent:
             window = await self.llm.context_tokens(self.config.context_tokens)
             topics.set_prompt(account, topic, parts, window, session.last_cache)
             await self._topic(account, topic, told, prompt, asked, waits=False)
-        return scopes.result(scopes.ERROR if why else scopes.OK, said, why.get("ended", ""), record)
+        return scopes.result(scopes.ERROR if why else scopes.OK, said, why, record)
 
     async def _item(self, parent: Run, sub: dict, item: str, instruction: str) -> scopes.ChildResult:
         """One item of a `for_each`: a sub-task (`_child`) given the instruction and the item, with an item's step
@@ -1510,10 +1490,10 @@ class Agent:
                 reports = reply.tool_calls and all(c.name == background.REPORT for c in reply.tool_calls)
                 if last and reply.calls and not (wakeup and reports and not reply.unparsed_call):
                     # it still calls a tool: no answer (seen with "none": the call as text)
-                    return done(scopes.ERROR, reason="step_limit")
+                    return done(scopes.ERROR, reason=messages.STEP_LIMIT)
                 if not reply.tool_calls and wakeup:  # words are no report
                     if asked or last:
-                        return done(scopes.ERROR, reason="no_report")
+                        return done(scopes.ERROR, reason=messages.NO_REPORT)
                     asked = True
                     await run.record({"kind": "check", "name": "report"})
                     prompt.add({"role": "assistant", "content": reply.content or ""})
@@ -1522,7 +1502,7 @@ class Agent:
                 if not reply.tool_calls:
                     text = messages.split_replies(reply.content or "")[0].strip()
                     if not text:
-                        return done(scopes.ERROR, reason="step_limit" if last else "no_result")
+                        return done(scopes.ERROR, reason=messages.STEP_LIMIT if last else messages.NO_RESULT)
                     if not last and await self._claim_check(run, text):
                         continue
                     whole, _ = done(scopes.OK, text)
@@ -1540,19 +1520,14 @@ class Agent:
                         continue
                     return done(scopes.OK, task.report["message"], report=task.report)
                 if last:  # its last call, a report that was refused
-                    return done(scopes.ERROR, reason="step_limit")
+                    return done(scopes.ERROR, reason=messages.STEP_LIMIT)
         except Interrupted:
-            return done(scopes.STOPPED, reason="message")
-        except OutOfSteps:
-            return done(scopes.ERROR, reason="tree_limit")
-        except context.TooLong:
-            return done(scopes.ERROR, reason="too_long")
-        except (ModelUnavailable, asyncio.CancelledError):
-            raise  # the model is down, or the person pressed Stop: the whole request ends
-        except Exception:
-            logs.failed(log, "a sub-task failed")
-            return done(scopes.ERROR, reason="error")
-        return done(scopes.ERROR, reason="step_limit")
+            return done(scopes.STOPPED, reason=WROTE)
+        except ModelUnavailable:
+            raise  # the model is down: the whole request ends
+        except Exception as e:
+            return done(scopes.ERROR, reason=why_ended(e))
+        return done(scopes.ERROR, reason=messages.STEP_LIMIT)
 
 
 def turn_step(entry: dict) -> dict | None:
@@ -1589,14 +1564,6 @@ def after_task(prompt: list[dict], answer: str, question: str) -> list[dict]:
     """A question asked at the end of the task's own last request (its title, a summary): the model server's
     cached prompt still matches, so it costs only the new words (SPEC §3.2.36-38)."""
     return [*prompt, {"role": "assistant", "content": answer}, {"role": "user", "content": question}]
-
-
-def out_of_steps(record: list[str], tree: bool = False) -> str:
-    """The answer when the step limit ends a task (SPEC §3.3), never the model's last words (seen: "Let me take a
-    fresh snapshot to see the current state." sent as the answer). What it did shows above it, as its ✓ lines.
-    `tree`: its sub-tasks used the tree's steps (`tree_limit`)."""
-    said = messages.TREE_LIMIT if tree else messages.TOO_MANY_STEPS
-    return said if record else f"{said} Nothing was changed."
 
 
 MAX_ACTION_LINE = 200

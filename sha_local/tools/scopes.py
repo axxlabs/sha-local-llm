@@ -289,9 +289,9 @@ OK, ERROR, STOPPED = "ok", "error", "stopped"
 
 @dataclass(frozen=True)
 class ChildResult:
-    """What every child gives back to whoever started it. `outcome`: ok; error (it didn't finish: `reason` says
-    why); stopped (Stop, or the person wrote: `reason` "message"). `text`: its answer or message, safe to put in a
-    prompt. `changed`: its record. `report`: a wakeup's `report` call, its texts as safe as `text`."""
+    """What every child gives back to whoever started it. `outcome`: ok; error (it didn't finish); stopped (the
+    person wrote). `reason`: why it didn't finish, as text (SPEC §3.3.1). `text`: its answer or message, safe to
+    put in a prompt. `changed`: its record. `report`: a wakeup's `report` call, its texts as safe as `text`."""
 
     outcome: str
     text: str = ""
