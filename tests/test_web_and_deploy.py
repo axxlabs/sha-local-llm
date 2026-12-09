@@ -279,7 +279,7 @@ def test_every_model_has_a_preset_and_files_and_the_server_gets_every_preset(tmp
     config = Config(gateway_url="wss://g.example/v1/tunnel", gateway_pin="x", models_dir=tmp_path)
     big = cli.render_models_ini(config)  # no files here: every preset all the same
     assert "fit = on" in big  # the shared settings stay
-    order = ["[qwen4-35b]", "[bonsai-2.5-27b-ptq1]", "[qwen3.5-4b]"]
+    order = ["[qwen4-35b]", "[bonsai-2.5-27b-ptq1]", "[bonsai-2-9b-ptq1]"]
     assert [big.index(x) for x in order] == sorted(big.index(x) for x in order) and "reasoning-budget = 1024" in big
     assert "load-on-startup" not in big  # the agent loads the household's preset (SPEC §3.2)
     for model in models.MODEL_FILES:
@@ -299,10 +299,10 @@ def test_every_model_has_a_preset_and_files_and_the_server_gets_every_preset(tmp
             assert made[model]["cache-ram"] == str(want) and 2048 <= want <= 16384
     # Most capable first, as the app lists; preflight and init pick the 4B on every card, the rest are offered.
     assert set(models.MODEL_NEEDS) == set(MODELS)
-    assert tuple(MODELS) == ("qwen4-35b", "bonsai-2.5-27b-ptq1", "qwen3.5-4b")
-    assert models.TIERS == ("qwen3.5-4b",)
+    assert tuple(MODELS) == ("qwen4-35b", "bonsai-2.5-27b-ptq1", "bonsai-2-9b-ptq1")
+    assert models.TIERS == ("bonsai-2-9b-ptq1",)
     for vram, ram in ((16303, 125), (12282, 15), (8188, 15), (8188, 8)):
-        assert cli.pick_model(vram, ram) == "qwen3.5-4b"
+        assert cli.pick_model(vram, ram) == "bonsai-2-9b-ptq1"
     assert cli.pick_model(4096, 8) is None
     bonsai = dict(made["bonsai-2.5-27b-ptq1"])  # the settings it was seen to run with; cache-ram is the machine's
     assert bonsai.pop("cache-ram") and bonsai == {
@@ -324,28 +324,30 @@ def test_every_model_has_a_preset_and_files_and_the_server_gets_every_preset(tmp
         "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
         "e287342d92332fa3577ed1d42e921dac9370c08da58ba9337fa450f6cc76cfd7",
     ]
-    small = dict(made["qwen3.5-4b"])  # as the staging trial loaded it; `fit` decides what stays on the card
+    small = dict(made["bonsai-2-9b-ptq1"])  # `fit` decides what stays on the card
     assert small.pop("cache-ram") and small == {
-        "model": "/models/Qwen3.5-4B-Q4_K_M.gguf",
-        "mmproj": "/models/Qwen3.5-4B-mmproj-F16.gguf",
+        "model": "/models/Ternary-Bonsai-2-9B-PTQ1_0.gguf",
+        "mmproj": "/models/Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf",
         "c": "65536",
         "parallel": "1",
-        "cache-type-k": "q8_0",
-        "cache-type-v": "q8_0",
+        "cache-type-k": "q4_0",
+        "cache-type-v": "q4_0",
+        "fit-target": "3072",
         "reasoning-budget": "1024",
     }
-    assert models.MODEL_NEEDS["qwen3.5-4b"] == models.Needs(8, 8, 4)
-    pinned = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/"
-    assert list(models.MODEL_FILES["qwen3.5-4b"].values()) == [
-        pinned + "Qwen3.5-4B-Q4_K_M.gguf",
-        pinned + "mmproj-F16.gguf",
+    assert models.MODEL_NEEDS["bonsai-2-9b-ptq1"] == models.Needs(8, 8, 3)
+    pinned = (
+        "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/82265ccc78ddaac4700286a35e9badcc32376dd9/"
+    )
+    assert list(models.MODEL_FILES["bonsai-2-9b-ptq1"].values()) == [
+        pinned + "Ternary-Bonsai-2-9B-PTQ1_0.gguf",
+        pinned + "Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf",
     ]
-    assert [models.FILE_SHA256[n] for n in models.MODEL_FILES["qwen3.5-4b"]] == [
-        "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
-        "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
+    assert [models.FILE_SHA256[n] for n in models.MODEL_FILES["bonsai-2-9b-ptq1"]] == [
+        "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b",
+        "e0cb6f6988cea323ef798cd77d019bbb819af75582f034eaab0e7232314953db",
     ]
-    assert models.model_size("qwen3.5-4b") == 2_740_937_888 + 672_423_616
-    assert "fit-target" not in str(dict(made["qwen3.5-4b"]))  # the server's own
+    assert models.model_size("bonsai-2-9b-ptq1") == 1_997_486_976 + 624_229_664
     qwen4 = made["qwen4-35b-128k"]  # Qwen4 (llama.cpp #33871): flash attention off, so an f16 KV cache
     assert qwen4["flash-attn"] == "off" and qwen4["cache-type-k"] == qwen4["cache-type-v"] == "f16"
     assert models.MODEL_NEEDS["qwen4-35b"] == models.Needs(16, 16, 26)
@@ -414,9 +416,9 @@ def test_every_preset_is_there_at_each_context_with_one_slot(tmp_path, monkeypat
             assert preset["c"] == str(tokens) and preset["parallel"] == "1" and "offload" not in str(dict(preset))
             same = {k: v for k, v in preset.items() if k not in ("c", "load-on-startup")}
             assert same == {k: v for k, v in made[model].items() if k not in ("c", "load-on-startup")}
-    small = made["qwen3.5-4b-128k"]  # Qwen3.5 4B at 128k: the same settings, one slot
+    small = made["bonsai-2-9b-ptq1-128k"]  # Bonsai 2 9B at 128k: the same settings, one slot
     assert (
-        small["c"] == "131072" and small["parallel"] == "1" and small["cache-type-k"] == small["cache-type-v"] == "q8_0"
+        small["c"] == "131072" and small["parallel"] == "1" and small["cache-type-k"] == small["cache-type-v"] == "q4_0"
     )
     bonsai = made["bonsai-2.5-27b-ptq1-128k"]  # a 4-bit KV cache, K and V the same: a pair the build compiles
     assert bonsai["cache-type-k"] == bonsai["cache-type-v"] == "q4_0" and bonsai["fit-target"] == "3072"
@@ -461,8 +463,10 @@ def test_models_download_gets_the_named_models_files(tmp_path, monkeypatch, caps
     got.clear()
     cli.cmd_models(SimpleNamespace(action="download", model=None))  # the default model's
     out = capsys.readouterr().out
-    assert got == ["Qwen3.5-4B-Q4_K_M.gguf", "mmproj-F16.gguf"] and "sha install" not in out
-    assert models.files_ready(config.models_dir, "qwen3.5-4b")
+    assert (
+        got == ["Ternary-Bonsai-2-9B-PTQ1_0.gguf", "Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf"] and "sha install" not in out
+    )
+    assert models.files_ready(config.models_dir, "bonsai-2-9b-ptq1")
     got.clear()
     cli.cmd_models(SimpleNamespace(action="download", model=None))  # here already: nothing fetched
     assert got == [] and capsys.readouterr().out.count("have ") == 2
@@ -550,7 +554,7 @@ def test_the_model_runs_on_the_gpu_or_the_cpu(tmp_path, monkeypatch):
         language="en-GB",
         models_dir=tmp_path,
         device="cpu",
-        model="qwen3.5-4b",
+        model="bonsai-2-9b-ptq1",
         settings=settings_toml(),
     )
     path = tmp_path / "config.toml"
@@ -741,7 +745,12 @@ def test_each_model_server_gets_only_its_presets(tmp_path, monkeypatch):
         ini.read_string(text.split("\n", 1)[1])
         assert ini["*"]["fit"] == "on" and ini["*"]["jinja"] == "true"
         made[path] = set(ini.sections()) - {"*"}
-    assert made[cli.MODELS_INI] == {"bonsai-2.5-27b-ptq1", "bonsai-2.5-27b-ptq1-128k", "qwen3.5-4b", "qwen3.5-4b-128k"}
+    assert made[cli.MODELS_INI] == {
+        "bonsai-2.5-27b-ptq1",
+        "bonsai-2.5-27b-ptq1-128k",
+        "bonsai-2-9b-ptq1",
+        "bonsai-2-9b-ptq1-128k",
+    }
     assert made[cli.MODELS_UPSTREAM_INI] == {"qwen4-35b", "qwen4-35b-128k"}
     upstream = inis[cli.MODELS_UPSTREAM_INI]
     assert "; Qwen4 35B-A3B" in upstream and "; Qwen4 35B-A3B" not in inis[cli.MODELS_INI]  # its notes go with it

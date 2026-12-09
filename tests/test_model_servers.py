@@ -15,7 +15,7 @@ from sha_local.models import FILE, ModelChoice
 from sha_local.vault import Vault
 
 A, B = "http://sha-llm:8081/v1", "http://sha-llm-upstream:8081/v1"
-ON_A = ["bonsai-2.5-27b-ptq1", "bonsai-2.5-27b-ptq1-128k", "qwen3.5-4b", "qwen3.5-4b-128k"]
+ON_A = ["bonsai-2.5-27b-ptq1", "bonsai-2.5-27b-ptq1-128k", "bonsai-2-9b-ptq1", "bonsai-2-9b-ptq1-128k"]
 ON_B = ["qwen4-35b", "qwen4-35b-128k"]
 
 
@@ -26,7 +26,7 @@ class Servers:
     def __init__(self, loaded: str | None = None, loads: dict | None = None) -> None:
         self.urls = (A, B)
         self.where: dict[str, str] = {}
-        self.model, self.preset, self.client = "qwen3.5-4b", None, self
+        self.model, self.preset, self.client = "bonsai-2-9b-ptq1", None, self
         self.lock = asyncio.Lock()
         self.state = {A: {i: {"value": "unloaded"} for i in ON_A}, B: {i: {"value": "unloaded"} for i in ON_B}}
         if loaded:
@@ -74,18 +74,18 @@ class Servers:
 
 def choice_on(tmp_path, monkeypatch, servers: Servers) -> ModelChoice:
     monkeypatch.setattr(models, "LOAD_POLL", 0.001)
-    return ModelChoice(Vault(tmp_path / "data", os.urandom(32)), tmp_path / "data", servers, "qwen3.5-4b")
+    return ModelChoice(Vault(tmp_path / "data", os.urandom(32)), tmp_path / "data", servers, "bonsai-2-9b-ptq1")
 
 
 async def test_the_listings_merge_and_each_request_goes_to_the_server_of_its_preset(tmp_path, monkeypatch):
-    servers = Servers("qwen3.5-4b")
+    servers = Servers("bonsai-2-9b-ptq1")
     choice = choice_on(tmp_path, monkeypatch, servers)
     assert await choice.available() == {*ON_A, *ON_B}
     assert servers.where == {**dict.fromkeys(ON_A, A), **dict.fromkeys(ON_B, B)}
     ready = {c["id"]: c["ready"] for c in (await choice.listing())["choices"]}
-    assert ready == {"qwen4-35b": True, "bonsai-2.5-27b-ptq1": True, "qwen3.5-4b": True}
+    assert ready == {"qwen4-35b": True, "bonsai-2.5-27b-ptq1": True, "bonsai-2-9b-ptq1": True}
 
-    llm = LLM(A, "qwen3.5-4b", upstream=B)  # the real client: the server that lists the preset, else the first
+    llm = LLM(A, "bonsai-2-9b-ptq1", upstream=B)  # the real client: the server that lists the preset, else the first
     assert llm.urls == [A, B] and llm.url == A and LLM(A, "m").urls == [A]
     llm.where = dict(servers.where)
     assert llm.url == A
@@ -97,41 +97,41 @@ async def test_the_listings_merge_and_each_request_goes_to_the_server_of_its_pre
 
 
 async def test_the_other_servers_model_is_unloaded_before_a_load(tmp_path, monkeypatch):
-    servers = Servers("qwen3.5-4b")
+    servers = Servers("bonsai-2-9b-ptq1")
     choice = choice_on(tmp_path, monkeypatch, servers)
     assert await choice.trial("qwen4-35b") == "loaded"
-    assert servers.calls == [("A", "unload", "qwen3.5-4b"), ("B", "load", "qwen4-35b")]
+    assert servers.calls == [("A", "unload", "bonsai-2-9b-ptq1"), ("B", "load", "qwen4-35b")]
     assert choice.current == "qwen4-35b" and servers.where[servers.served] == B
     servers.calls.clear()
     assert await choice.trial("bonsai-2.5-27b-ptq1") == "loaded"
     assert servers.calls == [("B", "unload", "qwen4-35b"), ("A", "load", "bonsai-2.5-27b-ptq1")]
     servers.calls.clear()
-    assert await choice.trial("qwen3.5-4b") == "loaded"  # the same server: it swaps on its own
-    assert servers.calls == [("A", "load", "qwen3.5-4b")]
+    assert await choice.trial("bonsai-2-9b-ptq1") == "loaded"  # the same server: it swaps on its own
+    assert servers.calls == [("A", "load", "bonsai-2-9b-ptq1")]
     assert servers.two_held == []
 
 
 async def test_a_failed_load_on_one_server_goes_back_to_the_model_on_the_other(tmp_path, monkeypatch):
-    servers = Servers("qwen3.5-4b", {"qwen4-35b": "fail"})
+    servers = Servers("bonsai-2-9b-ptq1", {"qwen4-35b": "fail"})
     choice = choice_on(tmp_path, monkeypatch, servers)
     assert await choice.trial("qwen4-35b") == "failed"
     assert servers.calls == [
-        ("A", "unload", "qwen3.5-4b"),
+        ("A", "unload", "bonsai-2-9b-ptq1"),
         ("B", "load", "qwen4-35b"),
         ("B", "unload", "qwen4-35b"),
-        ("A", "load", "qwen3.5-4b"),
+        ("A", "load", "bonsai-2-9b-ptq1"),
     ]
-    assert choice.current == "qwen3.5-4b" and servers.state[A]["qwen3.5-4b"] == {"value": "loaded"}
-    assert choice.notice == {"model": "qwen4-35b", "back": "qwen3.5-4b"} and servers.two_held == []
+    assert choice.current == "bonsai-2-9b-ptq1" and servers.state[A]["bonsai-2-9b-ptq1"] == {"value": "loaded"}
+    assert choice.notice == {"model": "qwen4-35b", "back": "bonsai-2-9b-ptq1"} and servers.two_held == []
 
 
 async def test_a_server_that_does_not_answer_makes_its_presets_not_ready(tmp_path, monkeypatch):
-    servers = Servers("qwen3.5-4b")
+    servers = Servers("bonsai-2-9b-ptq1")
     servers.down.add(B)
     choice = choice_on(tmp_path, monkeypatch, servers)
     assert await choice.available() == set(ON_A)
     ready = {c["id"]: c["ready"] for c in (await choice.listing())["choices"]}
-    assert ready == {"qwen4-35b": False, "bonsai-2.5-27b-ptq1": True, "qwen3.5-4b": True}
+    assert ready == {"qwen4-35b": False, "bonsai-2.5-27b-ptq1": True, "bonsai-2-9b-ptq1": True}
     assert not await choice.choosable("qwen4-35b") and await choice.load("qwen4-35b") == "failed"
     assert await choice.trial("bonsai-2.5-27b-ptq1") == "loaded"  # the other server still serves its own
     assert servers.calls == [("A", "load", "bonsai-2.5-27b-ptq1")]
@@ -141,7 +141,7 @@ async def test_a_server_that_does_not_answer_makes_its_presets_not_ready(tmp_pat
 
 
 async def test_a_context_change_stays_on_one_server(tmp_path, monkeypatch):
-    servers = Servers("qwen3.5-4b")
+    servers = Servers("bonsai-2-9b-ptq1")
     choice = choice_on(tmp_path, monkeypatch, servers)
     assert await choice.trial("qwen4-35b") == "loaded"
     servers.calls.clear()
@@ -155,17 +155,17 @@ async def test_start_loads_a_saved_choice_on_its_server(tmp_path, monkeypatch):
     servers = Servers()  # nothing loaded
     choice = choice_on(tmp_path, monkeypatch, servers)
     choice.vault.write_json(choice.path, {"model": "qwen4-35b", "context": "128k"})
-    again = ModelChoice(choice.vault, tmp_path / "data", servers, "qwen3.5-4b")
+    again = ModelChoice(choice.vault, tmp_path / "data", servers, "bonsai-2-9b-ptq1")
     await again.start()
     assert servers.calls == [("B", "load", "qwen4-35b-128k")] and servers.served == "qwen4-35b-128k"
     assert servers.where[servers.served] == B
 
     servers = Servers(loads={"qwen4-35b-128k": "fail"})  # it doesn't load: the default, on the other server
-    failing = ModelChoice(choice.vault, tmp_path / "data", servers, "qwen3.5-4b")
+    failing = ModelChoice(choice.vault, tmp_path / "data", servers, "bonsai-2-9b-ptq1")
     await failing.start()
     assert servers.calls == [
         ("B", "load", "qwen4-35b-128k"),
         ("B", "unload", "qwen4-35b-128k"),
-        ("A", "load", "qwen3.5-4b"),
+        ("A", "load", "bonsai-2-9b-ptq1"),
     ]
-    assert failing.current == "qwen3.5-4b" and not (tmp_path / "data" / FILE).exists() and servers.two_held == []
+    assert failing.current == "bonsai-2-9b-ptq1" and not (tmp_path / "data" / FILE).exists() and servers.two_held == []

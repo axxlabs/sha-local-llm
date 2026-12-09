@@ -86,14 +86,14 @@ async def test_a_download_resumes_from_its_part_file_and_is_checked(tmp_path, sm
     server = Server()
     d = make(tmp_path, server)
     m = tmp_path / "models"
-    big, vision = models.MODEL_FILES["qwen3.5-4b"]
+    big, vision = models.MODEL_FILES["bonsai-2-9b-ptq1"]
     (m / f"{big}.part").write_bytes(body(big)[:400])  # left from before
-    assert await d.start("qwen3.5-4b") is None
+    assert await d.start("bonsai-2-9b-ptq1") is None
     assert d.status()["total"] == 2 * SIZE and d.status()["done"] == 400
     await finish(d)
     assert server.asked == [(big, "bytes=400-"), (vision, "")]
     assert (m / big).read_bytes() == body(big) and not (m / f"{big}.part").exists()
-    assert models.files_ready(m, "qwen3.5-4b") and d.status() is None
+    assert models.files_ready(m, "bonsai-2-9b-ptq1") and d.status() is None
     assert not (tmp_path / "data" / downloads.FILE).exists()
     assert "checking" in [s and s["state"] for s in d.sent] and d.sent[-1] is None  # done: ready, no state
 
@@ -101,19 +101,19 @@ async def test_a_download_resumes_from_its_part_file_and_is_checked(tmp_path, sm
 async def test_a_server_ignoring_the_range_starts_the_file_again(tmp_path, small):
     server = Server(ranges=False)
     d = make(tmp_path, server)
-    big, _ = models.MODEL_FILES["qwen3.5-4b"]
+    big, _ = models.MODEL_FILES["bonsai-2-9b-ptq1"]
     (tmp_path / "models" / f"{big}.part").write_bytes(body(big)[:400])
-    await d.start("qwen3.5-4b")
+    await d.start("bonsai-2-9b-ptq1")
     await finish(d)
     assert (tmp_path / "models" / big).read_bytes() == body(big)
 
 
 async def test_a_file_that_isnt_the_releases_is_deleted(tmp_path, small):
-    big, _ = models.MODEL_FILES["qwen3.5-4b"]
+    big, _ = models.MODEL_FILES["bonsai-2-9b-ptq1"]
     d = make(tmp_path, Server(wrong={big}))
-    await d.start("qwen3.5-4b")
+    await d.start("bonsai-2-9b-ptq1")
     await finish(d)
-    assert d.status() == {"model": "qwen3.5-4b", "done": SIZE, "total": 2 * SIZE, "state": "error",
+    assert d.status() == {"model": "bonsai-2-9b-ptq1", "done": SIZE, "total": 2 * SIZE, "state": "error",
                           "code": "bad_file"}  # fmt: skip
     assert not any((tmp_path / "models").glob("*.gguf*"))
 
@@ -135,14 +135,14 @@ async def test_one_download_at_a_time_and_cancel_deletes_it(tmp_path, small):
     server.hold = asyncio.Event()
     d = make(tmp_path, server)
     m = tmp_path / "models"
-    big, _ = models.MODEL_FILES["qwen3.5-4b"]
-    assert await d.start("qwen3.5-4b") is None
+    big, _ = models.MODEL_FILES["bonsai-2-9b-ptq1"]
+    assert await d.start("bonsai-2-9b-ptq1") is None
     while d.status()["done"] < 100:  # mid-file
         await asyncio.sleep(0.005)
     assert await d.start("qwen4-35b") == "download_busy"
-    assert await d.start("qwen3.5-4b") is None  # the same one: nothing new
+    assert await d.start("bonsai-2-9b-ptq1") is None  # the same one: nothing new
     assert (tmp_path / "data" / downloads.FILE).exists()
-    assert await d.cancel() == "qwen3.5-4b"
+    assert await d.cancel() == "bonsai-2-9b-ptq1"
     assert not (m / f"{big}.part").exists() and not (tmp_path / "data" / downloads.FILE).exists()
     assert d.status() is None and d.sent[-1] is None
     assert await d.cancel() is None
@@ -152,7 +152,7 @@ async def test_another_download_holding_the_folder_is_busy(tmp_path, small):
     (tmp_path / "models").mkdir()
     held = downloads.lock(tmp_path / "models")  # `sha models download` running
     d = make(tmp_path, Server())
-    await d.start("qwen3.5-4b")
+    await d.start("bonsai-2-9b-ptq1")
     await finish(d)
     held.close()
     assert d.status()["code"] == "download_busy"
@@ -164,8 +164,8 @@ async def test_a_restart_resumes_the_download(tmp_path, small):
     vault = Vault(tmp_path / "data", os.urandom(32))
     d = make(tmp_path, server, vault=vault)
     m = tmp_path / "models"
-    big, _ = models.MODEL_FILES["qwen3.5-4b"]
-    await d.start("qwen3.5-4b")
+    big, _ = models.MODEL_FILES["bonsai-2-9b-ptq1"]
+    await d.start("bonsai-2-9b-ptq1")
     while d.status()["done"] < 100:  # mid-file
         await asyncio.sleep(0.005)
     d.task.cancel()  # the agent stops: the part file and the state stay
@@ -175,10 +175,10 @@ async def test_a_restart_resumes_the_download(tmp_path, small):
 
     server.hold = None
     again = make(tmp_path, server, vault=vault)
-    assert again.status()["model"] == "qwen3.5-4b"
+    assert again.status()["model"] == "bonsai-2-9b-ptq1"
     again.resume()
     await finish(again)
-    assert (big, "bytes=100-") in server.asked and models.files_ready(m, "qwen3.5-4b")
+    assert (big, "bytes=100-") in server.asked and models.files_ready(m, "bonsai-2-9b-ptq1")
 
 
 async def test_a_vision_file_already_here_is_kept(tmp_path, small):
@@ -209,7 +209,7 @@ async def test_a_failing_host_is_tried_again_then_fails(tmp_path, small):
     server = Server()
     server.fail = 2
     d = make(tmp_path, server)
-    await d.start("qwen3.5-4b")
+    await d.start("bonsai-2-9b-ptq1")
     await finish(d)
     assert d.status() is None  # two failures, then it went on
     server.fail = 100
@@ -222,11 +222,11 @@ async def test_a_failing_host_is_tried_again_then_fails(tmp_path, small):
 async def test_files_put_here_by_hand_are_checked_at_start(tmp_path, small):
     d = make(tmp_path, Server())
     m = tmp_path / "models"
-    for name in models.MODEL_FILES["qwen3.5-4b"]:
+    for name in models.MODEL_FILES["bonsai-2-9b-ptq1"]:
         (m / name).write_bytes(body(name))
     (m / next(iter(models.MODEL_FILES["qwen4-35b"]))).write_bytes(b"not it")
-    assert not models.files_ready(m, "qwen3.5-4b")
+    assert not models.files_ready(m, "bonsai-2-9b-ptq1")
     d.resume()
     await d.checking
-    assert models.files_ready(m, "qwen3.5-4b") and not models.files_ready(m, "qwen4-35b")
+    assert models.files_ready(m, "bonsai-2-9b-ptq1") and not models.files_ready(m, "qwen4-35b")
     assert d.sent == [None] and not d.running()

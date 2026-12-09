@@ -41,15 +41,15 @@ QWEN4_PARTS = tuple(f"Qwen4-35B-A3B-UD-IQ2_XXS-{i:05d}-of-00002.gguf" for i in (
 BONSAI25 = (
     "https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/28a7093cc25bc151cc2b284c5570f12ce343fdcf"
 )
-QWEN35 = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523"
+BONSAI2 = "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/82265ccc78ddaac4700286a35e9badcc32376dd9"
 FILE_SHA256 = {
     "Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf": "a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b",
     "Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
     "Qwen4-35B-A3B-mmproj-F16.gguf": "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6",
     "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
     "Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf": "e287342d92332fa3577ed1d42e921dac9370c08da58ba9337fa450f6cc76cfd7",
-    "Qwen3.5-4B-Q4_K_M.gguf": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
-    "Qwen3.5-4B-mmproj-F16.gguf": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
+    "Ternary-Bonsai-2-9B-PTQ1_0.gguf": "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b",
+    "Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf": "e0cb6f6988cea323ef798cd77d019bbb819af75582f034eaab0e7232314953db",
 }
 FILE_SIZE = {  # bytes, at the same revisions: progress, and the disk check before a download
     "Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf": 11_876_524_128,
@@ -57,8 +57,8 @@ FILE_SIZE = {  # bytes, at the same revisions: progress, and the disk check befo
     "Qwen4-35B-A3B-mmproj-F16.gguf": 899_283_200,
     "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": 5_993_834_848,
     "Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf": 931_145_856,
-    "Qwen3.5-4B-Q4_K_M.gguf": 2_740_937_888,
-    "Qwen3.5-4B-mmproj-F16.gguf": 672_423_616,
+    "Ternary-Bonsai-2-9B-PTQ1_0.gguf": 1_997_486_976,
+    "Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf": 624_229_664,
 }
 MODEL_FILES = {  # per model (the ids of MODELS): the model, then its vision projector (SPEC §3.2)
     "qwen4-35b": {  # a split file: llama.cpp reads the second part (the n-gram table) from beside the first
@@ -69,9 +69,9 @@ MODEL_FILES = {  # per model (the ids of MODELS): the model, then its vision pro
         "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": f"{BONSAI25}/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
         "Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf": f"{BONSAI25}/Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf",
     },
-    "qwen3.5-4b": {
-        "Qwen3.5-4B-Q4_K_M.gguf": f"{QWEN35}/Qwen3.5-4B-Q4_K_M.gguf",
-        "Qwen3.5-4B-mmproj-F16.gguf": f"{QWEN35}/mmproj-F16.gguf",
+    "bonsai-2-9b-ptq1": {  # ternary weights, as the 27B
+        "Ternary-Bonsai-2-9B-PTQ1_0.gguf": f"{BONSAI2}/Ternary-Bonsai-2-9B-PTQ1_0.gguf",
+        "Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf": f"{BONSAI2}/Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf",
     },
 }
 
@@ -92,12 +92,12 @@ MODEL_NEEDS = {
     # Fast all on the card: 9.95 GB once loaded, 12.3 GB at most while decoding (measured on a 16 GB card, 64k
     # context, 8-bit KV); `fit` leaves what a smaller card doesn't hold in RAM.
     "bonsai-2.5-27b-ptq1": Needs(12, 16, 8),
-    # All on an 8 GB card at 128k (`llama-fit-params`: 7.2 GB with the vision file and fit-target); RAM for the
-    # system, the server and the smallest prompt cache.
-    "qwen3.5-4b": Needs(8, 8, 4),
+    # All on an 8 GB card at 128k with the 4-bit KV cache (`llama-fit-params`, estimated for an 8 GB card); RAM for
+    # the system, the server and the smallest prompt cache.
+    "bonsai-2-9b-ptq1": Needs(8, 8, 3),
 }
 # What preflight and init pick: the first that fits. The others are offered in the app.
-TIERS = ("qwen3.5-4b",)
+TIERS = ("bonsai-2-9b-ptq1",)
 
 
 def fits(model: str, vram: int, ram: int) -> tuple[bool, bool]:
@@ -225,8 +225,8 @@ MODELS: dict[str, Model] = {
         "Best for very long tasks and coding; most people won't need it. Needs 12 GB of video memory and is a bit"
         " slow there; fast with 16 GB.",
     ),
-    "qwen3.5-4b": Model(
-        "Qwen3.5-4B-Q4_K_M",
+    "bonsai-2-9b-ptq1": Model(
+        "Ternary-Bonsai-2-9B-PTQ1_0",
         "Good all-round model that fits almost any computer. sha is built around it. Fast on strong hardware.",
     ),
 }

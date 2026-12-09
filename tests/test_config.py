@@ -18,7 +18,7 @@ def test_every_setting_has_one_default_the_template_the_loader_and_config_agree(
         language="en-GB",
         models_dir="/m",
         device="gpu",
-        model="qwen3.5-4b",
+        model="bonsai-2-9b-ptq1",
         settings=settings_toml(),
     )
     path = tmp_path / "config.toml"
@@ -209,27 +209,29 @@ def test_the_models_the_household_starts_on_comes_from_the_config(tmp_path, monk
 
     assert load("qwen4-35b").llm_model == "qwen4-35b"
     for gone in ("qwen3.6-35b", "qwen3.6-35b-8gb", "qwen3.6-35b-12gb", "qwen3.6-35b-128k", "qwen3.6-35b-8gb-128k"):
-        assert load(gone).llm_model == "qwen3.5-4b", gone  # removed (2026-12-08): no step on update
-    for gone in ("qwen3.8-27b", "qwen3.8-27b-128k"):  # removed for Qwen4 (2026-12-08)
-        assert load(gone).llm_model == "qwen3.5-4b", gone
-    small = load("qwen3.5-4b")
-    assert small.llm_model == "qwen3.5-4b"
-    assert [f.name for f in cli.model_files(small)] == list(cli.MODEL_FILES["qwen3.5-4b"])  # install, doctor
-    assert Config(gateway_url="g", gateway_pin="p").llm_model == "qwen3.5-4b"  # no `[models] model`: the default
+        assert load(gone).llm_model == "bonsai-2-9b-ptq1", gone  # removed: no step on update
+    for gone in ("qwen3.8-27b", "qwen3.8-27b-128k"):  # removed for Qwen4
+        assert load(gone).llm_model == "bonsai-2-9b-ptq1", gone
+    for gone in ("qwen3.5-4b", "qwen3.5-4b-128k"):  # Bonsai 2 9B in its place
+        assert load(gone).llm_model == "bonsai-2-9b-ptq1", gone
+    small = load("bonsai-2-9b-ptq1")
+    assert small.llm_model == "bonsai-2-9b-ptq1"
+    assert [f.name for f in cli.model_files(small)] == list(cli.MODEL_FILES["bonsai-2-9b-ptq1"])  # install, doctor
+    assert Config(gateway_url="g", gateway_pin="p").llm_model == "bonsai-2-9b-ptq1"  # no `[models] model`: the default
 
 
 def test_preflight_picks_the_model_by_card_and_ram(tmp_path, monkeypatch):
-    """SPEC §3.9: Qwen3.5 4B when the card and RAM allow it; a named model is checked as named."""
+    """SPEC §3.9: Bonsai 2 9B when the card and RAM allow it; a named model is checked as named."""
     from sha_local import cli
 
     machine = {"vram": 8188, "ram": 15}  # what an 8 GB card and 16 GB of RAM report
     monkeypatch.setattr(cli, "machine", lambda: (machine["vram"], machine["ram"]))
     for vram, ram, want in (
-        (24564, 125, "qwen3.5-4b"),  # a bigger card too: another is chosen in Settings
-        (16303, 15, "qwen3.5-4b"),
-        (12282, 15, "qwen3.5-4b"),
-        (8188, 15, "qwen3.5-4b"),
-        (8188, 7, "qwen3.5-4b"),
+        (24564, 125, "bonsai-2-9b-ptq1"),  # a bigger card too: another is chosen in Settings
+        (16303, 15, "bonsai-2-9b-ptq1"),
+        (12282, 15, "bonsai-2-9b-ptq1"),
+        (8188, 15, "bonsai-2-9b-ptq1"),
+        (8188, 7, "bonsai-2-9b-ptq1"),
         (6144, 64, None),
         (8188, 5, None),
     ):
@@ -239,7 +241,7 @@ def test_preflight_picks_the_model_by_card_and_ram(tmp_path, monkeypatch):
         return {label.split(",")[0]: (ok, hard) for label, ok, _, hard in cli.preflight_checks(tmp_path, model, device)}
 
     got = check()
-    assert got["model qwen3.5-4b"][0] and got["NVIDIA GPU with 8 GB"][0] and got["8 GB of RAM"][0]
+    assert got["model bonsai-2-9b-ptq1"][0] and got["NVIDIA GPU with 8 GB"][0] and got["8 GB of RAM"][0]
     got = check("qwen4-35b")  # named: its card and RAM only warn (it's tried, and falls back)
     assert got["NVIDIA GPU with 16 GB"] == (False, False) and got["16 GB of RAM"] == (True, False)
     machine.update(vram=4096, ram=8)  # below the smallest: blocks unless a model is named
@@ -248,8 +250,8 @@ def test_preflight_picks_the_model_by_card_and_ram(tmp_path, monkeypatch):
     got = check("bonsai-2.5-27b-ptq1")
     assert got["model bonsai-2.5-27b-ptq1"] == (True, True) and got["16 GB of RAM"] == (False, False)
     machine.update(vram=0, ram=64)  # no NVIDIA card blocks, unless it runs on the CPU
-    assert check("qwen3.5-4b")["NVIDIA GPU"] == (False, True)
-    cpu = check("qwen3.5-4b", "cpu")
+    assert check("bonsai-2-9b-ptq1")["NVIDIA GPU"] == (False, True)
+    cpu = check("bonsai-2-9b-ptq1", "cpu")
     assert "NVIDIA GPU" not in cpu and "GPU for containers (CDI)" not in cpu
     disk = next(v for k, v in check().items() if "GB free for the models" in k)
     assert disk[1]  # free disk space blocks
@@ -271,11 +273,11 @@ def test_each_model_is_labelled_for_the_machine_never_blocked():
         (8188, 15, "gpu", {"bonsai-2.5-27b-ptq1": "slow"}),
         (12282, 7, "gpu", {"bonsai-2.5-27b-ptq1": "wont_fit"}),
         (0, 64, "cpu", {"bonsai-2.5-27b-ptq1": "slow"}),
-        (8188, 15, "gpu", {"qwen3.5-4b": "fits"}),  # 8 GB VRAM + 8 GB RAM
-        (8188, 7, "gpu", {"qwen3.5-4b": "fits"}),
-        (6144, 15, "gpu", {"qwen3.5-4b": "slow"}),
-        (8188, 5, "gpu", {"qwen3.5-4b": "wont_fit"}),
-        (0, 15, "cpu", {"qwen3.5-4b": "slow"}),
+        (8188, 15, "gpu", {"bonsai-2-9b-ptq1": "fits"}),  # 8 GB VRAM + 8 GB RAM
+        (8188, 7, "gpu", {"bonsai-2-9b-ptq1": "fits"}),
+        (6144, 15, "gpu", {"bonsai-2-9b-ptq1": "slow"}),
+        (8188, 5, "gpu", {"bonsai-2-9b-ptq1": "wont_fit"}),
+        (0, 15, "cpu", {"bonsai-2-9b-ptq1": "slow"}),
     ):
         assert {m: fit(m, vram, ram, device) for m in want} == want, (vram, ram, device)
 

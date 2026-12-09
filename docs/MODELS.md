@@ -6,20 +6,21 @@ sha offers these models in the app's **Settings → Model** (SPEC §3.2):
 |---|---|---|---|
 | **Qwen4-35B-A3B-UD-IQ2_XXS** (`qwen4-35b`) | 11.9 GB + n-gram table (11.5 GB, the `-00002` file) + vision `mmproj-F16` (0.9 GB) | 16 GB, 16 GB | The largest; a bit slow. MoE, 3B active, unsloth 2-bit, Apache-2.0. Runs on `sha-llm-upstream` (arch qwen4exp: Prism ML's build doesn't read it). Flash attention off and an f16 KV cache (llama.cpp #33871). The n-gram table stays in RAM, read on demand |
 | **Ternary-Bonsai-2.5-27B-PTQ1_0** (`bonsai-2.5-27b-ptq1`) | 6.0 GB + vision `mmproj-BF16` (0.9 GB) | 12 GB, 16 GB | Best for very long tasks and coding; most people won't need it. A bit slow on 12 GB, fast with 16 GB. Prism ML's 27B Qwen retrained to ternary weights. 4-bit KV cache (`q4_0` K and V), 3 GB of the card left free (`fit-target`); on 12 GB all on the card at 64k, 55 of 65 layers at 128k. Offered in the app |
-| **Qwen3.5-4B-Q4_K_M** (`qwen3.5-4b`) | 2.7 GB + vision `mmproj-F16` (0.7 GB) | 8 GB, 8 GB | Good all-round model that fits almost any computer; sha is built around it; fast on strong hardware. Small dense model (unsloth, Apache-2.0), thinks by default. 8-bit KV cache; on 8 GB at 128k `llama-fit-params` gives 5,463 MiB on the card + 865 vision + 1,024 `fit-target`. Loads on Prism ML's llama.cpp (load only checked, 2026-12-08). What `sha preflight` and `sha init` pick, on every card |
+| **Ternary-Bonsai-2-9B-PTQ1_0** (`bonsai-2-9b-ptq1`) | 2.0 GB + vision `mmproj-Q8_0` (0.6 GB) | 8 GB, 8 GB | Good all-round model that fits almost any computer; sha is built around it; fast on strong hardware. Prism ML's Qwen3.5 9B retrained to ternary weights (`prism-ml/Ternary-Bonsai-2-9B-gguf`, Apache-2.0); the Q8_0 vision file is the model card's pick (BF16 can crash the server). 4-bit KV cache (`q4_0` K and V), `fit-target` 3,072 as the 27B (not measured for the 9B); on 8 GB at 128k `llama-fit-params` gives 1,682 MiB weights + 645 compute + 1,202 KV, all on the card with the vision file (estimated). Runs on `sha-llm` (Prism ML's build; loaded there in the staging trial). Replaced Qwen3.5 4B. What `sha preflight` and `sha init` pick, on every card |
 
 The context is the household's (Settings → Model → Context, SPEC §3.2.40-47): 64k or 128k for every model,
 one slot, so one request holds all of it. `sha install` writes each preset at both (`<id>` and `<id>-128k`); a
 change loads the other preset when no task runs. `fit` decides what stays on the card: at 128k a smaller card
 keeps fewer layers, and those in RAM are slow.
 
-The app names each model after its file. `sha preflight` and `sha init` pick Qwen3.5 4B (`TIERS` in
+The app names each model after its file. `sha preflight` and `sha init` pick Bonsai 2 9B (`TIERS` in
 `sha_local/models.py`); a household with a bigger card picks another in Settings. Settings → Model offers what
 the model servers list once its files are here. A saved choice of a removed preset (`qwen3.6-35b`,
-`qwen3.6-35b-8gb`, `qwen3.6-35b-12gb`, `qwen3.8-27b`) means `qwen3.5-4b` (`RENAMED` in `sha_local/config.py`).
+`qwen3.6-35b-8gb`, `qwen3.6-35b-12gb`, `qwen3.8-27b`, `qwen3.5-4b`) means `bonsai-2-9b-ptq1` (`RENAMED` in
+`sha_local/config.py`).
 
-Two model servers (2026-12-08): `sha-llm`, Prism ML's llama.cpp (`deploy/llm/Containerfile`), for Qwen3.5 4B and
-Bonsai; `sha-llm-upstream`, upstream llama.cpp b13024 (`deploy/llm-upstream/Containerfile`), for Qwen4. Each reads
+Two model servers (2026-12-08): `sha-llm`, Prism ML's llama.cpp (`deploy/llm/Containerfile`), for the Bonsai
+models; `sha-llm-upstream`, upstream llama.cpp b13024 (`deploy/llm-upstream/Containerfile`), for Qwen4. Each reads
 a file type the other doesn't (PTQ1_0; qwen4exp), and the router can't start a second binary for one preset. A
 preset with `server = upstream` in `deploy/models.ini` is the second server's; `sha install` gives each server only
 its presets. No preset loads on start: the agent loads the household's. Before it loads a preset, it unloads the
