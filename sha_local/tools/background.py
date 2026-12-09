@@ -30,7 +30,7 @@ from .. import dates, grants, logs, topics
 from ..accounts import Account
 from ..approvals import Field
 from ..policy import addresses
-from . import guard, results
+from . import guard
 from .registry import Registry, Tool, ToolContext, ToolResult, params, string
 from .scopes import ChildResult, brief
 
@@ -459,23 +459,16 @@ async def topic_next_check(args: dict, ctx: ToolContext) -> ToolResult:
     )
 
 
-def read_report(args: dict, ctx: ToolContext) -> tuple[dict | None, str]:
-    """A `report` call's arguments as the report, or why not. A found item whose handle the topic has no result for
-    keeps its text, with no handle."""
+def read_report(args: dict) -> tuple[dict | None, str]:
+    """A `report` call's arguments as the report, or why not."""
     message = str(args.get("message") or "").strip()
     done = str(args.get("done") or "").strip().lower()
     if done not in DONE:
         return None, f"done: {', '.join(DONE)}."
     if not message:
         return None, "Give the message."
-    found = []
-    for item in args.get("found") if isinstance(args.get("found"), list) else []:
-        given = item if isinstance(item, dict) else {"text": item}
-        handle, text = str(given.get("id") or "").strip(), str(given.get("text") or "").strip()
-        if not text:
-            continue
-        known = results.HANDLE.fullmatch(handle) and results.get(ctx.account, ctx.task.topic, handle)
-        found.append({"id": handle, "text": text} if known else {"text": text})
+    given = args.get("found") if isinstance(args.get("found"), list) else []
+    found = [text for item in given if (text := str(item).strip())]
     return {"message": message, "found": found, "done": done, "question": str(args.get("question") or "").strip()}, ""
 
 
@@ -483,7 +476,7 @@ async def report(args: dict, ctx: ToolContext) -> ToolResult:
     """How a wakeup ends (SPEC §4.1): its outcome by the criteria of its prompt, as fields, not words to parse."""
     if ctx.task.report is None:
         return ToolResult("report ends a wakeup only.", error=True)
-    got, why = read_report(args, ctx)
+    got, why = read_report(args)
     if got is None:
         return ToolResult(why, error=True)
     ctx.task.report.clear()
@@ -493,7 +486,7 @@ async def report(args: dict, ctx: ToolContext) -> ToolResult:
 
 def report_lines(r: dict) -> str:
     """A report as text: the scheduled run's first message, and the notes of a cut."""
-    found = [f"- {f['text']}" + (f" ({f['id']})" if f.get("id") else "") for f in r.get("found") or []]
+    found = [f"- {f}" for f in r.get("found") or []]
     return "\n".join(
         [
             r.get("message", ""),
@@ -578,18 +571,7 @@ def register(reg: Registry) -> None:
             params(
                 ["message", "done"],
                 message=string("For the user: the outcome by the criteria of the prompt"),
-                found={
-                    "type": "array",
-                    "description": "What meets the criteria",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "id": string("Handle of the result that shows it"),
-                            "text": string("What it shows"),
-                        },
-                        "required": ["text"],
-                    },
-                },
+                found={"type": "array", "description": "What meets the criteria", "items": {"type": "string"}},
                 done={
                     "type": "string",
                     "enum": list(DONE),

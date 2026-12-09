@@ -8,8 +8,8 @@ A run (a request, a topic's scheduled run, a sub-task: a scheduled run's wakeup,
 (`_spawn`), its state built from one table (tools/scopes.py: what's the browser's, the topic's, the tree's and the
 run's own), and gives back one shape of result (`scopes.ChildResult`). The loops share two steps: `_model` (read
 what comes from above: the person's message, the tree's budget; call the model, take a refused prompt as a
-reason to correct its counts, never as the model being down) and `_tools` (run a reply's tool calls, store each
-result whole, admit them to the prompt by the room left: `_admit`)."""
+reason to correct its counts, never as the model being down) and `_tools` (run a reply's tool calls, admit their
+results to the prompt by the room left: `_admit`)."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from . import actions, cards, context, dates, grants, live, logs, markers, messages, skills, titles, topics
+from . import actions, cards, context, dates, grants, live, logs, messages, skills, titles, topics
 from .accounts import TASK, Account, Accounts
 from .approvals import Approvals
 from .config import Config
@@ -32,7 +32,7 @@ from .items import Image
 from .live import call_numbers
 from .llm import ContextOverflow, Model, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
-from .tools import background, each, results, scopes
+from .tools import background, each, scopes
 from .tools.registry import Registry, ToolContext, ToolResult
 
 log = logging.getLogger("sha.agent")
@@ -226,7 +226,6 @@ class Run:
     ctx: ToolContext
     prompt: context.Prompt
     tools: list[dict]
-    store: results.Store  # where its results are kept whole (a sub-task's: its parent's)
     record: Callable[[dict], Awaitable[None]]  # a record of the run: to the transcript and its full record, live
     called: bool = False  # its first model call was made
     parent: Run | None = None  # a sub-task: the run it's part of
@@ -723,10 +722,8 @@ class Agent:
                 own = [s["kind"] for s in steps]
                 with contextlib.suppress(Exception):
                     await self.out.steps(account, counts=(own.count("model"), own.count("tool")))
-            if topic:
-                results.prune(account, topic)  # a wakeup that told nothing keeps no turn, but stored results
-                if runs:  # what the topic was shown, opened and allowed, for its next run (stopped or not)
-                    grants.save(account, topic, runs[0].ctx.task.grants)
+            if topic and runs:  # what the topic was shown, opened and allowed, for its next run (stopped or not)
+                grants.save(account, topic, runs[0].ctx.task.grants)
             await turn.__aexit__(None, None, None)
 
     async def _topic(
@@ -915,14 +912,12 @@ class Agent:
             browser = self.browser.for_account(account.id) if self.browser else None
             approvals = _Pausing(self.approvals, self.llm, account.address)  # a card frees the model meanwhile
             topic = given.get("topic", 0)
-            store = results.Store(account, topic)
 
             async def send(message: str, image: Image | None = None) -> None:
                 await self.send(account, message, image)
 
         else:
             browser, approvals, send = parent.ctx.browser, parent.ctx.approvals, parent.ctx.send
-            store = parent.store
         if parent is not None:
             state = scopes.spawn(kind, parent.ctx.task, **given)
         else:
@@ -937,7 +932,7 @@ class Agent:
         depth = parent.depth + 1 if parent is not None else 0
         wakeup = kind == WAKEUP or (parent is not None and parent.wakeup)
         tools = self.tool_list(kind, depth, wakeup)
-        run = Run(account, ctx, prompt, tools, store, write, parent=parent, sub=sub, depth=depth, wakeup=wakeup)
+        run = Run(account, ctx, prompt, tools, write, parent=parent, sub=sub, depth=depth, wakeup=wakeup)
         if depth < scopes.MAX_DEPTH:  # sub-tasks nest two deep (tools/each.py)
 
             async def items(given: list[str], instruction: str) -> ToolResult:
@@ -1028,7 +1023,6 @@ class Agent:
             "steps": self.config.max_model_calls,
             "cuts": main.ctx.task.cuts,
             **({"unnoted": main.ctx.task.unnoted} if main.ctx.task.unnoted else {}),
-            "kept": main.store.count,
             "model": self.llm.model,
             **({"sub": {"n": run.sub["n"], "of": run.sub["of"]}} if run.sub and reply is not None else {}),
         }
@@ -1037,12 +1031,11 @@ class Agent:
         except Exception:  # the bar is never a reason for a task to fail
             logs.failed(log, "context bar not sent")
 
-    async def _notes(self, run: Run, question: str, step: list[dict] | None = None, found: dict | None = None) -> str:
+    async def _notes(self, run: Run, question: str, step: list[dict] | None = None) -> str:
         """Ask the model what to keep (before a cut: `context.BEFORE_CUT`; at the step limit: `AT_LIMIT`), at the
         end of the run's own prompt, which the server has cached: it costs the question and the reply (SPEC §4
         "Notes"). `step`: the new results, as stubs, before the question. Not part of the prompt; the reply is the
-        notes, "" for none. A wakeup's reply that is one `report` call is notes too: `found` gets each handle it
-        names, with what it found there, for the handle's stub."""
+        notes, "" for none. A wakeup's reply that is one `report` call is notes too."""
         request = [*run.prompt.messages(), *(step or []), {"role": "user", "content": question}]
         try:
             reply = await self.llm.chat(
@@ -1061,11 +1054,9 @@ class Agent:
         # a wakeup's report (2026-12-08: the one summary of the whole check was discarded)
         calls = reply.tool_calls
         if background.REPORT in run.names and len(calls) == 1 and calls[0].name == background.REPORT:
-            got, _ = background.read_report(_args(calls[0].arguments), run.ctx)
+            got, _ = background.read_report(_args(calls[0].arguments))
             if got is None:
                 return ""
-            if found is not None:
-                found.update({f["id"]: markers.neutralise(f["text"]) for f in got["found"] if f.get("id")})
             return context.notes_of(background.report_lines({**got, "done": "", "question": ""}))
         return "" if reply.calls else context.notes_of(reply.content)
 
@@ -1073,7 +1064,7 @@ class Agent:
         """The one way a step's results enter the run's prompt (SPEC §4.2): all of them whole if they fit the
         room left; if not and a cut could make room, first the model is asked what to keep from what goes (the
         new results as stubs), the older results are cut and the notes kept; then each result whole while it fits,
-        else as its stub. `again`: the server refused the prompt, so the latest step goes through by the corrected
+        else its start. `again`: the server refused the prompt, so the latest step goes through by the corrected
         counts (none, when other messages came after it)."""
         prompt = run.prompt
         notes: list[dict] = []  # the notes kept after the step's results
@@ -1083,12 +1074,12 @@ class Agent:
                 step, notes = prompt.step, tail
                 del prompt.task[prompt.step_at :]
         step = step or []
-        before, kept, done, found = prompt.tokens(), "", {}, {}
+        before, kept, done = prompt.tokens(), "", {}
         if prompt.size(step) > prompt.room() and prompt.can_cut():
             if context.cuttable(prompt.task):
-                stubs = [context.strip(context.unseen(prompt, m)) for m in step]
-                kept = await self._notes(run, context.BEFORE_CUT, stubs, found)
-            done = context.cut(prompt, found)
+                stubs = [context.strip(context.stubbed(prompt, m)) for m in step]
+                kept = await self._notes(run, context.BEFORE_CUT, stubs)
+            done = context.cut(prompt)
         if kept:
             prompt.notes.append(kept)
             notes.append({"role": "user", "content": context.TASK_NOTES.format(text=kept), "_kind": "notes"})
@@ -1115,9 +1106,7 @@ class Agent:
             await self._say_cut(run.account, task.topic, hidden)
 
     async def _tools(self, run: Run, reply: Reply) -> None:
-        """Run a reply's tool calls and add them to the run's prompt: the reply, then each call's result. A result
-        long enough to matter is stored whole under a handle first (tools/results.py): what a cut leaves of it
-        can be read again."""
+        """Run a reply's tool calls and add them to the run's prompt: the reply, then each call's result."""
         account, ctx, prompt = run.account, run.ctx, run.prompt
         prompt.add(
             {
@@ -1137,7 +1126,6 @@ class Agent:
             else:  # a tool the run wasn't given
                 result = ToolResult(f"There is no tool called {call.name}.", error=True)
             text = result.text or "(no output)"
-            handle = result.handle or run.store.put(call.name, _short(call.arguments), text)
             did = action_lines(ctx.task.record[before:])
             line, run.line = run.line, ""  # a for_each's or delegate's own line, shown when its sub-tasks started
             await run.record(
@@ -1149,7 +1137,6 @@ class Agent:
                     "result": result.text[:4000],
                     "error": result.error,
                     **({"opened": result.url} if result.url else {}),
-                    **({"handle": handle, "gist": results.gist(text)} if handle else {}),
                     # What it changed, as the record has it (SPEC §4.2.25-29)
                     **({"did": did} if did else {}),
                 }
@@ -1187,14 +1174,14 @@ class Agent:
                     "tool_call_id": call.id,
                     "content": text + (f"\n\n{skill}" if skill else ""),
                     "_kind": result.kind,
-                    **({"_handle": handle} if handle else {}),
+                    "_name": call.name,
                     **({"_skill": skill} if skill else {}),
                 }
             )
             for image in result.images:
                 shot = with_images(f"[Image returned by {call.name}]", [image])
                 step.append({"role": "user", "_kind": "image", "content": shot})
-        # All of the step's results together, once all are stored (SPEC §4.2): through the one door
+        # All of the step's results together (SPEC §4.2): through the one door
         await self._admit(run, step)
 
     # ---- for_each and delegate (SPEC §3.3.32-44)
@@ -1242,9 +1229,7 @@ class Agent:
         ask = scopes.brief(DELEGATED, chars=each.DELEGATE_CHARS, instruction=instruction)
         self._sub(parent, {"name": each.DELEGATE})
         try:
-            done, handle = await self._child(
-                "delegate", parent, sub, ask, each.DELEGATE_STEPS, each.DELEGATE_CHARS, (each.DELEGATE, instruction)
-            )
+            done = await self._child("delegate", parent, sub, ask, each.DELEGATE_STEPS, each.DELEGATE_CHARS)
         except BaseException:  # Stop, or the model down: the line says it ended
             parent.line = ""
             with contextlib.suppress(Exception):
@@ -1253,8 +1238,8 @@ class Agent:
         finally:
             self._sub(parent, None)
         await self._bar(parent)  # the bar shows no sub-task running
-        if done.ok:  # a cut one keeps its own handle: what a later cut of the prompt names reads it whole
-            return ToolResult(done.text, handle=handle)
+        if done.ok:
+            return ToolResult(done.text)
         left = NO_STEPS if parent.ctx.task.budget.left <= 0 else ""
         if left:  # the parent ends next
             parent.line_end = messages.DELEGATE_STOPPED
@@ -1275,8 +1260,8 @@ class Agent:
         sub = {"n": 1, "of": 1, "item": title[:120], "name": WAKEUP}
         self._sub(parent, {"name": WAKEUP})
         try:
-            done, _ = await self._child(
-                WAKEUP, parent, sub, brief, self.config.max_model_calls, each.DELEGATE_CHARS, (WAKEUP, title), report={}
+            done = await self._child(
+                WAKEUP, parent, sub, brief, self.config.max_model_calls, each.DELEGATE_CHARS, report={}
             )
         finally:
             self._sub(parent, None)
@@ -1356,23 +1341,20 @@ class Agent:
         ask = scopes.brief(ITEM, chars=each.ITEM_CHARS, instruction=instruction, item=item)
         mine = cards.ITEM.set(sub["n"])  # a card it raises says which item's it is (cards.py)
         try:
-            done, _ = await self._child(
-                "item", parent, sub, ask, each.ITEM_STEPS, each.ITEM_CHARS, (each.NAME, item), item=sub["n"]
-            )
+            done = await self._child("item", parent, sub, ask, each.ITEM_STEPS, each.ITEM_CHARS, item=sub["n"])
         finally:
             cards.ITEM.reset(mine)
         return done
 
     async def _child(
-        self, kind: str, parent: Run, sub: dict, ask: str, steps: int, chars: int, kept: tuple[str, str], **given
-    ) -> tuple[scopes.ChildResult, str]:
+        self, kind: str, parent: Run, sub: dict, ask: str, steps: int, chars: int, **given
+    ) -> scopes.ChildResult:
         """A sub-task, an item's, a `delegate`'s and a wakeup's alike: a run of its own whose prompt is the head with
         its own tools (cached when they're its parent's), then `ask`; none of the topic's turns,
         nothing of any other sub-task. Its own step limit (`steps`), the last call answering with what it has. Its tools
         run under the parent's rules and on the parent's page (`scopes.TABLE`: the same approvals, shown addresses,
         opened sites, "always allow", record and page). Its records carry `sub`, so the full record nests them under the
-        call. Its result (`scopes.ChildResult`): a text over `chars` is stored whole under a handle (as `kept`: the
-        tool's name and what it was given) and cut there, the cut naming the handle, which is returned too."""
+        call. Its result (`scopes.ChildResult`): a text over `chars` is cut there."""
         tools = self.tool_list(kind, parent.depth + 1, kind == WAKEUP or parent.wakeup)  # as `_spawn` gives it
         head = context.head(tools)
         # A wakeup's brief opens with the person's Wakeups text; a sub-task's with neither text: its parent, which
@@ -1395,10 +1377,8 @@ class Agent:
         task = run.ctx.task
         before = len(task.record)
 
-        def done(
-            outcome: str, text: str = "", reason: str = "", handle: str = "", report: dict | None = None
-        ) -> tuple[scopes.ChildResult, str]:
-            return scopes.result(outcome, text, reason, task.record[before:], report), handle
+        def done(outcome: str, text: str = "", reason: str = "", report: dict | None = None) -> scopes.ChildResult:
+            return scopes.result(outcome, text, reason, task.record[before:], report)
 
         wakeup, asked = kind == WAKEUP, False  # a wakeup ends with `report`, asked for once (SPEC §3.5.18)
         try:
@@ -1423,14 +1403,10 @@ class Agent:
                     text = messages.split_replies(reply.content or "")[0].strip()
                     if not text:
                         return done(scopes.ERROR, reason=messages.STEP_LIMIT if last else messages.NO_RESULT)
-                    whole, _ = done(scopes.OK, text)
+                    whole = done(scopes.OK, text)
                     if len(whole.text) <= chars:
-                        return whole, ""
-                    # Too long for the call's result: stored whole first, as the model may read it (what a tool
-                    # result is: neutralised), and the cut names its handle (SPEC §4
-                    # "Results are stored whole")
-                    handle = parent.store.put(*kept, whole.text)
-                    return done(scopes.OK, whole.text[:chars] + each.CUT.format(handle=handle), handle=handle)
+                        return whole
+                    return done(scopes.OK, whole.text[:chars] + each.CUT)
                 await self._tools(run, reply)
                 if task.report:  # the wakeup's outcome: it ends here
                     return done(scopes.OK, task.report["message"], report=task.report)
@@ -1445,8 +1421,8 @@ class Agent:
 
 def turn_step(entry: dict) -> dict | None:
     """A transcript record of the task, as its turn keeps it (SPEC §4.2.25-29): a model call's thinking,
-    words and calls; a tool call's result (the handle and first lines of a stored one, a short one whole, none
-    for a call that says what it changed), an error's words and what it changed; a check that sent the draft
+    words and calls; a tool call's result (a long one's first lines, a short one whole, none for a call that says
+    what it changed), an error's words and what it changed; a check that sent the draft
     back. Not the harness's own questions (the notes before a cut: `side`)."""
     kind = entry.get("kind")
     if kind == "model" and not entry.get("side"):
@@ -1455,10 +1431,11 @@ def turn_step(entry: dict) -> dict | None:
         return {**step, "calls": calls} if calls else step
     if kind == "tool":
         step = {"kind": kind, "name": entry.get("name", "")}
-        if entry.get("handle"):
-            step.update(handle=entry["handle"], gist=entry.get("gist", ""))
-        elif entry.get("result") and not entry.get("did"):  # a change's result only says it was made: `did` does
-            step["result"] = str(entry["result"])[: results.MIN_CHARS]
+        result = str(entry.get("result") or "")
+        if len(result) >= context.MIN_CHARS:
+            step.update(result=context.gist(result), cut=True)
+        elif result and not entry.get("did"):  # a change's result only says it was made: `did` does
+            step["result"] = result
         if entry.get("error"):
             step["error"] = str(entry.get("result") or "")[:2000] or "error"
         return {**step, "did": entry["did"]} if entry.get("did") else step

@@ -8,11 +8,10 @@ before the last. Here each item is a sub-task: the same system prompt and tools 
 the instruction and that one item, none of the topic's turns and none of the other items' pages. The agent runs them
 one after another (`ToolContext.each`, agent.py), each with its own step limit, under the parent's rules (the
 same approvals, addresses shown, "always allow" and record), and gives back one short result per item: a longer
-one is stored whole under a handle (tools/results.py) and cut, the cut naming the handle. The tool only checks
-the call.
+one is cut. The tool only checks the call.
 
 `delegate` is the same run without the list (`agent._child` runs both): one instruction, more steps
-(`DELEGATE_STEPS`), a longer result (`DELEGATE_CHARS`), stored and cut the same way. Sub-tasks nest to a depth of
+(`DELEGATE_STEPS`), a longer result (`DELEGATE_CHARS`), cut the same way. Sub-tasks nest to a depth of
 two (`scopes.MAX_DEPTH`): a request's `delegate`, or a scheduled run's wakeup, may run a `for_each`.
 """
 
@@ -25,7 +24,7 @@ NAME = "for_each"
 MAX_ITEMS = 20  # a call's items: each may take ITEM_STEPS model calls, one after another
 ITEM_STEPS = 8  # model calls one item may take; the last must answer
 ITEM_CHARS = 1_500  # of one item's result: twenty fit in less than two pages
-CUT = " …(cut by sha; whole in {handle})"  # ends a longer one: stored whole, `topic_search` finds its lines
+CUT = " …(cut by sha)"  # ends a longer one
 MAX_ITEM = 500  # characters of one item as given
 DELEGATE = "delegate"
 DELEGATE_STEPS = 20  # model calls a delegated sub-task may take, the last answering: half a request's own

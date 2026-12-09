@@ -9,7 +9,6 @@ import bisect
 import datetime as dt
 
 from .. import accounts, dates, markers, search, topics
-from . import results
 from .registry import Registry, Tool, ToolContext, ToolResult, params, string
 
 MAX_FOUND = 12_000  # characters topic_search returns: the newest entries first
@@ -51,7 +50,7 @@ def _lines(text: str, pattern) -> list[str]:
 
 def _entries(account, wanted: set[int]):
     """(time, topic, kind, text) of each searchable entry of the topics in `wanted`: the messages, the model's
-    thinking and tool calls, the tool results (whole when stored, else as the transcript keeps them)."""
+    thinking and tool calls, the tool results as the transcript keeps them."""
     records = account.read_transcript()
     # A run's records carry its topic; older ones only its task id, whose chat items carry the topic
     of_task = {
@@ -59,11 +58,6 @@ def _entries(account, wanted: set[int]):
         for e in records
         if e.get("kind") == "item" and e.get("task") and isinstance((e.get("item") or {}).get("topic"), int)
     }
-    stored: set[tuple[int, str]] = set()
-    for n in wanted:
-        for r in results.records(account, n):
-            stored.add((n, str(r.get("h", ""))))
-            yield float(r.get("t", 0)), n, f"result {r.get('h', '')} of {r.get('name', '')}", str(r.get("text", ""))
     for e in records:
         kind = e.get("kind")
         if kind == "item":
@@ -81,7 +75,7 @@ def _entries(account, wanted: set[int]):
                 yield when, n, "thinking", str(e["reasoning"])
             for call in e.get("calls") or []:
                 yield when, n, f"tool call {call.get('name', '')}", str(call.get("args", ""))
-        elif kind == "tool" and (n, str(e.get("handle", ""))) not in stored:
+        elif kind == "tool":
             yield when, n, f"tool result {e.get('name', '')}", str(e.get("result", ""))
 
 

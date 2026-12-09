@@ -6,7 +6,7 @@ Layers, in this order:
   1. system prompt (byte-identical for every run of one kind and every account: its tools listed in it) + tool
      definitions
   2. the turns of the topic going on now: the person's messages and sha's final answers, each with its request's
-     details (thinking, tool calls, stubs of their results, its notes)
+     details (thinking, tool calls, the start of each long result, its notes)
   3. the current run: its tool calls and results
 
 The person's messages and each run's first message start with a date line (`date_line`): the time of that message,
@@ -20,13 +20,13 @@ prompt again. Nothing is recomputed per step: the topic's turns are as they were
 **One budget** covers every layer and the reply (`Prompt.tokens` against the window less `REPLY_TOKENS`),
 counted from the server's own `prompt_tokens` for what it has read, with an estimate only for what was added
 since. Past `CUT_AT` of it the prompt is cut (`cut`): rarely, deep (to `CUT_TO`), and in the stored log itself,
-so it stays cut. A cut turns the run's older results into stubs (each stored whole under a handle,
-tools/results.py), then hides the topic's older turns (`shrink_topic`, kept on the topic). Before it, the agent
-asks the model what the task still needs from what goes (`BEFORE_CUT`), and keeps the answer as notes.
+so it stays cut. A cut turns the run's older long results into stubs (a line and their start), then hides the
+topic's older turns (`shrink_topic`, kept on the topic). Before it, the agent asks the model what the task still
+needs from what goes (`BEFORE_CUT`), and keeps the answer as notes.
 
 Older chat isn't in the context: the model finds it with topic_search when it needs it, with the rest of
 the history (email, calendar too). A run's results leave the prompt when it ends; its answer stays, with its
-thinking, its tool calls, its results' handles and its notes.
+thinking, its tool calls, the start of each long result and its notes.
 """
 
 from __future__ import annotations
@@ -44,7 +44,6 @@ from pathlib import Path
 from . import dates, markers, topics
 from .accounts import Account, turn_time
 from .llm import REPLY_TOKENS
-from .tools import results
 
 PROMPTS = Path(__file__).parent / "prompts"
 CHARS_PER_TOKEN = 3.2
@@ -70,6 +69,10 @@ AT_LIMIT = (
 TASK_NOTES = "[sha's notes from the results cut above:\n{text}]"
 TURN_NOTES = "[sha's notes from this request:\n{text}]"
 SHOT_CUT = "[an earlier screenshot, cut]"
+MIN_CHARS = 400  # a result this long may be cut; a shorter one costs less whole than its stub
+GIST_CHARS = 200  # of a result's first lines, in its stub
+RESULT_CUT = "[sha: result cut{size}. Its start:]\n{start}"
+RESULT_CUT_HERE = "\n[sha: result cut here, {tokens:,} tokens in all]"
 
 
 class TooLong(Exception):
@@ -288,8 +291,8 @@ class Prompt:
     built once, then the run's own messages, only ever added at the end. `cut` is the one thing that changes
     what's already there.
 
-    `task` holds the run's messages with the harness's own keys (`_handle`: the result is stored under it; `_cut`:
-    a stub stands for it now; `_kind`), stripped when sent."""
+    `task` holds the run's messages with the harness's own keys (`_name`: the tool's; `_cut`: a stub stands for it
+    now; `_kind`; `_skill`), stripped when sent."""
 
     open: Callable[[list[dict]], list[dict]]  # the opening for this first message (`build`)
     task: list[dict]
@@ -377,52 +380,69 @@ def _units(task: list[dict]) -> list[list[int]]:
     return units
 
 
+def _own(m: dict) -> str:
+    """A tool message's result, without the skill added after it."""
+    content = m.get("content") or ""
+    return content[: -len(m["_skill"]) - 2] if m.get("_skill") else content
+
+
+def _long(m: dict) -> bool:
+    return m.get("role") == "tool" and len(_own(m)) >= MIN_CHARS
+
+
+def gist(text: str) -> str:
+    """A result's first lines, on one line: what its stub keeps of it."""
+    return " ".join(" ".join(text.split("\n")[:3]).split())[:GIST_CHARS]
+
+
+def stub(text: str, tokens: int = 0) -> str:
+    """What stands in a prompt for a result that was cut: a line, its size when known, and its start."""
+    return RESULT_CUT.format(size=f", {tokens:,} tokens" if tokens else "", start=gist(text))
+
+
+def _with_skill(m: dict, text: str) -> str:
+    """The skill added with a result stays (SPEC §3.5.8-11)."""
+    return text + "\n\n" + m["_skill"] if m.get("_skill") else text
+
+
 def cuttable(task: list[dict]) -> list[list[int]]:
-    """The results a cut would take: each stored one still whole, and each screenshot, from before the model's
+    """The results a cut would take: each long one still whole, and each screenshot, from before the model's
     latest step (it hasn't read that step's results yet)."""
     last = max((i for i, m in enumerate(task) if m.get("role") == "assistant"), default=-1)
     out = []
     for unit in _units(task):
         if unit[0] > last:
             continue
-        taken = [
-            i for i in unit if not task[i].get("_cut") and (task[i].get("_handle") or task[i].get("_kind") == "image")
-        ]
+        taken = [i for i in unit if not task[i].get("_cut") and (_long(task[i]) or task[i].get("_kind") == "image")]
         if taken:
             out.append(taken)
     return out
 
 
-def _stub(task: list[dict], units: list[list[int]], scale: float = 1.0, found: dict | None = None) -> list[str]:
-    """In place: each result becomes its stub, each screenshot a line. The handles of the results stubbed.
-    `found`: handle → what the notes' report found in it, for its stub."""
-    handles = []
+def _stub(task: list[dict], units: list[list[int]], scale: float = 1.0) -> list[str]:
+    """In place: each result becomes its stub, each screenshot a line. The tool names of the results stubbed."""
+    names = []
     for unit in units:
         for i in unit:
             m = task[i]
             if m.get("_kind") == "image":
                 task[i] = {"role": "user", "content": SHOT_CUT, "_kind": "image", "_cut": True}
                 continue
-            content = m.get("content") or ""
-            own = content[: -len(m["_skill"]) - 2] if m.get("_skill") else content  # the result, not its skill
-            tokens = math.ceil(len(own) / CHARS_PER_TOKEN * scale)
-            text = results.stub(m["_handle"], content, tokens, (found or {}).get(m["_handle"], ""))
-            if m.get("_skill"):  # the skill added with it stays (SPEC §3.5.8-11)
-                text += "\n\n" + m["_skill"]
-            task[i] = {**m, "content": text, "_cut": True}
-            handles.append(m["_handle"])
-    return handles
+            own = _own(m)
+            text = stub(own, math.ceil(len(own) / CHARS_PER_TOKEN * scale))
+            task[i] = {**m, "content": _with_skill(m, text), "_cut": True}
+            names.append(m.get("_name", ""))
+    return names
 
 
-def cut(prompt: Prompt, found: dict | None = None) -> dict:
-    """Cut the prompt to `CUT_TO` of what it may hold (SPEC §4.2.7-10), in the log itself: every stored result
-    and screenshot from before the model's latest step becomes a stub (its handle, its size, its first lines);
-    then, if that isn't enough, the topic's older turns are hidden (`Prompt.shrink`). The latest step's results
-    stay. `found`: handle → a finding, for its stub. What was cut: {"results": handles, "turns": bool}; empty when
-    nothing could be."""
+def cut(prompt: Prompt) -> dict:
+    """Cut the prompt to `CUT_TO` of what it may hold (SPEC §4.2.7-10), in the log itself: every long result
+    and screenshot from before the model's latest step becomes a stub (a line, its size, its start); then, if that
+    isn't enough, the topic's older turns are hidden (`Prompt.shrink`). The latest step's results stay. What was
+    cut: {"results": tool names, "turns": bool}; empty when nothing could be."""
     target = int(prompt.ceiling * CUT_TO)
     units = cuttable(prompt.task)
-    handles = _stub(prompt.task, units, prompt.scale, found)
+    names = _stub(prompt.task, units, prompt.scale)
     if units:  # the server's count was of the prompt before
         prompt.sent = prompt.sent_tokens = 0
     over = prompt.tokens() - target
@@ -437,39 +457,43 @@ def cut(prompt: Prompt, found: dict | None = None) -> dict:
         return {}
     prompt.sent = prompt.sent_tokens = 0
     prompt.cuts += 1
-    return {"results": handles, "turns": turns}
+    return {"results": names, "turns": turns}
 
 
-def unseen(prompt: Prompt, m: dict) -> dict:
-    """A step's result as it enters the prompt when it doesn't fit the room left: a stored result, its handle and
-    its size; a screenshot, a line. Short results stay."""
+def stubbed(prompt: Prompt, m: dict) -> dict:
+    """A step's result as its stub, for the notes side call before a cut: a long result's start, a screenshot's
+    line. Short results stay."""
     if m.get("_kind") == "image":
         return {"role": "user", "content": SHOT_CUT, "_kind": "image", "_cut": True}
-    if not m.get("_handle"):
+    if not _long(m):
         return m
-    tokens = prompt.size([m])
-    text = results.unseen(m["_handle"], tokens)
-    if m.get("_skill"):  # the skill added with it stays (SPEC §3.5.8-11)
-        text += "\n\n" + m["_skill"]
-    return {**m, "content": text, "_cut": True}
+    return {**m, "content": _with_skill(m, stub(_own(m), prompt.size([{"content": _own(m)}])))}
 
 
-def admit(prompt: Prompt, step: list[dict], reserve: int = 0) -> list[str]:
+def _start(prompt: Prompt, m: dict, room: int) -> dict:
+    """A long result too large for the room left: as much of its start as fits, at least its first lines, then a
+    line that says where it was cut. Still a whole result to a later cut."""
+    own = _own(m)
+    tokens = prompt.size([{"content": own}])
+    chars = max(int(room / prompt.scale * CHARS_PER_TOKEN) - len(_with_skill(m, "")) - 60, GIST_CHARS)
+    return {**m, "content": _with_skill(m, own[:chars] + RESULT_CUT_HERE.format(tokens=tokens))}
+
+
+def admit(prompt: Prompt, step: list[dict], reserve: int = 0) -> None:
     """Add a step's results to the prompt (SPEC §4.2): in order, each whole while it fits the room left less
-    `reserve`, else as its stub (`unseen`). After it the prompt is at or below `CUT_AT` of what it may hold,
-    short results aside. The handles not shown."""
+    `reserve`, else its start (`_start`), a screenshot a line. After it the prompt is at or below `CUT_AT` of what
+    it may hold, short results aside."""
     prompt.step_at, prompt.step = len(prompt.task), list(step)
     room = prompt.room() - reserve
-    out = []
     for m in step:
         size = prompt.size([m])
-        if size > room and (m.get("_handle") or m.get("_kind") == "image"):
-            m = unseen(prompt, m)
-            out += [m["_handle"]] if m.get("_handle") else []
-            size = prompt.size([m])
+        if size > room and m.get("_kind") == "image":
+            m = stubbed(prompt, m)
+        elif size > room and _long(m):
+            m = _start(prompt, m, room)
+        size = prompt.size([m])
         prompt.add(m)
         room -= size
-    return out
 
 
 def notes_of(reply: str) -> str:
@@ -626,18 +650,15 @@ def _arguments(args: object) -> str:
     return out if len(out) <= STEP_CHARS * 2 else "{}"
 
 
-NOT_KEPT = "[result not kept]"  # a result from before results were stored
+NOT_KEPT = "[result not kept]"  # a call that never returned
 
 
 def _result(step: dict) -> str:
-    """A tool call's result as a later request sees it (SPEC §4.2.25-29): the stub of a stored one (its
-    handle, whose lines `topic_search` still finds, and its first lines), a short one whole; from before results were
-    kept, or a call that never returned, "[result not kept]" and an error's words. Then what the call changed
-    (a change's own short result isn't kept: it only says the same, with advice for that moment)."""
-    mine = [results.STUB.format(handle=step["handle"])] if step.get("handle") else []
-    if step.get("handle"):
-        lines = [_cut(step.get("gist"))]
-    elif step.get("result"):
+    """A tool call's result as a later request sees it (SPEC §4.2.25-29): a long one's stub (a line and its start),
+    a short one whole; a call that never returned, "[result not kept]" and an error's words. Then what the call
+    changed (a change's own short result isn't kept: it only says the same, with advice for that moment)."""
+    mine = [RESULT_CUT.format(size="", start="").rstrip()] if step.get("cut") else []
+    if step.get("result"):
         lines = [_cut(step["result"])]
     elif step.get("did"):  # a change: what it did says it
         lines = []
@@ -770,9 +791,6 @@ def record_turn(
     live = {e["n"] for e in topics.active(account)} | {topic}
     conv["turns"] = [t for t in conv["turns"] if t.get("topic") in live or turn_time(t) >= now - KEEP_TURNS]
     account.save_context(conv)
-    # Stored results last as long as turns that can name them (tools/results.py)
-    results.prune(account, topic)
-    results.sweep(account, {t["topic"] for t in conv["turns"] if isinstance(t.get("topic"), int)})
     return conv
 
 
