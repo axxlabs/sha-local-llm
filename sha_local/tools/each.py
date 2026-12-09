@@ -4,8 +4,8 @@
 and `delegate`, one piece of work in a run of its own.
 
 A request that reads ten orders in its own context holds ten orders' pages, and runs out of window or of steps
-before the last. Here each item is a sub-task: the same system prompt, tools and <context> block, then the
-instruction and that one item, none of the topic's turns and none of the other items' pages. The agent runs them
+before the last. Here each item is a sub-task: the same system prompt and tools (less those it can't use), then
+the instruction and that one item, none of the topic's turns and none of the other items' pages. The agent runs them
 one after another (`ToolContext.each`, agent.py), each with its own step limit, under the parent's rules (the
 same approvals, addresses shown, "always allow" and record), and gives back one short result per item: a longer
 one is stored whole under a handle (tools/results.py) and cut, the cut naming the handle. The tool only checks

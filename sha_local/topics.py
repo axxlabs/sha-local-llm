@@ -233,16 +233,3 @@ def for_app(entry: dict) -> dict:
             **({"starting": True} if s.get("now") else {}),  # a Run now waiting for the model
         }
     return out
-
-
-def context_lines(account) -> list[str]:
-    """The active topics, for the model's <context> (SPEC §4.1.35-36)."""
-    out = []
-    for e in active(account):
-        what = ", ".join(
-            w
-            for w, on in (("waiting on the user", e.get("state") == "waiting"), ("checking on its own", scheduled(e)))
-            if on
-        )
-        out.append(f"- topic {e['n']}: {e.get('title') or '(untitled)'} ({what})")
-    return out

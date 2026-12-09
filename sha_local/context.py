@@ -3,11 +3,11 @@
 """The model's context for one continuous chat (SPEC §4): what a prompt holds, and how it's kept within the window.
 
 Layers, in this order:
-  1. system prompt (static, byte-identical for every request and account) + tool definitions
-  2. a <context> message: who the person is, the topics going on in the background
-  3. the turns of the topic going on now: the person's messages and sha's final answers, each with its request's
+  1. system prompt (byte-identical for every run of one kind and every account: its tools listed in it) + tool
+     definitions
+  2. the turns of the topic going on now: the person's messages and sha's final answers, each with its request's
      details (thinking, tool calls, stubs of their results, its notes)
-  4. the current run: its tool calls and results
+  3. the current run: its tool calls and results
 
 The person's messages and each run's first message start with a date line (`date_line`): the time of that message,
 from what's stored with it, so a message reads the same in every later prompt and no "now" is in the prompt.
@@ -15,8 +15,7 @@ from what's stored with it, so a message reads the same in every later prompt an
 **A prompt is a log** (`Prompt`). A run's prompt is built once, when it starts (`build`), and from then on only
 grows at its end: the model server reuses its work for the longest prefix shared with the request before, and
 the hybrid models roll back only to a message's start, so one changed character in the middle costs the whole
-prompt again. Nothing is recomputed per step: the <context> block and the topic's turns are as they were when
-the run started.
+prompt again. Nothing is recomputed per step: the topic's turns are as they were when the run started.
 
 **One budget** covers every layer and the reply (`Prompt.tokens` against the window less `REPLY_TOKENS`),
 counted from the server's own `prompt_tokens` for what it has read, with an estimate only for what was added
@@ -35,6 +34,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -76,20 +76,26 @@ class TooLong(Exception):
     """The prompt doesn't fit the window and nothing more can be cut from it."""
 
 
+def system_prompt(tools: list[dict]) -> str:
+    """`prompts/system.md` as written, with the skills and the run's tools listed where it puts them (SPEC §3.5):
+    each tool as "name: description", in name order. Nothing in it from the time or the person, so it's the same
+    for every run of one kind and every account."""
+    fn = [t.get("function") or {} for t in tools]
+    return _system(tuple(sorted(f"{f.get('name', '')}: {f.get('description', '')}" for f in fn)))
+
+
 @cache
-def system_prompt(model: str = "") -> str:
-    """The base prompt with the skills' list, then the model's own file when it has one (SPEC §3.5): the same for
-    every request and account on that model. Another model's prompt cache starts empty anyway."""
+def _system(tools: tuple[str, ...]) -> str:
     from . import skills
 
-    parts = [
-        (PROMPTS / "core.md").read_text().strip().replace("<skills/>", skills.listing()),
-        (PROMPTS / "chat.md").read_text().strip(),
-    ]
-    own = PROMPTS / "models" / f"{model}.md"
-    if model and own.is_file():
-        parts.append(own.read_text().strip())
-    return "\n\n".join(parts)
+    text = (PROMPTS / "system.md").read_text().strip()
+    return _listed(_listed(text, "skills", skills.listing().splitlines()), "tools", list(tools))
+
+
+def _listed(text: str, name: str, lines: list[str]) -> str:
+    """`{name}` on its own line in the prompt, as `lines`, each with that line's indent."""
+    at = re.compile(rf"^([ \t]*)\{{{name}\}}[ \t]*$", re.M)
+    return at.sub(lambda m: "\n".join(m[1] + line for line in lines), text)
 
 
 def estimate(messages: list[dict]) -> int:
@@ -106,25 +112,6 @@ def estimate(messages: list[dict]) -> int:
         for call in m.get("tool_calls") or []:
             total += len(call["function"]["arguments"]) / CHARS_PER_TOKEN
     return int(total)
-
-
-def context_block(account: Account, household: str) -> str:
-    """No date or time (SPEC §4.2.43): the block stays the same from one day to the next, and each message has its
-    own (`date_line`)."""
-    return (
-        "<context>\n"
-        f"You are talking with: {account.label} ({account.address.split(':', 1)[0]} chat). Household: {household}.\n"
-        "\n"
-        f"{active_topics(account)}"
-        "Other topics of this conversation aren't shown here: topic_search finds them.\n"
-        "</context>"
-    )
-
-
-def active_topics(account: Account) -> str:
-    """The topics that go on without the person in them, so the model knows they exist (SPEC §4.1.35-36)."""
-    lines = topics.context_lines(account)
-    return ("Topics going on in the background:\n" + "\n".join(lines) + "\n\n") if lines else ""
 
 
 CUT = "[{count} earlier messages of this topic aren't shown here; topic_search {topic} finds them]\n\n"
@@ -173,7 +160,7 @@ PREFERENCES = "<preferences>\n{text}\n</preferences>"
 
 
 def with_custom(text: str, msgs: list[dict]) -> list[dict]:
-    """One of the person's texts (SPEC §3.5.19-38) once, at the start of the first user message after the head: in
+    """One of the person's texts (SPEC §3.5.19-38) once, at the start of the first user message: in
     `<preferences>` tags (`PREFERENCES`), a blank line, then the message, its date line first (SPEC §3.5.32-33).
     Your Prompt in a topic's run: its first turn, never cut (`_fit`), so it's the same message on every request of
     the topic, the newest message is only its date line and what was typed, and the prompt's start stays the same
@@ -255,21 +242,14 @@ def shrink_topic(account: Account, topic: int, budget: int) -> bool:
 
 
 def build(
-    account: Account,
-    task: list[dict],
-    timezone: str,
-    household: str,
-    at: float,
-    topic: int = 0,
-    model: str = "",
-    window: int = 0,
+    account: Account, task: list[dict], timezone: str, at: float, tools: list[dict], topic: int = 0, window: int = 0
 ) -> list[dict]:
-    """A run's prompt as it starts: the head, the topic's turns, and `task` (its first message, sent at `at`, its
-    date line's time). Built once per run (`Prompt`), never per step. `topic`: the topic the run works in: only
-    its turns are shown (SPEC §4.1). `window`: the model's, which bounds the turns' budget."""
+    """A run's prompt as it starts: the head (with the run's `tools`), the topic's turns, and `task` (its first
+    message, sent at `at`, its date line's time). Built once per run (`Prompt`), never per step. `topic`: the topic
+    the run works in: only its turns are shown (SPEC §4.1). `window`: the model's, which bounds the turns' budget."""
     turns = account.load_context()["turns"]
     shown = topic_messages(turns, topic, timezone, shown_from(account, topic), turns_budget(window))
-    return head(account, household, model) + with_custom(account.rules, shown + dated(task, at, timezone))
+    return head(tools) + with_custom(account.rules, shown + dated(task, at, timezone))
 
 
 def dated(task: list[dict], at: float, timezone: str) -> list[dict]:
@@ -277,35 +257,26 @@ def dated(task: list[dict], at: float, timezone: str) -> list[dict]:
     return [prefixed(strip(task[0]), date_line(at, timezone)), *map(strip, task[1:])]
 
 
-def head(account: Account, household: str, model: str = "") -> list[dict]:
-    """What every prompt of a person starts with: the system prompt, their <context> block. A wakeup and a sub-task
-    start with it too."""
-    return [
-        {"role": "system", "content": system_prompt(model)},
-        {"role": "user", "content": context_block(account, household)},
-        {"role": "assistant", "content": "Understood."},
-    ]
+def head(tools: list[dict]) -> list[dict]:
+    """What every prompt starts with: the system prompt, with the run's tools listed. A wakeup and a sub-task start
+    with it too, with their own tools."""
+    return [{"role": "system", "content": system_prompt(tools)}]
 
 
-HEAD = 3  # messages in `head`
+HEAD = 1  # messages in `head`
 
 
-def preview(account: Account, household: str, timezone: str, model: str, tools: list[dict]) -> list[dict]:
-    """What the model receives, for the Prompt pane (SPEC §7.4): `head`, then a new topic's first message as `build`
-    makes it and a wakeup's as `_child` does, each part labelled, the run's own words as placeholders. The tools:
-    each one's name and description. Nothing here calls the model."""
-    system, block, understood = head(account, household, model)
+def preview(account: Account, timezone: str, tools: list[dict]) -> list[dict]:
+    """What the model receives, for the Prompt pane (SPEC §7.4): `head` with a request's `tools`, then a new topic's
+    first message as `build` makes it and a wakeup's as `_child` does, each part labelled, the run's own words as
+    placeholders. Nothing here calls the model."""
     now = time.time()
 
     def first(own: str, words: str) -> str:
         return with_custom(own, dated([{"role": "user", "content": words}], now, timezone))[0]["content"]
 
-    listed = "\n".join(f"{t['function']['name']}: {t['function']['description']}" for t in tools)
     return [
-        {"label": "System prompt", "text": system["content"]},
-        {"label": "Tools", "text": listed},
-        {"label": "Context", "text": block["content"]},
-        {"label": "Reply", "text": understood["content"]},
+        {"label": "System prompt", "text": head(tools)[0]["content"]},
         {"label": "A topic's first message", "text": first(account.rules, "(the message)")},
         {"label": "Or a wakeup's first message", "text": first(account.wakeup_rules, "(the wakeup's brief)")},
     ]
@@ -534,11 +505,6 @@ def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:
         if i == 0 and role == "system":
             parts.append({"label": "System prompt (the same on every request)", "chars": len(text), "text": ""})
             continue
-        if i == 1 and text.startswith("<context>"):
-            parts.append({"label": "Context: the person, the topics going on", "text": text})
-            continue
-        if i == 2 and role == "assistant" and text == "Understood.":
-            continue
         if text.startswith("[") and "earlier messages of this topic aren't shown here" in text.split("\n", 1)[0]:
             cut, _, text = text.partition("\n\n")
             parts.append({"label": "Cut here", "text": cut})
@@ -555,13 +521,12 @@ def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:
     return {"kind": "prompt", "messages": _sections(parts), "tools": tools, "tokens": estimate(msgs)}
 
 
-_ALONE = ("System prompt", "Context", "Cut here", "This message")
+_ALONE = ("System prompt", "Cut here", "This message")
 
 # The prompt bar's parts (SPEC §7.4.40-42), in its order, from the full record's sections.
-PARTS = ("system", "tools", "context", "topic", "request")
+PARTS = ("system", "tools", "topic", "request")
 _PART_OF = (
     ("System prompt", "system"),
-    ("Context", "context"),
     ("The topic", "topic"),
     ("Cut here", "topic"),
     ("This message", "request"),

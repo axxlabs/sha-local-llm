@@ -579,9 +579,10 @@ class Agent:
     async def warm(self) -> None:
         """Load the chosen model and read the fixed start of every request (the system prompt and the tool
         definitions) once, so the first message after a start or a model change doesn't wait for it (§3.2)."""
-        msgs = [{"role": "system", "content": context.system_prompt(self.llm.model)}, {"role": "user", "content": "."}]
+        tools = self.registry.specs()
+        msgs = [*context.head(tools), {"role": "user", "content": "."}]
         try:
-            await self.llm.chat(msgs, self.registry.specs(), max_tokens=1)
+            await self.llm.chat(msgs, tools, max_tokens=1)
             log.info("model %s ready", self.llm.model)
         except Exception as e:
             log.warning("warming the model failed: %s", e)
@@ -842,23 +843,14 @@ class Agent:
                 await self.out.steps(account, check=quiet)
             await self.out.step(account, entry)
 
-        tools = self.registry.specs()
+        tools = self.tool_list(kind)  # as `_spawn` gives it
         window = await self.llm.context_tokens(self.config.context_tokens)
         if topic:
             await self.announce_cut(account, topic, window)
 
         def opening(start: list[dict]) -> list[dict]:
             """The prompt as the run starts (SPEC §4): built here, and again only when a cut hides turns."""
-            return context.build(
-                account,
-                start,
-                self.config.timezone,
-                self.config.household_name,
-                at,
-                topic=topic,
-                model=self.llm.model,
-                window=window,
-            )
+            return context.build(account, start, self.config.timezone, at, tools, topic=topic, window=window)
 
         def shrink(budget: int) -> bool:
             """A cut that stubs aren't enough for: hide the topic's older turns too (kept on the topic)."""
@@ -1000,8 +992,7 @@ class Agent:
 
     def preview(self, account: Account) -> list[dict]:
         """The Prompt pane's view of a request's prompt (context.preview), with a request's tools."""
-        c = self.config
-        return context.preview(account, c.household_name, c.timezone, self.llm.model, self.registry.specs())
+        return context.preview(account, self.config.timezone, self.registry.specs())
 
     def tool_list(self, kind: str, depth: int = 0, wakeup: bool = False) -> list[dict]:
         """A run's tools (SPEC §4.2): one list for a request and a scheduled run; a run of another kind has none it
@@ -1417,14 +1408,15 @@ class Agent:
     async def _child(
         self, kind: str, parent: Run, sub: dict, ask: str, steps: int, chars: int, kept: tuple[str, str], **given
     ) -> tuple[scopes.ChildResult, str]:
-        """A sub-task, an item's, a `delegate`'s and a wakeup's alike: a run of its own whose prompt is the parent's
-        head (the system prompt, the tools, the <context> block, all cached), then `ask`; none of the topic's turns,
+        """A sub-task, an item's, a `delegate`'s and a wakeup's alike: a run of its own whose prompt is the head with
+        its own tools (cached when they're its parent's), then `ask`; none of the topic's turns,
         nothing of any other sub-task. Its own step limit (`steps`), the last call answering with what it has. Its tools
         run under the parent's rules and on the parent's page (`scopes.TABLE`: the same approvals, shown addresses,
         opened sites, "always allow", record and page). Its records carry `sub`, so the full record nests them under the
         call. Its result (`scopes.ChildResult`): a text over `chars` is stored whole under a handle (as `kept`: the
         tool's name and what it was given) and cut there, the cut naming the handle, which is returned too."""
-        head = parent.prompt.opening[: context.HEAD]
+        tools = self.tool_list(kind, parent.depth + 1, kind == WAKEUP or parent.wakeup)  # as `_spawn` gives it
+        head = context.head(tools)
         # A wakeup's brief opens with the person's Wakeups text; a sub-task's with neither text: its parent, which
         # wrote its brief, read Your Prompt (SPEC §3.5.19-38). Then its date line: when it started (SPEC §4.2.44).
         own = parent.account.wakeup_rules if kind == WAKEUP else ""
@@ -1433,7 +1425,7 @@ class Agent:
             lambda start: head + context.with_custom(own, context.dated(start, at, zone)),
             [{"role": "user", "content": ask}],
             parent.prompt.window,
-            tool_tokens=parent.prompt.tool_tokens,
+            tool_tokens=int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN),
             scale=self.scale,
         )
 
@@ -1442,8 +1434,6 @@ class Agent:
             await parent.record(entry, {**sub, "sub": inner} if inner else sub)
 
         run = self._spawn(kind, parent.account, prompt, record, parent=parent, sub=sub, **given)
-        if run.tools != parent.tools:  # its own list (`tool_list`)
-            prompt.tool_tokens = int(len(json.dumps(run.tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN)
         task = run.ctx.task
         before = len(task.record)
 
