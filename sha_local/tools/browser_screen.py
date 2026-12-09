@@ -47,7 +47,7 @@ class Screen:
     account: Account
     viewers: dict[str, Viewer] = field(default_factory=dict)  # by device
     status: str = "starting"  # starting | live | off | blocked
-    page: dict = field(default_factory=dict)  # the streamer's state: url, back, forward, dialog
+    page: dict = field(default_factory=dict)  # the streamer's state: url, back, forward, dialog, tabs
     frame: dict | None = None  # the newest image, as its `browser_frame`
     sent: dict = field(default_factory=dict)  # the `browser_state` last sent
     private: dict[str, bool] = field(default_factory=dict)  # by host: it resolves to a private address
@@ -90,12 +90,13 @@ class Screens:
             screen.changed.set()
 
     def input(self, account: Account, device: Device, ev: object) -> None:
-        """The person's pointer and keys (`browser_input` `ev`): for the page only while their input is on (SPEC
-        §5.8). Checked whole by the streamer."""
+        """The person's pointer, keys and typed addresses (`browser_input` `ev`): for the page only while their input
+        is on (SPEC §5.8). Checked whole by the streamer; an address the model couldn't open is dropped here."""
         screen = self._screens.get(account.id)
-        if screen is None or device.dev not in screen.viewers or not isinstance(ev, list) or not ev:
+        if screen is None or device.dev not in screen.viewers or not isinstance(ev, list):
             return
-        if self._control(screen):
+        ev = [e for e in ev if not (isinstance(e, list) and e[:1] == ["n"]) or _opens(e)]
+        if ev and self._control(screen):
             screen.events.put_nowait(ev)
 
     def drop(self, dev: str) -> None:
@@ -270,11 +271,13 @@ class Screens:
             "t": "browser_state",
             "status": screen.status,
             "site": (urlsplit(url).hostname or "") if url.startswith(("http://", "https://")) else "",
+            "url": url[:4096] if url.startswith(("http://", "https://")) else "",
             "secure": url.startswith("https://"),
             "back": screen.page.get("back") is True,
             "forward": screen.page.get("forward") is True,
             "control": self._control(screen),
             "handover": self._handover(screen),
+            "tabs": screen.page.get("tabs") if isinstance(screen.page.get("tabs"), int) else 0,
         }
         if screen.status == "live" and isinstance(dialog := screen.page.get("dialog"), dict):
             state["dialog"] = {"kind": dialog.get("kind"), "text": str(dialog.get("text") or "")[:500]}
@@ -288,3 +291,9 @@ class Screens:
         screen.sent = state
         for viewer in list(screen.viewers.values()):
             await self.channel._send(screen.account, viewer.device, state)
+
+
+def _opens(e: list) -> bool:
+    """A typed address (`["n", url]`) passes the address rules of the model's `browser_navigate` (SPEC §5.2): http
+    or https, no password in it, no local or private address. Not the gate: the person's input shows no card."""
+    return len(e) == 2 and isinstance(e[1], str) and check_url(e[1])[1] is None

@@ -18,7 +18,7 @@
 // the model's calls and wait at least 0.5 s after each.
 //   POST /screen/start {"id": ...}             → {}           starts streaming that person's page (409: no browser)
 //   GET  /screen/next?id=..&frame=N&state=M    → 200/204/410  waits up to 25 s for a frame newer than N or a
-//        state newer than M: header X-State (base64 JSON {m, url, back, forward, dialog}), X-Frame (n), X-Size
+//        state newer than M: header X-State (base64 JSON {m, url, back, forward, dialog, tabs}), X-Frame (n), X-Size
 //        ("w,h", page CSS px), body the JPEG or empty. 204: nothing new; 410: no stream (start again).
 //   POST /screen/input {"id": ..., "ev": [...]} → {}           does the person's events, in order (400: a bad event)
 //   POST /screen/stop  {"id": ...}             → {}           stops streaming
@@ -140,7 +140,8 @@ class Screen {
     this.target = null; // the page's target id
     this.session = null; // the CDP session on it
     this.frame = null; // the newest image: { n, jpeg, w, h }
-    this.state = { m: ++counter, url: "", back: false, forward: false, dialog: null };
+    this.pages = new Set(); // the browser's open pages (tabs), counted for the panel
+    this.state = { m: ++counter, url: "", back: false, forward: false, dialog: null, tabs: 0 };
     this.waiters = new Set();
     this.owed = 0; // images not acknowledged yet
     this.acking = false;
@@ -170,6 +171,8 @@ class Screen {
   }
 
   async on(method, p, session) {
+    if (method === "Target.targetCreated" && p.targetInfo.type === "page") this.count(p.targetInfo.targetId, true);
+    if (method === "Target.targetDestroyed") this.count(p.targetId, false);
     if (method === "Target.targetDestroyed" && p.targetId === this.target) return this.follow();
     if (method === "Target.detachedFromTarget" && p.sessionId === this.session) return this.follow();
     if (method === "Target.targetCreated" && !this.target && p.targetInfo.type === "page") return this.follow();
@@ -193,6 +196,8 @@ class Screen {
     this.target = this.session = null;
     const { targetInfos } = await this.send("Target.getTargets", {}, null);
     const pages = targetInfos.filter((t) => t.type === "page");
+    this.pages = new Set(pages.map((t) => t.targetId));
+    this.set({ tabs: this.pages.size });
     const page = pages.find((t) => !t.openerId) ?? pages[0];
     if (!page) return this.set({ url: "", back: false, forward: false, dialog: null });
     this.target = page.targetId;
@@ -202,6 +207,12 @@ class Screen {
     const size = { maxWidth: MAX_SIDE, maxHeight: MAX_SIDE, everyNthFrame: 1 };
     await this.send("Page.startScreencast", { format: "jpeg", quality: QUALITY, ...size });
     await this.history();
+  }
+
+  count(id, open) {
+    if (open) this.pages.add(id);
+    else this.pages.delete(id);
+    this.set({ tabs: this.pages.size });
   }
 
   image(p) {
@@ -266,6 +277,7 @@ class Screen {
       t: () => e.length === 3 && int(e[1], 0, 500) && typeof e[2] === "string" && e[2].length > 0 && e[2].length <= 2000,
       b: () => e.length === 1,
       f: () => e.length === 1,
+      n: () => e.length === 2 && typeof e[1] === "string" && e[1].length <= 4096 && /^https?:\/\//i.test(e[1]),
       j: () => (e.length === 2 || (e.length === 3 && typeof e[2] === "string" && e[2].length <= 2000)) &&
         typeof e[1] === "boolean",
     })[e[0]]?.());
@@ -299,6 +311,7 @@ class Screen {
     if (kind === "k") return this.key(e[2], e[3], key);
     if (kind === "t") return this.type(e[2], key);
     if (kind === "b" || kind === "f") return this.go(kind === "b" ? -1 : 1);
+    if (kind === "n") return this.send("Page.navigate", { url: e[1], transitionType: "typed" });
     if (kind === "j") return this.send("Page.handleJavaScriptDialog", { accept: e[1], promptText: e[2] ?? "" });
   }
 
