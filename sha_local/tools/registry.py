@@ -65,6 +65,8 @@ class ToolResult:
     # What it changed, in one line, when it did (sent, saved, clicked, typed): kept in the request's record
     # (SPEC §4.2.25-29). Empty: it only read.
     did: str = ""
+    # Its `did` shows as a note line across the chat (SPEC §4.1 `note`), never folded with the action lines.
+    notice: bool = False
     # The stored result this one is, when it's one already stored (a sub-task's): cut later, its stub names that
     # handle and nothing is stored twice (SPEC §4.2.11-14). Empty: the agent stores it.
     handle: str = ""

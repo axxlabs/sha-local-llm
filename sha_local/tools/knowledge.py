@@ -37,7 +37,7 @@ async def knowledge_add(args: dict, ctx: ToolContext) -> ToolResult:
     data = _load(ctx.account)
     n = data["last"] + 1
     _save(ctx.account, {"last": n, "entries": [*data["entries"], {"id": n, "value": value}]})
-    return ToolResult(f"Added {n}.", did=f"Added to knowledge: {value}")
+    return ToolResult(f"Added {n}.", did=f"Added to knowledge: {value}", notice=True)
 
 
 async def knowledge_search(args: dict, ctx: ToolContext) -> ToolResult:
@@ -65,7 +65,7 @@ async def knowledge_delete(args: dict, ctx: ToolContext) -> ToolResult:
     if gone is None:
         return ToolResult(f"No entry has id {eid}.", error=True)
     _save(ctx.account, {**data, "entries": [e for e in data["entries"] if e is not gone]})
-    return ToolResult(f"Deleted {eid}.", did=f"Deleted from knowledge: {gone['value']}")
+    return ToolResult(f"Deleted {eid}.", did=f"Deleted from knowledge: {gone['value']}", notice=True)
 
 
 def register(reg: Registry) -> None:
