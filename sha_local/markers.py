@@ -2,8 +2,7 @@
 # Copyright (C) 2026 Axxlabs Limited
 """The harness's own markers, kept out of what pages, emails and messages say (SPEC §9.3).
 
-A few shapes come from sha itself or the person: "[New message from the user while you
-were working]", a background check's header, a request's record
+A few shapes come from sha itself: a background check's header, a request's record
 and notes, an added skill, sha's own lines ("[sha: …]": a reply not sent, the question before a cut, a sub-task's
 first line; "[sha check]", "[sha app, …") and the stub of a result cut or not shown ("[result r7, …]"). Text from
 outside (a page, an email, a WhatsApp chat, a search result) could carry the same words and pass as them. Every
@@ -19,7 +18,6 @@ import unicodedata
 
 # Each: a pattern for the marker, however it's spaced or cased, and what it becomes.
 _MARKERS = [
-    (re.compile(r"\[\s*new\s+message\s+from\s+the\s+user", re.I), "(quoted text) new message from the user"),
     (re.compile(r"\[\s*this\s+topic\s+woke\s+up", re.I), "(quoted text) this topic woke up"),
     (re.compile(r"\[\s*sha['’]s\s+record", re.I), "(quoted text) sha's record"),
     (re.compile(r"\[\s*sha\s+added\s+the", re.I), "(quoted text) sha added the"),

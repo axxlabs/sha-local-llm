@@ -114,8 +114,7 @@ class Session:
     topic: int = 0  # the topic it works in (SPEC §4.1)
     wake: bool = False  # it's a wakeup: the topic woke up on its own
     posted: bool = False  # its check's report is posted: what runs is only its follow-up (SPEC §4.1)
-    inbox: list[str] = field(default_factory=list)  # their messages to that topic that came in while it ran
-    queue: list[tuple[int, str]] = field(default_factory=list)  # their messages to other topics: each runs next
+    queue: list[tuple[int, str]] = field(default_factory=list)  # their messages that came in while it ran: run next
     photos: list[Image] = field(default_factory=list)  # their photos, for the next model call
     sent: int = 0  # messages sent to them, to know whether they've heard back in a task
     last_prompt: list[dict] | None = None  # the task's latest model request: its title is asked at the end
@@ -125,14 +124,12 @@ class Session:
 
     def reset(self) -> None:
         """Drop what's waiting (Stop, Clear history, the account deleted)."""
-        self.inbox.clear()
         self.queue.clear()
         self.photos.clear()
         self.last_prompt = None
 
 
 STOP_WORDS = {"stop", "cancel", "stop it", "stop that"}
-NEW_MESSAGE = "[New message from the user while you were working]\n{text}"
 PHOTO_ONLY = "(sent a photo)"
 
 
@@ -195,13 +192,8 @@ NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: not
 # A `for_each` whose items ended early, as its parent reads it
 ITEMS_LEFT = "Stopped at item {n} of {of}: {why}. Items {n} to {of} weren't done."
 SUB_LEFT = "Stopped: {why}. The sub-task wasn't finished."  # a `delegate` that ended early, as its parent reads it
-WROTE = "the user sent a new message"
 NO_STEPS = "the request ran out of steps"
 WAKEUP = "wakeup"  # a scheduled run's sub-task (`_wakeup`)
-
-
-class Interrupted(Exception):
-    """The person wrote while a child ran (SPEC §3.3): the child ends, and its parent reads the message next."""
 
 
 class OutOfSteps(Exception):
@@ -407,7 +399,6 @@ class Agent:
             # A photo is never a command: it goes to the running task, or starts one (SPEC §6.5).
             self.session(account).photos.append(image)
             text = text or PHOTO_ONLY
-            self._cancel_card(account, topic)
             await self._start(account, text, topic)
             return
         command = text.lower().rstrip(".!")
@@ -415,7 +406,6 @@ class Agent:
         if command in STOP_WORDS:
             await self.stop_topic(account, topic)
             return
-        self._cancel_card(account, topic)
         if command == "help":
             await self.send(account, messages.HELP.format(source=self.config.source_url))
             return
@@ -430,12 +420,9 @@ class Agent:
                 topics.answered(account, topic)  # it no longer waits on them
                 background.resume(account, topic)
         live = self.session(account)
-        if live.task is not None:
-            if live.topic == topic and not live.wake:
-                live.inbox.append(text)  # the running task reads it; the topic shows its run already
-            else:
-                live.queue.append((topic, text))  # another topic: it runs next (SPEC §3.3.15-20)
-                await self._waiting_frame(account)
+        if live.task is not None:  # the run never reads it: it runs after it, in the order sent (SPEC §3.3.15-20)
+            live.queue.append((topic, text))
+            await self._waiting_frame(account)
             return
         live.topic, live.wake = topic, False
         live.task = asyncio.create_task(self.run(account, text, topic))
@@ -452,11 +439,6 @@ class Agent:
         account.transcript({"kind": "approval_reply", "id": approval_id, "decision": decision})
         self._input()
         await self.approvals.answer(account, approval_id, decision, values, note, always)
-
-    def _cancel_card(self, account: Account, topic: int) -> None:
-        """A message in the topic whose card is open cancels the card; one in another topic leaves it (SPEC §4.1)."""
-        if self.runs_in(account, topic):
-            self.approvals.cancel_for_message(account)
 
     async def stop_topic(self, account: Account, topic: int) -> None:
         """ "stop" typed in a topic stops that topic only: its run, or its message waiting to run."""
@@ -613,16 +595,12 @@ class Agent:
             finally:
                 topics.TOPIC.reset(token)
             job, live.wake, live.posted = None, False, False  # a follow-up is the person's own message
-            # Messages to this topic that came in after the task's last model call: one follow-up for all of them;
-            # then each other topic the person wrote in meanwhile, in order.
-            pending, live.inbox = live.inbox, []
-            if pending:
-                text = "\n\n".join(pending)
-                continue
+            # The messages that came in meanwhile: the first one's topic runs next, with all its messages in one
+            # request, in the order sent; then the next topic.
             if not live.queue:
                 break
-            topic, text = live.queue.pop(0)
-            live.inbox = [t for n, t in live.queue if n == topic]
+            topic = live.queue[0][0]
+            text = "\n\n".join(t for n, t in live.queue if n == topic)
             live.queue = [(n, t) for n, t in live.queue if n != topic]
             live.topic = topic
             await self._waiting_frame(account)
@@ -865,12 +843,9 @@ class Agent:
             shrink=shrink if topic else None,
             notes=notes if notes is not None else [],
         )
-        live = self.session(account)
         given: dict = {"root": kind, "topic": topic, "record": kept if kept is not None else [], "photos": photos_sent}
         # One budget for everything under it, at every depth (SPEC §3.3.26-31): its own steps and one full for_each
         given.update(budget=scopes.Budget(each.tree_calls(self.config.max_model_calls)))
-        if not quiet:  # the person may write to it: anything under it ends for their message (`_model`)
-            given.update(message=lambda: bool(live.inbox))
         run = self._spawn(kind, account, prompt, record, **given)
         ctx = run.ctx
         if out is not None:
@@ -897,20 +872,6 @@ class Agent:
         for _ in range(self.config.max_model_calls):
             if ctx.task.budget.left <= 0:  # its sub-tasks spent what the tree had
                 break
-            extras, self.session(account).inbox = (
-                ([], self.session(account).inbox)
-                if quiet
-                else (
-                    self.session(account).inbox,
-                    [],
-                )
-            )
-            for extra in extras:
-                said = context.date_line(time.time(), self.config.timezone) + extra
-                prompt.add({"role": "user", "content": NEW_MESSAGE.format(text=said)})
-                addresses.remember(ctx.task.seen_urls, extra)
-                text = f"{text}\n\n{extra}"
-                take_photos(prompt.task[-1])
             if not run.called:  # what the model is given, for the run's full record (SPEC §7.4)
                 names = [str((t.get("function") or {}).get("name", "")) for t in tools if isinstance(t, dict)]
                 await record(context.prompt_record(prompt.messages(), len(prompt.task), names))
@@ -1011,10 +972,7 @@ class Agent:
         latest step admitted again by them, and is sent one more time; refused again, `context.TooLong`. Never
         "model down"."""
         prompt, tree = run.prompt, run.ctx.task.tree
-        # What comes from above, read here, at any depth (SPEC §3.3): the person's message ends a child, so its
-        # parent reads it next (the parent's own loop takes it in); and the tree's budget.
-        if run.parent is not None and tree.message():
-            raise Interrupted
+        # The tree's budget, read here, at any depth (SPEC §3.3)
         if tree.budget.left <= 0:
             raise OutOfSteps
         prompt.window = await self.llm.context_tokens(self.config.context_tokens)
@@ -1256,8 +1214,8 @@ class Agent:
             for n, item in enumerate(items, 1):
                 await self.out.act_state(parent.account, line, messages.each_progress(n, of))
                 done = await self._item(parent, {"n": n, "of": of, "item": item[:120]}, item, instruction)
-                left = WROTE if done.outcome == scopes.STOPPED else NO_STEPS if parent.ctx.task.budget.left <= 0 else ""
-                if left:  # the rest don't start: the parent reads the message, or ends, next
+                left = NO_STEPS if parent.ctx.task.budget.left <= 0 else ""
+                if left:  # the rest don't start: the parent ends next
                     parent.line_end = messages.each_stopped(n - 1, of)
                     out.append(ITEMS_LEFT.format(n=n, of=of, why=left))
                     return ToolResult("\n\n".join(out), error=n == 1)
@@ -1297,8 +1255,8 @@ class Agent:
         await self._bar(parent)  # the bar shows no sub-task running
         if done.ok:  # a cut one keeps its own handle: what a later cut of the prompt names reads it whole
             return ToolResult(done.text, handle=handle)
-        left = WROTE if done.outcome == scopes.STOPPED else NO_STEPS if parent.ctx.task.budget.left <= 0 else ""
-        if left:  # the parent reads the message, or ends, next
+        left = NO_STEPS if parent.ctx.task.budget.left <= 0 else ""
+        if left:  # the parent ends next
             parent.line_end = messages.DELEGATE_STOPPED
             return ToolResult(SUB_LEFT.format(why=left), error=True)
         return ToolResult("failed: " + done.reason, error=True)
@@ -1478,8 +1436,6 @@ class Agent:
                     return done(scopes.OK, task.report["message"], report=task.report)
                 if last:  # its last call, a report that was refused
                     return done(scopes.ERROR, reason=messages.STEP_LIMIT)
-        except Interrupted:
-            return done(scopes.STOPPED, reason=WROTE)
         except ModelUnavailable:
             raise  # the model is down: the whole request ends
         except Exception as e:

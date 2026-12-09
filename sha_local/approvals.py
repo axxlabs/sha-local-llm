@@ -38,7 +38,7 @@ class Decision:
     approved: bool
     values: list[str] = field(default_factory=list)
     note: str = ""
-    reason: str = ""  # declined | stopped | message (the person wrote instead)
+    reason: str = ""  # declined | stopped
     card: str = ""  # the card it answered (a topic's schedule keeps the one that set it up, SPEC §4.1)
     always: bool = False  # "Always allow for this topic" was ticked (SPEC §5.3)
     built: object = None  # the value the action uses, built from the final values (tools.guard.send)
@@ -190,7 +190,7 @@ class Approvals:
             await self.out.card(account, card(p))
             # A card waits until it's answered: the person answers when they check in (SPEC §5.3).
             decision = await asyncio.shield(p.future)
-            state = "approved" if decision.approved else "cancelled" if decision.reason == "message" else "declined"
+            state = "approved" if decision.approved else "declined"
         except asyncio.CancelledError:
             account.audit({"approval": p.id, "decision": "stopped"})
             raise
@@ -252,13 +252,6 @@ class Approvals:
         if card["state"] == cards.OPEN:  # its task is gone (a restart closes these at start)
             card = cards.close(account, approval_id, "stopped") or card
         await self.out.state(account, approval_id, card["state"], card.get("topic") or 0)
-
-    def cancel_for_message(self, account: Account) -> None:
-        """A message while a card is open cancels it, not allowed; the message goes on to the request like any
-        other, so the model reads it right after the call it was waiting on (SPEC §5.3)."""
-        if (p := self._pending.get(account.address)) is not None:
-            cards.close(account, p.id, "cancelled")
-            self._resolve(p, Decision(False, reason="message"))
 
     async def reconcile(self, account: Account) -> int:
         """At start: a card still open belongs to a task that's gone (sha stopped, or was killed). Each is closed as

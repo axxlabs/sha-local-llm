@@ -173,8 +173,7 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "message_user",
-            "Send the user a short message now and keep working: a progress update when they ask how it's going, "
-            "or a quick reply to something they said while you were working. Your final answer still ends the task.",
+            "Send the user a short message now and keep working. Your final answer still ends the task.",
             params(["text"], text=string("The message, one or two sentences")),
             message_user,
         )

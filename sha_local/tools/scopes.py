@@ -24,7 +24,6 @@ way in and on the way back, here, once (SPEC §9.3).
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..items import Image
@@ -93,10 +92,6 @@ class Budget:
         self.spent += 1
 
 
-def _no_message() -> bool:
-    return False
-
-
 @dataclass
 class Tree:
     """What a request or a scheduled run shares with everything under it."""
@@ -107,15 +102,13 @@ class Tree:
     record: list[str] = field(default_factory=list)
     photos: list[Image] = field(default_factory=list)  # photos the person sent in it, in order ("photo 1")
     budget: Budget = field(default_factory=Budget)
-    # Whether a message from the person waits to be read: asked before every model call, at any depth (SPEC §3.3)
-    message: Callable[[], bool] = _no_message
     browsed: bool = False  # it read the browser's page: only then is the page's site this run's (skills.py)
     cuts: int = 0  # cuts of its prompts so far (the context bar)
     unnoted: int = 0  # of them, cuts of results with no notes kept (SPEC §4.2)
 
     @property
     def attended(self) -> bool:
-        """The person started it, so they're there for its cards and may write to it."""
+        """The person started it, so they're there for its cards."""
         return self.root == "request"
 
 
@@ -170,7 +163,6 @@ TABLE: dict[str, dict[str, str]] = {
     "record": _TREE,
     "budget": _TREE,
     "photos": _TREE,
-    "message": _TREE,
     "browsed": _TREE,
     "cuts": _TREE,
     "unnoted": _TREE,
@@ -253,14 +245,14 @@ def brief(template: str, **parts) -> str:
     return template.format(**{k: neutralise(str(v)) for k, v in parts.items()})
 
 
-OK, ERROR, STOPPED = "ok", "error", "stopped"
+OK, ERROR = "ok", "error"
 
 
 @dataclass(frozen=True)
 class ChildResult:
-    """What every child gives back to whoever started it. `outcome`: ok; error (it didn't finish); stopped (the
-    person wrote). `reason`: why it didn't finish, as text (SPEC §3.3.1). `text`: its answer or message, safe to
-    put in a prompt. `changed`: its record. `report`: a wakeup's `report` call, its texts as safe as `text`."""
+    """What every child gives back to whoever started it. `outcome`: ok; error (it didn't finish). `reason`: why it
+    didn't finish, as text (SPEC §3.3.1). `text`: its answer or message, safe to put in a prompt. `changed`: its
+    record. `report`: a wakeup's `report` call, its texts as safe as `text`."""
 
     outcome: str
     text: str = ""
@@ -270,7 +262,7 @@ class ChildResult:
 
     @property
     def ok(self) -> bool:
-        return self.outcome not in (ERROR, STOPPED)
+        return self.outcome != ERROR
 
 
 def result(outcome: str, text: str = "", reason: str = "", changed=(), report: dict | None = None) -> ChildResult:

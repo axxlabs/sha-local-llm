@@ -218,7 +218,7 @@ def delegate_start(instruction: str) -> str:
     return f"Working on a sub-task: {_brief(instruction)}"
 
 
-DELEGATE_STOPPED = "Sub-task stopped"  # a `delegate` line when the request ended, or the person wrote, before it did
+DELEGATE_STOPPED = "Sub-task stopped"  # a `delegate` line when the request ended before it did
 
 
 def call_line(name: str, args: dict, failed: bool) -> str:
