@@ -128,8 +128,9 @@ def test_a_manifest_cant_name_a_file_outside_the_release(tmp_path):
         update.fetch_release(2, into, signers, lambda release, name: (tmp_path / name).as_uri())
 
 
-def rig(tmp_path, monkeypatch, healthy: bool, storage: int, root: int = 0, root_installed: int = 0):
-    """A release-1 install in a fake home; release 2 is published."""
+def rig(tmp_path, monkeypatch, healthy: bool, storage: int, root: int = 0, root_installed: int = 0, fetch_models=None):
+    """A release-1 install in a fake home; release 2 is published. `fetch_models(release_dir)` gets the new
+    release's model files (nothing to get by default)."""
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(update.Path, "home", classmethod(lambda cls: home))
@@ -160,6 +161,7 @@ def rig(tmp_path, monkeypatch, healthy: bool, storage: int, root: int = 0, root_
             healthy=lambda s: healthy,
             idle=lambda: True,
             install_and_restart=install,
+            fetch_models=fetch_models or (lambda d: None),
             stop=lambda: None,
             data=data,
             log=lambda *a: None,
@@ -215,6 +217,7 @@ def test_a_blocked_release_isnt_downloaded_again_until_root_setup_is_enough(tmp_
             healthy=lambda s: True,
             idle=lambda: True,
             install_and_restart=lambda d: installed.append(d.name),
+            fetch_models=lambda d: None,
             stop=lambda: None,
             data=home / "data",
             log=lambda *a: None,
@@ -230,6 +233,66 @@ def test_a_blocked_release_isnt_downloaded_again_until_root_setup_is_enough(tmp_
     assert json.loads((home / "update.json").read_text())["blocked"] is None
 
 
+def test_the_new_releases_model_files_are_got_before_anything_stops(tmp_path, monkeypatch):
+    """SPEC §3.9: the new release's own code gets the files its `sha install` needs, while the old one runs."""
+    events: list[str] = []
+
+    def fetch_models(release_dir):  # release 1 still current, nothing installed or copied yet
+        events.append(f"models {release_dir.name} with {update.current().resolve().name} current")
+
+    _, _, installed, run = rig(tmp_path, monkeypatch, healthy=True, storage=18, fetch_models=fetch_models)
+    real_backup = update.backup
+    monkeypatch.setattr(update, "backup", lambda *a: events.append(f"backup, installed {installed}") or real_backup(*a))
+    assert run() == 2
+    assert events == ["models 2 with 1 current", "backup, installed []"] and installed == ["2"]
+
+
+def test_a_model_download_that_fails_leaves_the_old_release_running_and_is_tried_again(tmp_path, monkeypatch):
+    def fails(release_dir):
+        raise update.Unavailable("the model files weren't downloaded: Not enough disk space")
+
+    home, data, installed, _ = rig(tmp_path, monkeypatch, healthy=True, storage=18, fetch_models=fails)
+    stopped: list[int] = []
+    clock = Clock()
+    tries: list[int] = []
+
+    def attempt(release):
+        tries.append(release)
+        return update.run(
+            release,
+            healthy=lambda s: True,
+            idle=lambda: True,
+            install_and_restart=installed.append,
+            fetch_models=fails,
+            stop=lambda: stopped.append(1),
+            data=data,
+            log=lambda *a: None,
+        )
+
+    assert update.follow(lambda: 2, attempt, sleep=clock.sleep, now=clock.now, log=lambda *a: None) is None
+    assert installed == [] and stopped == [] and (home / "releases" / "current").resolve().name == "1"
+    assert not (home / "backups").exists() and (data / "memory.json").read_text() == "before"
+    assert len(tries) == len(update.RETRY_AFTER) + 1  # the retry schedule of a release not there yet
+    assert "Not enough disk space" in update.read_state()["error"]
+
+
+def test_the_cli_gets_the_model_files_with_the_new_releases_own_command(tmp_path, monkeypatch):
+    from sha_local import cli
+
+    calls = []
+
+    def fake(cmd, **k):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 1, stderr="Not enough disk space in /m: 9 GB needed\n")
+
+    monkeypatch.setattr(cli.subprocess, "run", fake)
+    with pytest.raises(update.Unavailable, match="Not enough disk space"):
+        cli.fetch_release_models(tmp_path / "releases" / "2")
+    assert calls == [[str(tmp_path / "releases" / "2" / ".venv" / "bin" / "sha"), "models", "download"]]
+    monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **k: subprocess.CompletedProcess(cmd, 0))
+    cli.fetch_release_models(tmp_path / "releases" / "2")
+
+
 def test_the_helpers_version_is_the_one_the_manifest_asks_for():
     import subprocess
 
@@ -241,7 +304,7 @@ def test_the_helpers_version_is_the_one_the_manifest_asks_for():
 def test_a_hot_staging_install_isnt_updated(monkeypatch):
     monkeypatch.setattr(update, "RELEASE_NUMBER", None)
     with pytest.raises(update.UpdateError, match="hot-staging"):
-        update.run(9, None, None, None, None, Path("."))
+        update.run(9, None, None, None, None, None, Path("."))
 
 
 def test_init_writes_the_update_choice(tmp_path):

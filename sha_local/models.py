@@ -293,6 +293,26 @@ def load_info(listed: dict, models_dir: Path | None, device: str) -> dict:
     return out
 
 
+def saved_choice(vault: Vault, data_dir: Path) -> dict:
+    """The household's saved choice (model.json): {"model", "context"}; {} when there is none."""
+    path = data_dir / FILE
+    saved = vault.read_json(path, None) if path.exists() else None
+    return saved if isinstance(saved, dict) else {}
+
+
+def saved_model(saved: dict) -> str | None:
+    """The saved model's id, under its new id when renamed (RENAMED)."""
+    chosen = saved.get("model")
+    return RENAMED.get(chosen, chosen) if isinstance(chosen, str) else None
+
+
+def household_model(saved: dict, default: str) -> str:
+    """The model the household runs on: the saved choice when this release has it, else `default` (the config's).
+    The agent loads it at start; `sha install` needs its files."""
+    chosen = saved_model(saved)
+    return chosen if chosen in MODELS else default
+
+
 class ModelChoice:
     def __init__(
         self,
@@ -324,11 +344,10 @@ class ModelChoice:
         self._trial: asyncio.Task | None = None
         # Hot-staging only: presets the model server lists that no release names (`models.local.ini`), {id: name}.
         self.local: dict[str, str] = {}
-        saved = vault.read_json(self.path, None) if self.path.exists() else None
-        chosen = saved.get("model") if isinstance(saved, dict) else None
-        chosen = RENAMED.get(chosen, chosen) if isinstance(chosen, str) else None
-        self.llm.model = chosen if chosen in MODELS else default
-        context = saved.get("context") if isinstance(saved, dict) else None
+        saved = saved_choice(vault, data_dir)
+        chosen = saved_model(saved)
+        self.llm.model = household_model(saved, default)
+        context = saved.get("context")
         self.context = context if context in CONTEXTS else CONTEXT_DEFAULT
         self.llm.preset = None  # the model at 64k until start() has the context's
         # Hot-staging: a saved local preset, tried by start() if the model server lists it.

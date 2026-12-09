@@ -48,8 +48,8 @@ class UpdateError(Exception):
 
 
 class Unavailable(UpdateError):
-    """The release can't be had now: not published yet, a file missing, or one that doesn't verify. Nothing was
-    changed, and it may be there later."""
+    """The release can't be had now: not published yet, a file missing, or one that doesn't verify (its model files
+    too). Nothing was changed, and it may be there later."""
 
 
 class Blocked(UpdateError):
@@ -520,6 +520,7 @@ def run(
     healthy,
     idle,
     install_and_restart,
+    fetch_models,
     stop,
     data: Path,
     log=print,
@@ -527,8 +528,8 @@ def run(
 ) -> int | None:
     """Update to exactly `release`; returns the release now running, or None when nothing changed. It is only ever
     a newer one: an older build refuses a data folder a newer one migrated (SPEC §3.8.32-37).
-    `healthy(seconds)`, `idle()`, `install_and_restart(release_dir)`, `stop()` and `root_installed()` come from the
-    CLI (tests replace them)."""
+    `healthy(seconds)`, `idle()`, `install_and_restart(release_dir)`, `fetch_models(release_dir)`, `stop()` and
+    `root_installed()` come from the CLI (tests replace them)."""
     if RELEASE_NUMBER is None:
         raise UpdateError("this is a hot-staging install: pull, then `sha install --when-idle`")
     if not has_key():
@@ -544,12 +545,14 @@ def run(
         check_root_setup(release, blocked["root"], root_installed(), target)  # asked already: don't fetch again
     log(f"Updating from release {RELEASE_NUMBER} to {release}…")
     try:
-        return _run(release, target, healthy, idle, install_and_restart, stop, data, log, root_installed)
+        return _run(release, target, healthy, idle, install_and_restart, fetch_models, stop, data, log, root_installed)
     finally:
         write_state(step=None)
 
 
-def _run(release: int, target: Path, healthy, idle, install_and_restart, stop, data: Path, log, root_installed):
+def _run(
+    release: int, target: Path, healthy, idle, install_and_restart, fetch_models, stop, data: Path, log, root_installed
+):
     """`run` from the download on. `step` in update.json says where it is, for the app (`progress`)."""
     write_state(step={"release": release, "what": "fetching"})
     with tempfile.TemporaryDirectory() as tmp:
@@ -558,6 +561,10 @@ def _run(release: int, target: Path, healthy, idle, install_and_restart, stop, d
     # Before anything else changes (no copy, no switch): root's side must be new enough for this release.
     check_root_setup(release, int(manifest.get("root", 0)), root_installed(), target)
     prepare(target)
+    # The model files the new release loads, by its own code, while this release still runs: a download that fails
+    # changes nothing and is tried again (Unavailable).
+    log("Getting the model files the release needs…")
+    fetch_models(target)
     previous = current().resolve()
     log("Waiting until the household is idle…")
     write_state(step={"release": release, "what": "waiting"})

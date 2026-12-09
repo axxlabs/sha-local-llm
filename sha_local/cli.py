@@ -667,7 +667,7 @@ def cmd_install(a) -> None:
 
 def install() -> None:
     config = Config.load(HOME_CONFIG)
-    missing = [f for f in model_files(config) if not f.exists()]
+    missing = [f for f in model_files(config, household_model(config)) if not f.exists()]
     if missing:
         die(f"Model not found: {missing[0]}\nDownload the model and its vision file with:\n  sha models download")
     if not shutil.which("podman"):
@@ -1035,6 +1035,19 @@ def install_release(release_dir: Path) -> None:
     systemctl("restart")
 
 
+def fetch_release_models(release_dir: Path) -> None:
+    """The model files the new release's `sha install` needs, by its own `sha models download`: its code knows its
+    presets and the household's model. A download that fails or doesn't check is Unavailable: tried again later."""
+    from .update import Unavailable
+
+    r = subprocess.run(
+        [str(release_dir / ".venv" / "bin" / "sha"), "models", "download"], stderr=subprocess.PIPE, text=True
+    )
+    if r.returncode != 0:
+        why = (r.stderr or "").strip().splitlines()
+        raise Unavailable(f"the model files weren't downloaded: {why[0] if why else f'exit {r.returncode}'}")
+
+
 def gateway_release() -> int:
     """The release the gateway said it runs, as the running agent heard it: what `sha update` matches."""
     from .update import release_number
@@ -1060,6 +1073,7 @@ def cmd_update(a) -> None:
             healthy=services_healthy,
             idle=lambda: idle_now(IDLE_SECONDS),
             install_and_restart=install_release,
+            fetch_models=fetch_release_models,
             stop=lambda: systemctl("stop"),
             data=HOME_DATA,
         )
@@ -1319,6 +1333,23 @@ def cmd_doctor(a) -> None:
     raise SystemExit(0 if all(checks) else 1)
 
 
+def household_model(config: Config) -> str:
+    """The model the agent loads at start (`models.household_model`): the saved choice, else the config's."""
+    from .models import FILE, household_model, saved_choice
+    from .vault import RestError, Vault
+
+    if not (HOME_DATA / FILE).exists():
+        return config.llm_model
+    key = unseal_data_key()
+    if key is None:
+        die(f"No data key in {KEY_RUN} (`sudo systemctl start sha-key`), so the household's model can't be read.")
+    try:
+        saved = saved_choice(Vault(HOME_DATA, key), HOME_DATA)
+    except (RestError, ValueError) as e:
+        die(f"The household's model can't be read: {e}")
+    return household_model(saved, config.llm_model)
+
+
 def model_files(config: Config, model: str | None = None) -> dict[Path, str]:
     """Where each file of a model (the default one, unless named) is kept on this computer → its address."""
     model = model or config.llm_model
@@ -1341,7 +1372,7 @@ def cmd_models(a) -> None:
         print(reply["message"])
         return
     config = Config.load(HOME_CONFIG)
-    model = a.model or config.llm_model
+    model = a.model or household_model(config)
     config.models_dir.mkdir(parents=True, exist_ok=True)
     targets = model_files(config, model)
 
@@ -1506,7 +1537,7 @@ Then each person: Settings → Connections → Add in the app, or sha mail conne
     s = sub.add_parser("restore", help="seal a recovery code (from stdin) to this computer")
     s.add_argument("--force", action="store_true", help="replace a working key")
     s.set_defaults(fn=cmd_restore)
-    s = sub.add_parser("models", help="download a model's files (the default model's, unless one is named)")
+    s = sub.add_parser("models", help="download a model's files (the household's model's, unless one is named)")
     s.add_argument("action", choices=["download", "use"], help="use: try the model and switch to it once it loads")
     s.add_argument("model", nargs="?", help="e.g. bonsai-2-9b-ptq1")
     s.set_defaults(fn=cmd_models)

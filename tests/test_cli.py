@@ -268,3 +268,86 @@ def test_an_unknown_command_with_nothing_close(capsys):
     with contextlib.suppress(SystemExit):
         cli.main(["xyzzy"])
     assert capsys.readouterr().err.startswith("Unknown command: xyzzy.\nusage: sha")
+
+
+def household(tmp_path, monkeypatch, saved: str | None, files: str):
+    """A host whose config names Bonsai 2 9B, with the household's saved choice (model.json, encrypted) and the
+    files of one model in its models folder."""
+    from sha_local import cli
+    from sha_local.config import DEFAULT_TOML, settings_toml
+    from sha_local.models import MODEL_FILES
+    from sha_local.vault import Vault
+
+    monkeypatch.delenv("SHA_LLM_MODEL", raising=False)
+    monkeypatch.delenv("SHA_MODELS_DIR", raising=False)
+    models, data, run = tmp_path / "m", tmp_path / "data", tmp_path / "run"
+    for d in (models, data, run):
+        d.mkdir()
+    config = tmp_path / "config.toml"
+    config.write_text(
+        DEFAULT_TOML.format(
+            gateway_url="wss://g/v1/tunnel",
+            pin="p",
+            app_url="https://a",
+            name="Home",
+            timezone="Europe/London",
+            language="en-GB",
+            models_dir=str(models),
+            device="gpu",
+            model="bonsai-2-9b-ptq1",
+            settings=settings_toml(),
+        )
+    )
+    key = bytes(range(32))
+    (run / "data-key").write_bytes(key)
+    if saved:
+        Vault(data, key).write_json(data / "model.json", {"model": saved, "context": "64k"})
+    for name in MODEL_FILES[files]:
+        (models / name).write_bytes(b"")
+    monkeypatch.setattr(cli, "HOME_CONFIG", config)
+    monkeypatch.setattr(cli, "HOME_DATA", data)
+    monkeypatch.setattr(cli, "KEY_RUN", run)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)  # stops `install` right after the model check
+    return cli
+
+
+def install_says(cli, capsys) -> str:
+    with pytest.raises(SystemExit):
+        cli.install()
+    return capsys.readouterr().err
+
+
+def test_install_needs_the_files_of_the_model_the_household_chose(tmp_path, monkeypatch, capsys):
+    """SPEC §3.9: the saved choice (Settings → Model), not the config's default; only its files are here."""
+    cli = household(tmp_path, monkeypatch, saved="bonsai-2.5-27b-ptq1", files="bonsai-2.5-27b-ptq1")
+    assert cli.household_model(cli.Config.load(cli.HOME_CONFIG)) == "bonsai-2.5-27b-ptq1"
+    assert "Model not found" not in install_says(cli, capsys)
+
+
+def test_install_without_the_chosen_models_files_says_which(tmp_path, monkeypatch, capsys):
+    cli = household(tmp_path, monkeypatch, saved="bonsai-2.5-27b-ptq1", files="bonsai-2-9b-ptq1")
+    said = install_says(cli, capsys)
+    assert "Model not found" in said and "Ternary-Bonsai-2.5-27B" in said and "sha models download" in said
+
+
+def test_without_a_saved_choice_or_with_a_renamed_one_install_needs_the_configs_model(tmp_path, monkeypatch, capsys):
+    cli = household(tmp_path, monkeypatch, saved=None, files="bonsai-2-9b-ptq1")
+    assert "Model not found" not in install_says(cli, capsys)
+    from sha_local.vault import Vault
+
+    Vault(tmp_path / "data", bytes(range(32))).write_json(tmp_path / "data" / "model.json", {"model": "qwen3.5-4b"})
+    assert cli.household_model(cli.Config.load(cli.HOME_CONFIG)) == "bonsai-2-9b-ptq1"  # renamed
+    assert "Model not found" not in install_says(cli, capsys)
+
+
+def test_the_agent_and_install_resolve_the_model_alike(tmp_path, monkeypatch):
+    """One resolution (`models.household_model`): the agent's ModelChoice and `sha install` agree."""
+    from types import SimpleNamespace
+
+    from sha_local.models import ModelChoice
+    from sha_local.vault import Vault
+
+    cli = household(tmp_path, monkeypatch, saved="bonsai-2.5-27b-ptq1", files="bonsai-2.5-27b-ptq1")
+    llm = SimpleNamespace(model=None, preset=None)
+    ModelChoice(Vault(tmp_path / "data", bytes(range(32))), tmp_path / "data", llm, "bonsai-2-9b-ptq1")
+    assert llm.model == cli.household_model(cli.Config.load(cli.HOME_CONFIG)) == "bonsai-2.5-27b-ptq1"
