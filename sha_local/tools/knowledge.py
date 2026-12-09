@@ -72,7 +72,7 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "knowledge_add",
-            "Add an entry to the knowledge database.",
+            "Saves a fact about the user.",
             params(["value"], value=string("What to keep")),
             knowledge_add,
         )
@@ -80,7 +80,7 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "knowledge_search",
-            "Search the knowledge database: entries that share a word with the text, with their ids.",
+            "Finds saved facts about the user by keyword.",
             params(["text"], text=string("Words to find")),
             knowledge_search,
         )
@@ -88,7 +88,7 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "knowledge_delete",
-            "Delete one knowledge database entry.",
+            "Deletes a saved fact.",
             params(["id"], id={"type": "integer", "description": "The entry's id"}),
             knowledge_delete,
         )
