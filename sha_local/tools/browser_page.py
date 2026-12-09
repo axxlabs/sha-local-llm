@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The page as the harness reads it (SPEC §3.4): snapshots, the page's address, secret fields and element labels.
+"""The page as the harness reads it (SPEC §3.4): snapshots, the page's address, secret fields, element labels and
+cookie banners.
 
 The page's address comes only from `page_url`: fixed code in the browser, never the title or text of a page
 (SPEC 5.2.50-52)."""
@@ -62,6 +63,7 @@ def _keep_url(ctx: ToolContext, url: str) -> str:
     """The page's address, kept on the account's page state. Another page: its elements are forgotten."""
     if url != ctx.task.page_url:
         ctx.task.page_url, ctx.task.ref_lines = url, {}
+        ctx.task.banners_tried = {b for b in ctx.task.banners_tried if b[0] == url}
     return url
 
 
@@ -122,6 +124,13 @@ SNAPSHOT_LINK = re.compile(r"### Snapshot\s*\n- \[Snapshot\]\([^)]*\)")
 # Browser panel.
 SECRET_FIELD = re.compile(r"pass ?word|passcode|\bpin\b|one[- ]time|verification code|security code|\botp\b|2fa", re.I)
 YAML_BLOCK = re.compile(r"```yaml\n(.*?)(?:```|\Z)", re.S)  # tolerant of a snapshot cut to fit
+REJECT_BUTTON = re.compile(r'^\s*- button "([^"]{1,40})"[^\n]*\[ref=((?:f\d+)?e\d+)\]', re.M)
+REJECT_NAME = re.compile(
+    r"^(?:reject|decline|refuse|deny|(?:use |allow |accept )?(?:only )?(?:strictly )?(?:necessary|essential)\b|"
+    r"only (?:allow|accept|use) (?:strictly )?(?:necessary|essential)\b|continue without accepting)",
+    re.I,
+)
+COOKIE_NEAR = 40
 
 
 def element_label(snapshot: str, ref: str) -> str:
@@ -157,7 +166,7 @@ async def landed_privately(session, url: str) -> ToolResult | None:
     return ToolResult(LANDED_PRIVATELY.format(host=host or url), error=True)
 
 
-async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext) -> ToolResult:
+async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext, close_banner: bool = True) -> ToolResult:
     """Run a browser tool; when the result only links to its snapshot file, fetch the snapshot inline. No value of
     a secret field stays in it (SPEC §5.8): cut before anything keeps or reads it."""
     result = to_result(await session.call(name, args))
@@ -174,6 +183,8 @@ async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext) -
     if refused := await landed_privately(session, url):
         return refused
     result.text, result.full = hide_values(result.text, secret), hide_values(result.full, secret)
+    if close_banner and (closed := await close_cookie_banner(session, ctx, result)):
+        return closed
     annotate(ctx, result)
     if not result.error:
         result.outside = page_outside(result.full or result.text, ctx.task.page_url)
@@ -196,6 +207,52 @@ def page_outside(text: str, base: str) -> list[Outside]:
         body = text[head.end() : heads[n + 1].start() if n + 1 < len(heads) else len(text)]
         out += [Outside(m.group(1), base=base) for m in YAML_BLOCK.finditer(body)]
     return out
+
+
+def cookie_banner(snapshot: str) -> tuple[str, str] | None:
+    """The reference and name of a cookie banner's "reject" button in a snapshot, if the page shows one."""
+    lines = snapshot.splitlines()
+    for i, line in enumerate(lines):
+        m = REJECT_BUTTON.match(line)
+        if not m or not REJECT_NAME.match(m.group(1).strip()):
+            continue
+        if any("cookie" in near.lower() for near in lines[max(0, i - COOKIE_NEAR) : i + COOKIE_NEAR]):
+            return m.group(2), m.group(1).strip()
+    return None
+
+
+async def close_cookie_banner(session, ctx: ToolContext, result: ToolResult) -> ToolResult | None:
+    """Close a cookie banner in code, turning the optional cookies down (SPEC §3.4.72-73): the page after it, or
+    None when there's none or the click failed. Tried once per page and button. Looked for in the whole page: a
+    banner is often the last thing on it, past where a long page is cut to fit."""
+    m = YAML_BLOCK.search(result.full or result.text)
+    found = cookie_banner(m.group(1)) if m else None
+    if found is None:
+        return None
+    ref, label = found
+    tried = (ctx.task.page_url, ref)
+    if tried in ctx.task.banners_tried:
+        return None
+    ctx.task.banners_tried.add(tried)
+    try:
+        await run_code(session, human.move_code(ref))
+        click = await session.call("browser_click", {"element": f'"{label}" on the cookie banner', "target": ref})
+    except Exception:
+        log.warning("couldn't close a cookie banner")
+        return None
+    if click.isError:
+        log.info("closing a cookie banner didn't work")
+        return None
+    log.info("closed a cookie banner")
+    after = await call_with_snapshot(session, "browser_snapshot", {}, ctx, close_banner=False)
+    if not after.error and "### Page" in after.text:
+        after.text = (
+            f'(A cookie banner was over this page; sha closed it with "{label}". This is the page now.)\n\n'
+            + result.text.split("### Page", 1)[0]
+            + "### Page"
+            + after.text.split("### Page", 1)[1]
+        )
+    return after
 
 
 REF_IN_LINE = re.compile(r"\[ref=((?:f\d+)?e\d+)\]")

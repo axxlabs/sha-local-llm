@@ -42,6 +42,7 @@ class Page:
     page_parts: list[str] = field(default_factory=list)  # the latest long page or text, part by part
     parts_url: str = ""  # whose parts they are: the page in view, or a page fetch_url read
     parts_fence: str = "yaml"  # a page's snapshot is YAML; fetch_url's text is text
+    banners_tried: set[tuple[str, str]] = field(default_factory=set)
 
 
 class Hosts(set):
@@ -153,6 +154,7 @@ TABLE: dict[str, dict[str, str]] = {
     "page_parts": _ALL,
     "parts_url": _ALL,
     "parts_fence": _ALL,
+    "banners_tried": _ALL,
     # Grants
     "allowed": _ALL,
     "seen_urls": _ALL,
