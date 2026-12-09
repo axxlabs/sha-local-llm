@@ -1,18 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
-"""The memory is gone. Each account's facts (`memory.json`, approved on a card: the file never held anything else) go
-into its About me text (`about` in `rules.json`), one a line, after what is there and not twice; then the file goes,
-with each topic's memory entry (`topics` in `context.json`) and the trust set for memory cards in Security. The next
-script (0029) moves each line of About me into the knowledge database, so no fact is left out here."""
+"""The memory is erased (SPEC §3.8.39). Each account's facts (`memory.json`) go, with each topic's memory entry
+(`topics` in `context.json`) and the trust set for memory cards in Security. Deleted, not carried anywhere: the
+person's call."""
 
 from __future__ import annotations
-
-import unicodedata
 
 MEMORY = "memory.json"
 CONTEXT = "context.json"
 SECURITY = "security.json"
-RULES = "rules.json"
 CARDS = ("memory", "forget")  # the memory cards' Security destinations
 
 
@@ -36,29 +32,8 @@ def needed(vault) -> bool:
     return any(_old(vault, d) for d in _accounts(vault))
 
 
-def with_facts(about: str, facts: list) -> str:
-    """About me with the facts after it, in their stored order, a blank line between, a line already there not added
-    again."""
-    have = {line.strip() for line in about.split("\n")}
-    new = []
-    for fact in (f for f in facts if isinstance(f, dict)):
-        text = " ".join(unicodedata.normalize("NFC", str(fact.get("text", ""))).split())
-        if text and text not in have:
-            have.add(text)
-            new.append(text)
-    lines = "\n".join(new)
-    return f"{about}\n\n{lines}" if about and lines else about or lines
-
-
 def run(vault) -> None:
     for d in _accounts(vault):
-        facts = vault.read_json(d / MEMORY, []) if (d / MEMORY).exists() else []
-        if isinstance(facts, list) and facts:
-            rules = _read(vault, d / RULES) or {}
-            about = str(rules.get("about") or "").strip()
-            text = with_facts(about, facts)
-            if text != about:
-                vault.write_json(d / RULES, {"text": "", "wakeups": "", **rules, "about": text})
         (d / MEMORY).unlink(missing_ok=True)
         if (context := _read(vault, d / CONTEXT)) is not None and "topics" in context:
             del context["topics"]
