@@ -127,7 +127,8 @@ class LLM:
         # The model servers (SPEC §3.2): Prism ML's llama.cpp, then upstream llama.cpp's, if any.
         self.urls = [url.rstrip("/"), *([upstream.rstrip("/")] if upstream else [])]
         self.where: dict[str, str] = {}  # preset → the server that lists it (`ModelChoice.available`)
-        self.model = model  # the household's model: the preset every request names (`ModelChoice`)
+        self.model = model  # the household's model (its prompt file, its records)
+        self.preset: str | None = None  # the model server's preset of it at the household's context (`ModelChoice`)
         self.client = httpx.AsyncClient(timeout=timeout)
         self.lock = asyncio.Lock()
         # Who's using the model and who's waiting for it: one request at a time on the GPU (SPEC §3.3).
@@ -138,41 +139,46 @@ class LLM:
         self.windows: dict[str, int] = {}  # model → what one request may hold, as the server itself says
 
     @property
+    def served(self) -> str:
+        """The preset every request names: the model at the household's context."""
+        return self.preset or self.model
+
+    @property
     def url(self) -> str:
         """The model server of the preset every request names: the one that lists it, else the first."""
-        return self.where.get(self.model, self.urls[0])
+        return self.where.get(self.served, self.urls[0])
 
     async def _window(self) -> None:
         """The window of the loaded model's slot (`/props`), asked until the server answers: what one request may
         hold, which may be less than its preset's context."""
-        if self.model in self.windows:
+        if self.served in self.windows:
             return
         try:
-            r = await self.client.get(self.url.removesuffix("/v1") + "/props", params={"model": self.model})
+            r = await self.client.get(self.url.removesuffix("/v1") + "/props", params={"model": self.served})
             props = r.json() if r.status_code == 200 else {}
             n_ctx = ((props or {}).get("default_generation_settings") or {}).get("n_ctx")
         except (httpx.HTTPError, ValueError, AttributeError):
             return
         if isinstance(n_ctx, int) and not isinstance(n_ctx, bool) and n_ctx > 0:
-            self.windows[self.model] = n_ctx
-            log.info("model server: %s holds %d tokens in one request", self.model, n_ctx)
+            self.windows[self.served] = n_ctx
+            log.info("model server: %s holds %d tokens in one request", self.served, n_ctx)
 
     async def context_tokens(self, cap: int) -> int:
         """How many tokens the current model's context holds, at most `cap` (SPEC §3.2.11): read from the server's
         preset list, which names every preset loaded or not; until it answers, `cap`. Never more than what the
         server says one request may hold (its slot's window from `/props`, or the size it gave when it refused a
         prompt)."""
-        if self.model not in self.contexts:
+        if self.served not in self.contexts:
             try:
                 r = await self.client.get(f"{self.url}/models", timeout=10)
                 for m in r.json().get("data", []):
-                    if isinstance(m, dict) and m.get("id") == self.model:
+                    if isinstance(m, dict) and m.get("id") == self.served:
                         found = re.search(r"^ctx-size = (\d+)$", (m.get("status") or {}).get("preset", ""), re.M)
                         if found:
-                            self.contexts[self.model] = int(found.group(1))
+                            self.contexts[self.served] = int(found.group(1))
             except (httpx.HTTPError, ValueError, AttributeError):
                 pass
-        return min(cap, self.contexts.get(self.model, cap), self.windows.get(self.model, cap))
+        return min(cap, self.contexts.get(self.served, cap), self.windows.get(self.served, cap))
 
     async def _acquire(self, who: str) -> None:
         if who:
@@ -230,7 +236,7 @@ class LLM:
         tool_choice: str = "auto",
         thinking: bool = True,
     ) -> Reply:
-        body = {"model": self.model, "messages": messages, "max_tokens": max_tokens}
+        body = {"model": self.served, "messages": messages, "max_tokens": max_tokens}
         if tools:
             body["tools"] = tools
             body["tool_choice"] = tool_choice
@@ -280,7 +286,7 @@ class LLM:
         try:
             r = await self.client.get(f"{self.url}/models", timeout=10)
             for m in r.json().get("data", []):
-                if isinstance(m, dict) and m.get("id") == self.model:
+                if isinstance(m, dict) and m.get("id") == self.served:
                     return bool((m.get("status") or {}).get("failed"))
         except (httpx.HTTPError, ValueError, AttributeError):
             pass
@@ -304,7 +310,7 @@ class LLM:
                 continue
             if too_long := overflow(r.status_code, r.text):
                 if too_long.window:
-                    self.windows[self.model] = too_long.window
+                    self.windows[self.served] = too_long.window
                 raise too_long
             if r.status_code >= 400:
                 raise ModelUnavailable(f"HTTP {r.status_code}: {r.text[:300]}")

@@ -347,6 +347,10 @@ class Agent:
         person, maybe for days, leaves the model free."""
         return any(self.state(a).model_busy for a in self.sessions)
 
+    def working(self) -> bool:
+        """A task runs for someone: a request or a check, waiting on a card or not."""
+        return any(self.state(a).kind != "idle" for a in list(self.sessions))
+
     def idle(self, now: float | None = None) -> bool:
         """Nobody typed or answered a card for background.IDLE_AFTER seconds (SPEC §3.4.86-90)."""
         return (time.time() if now is None else now) - self.last_input >= background.IDLE_AFTER

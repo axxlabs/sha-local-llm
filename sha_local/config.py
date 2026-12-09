@@ -108,25 +108,13 @@ def host_language() -> str:
     return "en-GB"
 
 
-# Presets no release ships any more, to the one a saved choice (`[models] model`, model.json) now means.
+# Presets no release ships any more, to the one a saved choice (`[models] model`, model.json) now means. Saved ids are
+# a model's own, never a `-128k` copy (the context is saved apart); those are here for a hand-written `model =`.
 RENAMED = {
     old: "bonsai-2.5-27b-ptq1"  # Qwen3.6 35B, Qwen3.8 27B, Qwen3.5 4B, then Bonsai 2 9B removed
-    for old in (
-        "qwen3.6-35b-12gb",
-        "qwen3.6-35b",
-        "qwen3.6-35b-8gb",
-        "qwen3.8-27b",
-        "qwen3.5-4b",
-        "bonsai-2-9b-ptq1",
-    )
+    for base in ("qwen3.6-35b-12gb", "qwen3.6-35b", "qwen3.6-35b-8gb", "qwen3.8-27b", "qwen3.5-4b", "bonsai-2-9b-ptq1")
+    for old in (base, f"{base}-128k")
 }
-
-
-def renamed(name: str) -> str:
-    """The preset a saved name means now: a `<name>-128k` copy, from when each preset had two contexts, is its own
-    preset (SPEC §3.2.43); a preset no release ships, the one in RENAMED."""
-    base = name.removesuffix("-128k")
-    return RENAMED.get(base, base)
 
 
 DEVICES = ("gpu", "cpu")
@@ -174,7 +162,7 @@ class Config:
         agent = raw.get("agent", {})
         chosen = {}
         if "model" in models:  # else the default (SHA_LLM_MODEL in the environment, or the field's own)
-            chosen["llm_model"] = renamed(str(models["model"]))
+            chosen["llm_model"] = RENAMED.get(str(models["model"]), str(models["model"]))
         for setting in SETTINGS:  # every choice from its section, with its one default
             value = raw.get(setting.section, {}).get(setting.key, setting.default)
             if isinstance(setting.default, bool):

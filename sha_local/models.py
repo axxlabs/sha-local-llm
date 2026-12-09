@@ -20,13 +20,14 @@ import itertools
 import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 
 from . import RELEASE_NUMBER
-from .config import renamed
+from .config import RENAMED
 from .vault import Vault
 
 log = logging.getLogger("sha.models")
@@ -135,9 +136,16 @@ def cache_ram(size: int, vram: int, ram: int, device: str) -> int | None:
     return min(max(left, CACHE_RAM_MIB[0]), CACHE_RAM_MIB[1])
 
 
-# The context of every request (SPEC §3.2.40-44): each preset is in models.ini once, at this context, with one slot,
-# so a request holds the whole of it (`sha install`). `fit` then decides what of the model stays on the card.
-CONTEXT = 131072
+# The context of every request (SPEC §3.2): a setting of the household, the same for every model; each preset is in
+# models.ini once for each (`sha install`), one slot each, so a request holds the whole of it. `fit` then decides
+# what of the model stays on the card.
+CONTEXTS = {"64k": 65536, "128k": 131072}
+CONTEXT_DEFAULT = "64k"
+
+
+def preset_id(model: str, context: str) -> str:
+    """The model server's preset of a model at a context: the model's id at 64k, `<id>-128k` at 128k."""
+    return model if context == CONTEXT_DEFAULT else f"{model}-{context}"
 
 
 def stamp_mark(path: Path, digest: str) -> str:
@@ -213,6 +221,7 @@ LOAD_TIMEOUT = 240  # seconds a model may take to load, by the model server's ow
 LOAD_POLL = 2
 UNLOAD_TIMEOUT = 60  # seconds the other server may take to stop its model before a load goes on anyway
 HELD = ("loaded", "loading", "sleeping")  # states in which a preset's process holds memory
+IDLE_POLL = 5  # seconds between looks for no task running, before a context change
 
 
 def _model_name(listed: dict) -> str:
@@ -269,16 +278,16 @@ def load_info(listed: dict, models_dir: Path | None, device: str) -> dict:
 
 
 def saved_choice(vault: Vault, data_dir: Path) -> dict:
-    """The household's saved choice (model.json): {"model"}; {} when there is none."""
+    """The household's saved choice (model.json): {"model", "context"}; {} when there is none."""
     path = data_dir / FILE
     saved = vault.read_json(path, None) if path.exists() else None
     return saved if isinstance(saved, dict) else {}
 
 
 def saved_model(saved: dict) -> str | None:
-    """The saved model's id, under its new id when renamed (`renamed`)."""
+    """The saved model's id, under its new id when renamed (RENAMED)."""
     chosen = saved.get("model")
-    return renamed(chosen) if isinstance(chosen, str) else None
+    return RENAMED.get(chosen, chosen) if isinstance(chosen, str) else None
 
 
 def household_model(saved: dict, default: str) -> str:
@@ -298,6 +307,7 @@ class ModelChoice:
         models_dir: Path | None = None,
         machine: tuple[int, int] | None = None,
         device: str = "gpu",
+        cap: int = CONTEXTS["128k"],
     ) -> None:
         self.vault = vault
         self.path = data_dir / FILE
@@ -306,6 +316,10 @@ class ModelChoice:
         self.models_dir = models_dir  # None: files aren't checked (no models folder here)
         self.machine = machine  # (VRAM MiB, RAM GiB), stamped in the unit by `sha install`; None: unknown
         self.device = device
+        self.cap = cap  # the most the agent puts in one request (SHA_CONTEXT_TOKENS)
+        self.busy: Callable[[], bool] = lambda: False  # a task runs (the service sets it): a context change waits
+        self.want: str | None = None  # a context chosen and not in use yet: it waits until nothing runs
+        self._changing: asyncio.Task | None = None
         self.downloads = None  # downloads.Downloads, set by the service
         self._listed: tuple[float, set[str]] = (0.0, set())
         self.listed_by: dict[str, list[dict]] = {}  # each model server's listing (`/models`), by its address
@@ -317,6 +331,9 @@ class ModelChoice:
         saved = saved_choice(vault, data_dir)
         chosen = saved_model(saved)
         self.llm.model = household_model(saved, default)
+        context = saved.get("context")
+        self.context = context if context in CONTEXTS else CONTEXT_DEFAULT
+        self.llm.preset = None  # the model at 64k until start() has the context's
         # Hot-staging: a saved local preset, tried by start() if the model server lists it.
         self._saved_local = chosen if RELEASE_NUMBER is None and chosen and chosen not in MODELS else None
 
@@ -357,7 +374,11 @@ class ModelChoice:
         listed = set(where)
         self.llm.where = where
         if RELEASE_NUMBER is None and data:
-            self.local = {m["id"]: _model_name(m) for m in data if m["id"] not in MODELS}
+            self.local = {
+                m["id"]: _model_name(m)
+                for m in data
+                if m["id"] not in MODELS and not any(m["id"] == preset_id(k, c) != k for k in listed for c in CONTEXTS)
+            }
         self._listed = (time.monotonic(), listed)
         return listed
 
@@ -386,6 +407,11 @@ class ModelChoice:
             for k, m in self.models.items()
         ]
         out = {"t": "model", "current": self.current, "choices": choices}
+        if preset_id(self.current, "128k") in listed:  # this models.ini has the contexts (`sha install`)
+            tokens = await self.llm.context_tokens(self.cap)
+            out["context"] = {"value": self.context, "tokens": tokens if self.llm.served in listed else 0}
+            if self.want and self.want != self.context:
+                out["context"]["want"] = self.want
         if self.downloads is not None and (state := self.downloads.status()):
             out["download"] = state
         if self.trying:
@@ -418,30 +444,77 @@ class ModelChoice:
         return True
 
     async def _try(self, model: str) -> str:
-        previous = self.llm.model
+        previous, before = self.llm.model, self.llm.served
+        preset = await self._preset(model, self.context)
         try:
             async with self.llm.lock:  # no request swaps the model meanwhile
                 try:
-                    failed = await self.load(model)
+                    failed = await self.load(preset)
                 except asyncio.CancelledError:
-                    await self._back(model, previous)
+                    await self._back(preset, before)
                     log.info("trying %s cancelled; back on %s", model, previous)
                     return "cancelled"
                 if failed:
-                    await self._back(model, previous)
+                    await self._back(preset, before)
                     self.notice = {"model": model, "back": previous}
                     log.warning("model %s didn't load (%s); back on %s", model, failed, previous)
                     return failed
-                self._use(model)
+                self._use(model, preset)
                 return "loaded"
         except asyncio.CancelledError:  # still waiting for a task to end
             return "cancelled"
 
-    def _use(self, model: str, save: bool = True) -> None:
-        self.llm.model = model
+    async def _preset(self, model: str, context: str) -> str:
+        """The model's preset at this context; its own at 64k where models.ini has no contexts (an older install)."""
+        preset = preset_id(model, context)
+        return preset if preset in await self.available() else model
+
+    def _use(self, model: str, preset: str | None = None, save: bool = True) -> None:
+        preset = preset or model
+        self.llm.model, self.llm.preset = model, preset
         if save:
-            self.vault.write_json(self.path, {"model": model})
-        log.info("model set to %s", model)
+            self.vault.write_json(self.path, {"model": model, "context": self.context})
+        log.info("model set to %s (%s)", model, preset)
+
+    def choose_context(self, context: str) -> bool:
+        """Settings → Model → Context (SPEC §3.2): the household's context, kept as `want` until nothing runs
+        (`change_context`). False: no such context."""
+        if context not in CONTEXTS:
+            return False
+        self.want = context if context != self.context else None
+        return True
+
+    async def change_context(self) -> bool:
+        """Load the model at the context wanted once no task runs (a request, a check, or one waiting on a card), so
+        no run's window changes under it; the model server starts the preset again. True when it changed. One that
+        doesn't load leaves the context before, loaded again. One change at a time: a later choice joins it."""
+        if self._changing is not None:
+            return False
+        self._changing = asyncio.current_task()
+        try:
+            while self.want and self.want != self.context:
+                if self.busy() or self._trial is not None:
+                    await asyncio.sleep(IDLE_POLL)
+                    continue
+                async with self.llm.lock:
+                    if self.busy():
+                        continue
+                    want, before = self.want, self.llm.served
+                    preset = preset_id(self.llm.model, want)
+                    failed = "failed" if preset not in await self.available() else await self.load(preset)
+                    if failed:
+                        await self._back(preset, before)
+                        log.warning("context %s didn't load (%s); back on %s", want, failed, before)
+                        self.want = None
+                        return False
+                    self.context = want
+                    self._use(self.llm.model, preset)
+                    if self.want == want:
+                        self.want = None
+                    return True
+            return False
+        finally:
+            self._changing = None
 
     async def server(self, preset: str) -> str | None:
         """The address of the model server that lists the preset; None when none does."""
@@ -471,7 +544,7 @@ class ModelChoice:
                 continue
             answered = True
             found = found or next((m for m in data if _state(m) in HELD), None)
-            household = household or next((m for m in data if m["id"] == self.llm.model), None)
+            household = household or next((m for m in data if m["id"] == self.llm.served), None)
         if not answered:
             return None
         found = found or household
@@ -548,21 +621,23 @@ class ModelChoice:
             )
 
     async def start(self) -> None:
-        """At start, the household's model is loaded: a model server loads nothing on its own. A choice saved by an
-        older sha (one that couldn't load here was saved all the same) is tried once; if it doesn't load, the
-        household is back on the default and the choice is forgotten, so no loop."""
+        """At start, the household's model is loaded at its context: a model server loads nothing on its own. A
+        choice saved by an older sha (one that couldn't load here was saved all the same) is tried once; if it
+        doesn't load, the household is back on the default at 64k and the choice is forgotten, so no loop."""
         if self._saved_local and self._saved_local in await self.available() and self._saved_local in self.local:
             self.llm.model = self._saved_local
         chosen = self.llm.model
+        self.llm.preset = preset = await self._preset(chosen, self.context)
         async with self.llm.lock:
-            failed = await self.load(chosen)
+            failed = await self.load(preset)
             if not failed:
                 return
-            if chosen == self.default:
-                log.warning("model %s didn't load (%s)", chosen, failed)
+            if preset == self.default:
+                log.warning("model %s didn't load (%s)", preset, failed)
                 return
-            await self._back(chosen, self.default)
+            await self._back(preset, self.default)
+            self.context = CONTEXT_DEFAULT
             self._use(self.default, save=False)
             self.path.unlink(missing_ok=True)
             self.notice = {"model": chosen, "back": self.default}
-            log.warning("saved model %s didn't load (%s); back on %s", chosen, failed, self.default)
+            log.warning("saved model %s didn't load (%s); back on %s", preset, failed, self.default)
