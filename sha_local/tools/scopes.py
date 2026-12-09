@@ -13,8 +13,8 @@ write one object, `TaskState` (`ctx.task`), which is four owned parts:
 
 `TABLE` says, for every field and every kind of run, what the run gets: the owner's or the parent's own object
 (`SHARED`), a value set when it starts and never changed (`COPIED`), or an empty one (`FRESH`). `spawn` builds a
-run's state from the table and nothing else, so a new field has to say what children get (a test checks every
-field has a row). Share by default: one fact, one object. Copy only what never changes. Fresh only for a loop's
+run's state from the table and nothing else, so a new field has to say what children get (every field has a
+row). Share by default: one fact, one object. Copy only what never changes. Fresh only for a loop's
 working memory.
 
 A child starts from a `brief` and ends with a `ChildResult`: text from outside the harness is neutralised on the

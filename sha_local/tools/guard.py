@@ -7,7 +7,7 @@ audit, shows the card when the gate says so, and words the outcome the same way 
 never learns whether a card was shown, approved as it was, edited, or skipped because of trust.
 
 This is the only module that shows cards (`ask`): every tool reaches the person through it, so every card is
-audited and declined the same way (tests check no tool calls `approvals.ask` itself).
+audited and declined the same way (no tool calls `approvals.ask` itself).
 
 "Always allow for this topic" (SPEC §4.1, §5.3): every action card has the tick. Ticked and approved, the same
 action (searching, typing on that site, an email to those people…, its `allow_key`) runs without a card in that

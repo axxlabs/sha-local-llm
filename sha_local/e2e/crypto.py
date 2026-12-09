@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Axxlabs Limited
 """SHA-PQ v1: hybrid post-quantum pairing and a Double Ratchet with ML-KEM steps (SPEC §6.8).
 
-Primitives come from pyca/cryptography (OpenSSL). This module only composes them, following the spec, and is
-checked against the TypeScript implementation in sha-app with shared test vectors.
+Primitives come from pyca/cryptography (OpenSSL). This module only composes them, following the spec, and
+mirrors the TypeScript implementation in sha-app.
 
 Byte strings everywhere; base64 only at the edges (`b64e`/`b64d`). The ratchet's JSON state format is shared
 with sha-app.

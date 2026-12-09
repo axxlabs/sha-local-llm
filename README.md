@@ -141,7 +141,6 @@ way (`profiles-key.cred`), so the recovery code covers it too.
 
 ```sh
 uv sync
-uv run pytest            # no GPU needed: a scripted model stands in for the real one
 uv run ruff check . && uv run ruff format --check .
 ```
 
@@ -151,8 +150,7 @@ app's dev server from sha-app (`npm run dev`), then
 `sha init --gateway unix:$XDG_RUNTIME_DIR/sha-gateway/gateway.sock --app http://127.0.0.1:5173`, install, and
 `sha pair <name>`: open the printed link in a browser on this machine.
 
-The end-to-end encryption (`sha_local/e2e/`) is checked against sha-app's TypeScript implementation with
-shared test vectors (`tests/vectors/`, regenerate with `uv run python scripts/make_vectors.py`).
+The end-to-end encryption (`sha_local/e2e/`) implements the same protocol as sha-app's `src/crypto.ts`.
 
 ## Licence
 

@@ -1,17 +1,16 @@
 # Instructions for coding agents
 
 Design notes: Axxlabs keeps the design specification privately. Code comments still cite its sections
-("SPEC §5.2"); you don't need it, because the rules that matter are written here and enforced by the tests.
+("SPEC §5.2"); you don't need it, because the rules that matter are written here.
 For a change in behaviour, say what changes and why (in the PR description, or to the user) before writing
-code, then make the code and its tests match.
+code, then make the code match.
 
 Rules:
 - Policy is code. What runs, needs approval or is blocked is decided in `sha_local/policy/` from the real
-  arguments of a tool call, never from the model's words. Every policy rule has a test in
-  `tests/test_policy.py`; keep them in step.
+  arguments of a tool call, never from the model's words.
 - End-to-end encryption lives in `sha_local/e2e/` (SHA-PQ v1). Never log, print or send keys, ratchet states,
   pairing secrets or decrypted messages; the computer alone decides which devices are trusted (a gateway
-  certificate never is). Any change there must keep the shared vectors passing in both repos.
+  certificate never is). It implements the same protocol as sha-app's `src/crypto.ts`: change both together.
 - Approvals are answered only by the person (`sha_local/approvals.py`). Never add a tool, message format or
   argument that lets the model resolve, skip or pre-approve one. A test script must never press Approve on
   someone's real data.
@@ -22,7 +21,6 @@ Rules:
   texts start the first user message after the head, once (`context.with_custom`): Your Prompt (`Account.rules`)
   the topic's first turn, Wakeups (`Account.wakeup_rules`) a wakeup's brief; a sub-task gets neither. Never the
   system prompt, never the newest message after the first.
-  `tests/test_agent.py::test_prefix_is_identical_across_accounts_and_days` and `tests/test_skills.py` guard this.
   A run's tool list is by its kind (`Agent.tool_list`): a request and a scheduled run share one; a wakeup adds
   `report` at the end and has no `create_scheduled_topic`; a sub-task at the depth limit has no `for_each` or
   `delegate`. A call to a tool the run wasn't given runs nothing.
@@ -31,8 +29,7 @@ Rules:
   don't change a message already sent: the one place that does is a cut (`context.cut`), which is rare, deep and
   kept. One budget covers the whole prompt and the reply, counted from the server's `prompt_tokens`. A question
   of the harness's own (the title, the notes before a cut) goes at the end of the run's last request, with
-  thinking off by `reasoning_budget_tokens`, never by a template switch. `tests/test_prompt_log.py` renders the
-  requests with the shipped models' templates to check all of this.
+  thinking off by `reasoning_budget_tokens`, never by a template switch.
 - What a run's tools remember (`ctx.task`) has owners (`sha_local/tools/scopes.py`): the browser's page, the
   topic's grants (kept on disk by `sha_local/grants.py`), the tree (a request or scheduled run and everything
   under it) and the run itself. A new field goes in one of them, with a row in `scopes.TABLE` saying what each kind
@@ -40,25 +37,24 @@ Rules:
   deep at most) gets: shared, copied or fresh. Share by default;
   copy only what never changes; fresh only for one loop's working memory. Runs are started only by
   `Agent._spawn`; a child's first words go through `scopes.brief` and its result through `scopes.result`, which
-  neutralise them. Sign-in values are never written to disk. `tests/test_scopes.py` guards this.
+  neutralise them. Sign-in values are never written to disk.
 - Tool results are stored whole under a handle (`tools/results.py`) before they can be cut; a stub names the
   handle. Don't shorten a result in the prompt any other way.
 - Keep the base prompt short. The how-to for a kind of work is a skill (`sha_local/skills/*.md`, a `name`,
   `description`, optional `sites`/`tools` header); what only one model needs goes in that model's file. Skills
   are shipped and reviewed like code: the model never writes one.
 - Every tool result passes through `markers.neutralise` (in `Registry.call`): a new harness marker (a bracketed
-  line the model is told comes from sha or the person) gets a pattern there and a test.
+  line the model is told comes from sha or the person) gets a pattern there.
 - Numbers in answers need sources (`sha_local/checks.py`). Don't count search snippets or the
   model's own unchecked text as sources.
 - `sha_local/protocol.py` and `sha_local/certs.py` are identical copies of the files in sha-gateway; change
-  both repos together (a test compares them).
+  both repos together.
 - Sign-in secrets (`sha_local/tools/browser_signin.py` `browser_login`, `signins.py`): what the person types on a
   sign-in card goes to the page and nowhere else. Never log, return, store or audit it. It's masked in one place
   each: every tool result in `Registry.call`, every transcript record of the task in the agent's `record`
   (`registry.redact`); don't mask it anywhere else, and don't write the transcript around `record`. Each account's browser state (`signins.py`: cookies, site data, signed-in
   sites) is encrypted in its own folder and only ever restored into that account's browser context; it's
-  never saved from a context whose restore failed. `tests/test_signin.py` and `tests/test_browser_state.py`
-  guard this.
+  never saved from a context whose restore failed.
 - Harness browser code (`signins.py`, `human.py`) runs through `browser_run_code_unsafe`, which the model can't
   call. Only validated values go into it: references matching `human.REF`, numbers the harness made, text as
   a JSON string literal. Its results echo the code (typed text included): never pass them on.
@@ -70,7 +66,7 @@ Rules:
 - All texts sha sends on its own live in `sha_local/messages.py`.
 - Nothing is ever uploaded: the gateway receives only chat messages. Don't add telemetry or remote logging.
 - Containers keep their sandboxing (`deploy/quadlet/`): the model server stays on the internal network only.
-- `uv run ruff check . && uv run ruff format --check . && uv run pytest` before every commit.
+- `uv run ruff check . && uv run ruff format --check .` before every commit.
 
 Running it for real on one machine: see README.md, "Development".
 

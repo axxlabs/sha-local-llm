@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Axxlabs Limited
 """Frames between the gateway, sha computers and devices (SPEC §6.2, §6.3, §6.5).
 
-This file is identical in sha-gateway and sha-local-llm; a test in each repo compares them.
+This file is identical in sha-gateway and sha-local-llm.
 Everything the gateway handles is here: it never sees message content, only these envelopes and opaque boxes,
 apart from a problem report the person reviewed and chose to send (`Report`, SPEC §7.7).
 """
