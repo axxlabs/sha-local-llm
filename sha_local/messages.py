@@ -115,9 +115,7 @@ def signed(text: str, name: str = "", medium: str = "email", limit: int | None =
 TOOL_LABELS = {
     "web_search": "web search",
     "fetch_url": "web page",
-    "conversation_search": "conversation history",
     "skill_read": "skill",
-    "topic_read": "earlier topic",
     "create_scheduled_topic": "schedule",
     "topic_next_check": "schedule",
     "show_screenshot": "screenshot",
@@ -126,7 +124,6 @@ TOOL_LABELS = {
     "browser_human_check": "human check",
     "current_time": None,
     "message_user": None,
-    "result_read": "earlier results",
     "for_each": "each item in turn",
     "delegate": "sub-task",
 }
@@ -159,6 +156,12 @@ def _brief(text: str, limit: int = 80) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _topic(number) -> str:
+    """A topic_search's topics, as the line says them."""
+    n = str(number or "").strip().lstrip("#")
+    return f"topic {n}" if n not in ("", "0") else "your topics"
+
+
 def skill_line(name: str) -> str:
     """A skill read, by the model or added by sha for a site or tool (SPEC §3.5.8-11): its file's name."""
     return f"Read skill {name}.md"
@@ -183,10 +186,9 @@ CALL_WORDS = {
     "email_search": lambda a: "Searched your email",
     "email_read": lambda a: "Read an email",
     "calendar_list": lambda a: "Looked at your calendar",
-    "conversation_search": lambda a: f"Searched our earlier conversation for “{a.get('query', '')}”",
     "current_time": lambda a: "Checked the time",
     "skill_read": lambda a: skill_line(str(a.get("name", "")).strip().lower()),
-    "topic_read": lambda a: f"Read topic {str(a.get('number', '')).strip().lstrip('#')}",
+    "topic_search": lambda a: f"Searched {_topic(a.get('number'))} for “{a.get('text', '')}”",
     "message_user": lambda a: "Sent you a message",
     "topic_rename": lambda a: f"Renamed this topic to “{' '.join(str(a.get('title', '')).split())}”",
     "create_scheduled_topic": lambda a: f"Set this topic to check on its own: {a.get('waiting_for', '')}",
@@ -195,7 +197,6 @@ CALL_WORDS = {
     "report": lambda a: "Wrote the check's report",
     "browser_login": lambda a: "Signed in",
     "browser_human_check": lambda a: "Asked you to do a human check",
-    "result_read": lambda a: f"Read result {str(a.get('id', '')).strip()} again",
     "for_each": lambda a: f"Worked through {len(a.get('items') or [])} items, one at a time",
     "delegate": lambda a: f"Did a sub-task: {_brief(a.get('instruction', ''))}",
 }

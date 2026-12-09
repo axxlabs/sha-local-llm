@@ -1136,7 +1136,7 @@ class Agent:
             return context.notes_of(background.report_lines({**got, "done": "", "question": ""}))
         return "" if reply.calls else context.notes_of(reply.content)
 
-    async def _admit(self, run: Run, step: list[dict] | None = None, read: bool = False, again: bool = False) -> None:
+    async def _admit(self, run: Run, step: list[dict] | None = None, again: bool = False) -> None:
         """The one way a step's results enter the run's prompt (SPEC §4.2): all of them whole if they fit the
         room left; if not and a cut could make room, first the model is asked what to keep from what goes (the
         new results as stubs), the older results are cut and the notes kept; then each result whole while it fits,
@@ -1159,7 +1159,7 @@ class Agent:
         if kept:
             prompt.notes.append(kept)
             notes.append({"role": "user", "content": context.TASK_NOTES.format(text=kept), "_kind": "notes"})
-        context.admit(prompt, step, prompt.size(notes), read)
+        context.admit(prompt, step, prompt.size(notes))
         for m in notes:
             prompt.add(m)
         if not done:
@@ -1204,9 +1204,7 @@ class Agent:
             else:  # a tool the run wasn't given
                 result = ToolResult(f"There is no tool called {call.name}.", error=True)
             text = result.text or "(no output)"
-            handle = result.handle or run.store.put(
-                call.name, _short(call.arguments), text, [] if result.error else result.outside
-            )
+            handle = result.handle or run.store.put(call.name, _short(call.arguments), text)
             did = action_lines(ctx.task.record[before:])
             line, run.line = run.line, ""  # a for_each's or delegate's own line, shown when its sub-tasks started
             await run.record(
@@ -1264,7 +1262,7 @@ class Agent:
                 shot = with_images(f"[Image returned by {call.name}]", [image])
                 step.append({"role": "user", "_kind": "image", "content": shot})
         # All of the step's results together, once all are stored (SPEC §4.2): through the one door
-        await self._admit(run, step, read=any(c.name == results.NAME for c in reply.tool_calls))
+        await self._admit(run, step)
 
     # ---- for_each and delegate (SPEC §3.3.32-44)
 

@@ -67,7 +67,7 @@ class ToolResult:
     # What it changed, in one line, when it did (sent, saved, clicked, typed): kept in the request's record
     # (SPEC §4.2.25-29). Empty: it only read.
     did: str = ""
-    # The stored result this one is, when it's one read again (`result_read`): cut later, its stub names that
+    # The stored result this one is, when it's one already stored (a sub-task's): cut later, its stub names that
     # handle and nothing is stored twice (SPEC §4.2.11-14). Empty: the agent stores it.
     handle: str = ""
     # The address it opened, when it isn't the one the call gave (a link's ref, a bare address of a page shown

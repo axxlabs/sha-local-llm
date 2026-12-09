@@ -58,7 +58,7 @@ def _log_line(entry: dict) -> bytes:
     return json.dumps(entry, ensure_ascii=False).encode()
 
 
-def _epoch(stamp) -> float | None:
+def epoch(stamp) -> float | None:
     """A time as written in the logs or the context: epoch seconds, or ISO local time with or without an offset."""
     if isinstance(stamp, (int, float)):
         return float(stamp)
@@ -70,11 +70,11 @@ def _epoch(stamp) -> float | None:
 
 def turn_time(turn: dict) -> float:
     """When a turn of the conversation context was recorded, in epoch seconds (0 if unknown)."""
-    return _epoch(turn.get("t", turn.get("ts"))) or 0.0
+    return epoch(turn.get("t", turn.get("ts"))) or 0.0
 
 
 def _before(stamp, cutoff: float) -> bool:
-    t = _epoch(stamp)
+    t = epoch(stamp)
     return t is not None and t < cutoff
 
 
@@ -182,7 +182,11 @@ class Account:
         return device
 
     def transcript(self, entry: dict) -> None:
+        """A record, with the task and the topic it happened in (topic_search finds it by its topic)."""
+        from .topics import TOPIC
+
         entry = {**entry, "task": task} if (task := TASK.get()) else entry
+        entry = {**entry, "topic": topic} if (topic := TOPIC.get()) and "topic" not in entry else entry
         self.vault.append(self.dir / "transcript.jsonl", _log_line(entry))
 
     def audit(self, entry: dict) -> None:

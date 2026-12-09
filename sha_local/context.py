@@ -25,7 +25,7 @@ so it stays cut. A cut turns the run's older results into stubs (each stored who
 tools/results.py), then hides the topic's older turns (`shrink_topic`, kept on the topic). Before it, the agent
 asks the model what the task still needs from what goes (`BEFORE_CUT`), and keeps the answer as notes.
 
-Older chat isn't in the context: the model finds it with conversation_search when it needs it, with the rest of
+Older chat isn't in the context: the model finds it with topic_search when it needs it, with the rest of
 the history (email, calendar too). A run's results leave the prompt when it ends; its answer stays, with its
 thinking, its tool calls, its results' handles and its notes.
 """
@@ -121,8 +121,7 @@ def context_block(account: Account, household: str) -> str:
         f"You are talking with: {account.label} ({account.address.split(':', 1)[0]} chat). Household: {household}.\n"
         "\n"
         f"{active_topics(account)}"
-        "Other topics of this conversation aren't shown here: find them with conversation_search, or read one by "
-        "its number with topic_read.\n"
+        "Other topics of this conversation aren't shown here: topic_search finds them.\n"
         "</context>"
     )
 
@@ -133,7 +132,7 @@ def active_topics(account: Account) -> str:
     return ("Topics going on in the background:\n" + "\n".join(lines) + "\n\n") if lines else ""
 
 
-CUT = "[{count} earlier messages of this topic aren't shown here; topic_read {topic} reads them]\n\n"
+CUT = "[{count} earlier messages of this topic aren't shown here; topic_search {topic} finds them]\n\n"
 
 
 def date_line(t: float, timezone: str) -> str:
@@ -454,32 +453,31 @@ def cut(prompt: Prompt, found: dict | None = None) -> dict:
     return {"results": handles, "turns": turns}
 
 
-def unseen(prompt: Prompt, m: dict, room: int | None = None) -> dict:
+def unseen(prompt: Prompt, m: dict) -> dict:
     """A step's result as it enters the prompt when it doesn't fit the room left: a stored result, its handle and
-    its size (`room`: a result read again, with the room there is); a screenshot, a line. Short results stay."""
+    its size; a screenshot, a line. Short results stay."""
     if m.get("_kind") == "image":
         return {"role": "user", "content": SHOT_CUT, "_kind": "image", "_cut": True}
     if not m.get("_handle"):
         return m
     tokens = prompt.size([m])
-    text = results.unseen(m["_handle"], tokens, room)
+    text = results.unseen(m["_handle"], tokens)
     if m.get("_skill"):  # the skill added with it stays (SPEC §3.5.8-11)
         text += "\n\n" + m["_skill"]
     return {**m, "content": text, "_cut": True}
 
 
-def admit(prompt: Prompt, step: list[dict], reserve: int = 0, read: bool = False) -> list[str]:
+def admit(prompt: Prompt, step: list[dict], reserve: int = 0) -> list[str]:
     """Add a step's results to the prompt (SPEC §4.2): in order, each whole while it fits the room left less
     `reserve`, else as its stub (`unseen`). After it the prompt is at or below `CUT_AT` of what it may hold,
-    short results aside. `read`: the step read stored results again, so a stub gives the room. The handles not
-    shown."""
+    short results aside. The handles not shown."""
     prompt.step_at, prompt.step = len(prompt.task), list(step)
     room = prompt.room() - reserve
     out = []
     for m in step:
         size = prompt.size([m])
         if size > room and (m.get("_handle") or m.get("_kind") == "image"):
-            m = unseen(prompt, m, max(room, 0) if read else None)
+            m = unseen(prompt, m)
             out += [m["_handle"]] if m.get("_handle") else []
             size = prompt.size([m])
         prompt.add(m)
@@ -652,7 +650,7 @@ NOT_KEPT = "[result not kept]"  # a result from before results were stored
 
 def _result(step: dict) -> str:
     """A tool call's result as a later request sees it (SPEC §4.2.25-29): the stub of a stored one (its
-    handle, which `result_read` still reads, and its first lines), a short one whole; from before results were
+    handle, whose lines `topic_search` still finds, and its first lines), a short one whole; from before results were
     kept, or a call that never returned, "[result not kept]" and an error's words. Then what the call changed
     (a change's own short result isn't kept: it only says the same, with advice for that moment)."""
     mine = [results.STUB.format(handle=step["handle"])] if step.get("handle") else []
