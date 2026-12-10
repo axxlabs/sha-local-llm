@@ -712,22 +712,24 @@ class Channel:
             await self.to_household(await self.models.listing())
         return outcome
 
-    async def _model_context(self, r: Request) -> None:
+    async def _model_option(self, r: Request) -> None:
         if self.models is None:
             await r.reply({"t": "error", "code": "unknown_type"})
             return
-        if not self.models.choose_context(clean_text(r.msg.get("context"), 8) or ""):
-            await r.reply({"t": "error", "code": "bad_context"})
+        key = r.msg["t"].removeprefix("model_")
+        if not self.models.choose(key, clean_text(r.msg.get(key), 8) or ""):
+            await r.reply({"t": "error", "code": f"bad_{key}"})
             return
         if self.models.want:
-            self._spawn(self.change_context(r.account))
+            self._spawn(self.change_options(r.account))
             await asyncio.sleep(0)
         await self.to_household(await self.models.listing())
 
-    async def change_context(self, account) -> None:
-        if await self.models.change_context():
+    async def change_options(self, account) -> None:
+        if changed := await self.models.change_options():
             if account is not None:
-                account.audit({"context_set": self.models.context, "via": "settings"})
+                for key in changed:
+                    account.audit({f"{key}_set": self.models.options[key], "via": "settings"})
             if self.agent is not None:
                 self._spawn(self.agent.warm())
         await self.to_household(await self.models.listing())
@@ -1153,7 +1155,8 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "history_clear": Channel._history_clear,
     "model_request": Channel._model,
     "model_set": Channel._model,
-    "model_context": Channel._model_context,
+    "model_context": Channel._model_option,
+    "model_vision": Channel._model_option,
     "model_set_cancel": Channel._model,
     "model_download": Channel._model_download,
     "model_download_cancel": Channel._model_download,

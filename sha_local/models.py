@@ -119,10 +119,11 @@ SERVER_GIB = 1  # RAM the model server uses besides weights and the prompt cache
 CACHE_RAM_MIB = (2048, 16384)  # the prompt cache in RAM: at least an entry's worth, at most this
 
 
-def cache_ram(size: int, vram: int, ram: int, device: str) -> int | None:
+def cache_ram(size: int, vram: int, ram: int, device: str, vision_in_ram: int = 0) -> int | None:
     """The model server's prompt cache in RAM for a model of `size` bytes on this machine (`--cache-ram`, MiB; SPEC
     §3.2.39): what the RAM has left after the system's share (SYSTEM_GIB), the server's own
-    (SERVER_GIB) and the weights that don't fit on the card and run from RAM. The cache is what a topic, a person or
+    (SERVER_GIB), the weights that don't fit on the card and run from RAM, and the vision projector when it stays in
+    RAM (`vision_in_ram`, bytes of `size`). The cache is what a topic, a person or
     a `for_each`'s parent comes back to instead of reading its prompt again, so it's as large as the machine allows,
     up to 16 GB; never under 2 GB, because an entry is 1.5-6 GB (its slot's state and context checkpoints) and one
     that doesn't fit the limit is skipped (seen: a 1 GB cache kept nothing). It's anonymous memory in the model
@@ -131,17 +132,30 @@ def cache_ram(size: int, vram: int, ram: int, device: str) -> int | None:
     if ram <= 0:
         return None
     card = max(vram / 1024 - CARD_KEPT_GIB, 0) if device != "cpu" else 0
-    in_ram = max(size / 1024**3 - card, 0)
+    in_ram = max((size - vision_in_ram) / 1024**3 - card, 0) + vision_in_ram / 1024**3
     left = int((ram - SYSTEM_GIB - SERVER_GIB - in_ram) * 1024)
     return min(max(left, CACHE_RAM_MIB[0]), CACHE_RAM_MIB[1])
 
 
 CONTEXTS = {"64k": 65536, "128k": 131072}
-CONTEXT_DEFAULT = "64k"
+VISION_RAM = "mmproj-offload = off"
+OPTIONS = {
+    "context": {c: ("" if c == "64k" else f"-{c}", [f"c = {n}", "parallel = 1"]) for c, n in CONTEXTS.items()},
+    "vision": {"card": ("", []), "ram": ("-vision-ram", [VISION_RAM])},
+}
+DEFAULTS = {key: next(iter(values)) for key, values in OPTIONS.items()}
 
 
-def preset_id(model: str, context: str) -> str:
-    return model if context == CONTEXT_DEFAULT else f"{model}-{context}"
+def variants() -> list[dict[str, str]]:
+    return [dict(zip(OPTIONS, values, strict=True)) for values in itertools.product(*OPTIONS.values())]
+
+
+def preset_id(model: str, chosen: dict[str, str]) -> str:
+    return model + "".join(OPTIONS[key][chosen.get(key, DEFAULTS[key])][0] for key in OPTIONS)
+
+
+def projector_size(model: str) -> int:
+    return sum(FILE_SIZE[f] for f in MODEL_FILES[model] if "mmproj" in f)
 
 
 def stamp_mark(path: Path, digest: str) -> str:
@@ -270,11 +284,13 @@ def load_info(listed: dict, models_dir: Path | None, device: str) -> dict:
         out["weights"] = weights
     if (mmproj := _arg(args, "--mmproj")) is not None:
         out["vision"] = _file_mib(models_dir, mmproj) or 0
+        if "--no-mmproj-offload" in args:
+            out["vision_ram"] = True
     return out
 
 
 def saved_choice(vault: Vault, data_dir: Path) -> dict:
-    """The household's saved choice (model.json): {"model", "context"}; {} when there is none."""
+    """The household's saved choice (model.json): {"model", "context", "vision"}; {} when there is none."""
     path = data_dir / FILE
     saved = vault.read_json(path, None) if path.exists() else None
     return saved if isinstance(saved, dict) else {}
@@ -314,7 +330,7 @@ class ModelChoice:
         self.device = device
         self.cap = cap
         self.busy: Callable[[], bool] = lambda: False
-        self.want: str | None = None
+        self.want: dict[str, str] = {}
         self._changing: asyncio.Task | None = None
         self.downloads = None  # downloads.Downloads, set by the service
         self._listed: tuple[float, set[str]] = (0.0, set())
@@ -327,8 +343,9 @@ class ModelChoice:
         saved = saved_choice(vault, data_dir)
         chosen = saved_model(saved)
         self.llm.model = household_model(saved, default)
-        context = saved.get("context")
-        self.context = context if context in CONTEXTS else CONTEXT_DEFAULT
+        self.options = {
+            key: saved[key] if saved.get(key) in values else DEFAULTS[key] for key, values in OPTIONS.items()
+        }
         self.llm.preset = None
         # Hot-staging: a saved local preset, tried by start() if the model server lists it.
         self._saved_local = chosen if RELEASE_NUMBER is None and chosen and chosen not in MODELS else None
@@ -373,7 +390,8 @@ class ModelChoice:
             self.local = {
                 m["id"]: _model_name(m)
                 for m in data
-                if m["id"] not in MODELS and not any(m["id"] == preset_id(k, c) != k for k in listed for c in CONTEXTS)
+                if m["id"] not in MODELS
+                and not any(m["id"] == preset_id(k, v) != k for k in listed for v in variants())
             }
         self._listed = (time.monotonic(), listed)
         return listed
@@ -403,11 +421,15 @@ class ModelChoice:
             for k, m in self.models.items()
         ]
         out = {"t": "model", "current": self.current, "choices": choices}
-        if preset_id(self.current, "128k") in listed:
-            tokens = await self.llm.context_tokens(self.cap)
-            out["context"] = {"value": self.context, "tokens": tokens if self.llm.served in listed else 0}
-            if self.want and self.want != self.context:
-                out["context"]["want"] = self.want
+        for key, values in OPTIONS.items():
+            if preset_id(self.current, {key: list(values)[1]}) not in listed:
+                continue
+            out[key] = {"value": self.options[key]}
+            if key == "context":
+                tokens = await self.llm.context_tokens(self.cap)
+                out[key]["tokens"] = tokens if self.llm.served in listed else 0
+            if key in self.want:
+                out[key]["want"] = self.want[key]
         if self.downloads is not None and (state := self.downloads.status()):
             out["download"] = state
         if self.trying:
@@ -441,7 +463,7 @@ class ModelChoice:
 
     async def _try(self, model: str) -> str:
         previous, before = self.llm.model, self.llm.served
-        preset = await self._preset(model, self.context)
+        preset = await self._preset(model, self.options)
         try:
             async with self.llm.lock:  # no request swaps the model meanwhile
                 try:
@@ -460,49 +482,51 @@ class ModelChoice:
         except asyncio.CancelledError:  # still waiting for a task to end
             return "cancelled"
 
-    async def _preset(self, model: str, context: str) -> str:
-        preset = preset_id(model, context)
+    async def _preset(self, model: str, options: dict[str, str]) -> str:
+        preset = preset_id(model, options)
         return preset if preset in await self.available() else model
 
     def _use(self, model: str, preset: str | None = None, save: bool = True) -> None:
         preset = preset or model
         self.llm.model, self.llm.preset = model, preset
         if save:
-            self.vault.write_json(self.path, {"model": model, "context": self.context})
+            self.vault.write_json(self.path, {"model": model, **self.options})
         log.info("model set to %s (%s)", model, preset)
 
-    def choose_context(self, context: str) -> bool:
-        if context not in CONTEXTS:
+    def choose(self, key: str, value: str) -> bool:
+        if value not in OPTIONS.get(key, {}):
             return False
-        self.want = context if context != self.context else None
+        self.want.pop(key, None)
+        if value != self.options[key]:
+            self.want[key] = value
         return True
 
-    async def change_context(self) -> bool:
+    async def change_options(self) -> list[str]:
         if self._changing is not None:
-            return False
+            return []
         self._changing = asyncio.current_task()
+        changed: list[str] = []
         try:
-            while self.want and self.want != self.context:
+            while self.want:
                 if self.busy() or self._trial is not None:
                     await asyncio.sleep(IDLE_POLL)
                     continue
                 async with self.llm.lock:
                     if self.busy():
                         continue
-                    want, before = self.want, self.llm.served
+                    want, before = {**self.options, **self.want}, self.llm.served
                     preset = preset_id(self.llm.model, want)
                     failed = "failed" if preset not in await self.available() else await self.load(preset)
                     if failed:
                         await self._back(preset, before)
-                        log.warning("context %s didn't load (%s); back on %s", want, failed, before)
-                        self.want = None
-                        return False
-                    self.context = want
+                        log.warning("%s didn't load (%s); back on %s", preset, failed, before)
+                        self.want = {}
+                        return changed
+                    changed += [key for key in want if want[key] != self.options[key]]
+                    self.options = want
                     self._use(self.llm.model, preset)
-                    if self.want == want:
-                        self.want = None
-                    return True
-            return False
+                    self.want = {key: value for key, value in self.want.items() if value != want[key]}
+            return changed
         finally:
             self._changing = None
 
@@ -613,11 +637,12 @@ class ModelChoice:
     async def start(self) -> None:
         """At start, the household's model is loaded at its context: a model server loads nothing on its own. A
         choice saved by an older sha (one that couldn't load here was saved all the same) is tried once; if it
-        doesn't load, the household is back on the default at 64k and the choice is forgotten, so no loop."""
+        doesn't load, the household is back on the default with the default options and the choice is forgotten,
+        so no loop."""
         if self._saved_local and self._saved_local in await self.available() and self._saved_local in self.local:
             self.llm.model = self._saved_local
         chosen = self.llm.model
-        self.llm.preset = preset = await self._preset(chosen, self.context)
+        self.llm.preset = preset = await self._preset(chosen, self.options)
         async with self.llm.lock:
             failed = await self.load(preset)
             if not failed:
@@ -626,7 +651,7 @@ class ModelChoice:
                 log.warning("model %s didn't load (%s)", preset, failed)
                 return
             await self._back(preset, self.default)
-            self.context = CONTEXT_DEFAULT
+            self.options = dict(DEFAULTS)
             self._use(self.default, save=False)
             self.path.unlink(missing_ok=True)
             self.notice = {"model": chosen, "back": self.default}

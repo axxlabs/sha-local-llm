@@ -460,14 +460,14 @@ def memory_limits(ram: int) -> dict[str, str]:
 def render_models_ini(config: Config) -> str:
     """deploy/models.ini with every preset, whether their files are here yet or not (SPEC §3.2): the model servers
     list them all and load one once its files are here, so a model downloaded from the app needs no restart. Any
-    may be tried: one that doesn't load falls back. Each preset is there at each context (`contexts`), with its
+    may be tried: one that doesn't load falls back. Each preset is there with each option (`option_presets`), with its
     prompt cache's size for this machine (`cache_ram`). `models_inis` splits it between the model servers."""
     lines = (DEPLOY / "models.ini").read_text().splitlines()
     from . import RELEASE_NUMBER
 
     if RELEASE_NUMBER is None and LOCAL_PRESETS.exists():
         lines += ["", *local_presets(LOCAL_PRESETS.read_text())]
-    return cache_ram(contexts("\n".join(lines).rstrip("\n") + "\n"), config)
+    return cache_ram(option_presets("\n".join(lines).rstrip("\n") + "\n"), config)
 
 
 SERVER_SETTING = re.compile(r"^server\s*=\s*(\S*)$")
@@ -476,7 +476,7 @@ NO_START = re.compile(r"^load-on-startup\s*=")
 
 def split_models_ini(text: str) -> dict[str, str]:
     """Each model server's presets file (by its `server =` in `llm_servers`) from one rendered models.ini: what's
-    above the presets and `[*]` in each, each preset (its 128k copy too) in its server's only, without its
+    above the presets and `[*]` in each, each preset (its option copies too) in its server's only, without its
     `server =` line. A preset without one is the first server's. No `load-on-startup`: a model server loads nothing
     at start, and the agent loads the household's preset (SPEC §3.2). A preset's notes, above it, go with it."""
     parts = sections(text)
@@ -531,7 +531,7 @@ def local_presets(text: str) -> list[str]:
 
 
 PRESET = re.compile(r"^\[([^*\]]+)\]$")
-PRESET_FILE = re.compile(r"^(?:model|mmproj)\s*=\s*(\S+)$")
+PRESET_FILE = re.compile(r"^(model|mmproj)\s*=\s*(\S+)$")
 
 
 PRESET_SETTING = re.compile(r"^([\w-]+)\s*=\s*(\S+)$")
@@ -547,24 +547,24 @@ def sections(text: str) -> list[list[str]]:
     return out
 
 
-CONTEXT_SETTING = re.compile(r"^(?:c|ctx-size|parallel)\s*=")
-COPY_TITLE = "; {} at {} (Settings → Model → Context)."
-COPY_NOTE = re.compile(r"^; \S+ at \d+k \(Settings → Model → Context\)\.$")
+OPTION_SETTING = re.compile(r"^(?:c|ctx-size|parallel|mmproj-offload|no-mmproj-offload)\s*=")
+COPY_TITLE = "; {} with {} (Settings → Model)."
+COPY_NOTE = re.compile(r"^; \S+ (?:at \d+k|with .+) \(Settings → Model(?: → Context)?\)\.$")
 
 
-def contexts(text: str) -> str:
+def option_presets(text: str) -> str:
     from . import models
 
     out: list[str] = []
     parts = sections(text)
     names = {m.group(1) for part in parts if part and (m := PRESET.match(part[0].strip()))}
-    copies = {models.preset_id(n, c) for n in names for c in models.CONTEXTS if c != models.CONTEXT_DEFAULT}
+    copies = {models.preset_id(n, v) for n in names for v in models.variants()[1:]}
     for section in parts:
         name = PRESET.match(section[0].strip()) if section else None
         if not name:
             out += section
             continue
-        body = [x for x in section[1:] if not CONTEXT_SETTING.match(x.strip())]
+        body = [x for x in section[1:] if not OPTION_SETTING.match(x.strip())]
         end = len(body)
         while end and (not body[end - 1].strip() or body[end - 1].lstrip().startswith((";", "#"))):
             end -= 1
@@ -573,14 +573,15 @@ def contexts(text: str) -> str:
         if name.group(1) in copies:
             out += after
             continue
-        for context, tokens in models.CONTEXTS.items():
-            preset = models.preset_id(name.group(1), context)
+        for chosen in models.variants():
+            preset = models.preset_id(name.group(1), chosen)
+            settings = [x for key, value in chosen.items() for x in models.OPTIONS[key][value][1]]
             if preset == name.group(1):
-                out += [f"[{preset}]", f"c = {tokens}", "parallel = 1", *own]
+                out += [f"[{preset}]", *settings, *own]
             else:
                 copy = [x for x in own if x.strip() and not x.lstrip().startswith((";", "#", "load-on-startup"))]
-                out += ["", COPY_TITLE.format(name.group(1), context), f"[{preset}]"]
-                out += [f"c = {tokens}", "parallel = 1", *copy]
+                values = ", ".join(f"{k} {v}" for k, v in chosen.items() if v != models.DEFAULTS[k])
+                out += ["", COPY_TITLE.format(name.group(1), values), f"[{preset}]", *settings, *copy]
         out += after
     return "\n".join(out).rstrip("\n") + "\n"
 
@@ -598,13 +599,16 @@ def cache_ram(text: str, config: Config) -> str:
         settings = [i for i, x in enumerate(section) if "=" in x and not x.lstrip().startswith((";", "#"))]
         if not name or not settings or any(section[i].strip().startswith("cache-ram") for i in settings):
             continue
-        at = {models.preset_id(m, c): m for m in MODEL_FILES for c in models.CONTEXTS}
+        at = {models.preset_id(m, v): m for m in MODEL_FILES for v in models.variants()}
         if shipped := at.get(name.group(1)):
-            size = models.model_size(shipped)
+            size, projector = models.model_size(shipped), models.projector_size(shipped)
         else:
-            files = [config.models_dir / Path(m.group(1)).name for x in section if (m := PRESET_FILE.match(x.strip()))]
-            size = sum(f.stat().st_size for f in files) if files and all(f.is_file() for f in files) else 0
-        mib = models.cache_ram(size, vram, ram, config.models_device) if size else None
+            files = {m[1]: config.models_dir / Path(m[2]).name for x in section if (m := PRESET_FILE.match(x.strip()))}
+            here = files and all(f.is_file() for f in files.values())
+            size = sum(f.stat().st_size for f in files.values()) if here else 0
+            projector = files["mmproj"].stat().st_size if here and "mmproj" in files else 0
+        in_ram = projector if models.VISION_RAM in (x.strip() for x in section) else 0
+        mib = models.cache_ram(size, vram, ram, config.models_device, in_ram) if size else None
         if mib is not None:
             section.insert(settings[-1] + 1, f"cache-ram = {mib}")
     return "\n".join(x for section in parts for x in section).rstrip("\n") + "\n"
