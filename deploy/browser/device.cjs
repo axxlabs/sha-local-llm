@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Axxlabs Limited
 const PHONE_SIZE = { viewport: { width: 412, height: 839 }, screen: { width: 412, height: 915 } };
-const DESKTOP_SIZE = { viewport: { width: 618, height: 1258 }, screen: { width: 618, height: 1372 } };
+const DESKTOP_SIZE = { viewport: { width: 824, height: 1678 }, screen: { width: 824, height: 1830 } };
 const DESKTOP_HOSTS = new Set(["web.whatsapp.com"]);
 
 const phoneAgent = (major) =>
@@ -30,8 +30,18 @@ const wanted = (url) => {
   }
 };
 
+const quoted = (value) => `"${value}"`;
+
 const withIdentity = (headers, id) => {
-  const set = { "user-agent": id.agent, "sec-ch-ua-mobile": id.hints.mobile ? "?1" : "?0", "sec-ch-ua-platform": `"${id.hints.platform}"` };
+  const set = {
+    "user-agent": id.agent,
+    "sec-ch-ua-mobile": id.hints.mobile ? "?1" : "?0",
+    "sec-ch-ua-platform": quoted(id.hints.platform),
+    "sec-ch-ua-platform-version": quoted(id.hints.platformVersion),
+    "sec-ch-ua-model": quoted(id.hints.model),
+    "sec-ch-ua-arch": quoted(id.hints.architecture),
+    "viewport-width": String(id.viewport.width),
+  };
   return Object.entries(headers).map(([name, value]) => ({ name, value: set[name.toLowerCase()] ?? value }));
 };
 
@@ -76,6 +86,8 @@ exports.default = async ({ page }) => {
     });
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
     await cdp.send("Page.enable");
+    await cdp.send("Network.enable");
+    await cdp.send("Network.setBypassServiceWorker", { bypass: true });
     await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] });
     await become(wanted(page.url()));
   } catch {}
