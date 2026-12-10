@@ -43,6 +43,7 @@ class Page:
     parts_url: str = ""  # whose parts they are: the page in view, or a page fetch_url read
     parts_fence: str = "yaml"  # a page's snapshot is YAML; fetch_url's text is text
     banners_tried: set[tuple[str, str]] = field(default_factory=set)
+    whole_page: str = ""
 
 
 class Hosts(set):
@@ -155,6 +156,7 @@ TABLE: dict[str, dict[str, str]] = {
     "parts_url": _ALL,
     "parts_fence": _ALL,
     "banners_tried": _ALL,
+    "whole_page": _ALL,
     # Grants
     "allowed": _ALL,
     "seen_urls": _ALL,

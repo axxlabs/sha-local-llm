@@ -84,14 +84,16 @@ VALUED = re.compile(r"^(\s*- [^\n]*?\[ref=((?:f\d+)?e\d+)\](?: \[[^\]\n]*\])*): 
 # or a field the page marks as a code or a password), never by their label or value. One that can't be examined
 # counts as one.
 SECRETS = (
-    "async (page) => ({ url: page.url(), secret: (await Promise.all(%s.map(async (ref) => "
+    "async (page) => ({ url: page.url(), ...(await page.evaluate(() => ({ doc: performance.timeOrigin + ' ' + "
+    "location.href, tall: document.documentElement.scrollHeight > innerHeight }))), "
+    "secret: (await Promise.all(%s.map(async (ref) => "
     "await page.locator('aria-ref=' + ref).evaluate((e) => e.tagName === 'INPUT' && (e.type === 'password' || "
     "/\\b(one-time-code|current-password|new-password)\\b/i.test(e.getAttribute('autocomplete') || '')), null, "
     "{ timeout: 2000 }).catch(() => true) ? ref : ''))).filter(Boolean) })"
 )
 
 
-async def page_facts(session, ctx: ToolContext, text: str) -> tuple[str, set[str]]:
+async def page_facts(session, ctx: ToolContext, text: str) -> tuple[str, set[str], str, bool]:
     """The page's address and the elements in `text` whose values are secrets (SPEC §5.8), in one call of fixed
     code. When it fails: no address, and every value in `text` counts as a secret."""
     refs = sorted({m.group(2) for m in VALUED.finditer(text)})
@@ -99,13 +101,13 @@ async def page_facts(session, ctx: ToolContext, text: str) -> tuple[str, set[str
         got = code_result(
             await session.call("browser_run_code_unsafe", {"code": SECRETS % json.dumps(refs)}, timeout=FACTS_TIMEOUT)
         )
-        url, secret = got["url"], set(got["secret"])
-        if not isinstance(url, str) or not secret <= set(refs):
+        url, secret, doc, tall = got["url"], set(got["secret"]), got["doc"], got["tall"] is True
+        if not isinstance(url, str) or not isinstance(doc, str) or not secret <= set(refs):
             raise RuntimeError("the page facts aren't well formed")
     except Exception:
         log.warning("couldn't read the page's facts")
-        url, secret = "", set(refs)
-    return _keep_url(ctx, url), secret
+        url, secret, doc, tall = "", set(refs), "", False
+    return _keep_url(ctx, url), secret, doc, tall
 
 
 def hide_values(text: str, secret: set[str]) -> str:
@@ -131,6 +133,34 @@ REJECT_NAME = re.compile(
     re.I,
 )
 COOKIE_NEAR = 40
+WHOLE_PAGE_STEP_MS = 250
+WHOLE_PAGE_GROW_MS = 600
+WHOLE_PAGE_SCREENS = 10
+WHOLE_PAGE_BUDGET_MS = 5000
+WHOLE_PAGE = (
+    "async (page) => { const { budget, screens, grow, step } = "
+    + json.dumps(
+        {
+            "budget": WHOLE_PAGE_BUDGET_MS,
+            "screens": WHOLE_PAGE_SCREENS,
+            "grow": WHOLE_PAGE_GROW_MS,
+            "step": WHOLE_PAGE_STEP_MS,
+        }
+    )
+    + "; const deadline = Date.now() + budget; "
+    "const view = () => page.evaluate(() => ({ y: scrollY, screen: innerHeight, "
+    "height: document.documentElement.scrollHeight })); "
+    "const first = await view(); let at = first; "
+    "for (let n = 0; n < screens && Date.now() < deadline; n++) { "
+    "if (at.y + at.screen >= at.height - 2) { const height = at.height; "
+    "const until = Math.min(Date.now() + grow, deadline); "
+    "while ((at = await view()).height === height && Date.now() < until) await page.waitForTimeout(100); "
+    "if (at.height === height) break; } "
+    "const y = at.y; await page.mouse.wheel(0, at.screen); await page.waitForTimeout(step); "
+    "if ((at = await view()).y === y) { await page.evaluate((dy) => scrollBy(0, dy), at.screen); "
+    "if ((at = await view()).y === y) break; } } "
+    "await page.evaluate((y) => scrollTo({ top: y, behavior: 'instant' }), first.y); return 'ok'; }"
+)
 
 
 def element_label(snapshot: str, ref: str) -> str:
@@ -179,10 +209,21 @@ async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext, c
             result.text = SNAPSHOT_LINK.sub(
                 lambda _: "### Snapshot\n" + snap.text.split("### Snapshot", 1)[-1].strip(), result.text
             )
-    url, secret = await page_facts(session, ctx, result.full or result.text)  # once per browser call (SPEC 5.2.50)
+    first = snapshot_of(result.full or result.text)
+    url, secret, doc, tall = await page_facts(session, ctx, result.full or result.text)  # once per call (SPEC 5.2.50)
     if refused := await landed_privately(session, url):
         return refused
     result.text, result.full = hide_values(result.text, secret), hide_values(result.full, secret)
+    if not result.error and first and doc and doc != ctx.task.whole_page:
+        ctx.task.whole_page = doc
+        if tall:
+            await run_code(session, WHOLE_PAGE)
+        again = to_result(await session.call("browser_snapshot", {}))
+        if not again.error and snapshot_of(again.full) != first:
+            after = await call_with_snapshot(session, "browser_snapshot", {}, ctx, close_banner)
+            if not after.error and "### Page" in result.text:
+                after.text = result.text.split("### Page", 1)[0] + after.text
+            return after
     if close_banner and (closed := await close_cookie_banner(session, ctx, result)):
         return closed
     annotate(ctx, result)
@@ -190,6 +231,11 @@ async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext, c
         result.outside = page_outside(result.full or result.text, ctx.task.page_url)
     for_model(ctx, result)
     return result
+
+
+def snapshot_of(text: str) -> str:
+    m = YAML_BLOCK.search(text)
+    return m.group(1) if m else ""
 
 
 SECTION = re.compile(r"^### (.+)$", re.M)
