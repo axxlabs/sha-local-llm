@@ -233,7 +233,7 @@ class Run:
     depth: int = 0  # sub-tasks above it: 0 for a request or scheduled run (`scopes.MAX_DEPTH`)
     sub: dict | None = None  # a sub-task's place among the others ({"n", "of", "item"}; a `delegate`'s: "name" too)
     calls: int = 0  # its model calls so far: its steps
-    bar: dict = field(default_factory=dict)  # its prompt at its latest call, for the context bar (SPEC §7.4)
+    bar: dict = field(default_factory=dict)  # the prompt of its tree's latest call, for the context bar (SPEC §7.4)
     line: str = ""  # its `for_each` or `delegate` call's line in the chat, while that call runs: its sub-tasks'
     # lines go under it
     line_end: str = ""  # what that line says at the end, when its sub-tasks stopped early
@@ -1000,16 +1000,16 @@ class Agent:
 
     async def _bar(self, run: Run, reply: Reply | None = None, msgs: list[dict] | None = None) -> None:
         """The topic's context bar, live (SPEC §7.4.40-42, §6.5 `context`): after each model call of a run
-        in a topic, what its prompt holds by part, and the call's cache and speeds. An item of a `for_each` shows its
-        parent's prompt, with the item's place and its own call's numbers. No reply: the parent's again, after its
-        items. The harness's own questions (notes, the title) don't count: they're asked at the prompt's end."""
+        in a topic, at any depth, what its prompt holds by part, and the call's cache and speeds: the topic's last step,
+        with a sub-task's place while it runs. No reply: the last step again, its sub-tasks ended. The harness's own
+        questions (notes, the title) don't count: they're asked at the prompt's end."""
         main = run
         while main.parent is not None:  # the bar is the tree's top run's, whatever depth calls
             main = main.parent
         topic = main.ctx.task.topic
         if not topic:
             return
-        if run.parent is None and reply is not None and msgs is not None:
+        if reply is not None and msgs is not None:
             task_len = len(msgs) - len(run.prompt.opening) + 1
             main.bar = {
                 "tokens": reply.prompt_tokens,
@@ -1022,7 +1022,6 @@ class Agent:
         value = {
             "topic": topic,
             **main.bar,
-            **(live.call_numbers(reply) if reply is not None else {}),
             "step": main.calls,
             "steps": self.config.max_model_calls,
             "cuts": main.ctx.task.cuts,
