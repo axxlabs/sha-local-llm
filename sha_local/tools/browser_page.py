@@ -354,12 +354,3 @@ async def human_type(session, ref: str, text: str, submit: bool, newline: str = 
     if not human.is_ref(ref):
         return False
     return await run_code(session, human.type_code(ref, text, submit, newline=newline))
-
-
-async def screenshot(session) -> Image | None:
-    try:
-        r = to_result(await session.call("browser_take_screenshot", {"type": "jpeg"}))
-    except Exception:
-        log.warning("couldn't take a screenshot")
-        return None
-    return r.images[0] if r.images else None

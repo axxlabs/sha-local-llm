@@ -57,7 +57,7 @@ def _item_lines(item: dict, states: dict[str, str]) -> list[str]:
             lines.append(f"  {f.get('label', '')}: {_cut(str(f.get('value', '')), MAX_MESSAGE)}")
         lines.append(f"  → {states.get(str(item.get('id')), 'not answered')}")
         if item.get("image"):
-            lines.append("  [screenshot left out]")
+            lines.append("  [image left out]")
         return lines
     return []
 

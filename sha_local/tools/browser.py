@@ -35,7 +35,6 @@ from .browser_page import (
     place,
     read_page,
     run_code,
-    to_result,
 )
 from .browser_pool import BrowserPool
 from .page_view import browser_read_more
@@ -203,20 +202,12 @@ def make_handler(name: str):
                     result.did = clicked
                 return result
             return await ran(session, name, args, action, ctx)
-        try:  # the card shows the page the action happens on
-            shot_result = to_result(await session.call("browser_take_screenshot", {}))
-            shot = shot_result.images[0] if shot_result.images else None
-        except Exception:
-            log.warning("couldn't take a screenshot for the approval")
-            shot = None
         send = action.kind == "send"
         form = form_for(name, labelled(name, args, ctx), action.site, send, action.chat, action.what == "post")
         why = explain(verdict.why, action.site)
         allow = guard.allow_key(action)
         anyone = f"anyone on {action.site}" if allow.endswith(":" + chats.ANYONE) else ""  # named on the tick
-        _, refused = await guard.ask(
-            ctx, "action", form.title, form.fields, shot, why=why, allow=allow, allow_for=anyone
-        )
+        _, refused = await guard.ask(ctx, "browser", form.title, form.fields, why=why, allow=allow, allow_for=anyone)
         if refused:
             return refused
         return await ran(session, name, args, action, ctx)

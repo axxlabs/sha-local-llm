@@ -127,8 +127,8 @@ def _cut(value, cap: int):
 
 
 def fit(items: list[dict], budget: int = REPLY_BYTES) -> list[dict]:
-    """Items that fit one reply (SPEC §6.6): leave out the oldest items' pictures first (a card's screenshot is
-    a few hundred KB), then, only if still too large, the oldest items themselves."""
+    """Items that fit one reply (SPEC §6.6): leave out the oldest items' pictures first (a few hundred KB each),
+    then, only if still too large, the oldest items themselves."""
     sizes = [len(json.dumps(it, ensure_ascii=False)) for it in items]
     total = sum(sizes)
     out = list(items)

@@ -79,6 +79,7 @@ class Kind:
 
 KINDS = {
     "action": Kind("✋", ("Approve", "Decline")),
+    "browser": Kind("✋", ("Approve", "Decline")),
     "email": Kind(
         "✉️",
         ("Send", "Don't send"),

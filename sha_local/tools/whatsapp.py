@@ -25,7 +25,7 @@ from ..approvals import Field
 from ..policy import chats
 from ..policy.gate import Action, explain
 from . import chat_send, guard
-from .browser_page import code_result, page_url, place, screenshot
+from .browser_page import code_result, page_url, place
 from .registry import Outside, Tool, ToolContext, ToolResult, params, string
 
 log = logging.getLogger("sha.whatsapp")
@@ -507,13 +507,7 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
         fields = [Field("Text", signed, "longtext"), Field("To", name, "info")]
         title = f"Send this message to {name} on {SITE}?"
         _, refused = await guard.ask(
-            ctx,
-            "action",
-            title,
-            fields,
-            await screenshot(session),
-            why=explain(verdict.why, SITE),
-            allow=guard.allow_key(action),
+            ctx, "browser", title, fields, why=explain(verdict.why, SITE), allow=guard.allow_key(action)
         )
         if refused:
             return refused
