@@ -1,5 +1,5 @@
 # The browser (Playwright MCP, Chromium). Run headed in a virtual display (Xvfb, inside the container) with the
-# household's language and timezone, like an ordinary browser (SPEC §3.4.77-81).
+# household's language and timezone, as Chrome on an Android phone (SPEC §3.4.77-81).
 # Each person's browser keeps its own profile in a gocryptfs folder that this container mounts itself, so the
 # decrypted files exist only in its own mount namespace (SPEC §3.4.64-69).
 # The other sha services are blocked at the browser level, and the agent blocks private addresses in code.
@@ -32,6 +32,7 @@ Volume=@DEPLOY@/browser/supervisor.mjs:/etc/sha-browser/supervisor.mjs:ro
 Volume=@BROWSER_CONFIG@:/etc/sha-browser/config.json:ro
 Volume=@DEPLOY@/browser/init.js:/etc/sha-browser/init.js:ro
 Volume=@DEPLOY@/browser/one-tab.cjs:/etc/sha-browser/one-tab.cjs:ro
+Volume=@DEPLOY@/browser/device.cjs:/etc/sha-browser/device.cjs:ro
 Environment=TZ=@TIMEZONE@
 Environment=LANG=@LANG@
 

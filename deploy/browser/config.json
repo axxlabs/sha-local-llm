@@ -7,7 +7,6 @@
       "args": [
         "--disable-blink-features=AutomationControlled",
         "--lang=@LANGUAGE@",
-        "--window-size=1280,900",
         "--enable-unsafe-swiftshader",
         "--use-angle=swiftshader",
         "--ignore-gpu-blocklist",
@@ -17,10 +16,9 @@
     },
     "contextOptions": {
       "locale": "@LANGUAGE@",
-      "timezoneId": "@TIMEZONE@",
-      "viewport": null
+      "timezoneId": "@TIMEZONE@"
     },
     "initScript": ["/etc/sha-browser/init.js"],
-    "initPage": ["/etc/sha-browser/one-tab.cjs"]
+    "initPage": ["/etc/sha-browser/device.cjs", "/etc/sha-browser/one-tab.cjs"]
   }
 }

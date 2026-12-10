@@ -19,4 +19,4 @@ as_person --inh-caps=+sys_admin --ambient-caps=+sys_admin \
   gocryptfs -q -noprealloc -nosyslog -passfile "$PASS" /profiles.enc /profiles </dev/null >/dev/null 2>&1
 export HOME=/tmp/home
 exec setpriv --reuid="$U" --regid="$G" --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
-  xvfb-run -a -s "-screen 0 1920x1080x24 -nolisten tcp" node /etc/sha-browser/supervisor.mjs
+  xvfb-run -a -s "-screen 0 520x1000x24 -nolisten tcp" node /etc/sha-browser/supervisor.mjs

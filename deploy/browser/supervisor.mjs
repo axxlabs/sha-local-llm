@@ -23,8 +23,10 @@
 //   POST /screen/input {"id": ..., "ev": [...]} → {}           does the person's events, in order (400: a bad event)
 //   POST /screen/stop  {"id": ...}             → {}           stops streaming
 // Only the agent is served: a request a web page sent (it has an Origin header, or another Host) is refused.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { connect } from "node:net";
 import http from "node:http";
 
@@ -36,6 +38,14 @@ const browsers = new Map(); // id → { port, child, ready }
 const freePorts = [];
 let nextPort = FIRST_PORT;
 
+const require = createRequire(import.meta.url);
+const { chromium } = require("/app/node_modules/playwright-core");
+const CONFIG = "/tmp/sha-browser-config.json";
+const chromeMajor = execFileSync(chromium.executablePath(), ["--version"], { encoding: "utf8" }).match(/ (\d+)\./)[1];
+const config = JSON.parse(readFileSync("/etc/sha-browser/config.json", "utf8"));
+Object.assign(config.browser.contextOptions, require("/etc/sha-browser/device.cjs").phone(chromeMajor));
+writeFileSync(CONFIG, JSON.stringify(config));
+
 // The browsers never open sha's own services: the search, the model, this supervisor, each other.
 const BLOCKED = ["http://sha-llm:8081", "http://sha-llm-upstream:8081", "http://sha-browser:8930"]
   .concat(Array.from({ length: 32 }, (_, i) => `http://sha-browser:${FIRST_PORT + i}`))
@@ -46,7 +56,7 @@ function args(id, port) {
   return [
     "/app/cli.js",
     "--browser", "chromium",
-    "--config", "/etc/sha-browser/config.json",
+    "--config", CONFIG,
     "--host", "0.0.0.0", "--port", String(port), "--allowed-hosts", `sha-browser:${port}`,
     "--caps", "vision", "--image-responses", "allow",
     "--blocked-origins", BLOCKED,
