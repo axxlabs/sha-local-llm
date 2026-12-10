@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Axxlabs Limited
-const SIZE = { width: 412, height: 839 };
-const SCREEN = { width: 412, height: 915 };
+const PHONE_SIZE = { viewport: { width: 412, height: 839 }, screen: { width: 412, height: 915 } };
+const DESKTOP_SIZE = { viewport: { width: 618, height: 1258 }, screen: { width: 618, height: 1372 } };
 const DESKTOP_HOSTS = new Set(["web.whatsapp.com"]);
 
 const phoneAgent = (major) =>
   `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Mobile Safari/537.36`;
 
 exports.phone = (major) => ({
-  userAgent: phoneAgent(major), viewport: SIZE, screen: SCREEN, deviceScaleFactor: 1, isMobile: true, hasTouch: true,
+  userAgent: phoneAgent(major), ...PHONE_SIZE, deviceScaleFactor: 1, isMobile: true, hasTouch: true,
 });
 
 const identities = (desktopAgent, major) => ({
   phone: {
-    agent: phoneAgent(major), navigator: "Linux armv81",
+    agent: phoneAgent(major), navigator: "Linux armv81", ...PHONE_SIZE,
     hints: { platform: "Android", platformVersion: "10", architecture: "arm", model: "Pixel 4", mobile: true },
   },
   desktop: {
-    agent: desktopAgent, navigator: "Linux x86_64",
+    agent: desktopAgent, navigator: "Linux x86_64", ...DESKTOP_SIZE,
     hints: { platform: "Linux", platformVersion: "", architecture: "x86", model: "", mobile: false },
   },
 });
@@ -44,6 +44,11 @@ exports.default = async ({ page }) => {
     const main = frameTree.frame.id;
     const acceptLanguage = await page.evaluate(() => navigator.languages.join(","));
     let now = null;
+    let sized = Promise.resolve();
+    const fit = (viewport) => {
+      const { width, height } = page.viewportSize() ?? {};
+      if (width !== viewport.width || height !== viewport.height) return page.setViewportSize(viewport);
+    };
     const become = (name) => {
       if (name === now) return;
       now = name;
@@ -52,9 +57,10 @@ exports.default = async ({ page }) => {
         cdp.send("Emulation.setUserAgentOverride", {
           userAgent: id.agent, acceptLanguage, platform: id.navigator, userAgentMetadata: id.hints,
         }),
-        cdp.send("Emulation.setDeviceMetricsOverride", {
-          ...SIZE, deviceScaleFactor: 1, mobile: id.hints.mobile, screenWidth: SCREEN.width, screenHeight: SCREEN.height,
-        }),
+        (sized = sized.catch(() => {}).then(() => fit(id.viewport)).then(() =>
+          cdp.send("Emulation.setDeviceMetricsOverride", {
+            ...id.viewport, deviceScaleFactor: 1, mobile: id.hints.mobile, screenWidth: id.screen.width, screenHeight: id.screen.height,
+          }))),
       ]);
     };
     cdp.on("Fetch.requestPaused", async (p) => {
