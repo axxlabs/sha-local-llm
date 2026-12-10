@@ -307,6 +307,7 @@ class Agent:
         self.last_activity = time.monotonic()  # a message in or out, a card: `sha install --when-idle` waits on it
         self.last_input = time.time()  # the household's last message or card answer: background checks wait on it
         self.cache = CacheStats()  # the model server's cache hits, by kind of call (SPEC §3.2)
+        self.histories: dict[tuple[str, int], list[list]] = {}
         self.scale = 1.0  # real prompt tokens per estimated one, from the server's latest count (context.Prompt)
         self.browser_actions = actions.Browser(self)  # Settings → Your browser, and the chat commands for it
 
@@ -713,7 +714,7 @@ class Agent:
                     session.last_prompt, session.last_task_len, self.registry.specs(), session.last_tokens
                 )
                 window = await self.llm.context_tokens(self.config.context_tokens)
-                topics.set_prompt(account, topic, parts, window, session.last_cache)
+                topics.set_prompt(account, topic, parts, window, session.last_cache, self._history(account, topic))
             # The task's last request, still in the prompt cache: the topic's title is asked at its end, so it
             # costs only its own words (SPEC §3.2.36-38, §5.4, §7.4).
             prompt, self.session(account).last_prompt = self.session(account).last_prompt, None
@@ -998,6 +999,13 @@ class Agent:
         await self._bar(run, reply, msgs)
         return reply, msgs
 
+    def _history(self, account: Account, topic: int) -> list[list]:
+        key = (account.id, topic)
+        if key not in self.histories:
+            stored = (topics.get(account, topic) or {}).get("prompt") or {}
+            self.histories[key] = [list(p) for p in stored.get("history") or []][-live.HISTORY :]
+        return self.histories[key]
+
     async def _bar(self, run: Run, reply: Reply | None = None, msgs: list[dict] | None = None) -> None:
         """The topic's context bar, live (SPEC §7.4.40-42, §6.5 `context`): after each model call of a run
         in a topic, at any depth, what its prompt holds by part, and the call's cache and speeds: the topic's last step,
@@ -1009,14 +1017,18 @@ class Agent:
         topic = main.ctx.task.topic
         if not topic:
             return
+        history = self._history(run.account, topic)
         if reply is not None and msgs is not None:
             task_len = len(msgs) - len(run.prompt.opening) + 1
+            numbers = live.call_numbers(reply)
             main.bar = {
                 "tokens": reply.prompt_tokens,
                 "window": run.prompt.window,
                 "parts": context.prompt_parts(msgs, task_len, run.tools, reply.prompt_tokens),
-                **live.call_numbers(reply),
+                **numbers,
             }
+            history.append(live.step_point(reply.prompt_tokens, run.prompt.window, numbers))
+            del history[: -live.HISTORY]
         if not main.bar:
             return
         value = {
@@ -1027,6 +1039,7 @@ class Agent:
             "cuts": main.ctx.task.cuts,
             **({"unnoted": main.ctx.task.unnoted} if main.ctx.task.unnoted else {}),
             "model": self.llm.model,
+            "history": [list(p) for p in history],
             **({"sub": {"n": run.sub["n"], "of": run.sub["of"]}} if run.sub and reply is not None else {}),
         }
         try:
@@ -1335,7 +1348,7 @@ class Agent:
         if told and topic and prompt and not check.get("skip"):
             parts = context.prompt_parts(prompt, session.last_task_len, self.registry.specs(), session.last_tokens)
             window = await self.llm.context_tokens(self.config.context_tokens)
-            topics.set_prompt(account, topic, parts, window, session.last_cache)
+            topics.set_prompt(account, topic, parts, window, session.last_cache, self._history(account, topic))
             await self._topic(account, topic, told, prompt, asked, waits=False)
         return scopes.result(scopes.ERROR if why else scopes.OK, said, why, record)
 

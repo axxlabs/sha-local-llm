@@ -15,6 +15,7 @@ import time
 from collections.abc import Awaitable, Callable
 
 EVERY = 1.0  # seconds between two `context` messages for one topic
+HISTORY = 100
 
 
 def call_numbers(reply) -> dict:
@@ -33,6 +34,12 @@ def call_numbers(reply) -> dict:
     if t.get("predicted_n", 0) > 0 and t.get("predicted_ms", 0) > 0:
         out["write"] = round(1000 * t["predicted_n"] / t["predicted_ms"])
     return out
+
+
+def step_point(prompt_tokens: int, window: int, numbers: dict) -> list:
+    fill = min(100, round(100 * prompt_tokens / window)) if window > 0 else 0
+    read = numbers["cached"] + numbers["new"]
+    return [fill, round(100 * numbers["cached"] / read) if read > 0 else None]
 
 
 class Live:
