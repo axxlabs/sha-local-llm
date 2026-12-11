@@ -122,7 +122,7 @@ TOOL_LABELS = {
     "current_time": None,
     "message_user": None,
     "for_each": "each item in turn",
-    "delegate": "sub-task",
+    "web": "online",
 }
 TOOL_GROUPS = (
     ("browser_", "browser"),
@@ -194,7 +194,7 @@ CALL_WORDS = {
     "report": lambda a: "Wrote the check's report",
     "browser_hand_to_the_user": lambda a: "Handed you the browser",
     "for_each": lambda a: f"Worked through {len(a.get('items') or [])} items, one at a time",
-    "delegate": lambda a: f"Did a sub-task: {_brief(a.get('instruction', ''))}",
+    "web": lambda a: f"Did online: {_brief(a.get('mission', ''))}",
 }
 
 
@@ -213,12 +213,12 @@ def each_stopped(done: int, of: int) -> str:
     return f"Stopped after {done} of {of} items"
 
 
-def delegate_start(instruction: str) -> str:
-    """A `delegate` line as its sub-task starts: its steps' lines go under it."""
-    return f"Working on a sub-task: {_brief(instruction)}"
+def web_start(mission: str) -> str:
+    """A `web` line as its web agent starts: its steps' lines go under it."""
+    return f"Working online: {_brief(mission)}"
 
 
-DELEGATE_STOPPED = "Sub-task stopped"  # a `delegate` line when the request ended before it did
+WEB_STOPPED = "Online work stopped"
 
 
 def call_line(name: str, args: dict, failed: bool) -> str:

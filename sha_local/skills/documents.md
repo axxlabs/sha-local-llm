@@ -1,6 +1,7 @@
 ---
 name: documents
 description: Finding, reading and organising the user's files and documents in Google Drive.
+side: web
 tools: drive_
 ---
 # Documents (Google Drive)
@@ -11,5 +12,5 @@ tools: drive_
 - Read long files part by part; say if you stopped early.
 - Many files to read: for_each with their ids.
 - Read scans carefully; say when unclear.
-- Change files with drive_create, drive_change and drive_edit without asking first. Read before changing.
+- Change files with drive_create, drive_change and drive_edit when the mission asks. Read before changing.
 - Use existing folders before making new ones.

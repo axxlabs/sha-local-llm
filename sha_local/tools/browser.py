@@ -38,7 +38,7 @@ from .browser_page import (
 )
 from .browser_pool import BrowserPool
 from .page_view import browser_read_more
-from .registry import BOTH, Registry, Tool, ToolContext, ToolResult, params
+from .registry import WEB, Registry, Tool, ToolContext, ToolResult, params
 
 log = logging.getLogger("sha.browser")
 
@@ -332,12 +332,12 @@ async def register(reg: Registry, pool: BrowserPool, wait: float = 60) -> int:
     for t in tools:
         if not offered(t.name):
             continue
-        reg.add(Tool(t.name, t.description or "", t.inputSchema, make_handler(t.name)), BOTH)
+        reg.add(Tool(t.name, t.description or "", t.inputSchema, make_handler(t.name)), WEB)
         count += 1
     if count:
         from . import whatsapp  # it uses this module's pieces
 
         for tool in (*HARNESS_TOOLS, *whatsapp.TOOLS):
-            reg.add(tool, BOTH)
+            reg.add(tool, WEB)
     log.info("browser: %d tools, one context per account", count)
     return count

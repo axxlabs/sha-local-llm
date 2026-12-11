@@ -3,7 +3,7 @@
 """What a run knows, by who owns it (SPEC §3.3.21-25).
 
 A run is one model loop: a person's request, a topic's scheduled run, or a sub-task (a topic's wakeup under its
-scheduled run, one item of a `for_each`, or a `delegate`). Sub-tasks nest to a depth of two. Its tools read and
+scheduled run, one item of a `for_each`, or a web agent). Sub-tasks nest to a depth of two. Its tools read and
 write one object, `TaskState` (`ctx.task`), which is four owned parts:
 
 - `Page`: what the harness knows of the page the browser shows. The browser's: one per account.
@@ -119,7 +119,7 @@ class Own:
     """One model loop's own."""
 
     topic: int = 0  # the topic it works in (SPEC §4.1)
-    kind: str = "request"  # request | scheduled | item | delegate | wakeup
+    kind: str = "request"  # request | scheduled | item | web | wakeup
     item: int = 0  # an item of a `for_each`: its place, from 1
     # A wakeup (SPEC §4.1): where its `report` call puts {"message", "found", "done", "question"}. None: this isn't
     # one, and `report` refuses.
@@ -128,14 +128,14 @@ class Own:
 
 
 SCOPES: dict[str, type] = {"page": Page, "grants": Grants, "tree": Tree, "own": Own}
-KINDS = ("request", "scheduled", "item", "delegate", "wakeup")
-# Sub-tasks (tools/each.py): a `for_each`'s item, a `delegate`, a scheduled run's wakeup
-CHILDREN = ("item", "delegate", "wakeup")
-MAX_DEPTH = 2  # sub-tasks nest this deep: a request or scheduled run, a `delegate` or wakeup, a `for_each`'s items
+KINDS = ("request", "scheduled", "item", "web", "wakeup")
+# Sub-tasks (tools/each.py): a `for_each`'s item, a web agent, a scheduled run's wakeup
+CHILDREN = ("item", "web", "wakeup")
+MAX_DEPTH = 2  # sub-tasks nest this deep: a request or scheduled run, a web agent or wakeup, a `for_each`'s items
 SHARED, COPIED, FRESH = "shared", "copied", "fresh"
 WEB, TOPIC, BOTH, APART = "web", "topic", "both", "apart"
 SIDES = (WEB, TOPIC, BOTH, APART)
-WEB_KINDS = ("item", "delegate")
+WEB_KINDS = ("item", "web")
 
 
 def side(kind: str) -> str:
@@ -143,7 +143,7 @@ def side(kind: str) -> str:
 
 
 def _row(request: str, scheduled: str, child: str) -> dict[str, str]:
-    """`child`: what a sub-task gets, an item, a `delegate` and a wakeup alike: one column, so they can't
+    """`child`: what a sub-task gets, an item, a web agent and a wakeup alike: one column, so they can't
     differ."""
     return dict(zip(KINDS, (request, scheduled, *[child] * len(CHILDREN)), strict=True))
 

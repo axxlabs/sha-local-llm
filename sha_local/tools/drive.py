@@ -24,7 +24,7 @@ import httpx
 from .. import dates, documents
 from ..approvals import Field
 from . import google, guard
-from .registry import BOTH, Outside, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import WEB, Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
 API = "https://www.googleapis.com/drive/v3/files"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
@@ -848,7 +848,7 @@ def register(reg: Registry) -> None:
             ),
             drive_search,
         ),
-        BOTH,
+        WEB,
     )
     reg.add(
         Tool(
@@ -857,7 +857,7 @@ def register(reg: Registry) -> None:
             params([], folder=FOLDER_ARG, account=ACCOUNT_ARG),
             drive_list,
         ),
-        BOTH,
+        WEB,
     )
     reg.add(
         Tool(
@@ -867,7 +867,7 @@ def register(reg: Registry) -> None:
             params(["id"], id=ID_ARG, part={"type": "integer", "description": "Optional: which part, from 1"}),
             drive_read,
         ),
-        BOTH,
+        WEB,
     )
     reg.add(
         Tool(
@@ -887,7 +887,7 @@ def register(reg: Registry) -> None:
             ),
             drive_create,
         ),
-        BOTH,
+        WEB,
     )
     reg.add(
         Tool(
@@ -902,7 +902,7 @@ def register(reg: Registry) -> None:
             ),
             drive_change,
         ),
-        BOTH,
+        WEB,
     )
     reg.add(
         Tool(
@@ -921,5 +921,5 @@ def register(reg: Registry) -> None:
             ),
             drive_edit,
         ),
-        BOTH,
+        WEB,
     )

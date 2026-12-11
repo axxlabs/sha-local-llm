@@ -1,6 +1,7 @@
 ---
 name: about-sha
 description: Questions about sha itself: privacy, where its data goes, settings, commands. For what it can do, read help.
+side: topic
 ---
 # About sha
 

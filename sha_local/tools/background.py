@@ -31,7 +31,7 @@ from ..accounts import Account
 from ..approvals import Field
 from ..policy import addresses
 from . import guard
-from .registry import APART, BOTH, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import APART, TOPIC, Registry, Tool, ToolContext, ToolResult, params, string
 from .scopes import ChildResult, brief
 
 log = logging.getLogger("sha.background")
@@ -58,7 +58,7 @@ DONE = ("yes", "no", "cannot")
 WAKE = (
     "[This topic woke up on its own{late}; the user isn't looking]\n"
     "Waiting for: {title}\n\nHow to check: {prompt}\n\nDone when: {done_when}\n\n"
-    "Open and read it now; never answer from memory. End with report."
+    "Check it now with web; never answer from memory. End with report."
 )
 # The scheduled run's first message, under the topic's turns (SPEC §4.1): the report, posted already
 SCHEDULED = (
@@ -516,8 +516,8 @@ def register(reg: Registry) -> None:
             "fresh: it sees `prompt`, not this conversation. Write in it all it needs: what to look at (the site by "
             "its name, like fedex.com, and how to find the page there; names, tracking codes) and how. In a topic "
             "that already checks, call it again to rewrite it when the user changes or answers something. Put an "
-            "address in it only if you "
-            "opened it or the user sent it in this topic: never one you put together. Wakeups run only while "
+            "address in it only if web "
+            "found it or the user sent it in this topic: never one you put together. Wakeups run only while "
             "nobody is using sha, so timing isn't exact.",
             params(
                 ["waiting_for", "prompt", "done_when"],
@@ -546,7 +546,7 @@ def register(reg: Registry) -> None:
             ),
             create_scheduled_topic,
         ),
-        BOTH,
+        TOPIC,
     )
     reg.add(
         Tool(
@@ -555,7 +555,7 @@ def register(reg: Registry) -> None:
             params(),
             topic_stop,
         ),
-        BOTH,
+        TOPIC,
     )
     reg.add(
         Tool(
@@ -565,7 +565,7 @@ def register(reg: Registry) -> None:
             params(["at"], at=string("Local time, YYYY-MM-DD HH:MM")),
             topic_next_check,
         ),
-        BOTH,
+        TOPIC,
     )
     reg.add(
         Tool(

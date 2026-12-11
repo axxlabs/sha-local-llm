@@ -3,10 +3,11 @@
 """Skills (SPEC §3.5.8-11): the how-to for each kind of work, out of the base prompt.
 
 Each skill is a Markdown file in `sha_local/skills/`, shipped and reviewed like code (the model never writes one),
-with a short header: `name`, `description`, and optionally `sites` (hosts) and `tools` (a tool-name prefix). The
-base prompt lists them by name and description (static, so the prompt stays cached), and the model reads one with
-`skill_read`. The harness also adds a skill itself, once per task, the first time the task opens one of its sites
-or calls one of its tools: a site's own how-to can't be skipped by forgetting to read it.
+with a short header: `name`, `description`, `side` (web or topic: the runs that list and read it), and optionally
+`sites` (hosts) and `tools` (a tool-name prefix). The base prompt lists its side's by name and description
+(static, so the prompt stays cached), and the model reads one with `skill_read`. The harness also adds a skill
+itself, once per task, the first time the task opens one of its sites or calls one of its tools: a site's own
+how-to can't be skipped by forgetting to read it.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .tools.registry import BOTH, Registry, TaskState, Tool, ToolContext, ToolResult, params, string
+from .tools.scopes import side
 
 DIR = Path(__file__).parent / "skills"
 ADDED = "[sha added the {name} skill for this step]"
@@ -27,6 +29,7 @@ class Skill:
     name: str
     description: str
     body: str
+    side: str
     sites: tuple[str, ...] = ()
     tools: str = ""
 
@@ -40,6 +43,7 @@ def parse(text: str) -> Skill:
         name=meta["name"],
         description=meta["description"],
         body=body.strip(),
+        side=meta["side"],
         sites=tuple(s.strip().lower() for s in meta.get("sites", "").split(",") if s.strip()),
         tools=meta.get("tools", ""),
     )
@@ -51,9 +55,13 @@ def all_skills() -> dict[str, Skill]:
     return {s.name: s for s in skills}
 
 
-def listing() -> str:
-    """For the base prompt: one line per skill, in a fixed order."""
-    return "\n".join(f"- {s.name}: {s.description}" for s in all_skills().values())
+def of_side(side: str) -> dict[str, Skill]:
+    return {n: s for n, s in all_skills().items() if s.side == side}
+
+
+def listing(side: str) -> str:
+    """For the side's base prompt: one line per skill of the side, in a fixed order."""
+    return "\n".join(f"- {s.name}: {s.description}" for s in of_side(side).values())
 
 
 def _host(url: str) -> str:
@@ -80,9 +88,10 @@ def added(skill: Skill) -> str:
 
 async def skill_read(args: dict, ctx: ToolContext) -> ToolResult:
     name = str(args.get("name", "")).strip().lower()
-    skill = all_skills().get(name)
+    mine = of_side(side(ctx.task.kind))
+    skill = mine.get(name)
     if skill is None:
-        return ToolResult(f"There's no skill called “{name}”. Skills: {', '.join(all_skills())}.", error=True)
+        return ToolResult(f"There's no skill called “{name}”. Skills: {', '.join(mine)}.", error=True)
     ctx.task.skills.add(name)
     return ToolResult(skill.body)
 
@@ -92,7 +101,7 @@ def register(reg: Registry) -> None:
         Tool(
             "skill_read",
             "Read a skill: the how-to for a kind of work (the list is in your instructions). Read it before you start.",
-            params(["name"], name=string("The skill's name, e.g. bookings")),
+            params(["name"], name=string("The skill's name")),
             skill_read,
         ),
         BOTH,

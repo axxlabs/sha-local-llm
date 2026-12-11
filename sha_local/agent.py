@@ -3,7 +3,7 @@
 """The agent loop (SPEC §3.3): one continuous chat per account, tasks, approvals, commands.
 
 A run (a request, a topic's scheduled run, a sub-task: a scheduled run's wakeup, one item of a `for_each` or a
-`delegate`, nested two deep at most) is a `Run`: its prompt, a log that only grows at its end and is cut rarely
+web agent, nested two deep at most) is a `Run`: its prompt, a log that only grows at its end and is cut rarely
 (`context.Prompt`, SPEC §4), its tools' state, and where its records go. Every run is started in one place
 (`_spawn`), its state built from one table (tools/scopes.py: what's the browser's, the topic's, the tree's and the
 run's own), and gives back one shape of result (`scopes.ChildResult`). The loops share two steps: `_model` (read
@@ -187,12 +187,12 @@ ITEM = (
     "[sha: one item of a for_each. Do only this. Reply with its result, under {chars} characters.]\n"
     "{instruction}\n\nItem: {item}"
 )
-DELEGATED = "[sha: a delegated sub-task. Do only this. Reply with its result, under {chars} characters.]\n{instruction}"
+MISSION = "[sha: a mission. Do only this. Reply with its result, under {chars} characters.]\n{mission}"
 LAST_STEP = "[sha: last step. Reply now with what was found.]"
 NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: nothing is posted
 # A `for_each` whose items ended early, as its parent reads it
 ITEMS_LEFT = "Stopped at item {n} of {of}: {why}. Items {n} to {of} weren't done."
-SUB_LEFT = "Stopped: {why}. The sub-task wasn't finished."  # a `delegate` that ended early, as its parent reads it
+SUB_LEFT = "Stopped: {why}. The mission wasn't finished."  # a web agent that ended early, as its parent reads it
 NO_STEPS = "the request ran out of steps"
 WAKEUP = "wakeup"  # a scheduled run's sub-task (`_wakeup`)
 
@@ -220,7 +220,7 @@ def why_ended(e: Exception) -> str:
 @dataclass
 class Run:
     """One model loop (SPEC §3.3): a person's request, a topic's scheduled run, or a sub-task (a scheduled run's
-    wakeup, one item of a `for_each`, a `delegate`). What kind it is and whether the person is there are its state's
+    wakeup, one item of a `for_each`, a web agent). What kind it is and whether the person is there are its state's
     (`ctx.task.kind`, `attended`)."""
 
     account: Account
@@ -231,10 +231,10 @@ class Run:
     called: bool = False  # its first model call was made
     parent: Run | None = None  # a sub-task: the run it's part of
     depth: int = 0  # sub-tasks above it: 0 for a request or scheduled run (`scopes.MAX_DEPTH`)
-    sub: dict | None = None  # a sub-task's place among the others ({"n", "of", "item"}; a `delegate`'s: "name" too)
+    sub: dict | None = None  # a sub-task's place among the others ({"n", "of", "item"}; a web agent's: "name" too)
     calls: int = 0  # its model calls so far: its steps
     bar: dict = field(default_factory=dict)  # the prompt of its tree's latest call, for the context bar (SPEC §7.4)
-    line: str = ""  # its `for_each` or `delegate` call's line in the chat, while that call runs: its sub-tasks'
+    line: str = ""  # its `for_each` or `web` call's line in the chat, while that call runs: its sub-tasks'
     # lines go under it
     line_end: str = ""  # what that line says at the end, when its sub-tasks stopped early
     wakeup: bool = False  # a wakeup, or a sub-task under one
@@ -566,7 +566,7 @@ class Agent:
         """Load the chosen model and read the fixed start of every request (the system prompt and the tool
         definitions) once, so the first message after a start or a model change doesn't wait for it (§3.2)."""
         tools = self.tool_list("request")
-        msgs = [*context.head(tools), {"role": "user", "content": "."}]
+        msgs = [*context.head(tools, scopes.TOPIC), {"role": "user", "content": "."}]
         try:
             await self.llm.chat(msgs, tools, max_tokens=1)
             log.info("model %s ready", self.llm.model)
@@ -944,24 +944,25 @@ class Agent:
                 """`for_each`: each item a sub-task, one after another, then one result for all."""
                 return await self._each(run, given, instruction)
 
-            async def one(instruction: str) -> ToolResult:
-                """`delegate`: one sub-task, then its result."""
-                return await self._delegate(run, instruction)
+            async def one(mission: str) -> ToolResult:
+                """`web`: one web agent, then its result."""
+                return await self._web(run, mission)
 
-            ctx.each, ctx.delegate = items, one
+            ctx.each, ctx.web = items, one
         return run
 
     def preview(self, account: Account) -> list[dict]:
-        """The Prompt pane's view of a request's prompt (context.preview), with a request's tools."""
-        return context.preview(account, self.config.timezone, self.tool_list("request"))
+        """The Prompt pane's view of a request's prompt (context.preview), with a request's tools, and the web
+        agent's system prompt with its own."""
+        return context.preview(account, self.config.timezone, self.tool_list("request"), self.tool_list("web", depth=1))
 
     def tool_list(self, kind: str, depth: int = 0, wakeup: bool = False) -> list[dict]:
-        """A run's tools (SPEC §4.2): one list for a request and a scheduled run; a run of another kind has none it
-        could only fail with. `report` only in a wakeup, at the end; no `create_scheduled_topic` in a wakeup or
-        under it; no `for_each` or `delegate` at the depth limit."""
+        """A run's tools (SPEC §4.2): its side's (`scopes.side`), one list for a request and a scheduled run; a run of
+        another kind has none it could only fail with. `report` only in a wakeup, at the end; no
+        `create_scheduled_topic` in a wakeup or under it; no `for_each` or `web` at the depth limit."""
         without = ["create_scheduled_topic"] if wakeup else []
         if depth >= scopes.MAX_DEPTH:
-            without += [each.NAME, each.DELEGATE]
+            without += [each.NAME, each.WEB_TOOL]
         return self.registry.specs(scopes.side(kind), without, [background.REPORT] if kind == WAKEUP else [])
 
     # ---- the steps every run shares (SPEC §3.3, §4)
@@ -1143,7 +1144,7 @@ class Agent:
                 result = ToolResult(f"There is no tool called {call.name}.", error=True)
             text = result.text or "(no output)"
             did = action_lines(ctx.task.record[before:])
-            line, run.line = run.line, ""  # a for_each's or delegate's own line, shown when its sub-tasks started
+            line, run.line = run.line, ""  # a for_each's or web's own line, shown when its sub-tasks started
             await run.record(
                 {
                     "kind": "tool",
@@ -1201,7 +1202,7 @@ class Agent:
         # All of the step's results together (SPEC §4.2): through the one door
         await self._admit(run, step)
 
-    # ---- for_each and delegate (SPEC §3.3.32-44)
+    # ---- for_each and web (SPEC §3.3.32-44)
 
     async def _each(self, parent: Run, items: list[str], instruction: str) -> ToolResult:
         """Each item as a sub-task (`_item`), one after another in the parent's turn, then all their results at
@@ -1235,31 +1236,31 @@ class Agent:
         await self._bar(parent)  # its items are done: the bar shows no item running
         return ToolResult("\n\n".join(out), error=failed == len(items))
 
-    async def _delegate(self, parent: Run, instruction: str) -> ToolResult:
-        """One instruction as a sub-task (`_child`), in the parent's turn: a `for_each` item without the list, with
-        more steps and a longer result. Its line in the chat first, its steps' lines under it; `_tools` says how it
-        ended, on the same line."""
+    async def _web(self, parent: Run, mission: str) -> ToolResult:
+        """One mission as a web agent (`_child`), in the parent's turn: a `for_each` item without the list, on the web
+        side, with a wakeup's steps and a longer result. Its line in the chat first, its steps' lines under it;
+        `_tools` says how it ended, on the same line."""
         parent.line = line = f"sub-{secrets.token_hex(6)}"
-        above = parent.parent.line if parent.parent else ""  # a sub-task's own delegate: under its line
-        await self.out.act(parent.account, messages.delegate_start(instruction), line=line, under=above)
-        sub = {"n": 1, "of": 1, "item": instruction[:120], "name": each.DELEGATE}
-        ask = scopes.brief(DELEGATED, chars=each.DELEGATE_CHARS, instruction=instruction)
-        self._sub(parent, {"name": each.DELEGATE})
+        above = parent.parent.line if parent.parent else ""
+        await self.out.act(parent.account, messages.web_start(mission), line=line, under=above)
+        sub = {"n": 1, "of": 1, "item": mission[:120], "name": each.WEB_TOOL}
+        ask = scopes.brief(MISSION, chars=each.WEB_CHARS, mission=mission)
+        self._sub(parent, {"name": each.WEB_TOOL})
         try:
-            done = await self._child("delegate", parent, sub, ask, each.DELEGATE_STEPS, each.DELEGATE_CHARS)
-        except BaseException:  # Stop, or the model down: the line says it ended
+            done = await self._child("web", parent, sub, ask, self.config.max_model_calls, each.WEB_CHARS)
+        except BaseException:
             parent.line = ""
             with contextlib.suppress(Exception):
-                await self.out.act_state(parent.account, line, messages.DELEGATE_STOPPED)
+                await self.out.act_state(parent.account, line, messages.WEB_STOPPED)
             raise
         finally:
             self._sub(parent, None)
-        await self._bar(parent)  # the bar shows no sub-task running
+        await self._bar(parent)
         if done.ok:
             return ToolResult(done.text)
         left = NO_STEPS if parent.ctx.task.budget.left <= 0 else ""
-        if left:  # the parent ends next
-            parent.line_end = messages.DELEGATE_STOPPED
+        if left:
+            parent.line_end = messages.WEB_STOPPED
             return ToolResult(SUB_LEFT.format(why=left), error=True)
         return ToolResult("failed: " + done.reason, error=True)
 
@@ -1277,9 +1278,7 @@ class Agent:
         sub = {"n": 1, "of": 1, "item": title[:120], "name": WAKEUP}
         self._sub(parent, {"name": WAKEUP})
         try:
-            done = await self._child(
-                WAKEUP, parent, sub, brief, self.config.max_model_calls, each.DELEGATE_CHARS, report={}
-            )
+            done = await self._child(WAKEUP, parent, sub, brief, self.config.max_model_calls, each.WEB_CHARS, report={})
         finally:
             self._sub(parent, None)
         await self._bar(parent)  # the bar shows no sub-task running
@@ -1368,14 +1367,14 @@ class Agent:
     async def _child(
         self, kind: str, parent: Run, sub: dict, ask: str, steps: int, chars: int, **given
     ) -> scopes.ChildResult:
-        """A sub-task, an item's, a `delegate`'s and a wakeup's alike: a run of its own whose prompt is the head with
+        """A sub-task, an item's, a web agent's and a wakeup's alike: a run of its own whose prompt is the head with
         its own tools (cached when they're its parent's), then `ask`; none of the topic's turns,
         nothing of any other sub-task. Its own step limit (`steps`), the last call answering with what it has. Its tools
         run under the parent's rules and on the parent's page (`scopes.TABLE`: the same approvals, shown addresses,
         opened sites, "always allow", record and page). Its records carry `sub`, so the full record nests them under the
         call. Its result (`scopes.ChildResult`): a text over `chars` is cut there."""
         tools = self.tool_list(kind, parent.depth + 1, kind == WAKEUP or parent.wakeup)  # as `_spawn` gives it
-        head = context.head(tools)
+        head = context.head(tools, scopes.side(kind))
         # A wakeup's brief opens with the person's Wakeups text; a sub-task's with neither text: its parent, which
         # wrote its brief, read Your Prompt (SPEC §3.5.19-38). Then its date line: when it started (SPEC §4.2.44).
         own = parent.account.wakeup_rules if kind == WAKEUP else ""

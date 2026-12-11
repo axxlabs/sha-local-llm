@@ -1,6 +1,7 @@
 ---
 name: google
 description: Reading Google's results page: its layout, and opening a result.
+side: web
 sites: google.com
 tools: web_search
 ---

@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Axxlabs Limited
 """The harness's own markers, kept out of what pages, emails and messages say (SPEC §9.3).
 
-A few shapes come from sha itself: the tags of the system prompt and of <preferences>, a background check's header,
+A few shapes come from sha itself: the tags of the system prompts and of <preferences>, a background check's header,
 a request's record and notes, an added skill, sha's own lines ("[sha: …]": a reply not sent, the question before a
 cut, a result cut, a sub-task's first line; "[sha check]", "[sha app, …"). Text from outside (a page, an email, a
 WhatsApp chat, a search result) could carry the same words and pass as them. Every tool result goes through
@@ -17,8 +17,8 @@ import unicodedata
 from pathlib import Path
 
 # Each: a pattern for the marker, however it's spaced or cased, and what it becomes.
-SYSTEM_PROMPT = Path(__file__).parent / "prompts" / "system.md"
-PROMPT_TAGS = sorted({*re.findall(r"</?([a-z_-]+)>", SYSTEM_PROMPT.read_text()), "preferences"})
+PROMPTS = (Path(__file__).parent / "prompts").glob("*.md")
+PROMPT_TAGS = sorted({*(t for p in PROMPTS for t in re.findall(r"</?([a-z_-]+)>", p.read_text())), "preferences"})
 
 _MARKERS = [
     *((re.compile(rf"<\s*(/?)\s*{re.escape(tag)}\s*>", re.I), rf"‹\1{tag}›") for tag in PROMPT_TAGS),

@@ -24,7 +24,7 @@ from ..policy import recipients
 from ..policy.addresses import key as address_key
 from . import google, guard
 from .google import COMPOSE, MODIFY, READ, NotConnected, addresses, connections, pick, unavailable
-from .registry import BOTH, MAIL, Outside, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import MAIL, WEB, Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 MAX_RESULTS = 10
@@ -487,7 +487,7 @@ def register(reg: Registry) -> None:
             ),
             email_search,
         ),
-        BOTH,
+        WEB,
     )
     reg.add(
         Tool(
@@ -496,7 +496,7 @@ def register(reg: Registry) -> None:
             params(["id"], id=string("Message id")),
             email_read,
         ),
-        BOTH,
+        WEB,
     )
     reg.add(
         Tool(
@@ -515,7 +515,7 @@ def register(reg: Registry) -> None:
             ),
             email_change,
         ),
-        BOTH,
+        WEB,
     )
     reg.add(
         Tool(
@@ -524,7 +524,7 @@ def register(reg: Registry) -> None:
             params(["to", "subject", "body"], **EMAIL_ARGS),
             email_send,
         ),
-        BOTH,
+        WEB,
     )
     reg.add(
         Tool(
@@ -533,5 +533,5 @@ def register(reg: Registry) -> None:
             params(["to", "subject", "body"], **EMAIL_ARGS),
             email_draft,
         ),
-        BOTH,
+        WEB,
     )

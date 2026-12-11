@@ -44,6 +44,7 @@ from pathlib import Path
 from . import dates, markers, topics
 from .accounts import Account, turn_time
 from .llm import REPLY_TOKENS
+from .tools.scopes import TOPIC, WEB
 
 PROMPTS = Path(__file__).parent / "prompts"
 CHARS_PER_TOKEN = 3.2
@@ -79,20 +80,20 @@ class TooLong(Exception):
     """The prompt doesn't fit the window and nothing more can be cut from it."""
 
 
-def system_prompt(tools: list[dict]) -> str:
-    """`prompts/system.md` as written, with the skills and the run's tools listed where it puts them (SPEC §3.5):
-    each tool as "name: description", in name order. Nothing in it from the time or the person, so it's the same
-    for every run of one kind and every account."""
+def system_prompt(tools: list[dict], side: str) -> str:
+    """The side's prompt as written (`prompts/system.md`, `prompts/web.md`), with the side's skills and the run's
+    tools listed where it puts them (SPEC §3.5): each tool as "name: description", in name order. Nothing in it from
+    the time or the person, so it's the same for every run of one kind and every account."""
     fn = [t.get("function") or {} for t in tools]
-    return _system(tuple(sorted(f"{f.get('name', '')}: {f.get('description', '')}" for f in fn)))
+    return _system(tuple(sorted(f"{f.get('name', '')}: {f.get('description', '')}" for f in fn)), side)
 
 
 @cache
-def _system(tools: tuple[str, ...]) -> str:
+def _system(tools: tuple[str, ...], side: str) -> str:
     from . import skills
 
-    text = (PROMPTS / "system.md").read_text().strip()
-    return _listed(_listed(text, "skills", skills.listing().splitlines()), "tools", list(tools))
+    text = (PROMPTS / ("web.md" if side == WEB else "system.md")).read_text().strip()
+    return _listed(_listed(text, "skills", skills.listing(side).splitlines()), "tools", list(tools))
 
 
 def _listed(text: str, name: str, lines: list[str]) -> str:
@@ -252,7 +253,7 @@ def build(
     the run works in: only its turns are shown (SPEC §4.1). `window`: the model's, which bounds the turns' budget."""
     turns = account.load_context()["turns"]
     shown = topic_messages(turns, topic, timezone, shown_from(account, topic), turns_budget(window))
-    return head(tools) + with_custom(account.rules, shown + dated(task, at, timezone))
+    return head(tools, TOPIC) + with_custom(account.rules, shown + dated(task, at, timezone))
 
 
 def dated(task: list[dict], at: float, timezone: str) -> list[dict]:
@@ -260,28 +261,29 @@ def dated(task: list[dict], at: float, timezone: str) -> list[dict]:
     return [prefixed(strip(task[0]), date_line(at, timezone)), *map(strip, task[1:])]
 
 
-def head(tools: list[dict]) -> list[dict]:
-    """What every prompt starts with: the system prompt, with the run's tools listed. A wakeup and a sub-task start
-    with it too, with their own tools."""
-    return [{"role": "system", "content": system_prompt(tools)}]
+def head(tools: list[dict], side: str) -> list[dict]:
+    """What every prompt starts with: its side's system prompt, with the run's tools listed. A wakeup and a sub-task
+    start with it too, with their own tools."""
+    return [{"role": "system", "content": system_prompt(tools, side)}]
 
 
 HEAD = 1  # messages in `head`
 
 
-def preview(account: Account, timezone: str, tools: list[dict]) -> list[dict]:
+def preview(account: Account, timezone: str, tools: list[dict], web_tools: list[dict]) -> list[dict]:
     """What the model receives, for the Prompt pane (SPEC §7.4): `head` with a request's `tools`, then a new topic's
-    first message as `build` makes it and a wakeup's as `_child` does, each part labelled, the run's own words as
-    placeholders. Nothing here calls the model."""
+    first message as `build` makes it and a wakeup's as `_child` does, then the web agent's `head`, each part
+    labelled, the run's own words as placeholders. Nothing here calls the model."""
     now = time.time()
 
     def first(own: str, words: str) -> str:
         return with_custom(own, dated([{"role": "user", "content": words}], now, timezone))[0]["content"]
 
     return [
-        {"label": "System prompt", "text": head(tools)[0]["content"]},
+        {"label": "System prompt", "text": head(tools, TOPIC)[0]["content"]},
         {"label": "A topic's first message", "text": first(account.rules, "(the message)")},
         {"label": "Or a wakeup's first message", "text": first(account.wakeup_rules, "(the wakeup's brief)")},
+        {"label": "The web agent's system prompt", "text": head(web_tools, WEB)[0]["content"]},
     ]
 
 

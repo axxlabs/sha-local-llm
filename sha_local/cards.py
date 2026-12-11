@@ -6,7 +6,7 @@
 
 `state`: "open", then one of CLOSED, once ("expired" is in the protocol, §6.5; nothing closes a card that way: one
 that isn't answered waits). `run`: the request or wakeup that raised it (the id its transcript records carry), and
-`item`: which item of its `for_each` (a `delegate`'s card has none), so a card left by a run that's gone still says
+`item`: which item of its `for_each` (a web agent's card has none), so a card left by a run that's gone still says
 whose it was. This module is
 the only writer of the file and of a topic's `open_card`: a card is opened here before it's shown, and closed here
 before anything else happens (the task goes on, its state is published). A closed card's record stays, so a tap

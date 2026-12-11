@@ -9,7 +9,7 @@ import bisect
 import datetime as dt
 
 from .. import accounts, dates, markers, search, topics
-from .registry import BOTH, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import BOTH, TOPIC, Registry, Tool, ToolContext, ToolResult, params, string
 
 MAX_FOUND = 12_000  # characters topic_search returns: the newest entries first
 ENTRY_CHARS = 2_000  # of one entry's lines, so one long page doesn't fill it all
@@ -50,7 +50,7 @@ def _lines(text: str, pattern) -> list[str]:
 
 def _entries(account, wanted: set[int]):
     """(time, topic, kind, text) of each searchable entry of the topics in `wanted`: the messages, the model's
-    thinking and tool calls, the tool results as the transcript keeps them."""
+    thinking and tool calls, the tool results as the transcript keeps them. None of a sub-task's: only its result."""
     records = account.read_transcript()
     # A run's records carry its topic; older ones only its task id, whose chat items carry the topic
     of_task = {
@@ -65,7 +65,7 @@ def _entries(account, wanted: set[int]):
             n, when = item.get("topic"), item.get("ts", 0)
         else:
             n, when = e.get("topic", of_task.get(e.get("task"))), e.get("ts")
-        if n not in wanted:
+        if n not in wanted or e.get("sub"):
             continue
         when = accounts.epoch(when) or 0.0
         if kind == "item" and item.get("t") == "msg":
@@ -155,7 +155,7 @@ def register(reg: Registry) -> None:
             ),
             topic_search,
         ),
-        BOTH,
+        TOPIC,
     )
     reg.add(
         Tool(
@@ -164,7 +164,7 @@ def register(reg: Registry) -> None:
             params(["title"], title=string("The new title")),
             topic_rename,
         ),
-        BOTH,
+        TOPIC,
     )
     reg.add(
         Tool(
@@ -173,7 +173,7 @@ def register(reg: Registry) -> None:
             params(["text"], text=string("The message, one or two sentences")),
             message_user,
         ),
-        BOTH,
+        TOPIC,
     )
     reg.add(
         Tool("current_time", "The current date and time in the household's timezone.", params(), current_time), BOTH

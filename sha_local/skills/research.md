@@ -1,6 +1,7 @@
 ---
 name: research
 description: Researching on the web: queries, sources, prices, conflicting information.
+side: web
 ---
 # Research
 

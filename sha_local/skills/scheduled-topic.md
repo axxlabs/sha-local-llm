@@ -1,6 +1,7 @@
 ---
 name: scheduled-topic
 description: Reminders, things at a time, and waiting for something to happen (a reply, a parcel, a price).
+side: topic
 ---
 # Checking later
 

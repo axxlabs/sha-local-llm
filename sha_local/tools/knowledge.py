@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable
 
 from .. import search
-from .registry import BOTH, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import TOPIC, Registry, Tool, ToolContext, ToolResult, params, string
 
 FILE = "knowledge.json"
 VALUE_CHARS = 2_000
@@ -100,7 +100,7 @@ def register(reg: Registry) -> None:
             ),
             knowledge_add,
         ),
-        BOTH,
+        TOPIC,
     )
     reg.add(
         Tool(
@@ -109,7 +109,7 @@ def register(reg: Registry) -> None:
             params(["text"], text=string("Words to find")),
             knowledge_search,
         ),
-        BOTH,
+        TOPIC,
     )
     reg.add(
         Tool(
@@ -118,5 +118,5 @@ def register(reg: Registry) -> None:
             params(["id"], id={"type": "integer", "description": "The entry's id"}),
             knowledge_delete,
         ),
-        BOTH,
+        TOPIC,
     )
