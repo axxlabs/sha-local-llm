@@ -21,6 +21,8 @@ Volume=@DATA@:/data
 # Read-write: Settings → Model downloads a model here (SPEC §3.2, §3.6). The model server mounts it read-only.
 Volume=@MODELS@:/models
 Volume=@CONFIG@:/config/config.toml:ro
+Volume=sha-llm-log.volume:/model-logs/sha-llm:ro
+Volume=sha-llm-upstream-log.volume:/model-logs/sha-llm-upstream:ro
 # The data key (SPEC §3.8.17-31): unsealed at boot by sha-key.service into memory, readable only by this account.
 Volume=@KEY_RUN@/data-key:/run/sha/data-key:ro
 @GATEWAY_VOLUME@

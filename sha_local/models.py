@@ -23,6 +23,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -232,6 +233,9 @@ LOAD_POLL = 2
 UNLOAD_TIMEOUT = 60  # seconds the other server may take to stop its model before a load goes on anyway
 HELD = ("loaded", "loading", "sleeping")  # states in which a preset's process holds memory
 IDLE_POLL = 5
+MODEL_LOGS = Path("/model-logs")
+OFFLOADED = re.compile(r"offloaded (\d+)/(\d+) layers to GPU")
+EXPERTS_IN_RAM = ("filling dense-only layers", "tensor overrides to CPU")
 
 
 def _model_name(listed: dict) -> str:
@@ -267,7 +271,7 @@ def _state(listed: dict) -> str | None:
 def load_info(listed: dict, models_dir: Path | None, device: str) -> dict:
     """What the model server holds for one preset, for the tip of the computer's state (SPEC §7.4.129-135): from its
     listing (`/models`: the state and the preset's arguments) and the sizes of its files. The split of the weights
-    between the card and RAM is `fit`'s, at load: the server doesn't report it at its log level. Sizes in MiB."""
+    between the card and RAM is `fit`'s, at load: `layers` adds it from the server's log. Sizes in MiB."""
     status = listed.get("status") if isinstance(listed.get("status"), dict) else {}
     args = status.get("args") if isinstance(status.get("args"), list) else []
     model = _arg(args, "--model")
@@ -287,6 +291,26 @@ def load_info(listed: dict, models_dir: Path | None, device: str) -> dict:
         if "--no-mmproj-offload" in args:
             out["vision_ram"] = True
     return out
+
+
+def layers(log: str, model: str) -> dict | None:
+    _, loaded, load = log.rpartition(f"tensors from {model} (")
+    found = OFFLOADED.findall(load) if loaded else []
+    if not found or any(s in log for s in EXPERTS_IN_RAM):
+        return None
+    return {"card": int(found[-1][0]), "total": int(found[-1][1])}
+
+
+def read_layers(url: str, listed: dict) -> dict | None:
+    args = listed["status"].get("args") or []
+    log_file, model = _arg(args, "--log-file"), _arg(args, "--model")
+    if not log_file or not model:
+        return None
+    try:
+        log = (MODEL_LOGS / str(urlsplit(url).hostname) / Path(log_file).name).read_text(errors="replace")
+    except OSError:
+        return None
+    return layers(log, model)
 
 
 def saved_choice(vault: Vault, data_dir: Path) -> dict:
@@ -551,18 +575,26 @@ class ModelChoice:
     async def load_info(self) -> dict | None:
         """The preset a model server has loaded, else the household's (`load_info`); None when none answers."""
         found = household = None
+        alone_at = None
         answered = False
         for url in self.llm.urls:
             data = await self._list(url)
             if data is None:
                 continue
             answered = True
-            found = found or next((m for m in data if _state(m) in HELD), None)
+            held = [m for m in data if _state(m) in HELD]
+            if found is None and held:
+                found, alone_at = held[0], url if len(held) == 1 else None
             household = household or next((m for m in data if m["id"] == self.llm.served), None)
         if not answered:
             return None
         found = found or household
-        return load_info(found, self.models_dir, self.device) if found else None
+        if not found:
+            return None
+        out = load_info(found, self.models_dir, self.device)
+        if alone_at and _state(found) in ("loaded", "sleeping") and (split := read_layers(alone_at, found)):
+            out["layers"] = split
+        return out
 
     async def _clear(self, keep: str | None) -> None:
         """Unload the model of every model server but `keep` (an address), and wait until they stopped, at most

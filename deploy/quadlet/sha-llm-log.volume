@@ -1,0 +1,4 @@
+[Volume]
+Type=tmpfs
+Device=tmpfs
+Options=size=4m

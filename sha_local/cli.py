@@ -37,6 +37,8 @@ UNITS = [
     "sha-egress.network",
     "sha-llm.container",
     "sha-llm-upstream.container",  # from sha-llm.container (`render_units`)
+    "sha-llm-log.volume",
+    "sha-llm-upstream-log.volume",
     "sha-browser.container",
     "sha-agent.container",
 ]
@@ -435,7 +437,7 @@ def render_units(config: Config) -> dict[str, str]:
             image, _, ini, _ = llm_servers()[name]
             unit_values = {"@LLM_NAME@": name, "@LLM_IMAGE@": image, "@MODELS_INI@": str(ini)}
             own = {**values, **unit_values}
-        source = "sha-llm.container" if name in llm_servers() else unit
+        source = unit.replace("-upstream", "")
         text = (DEPLOY / "quadlet" / source).read_text()
         for k, v in own.items():
             text = text.replace(k, v)
