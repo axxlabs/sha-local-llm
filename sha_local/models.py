@@ -138,6 +138,21 @@ def cache_ram(size: int, vram: int, ram: int, device: str, vision_in_ram: int = 
     return min(max(left, CACHE_RAM_MIB[0]), CACHE_RAM_MIB[1])
 
 
+CACHE_FILE = "cache-ram"
+
+
+def cache_max(vram: int, ram: int, device: str) -> int | None:
+    return cache_ram(0, vram, ram, device)
+
+
+def household_cache(data_dir: Path, most: int | None) -> int | None:
+    try:
+        text = (data_dir / CACHE_FILE).read_text().strip()
+    except OSError:
+        return None
+    return min(int(text), most) if most is not None and re.fullmatch(r"[0-9]{1,6}", text) else None
+
+
 CONTEXTS = {"64k": 65536, "128k": 131072}
 VISION_RAM = "mmproj-offload = off"
 OPTIONS = {
@@ -230,6 +245,7 @@ MODELS: dict[str, Model] = {
 LISTED_FOR = 5  # seconds a /models answer is reused: progress goes out every second, the listing with it
 LOAD_TIMEOUT = 240  # seconds a model may take to load, by the model server's own status, before it counts as failed
 LOAD_POLL = 2
+RESTART_TIMEOUT = 60
 UNLOAD_TIMEOUT = 60  # seconds the other server may take to stop its model before a load goes on anyway
 HELD = ("loaded", "loading", "sleeping")  # states in which a preset's process holds memory
 IDLE_POLL = 5
@@ -355,7 +371,10 @@ class ModelChoice:
         self.cap = cap
         self.busy: Callable[[], bool] = lambda: False
         self.want: dict[str, str] = {}
+        self.cache_want: int | None = None
+        self.data_dir = data_dir
         self._changing: asyncio.Task | None = None
+        self._caching: asyncio.Task | None = None
         self.downloads = None  # downloads.Downloads, set by the service
         self._listed: tuple[float, set[str]] = (0.0, set())
         self.listed_by: dict[str, list[dict]] = {}  # each model server's listing (`/models`), by its address
@@ -454,6 +473,10 @@ class ModelChoice:
                 out[key]["tokens"] = tokens if self.llm.served in listed else 0
             if key in self.want:
                 out[key]["want"] = self.want[key]
+        if (live := self.live_cache()) is not None and (most := self.cache_max()) is not None:
+            out["cache"] = {"value": live, "max": most}
+            if self.cache_want is not None:
+                out["cache"]["want"] = self.cache_want
         if self.downloads is not None and (state := self.downloads.status()):
             out["download"] = state
         if self.trying:
@@ -553,6 +576,60 @@ class ModelChoice:
             return changed
         finally:
             self._changing = None
+
+    def cache_max(self) -> int | None:
+        return cache_max(*self.machine, self.device) if self.machine else None
+
+    def live_cache(self) -> int | None:
+        listed = self.listed_by.get(self.llm.where.get(self.llm.served, ""), [])
+        m = next((m for m in listed if m["id"] == self.llm.served and _state(m) in HELD), None)
+        value = _arg(m["status"].get("args") or [], "--cache-ram") if m else None
+        return int(value) if value and value.isdigit() else None
+
+    def choose_cache(self, mib: object) -> bool:
+        most = self.cache_max()
+        if type(mib) is not int or most is None or not 0 <= mib <= most:
+            return False
+        self.cache_want = None if mib == self.live_cache() else mib
+        return True
+
+    async def change_cache(self) -> int | None:
+        if self._caching is not None:
+            return None
+        self._caching = asyncio.current_task()
+        applied = None
+        try:
+            while self.cache_want is not None:
+                if self.busy() or self._trial is not None:
+                    await asyncio.sleep(IDLE_POLL)
+                    continue
+                async with self.llm.lock:
+                    if self.busy():
+                        continue
+                    mib = self.cache_want
+                    (self.data_dir / CACHE_FILE).write_text(f"{mib}\n")
+                    ok = await self._reload_with_cache(mib)
+                    if self.cache_want == mib:
+                        self.cache_want = None
+                    if ok:
+                        applied = mib
+                    else:
+                        log.warning("the model server didn't come back with a prompt cache of %d MiB", mib)
+            return applied
+        finally:
+            self._caching = None
+
+    async def _reload_with_cache(self, mib: int) -> bool:
+        preset = self.llm.served
+        deadline = time.monotonic() + RESTART_TIMEOUT
+        while time.monotonic() < deadline:
+            await asyncio.sleep(LOAD_POLL)
+            await self.available()
+            if (live := self.live_cache()) == mib:
+                return await self.load(preset) is None
+            if live is None and preset in self.llm.where and await self.load(preset) is not None:
+                return False
+        return False
 
     async def server(self, preset: str) -> str | None:
         """The address of the model server that lists the preset; None when none does."""

@@ -734,6 +734,26 @@ class Channel:
                 self._spawn(self.agent.warm())
         await self.to_household(await self.models.listing())
 
+    async def _model_cache(self, r: Request) -> None:
+        if self.models is None:
+            await r.reply({"t": "error", "code": "unknown_type"})
+            return
+        if not self.models.choose_cache(r.msg.get("cache")):
+            await r.reply({"t": "error", "code": "bad_cache"})
+            return
+        if self.models.cache_want is not None:
+            self._spawn(self.change_cache(r.account))
+            await asyncio.sleep(0)
+        await self.to_household(await self.models.listing())
+
+    async def change_cache(self, account) -> None:
+        if (mib := await self.models.change_cache()) is not None:
+            if account is not None:
+                account.audit({"cache_set": mib, "via": "settings"})
+            if self.agent is not None:
+                self._spawn(self.agent.warm())
+        await self.to_household(await self.models.listing())
+
     async def _model_download(self, r: Request) -> None:
         """Settings → Model → Download (SPEC §3.2): anyone in the household may start one; one at a time. Its
         progress goes to every connected device with the `model` listing; the model in use never changes."""
@@ -1157,6 +1177,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "model_set": Channel._model,
     "model_context": Channel._model_option,
     "model_vision": Channel._model_option,
+    "model_cache": Channel._model_cache,
     "model_set_cancel": Channel._model,
     "model_download": Channel._model_download,
     "model_download_cancel": Channel._model_download,

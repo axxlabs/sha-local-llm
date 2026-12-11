@@ -589,12 +589,14 @@ def option_presets(text: str) -> str:
 
 
 def cache_ram(text: str, config: Config) -> str:
-    """Each preset's `cache-ram` (SPEC §3.2.39): from this machine's card and RAM and the
-    preset's files (`models.cache_ram`), after the preset's last setting. A shipped model's size is its pinned
-    files'; a local preset's, its files' on disk, and it's left alone when they aren't here or it sets its own."""
+    """Each preset's `cache-ram` (SPEC §3.2.39): the size the household set in Settings, else from this machine's
+    card and RAM and the preset's files (`models.cache_ram`), after the preset's last setting. A shipped model's size
+    is its pinned files'; a local preset's, its files' on disk, and it's left alone when they aren't here or it sets
+    its own."""
     from . import models
 
     vram, ram = machine()
+    household = models.household_cache(HOME_DATA, models.cache_max(vram, ram, config.models_device))
     parts = sections(text)
     for section in parts:
         name = PRESET.match(section[0].strip()) if section else None
@@ -611,6 +613,7 @@ def cache_ram(text: str, config: Config) -> str:
             projector = files["mmproj"].stat().st_size if here and "mmproj" in files else 0
         in_ram = projector if models.VISION_RAM in (x.strip() for x in section) else 0
         mib = models.cache_ram(size, vram, ram, config.models_device, in_ram) if size else None
+        mib = household if household is not None else mib
         if mib is not None:
             section.insert(settings[-1] + 1, f"cache-ram = {mib}")
     return "\n".join(x for section in parts for x in section).rstrip("\n") + "\n"
@@ -667,6 +670,15 @@ def cmd_install(a) -> None:
     servers = stale_services()
     subprocess.run(["systemctl", "--user", "restart", *[f"{s}.service" for s in [*servers, "sha-agent"]]], check=True)
     print(f"Restarted {', '.join([*servers, 'the agent'])} with the new build.")
+
+
+def cmd_presets(a) -> None:
+    config = Config.load(HOME_CONFIG)
+    for path, text in models_inis(config).items():
+        write_changed(path, text)
+    if servers := [s for s in stale_services() if s in llm_servers()]:
+        subprocess.run(["systemctl", "--user", "restart", *[f"{s}.service" for s in servers]], check=True)
+        print(f"Restarted {', '.join(servers)}.")
 
 
 def write_changed(path: Path, text: str) -> None:
@@ -736,11 +748,13 @@ def install() -> None:
         write_changed(path, text)
     remove_update_timer()
     install_update_units()
+    install_presets_units()
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
     print(f"Installed {len(UNITS)} units in {QUADLET_DIR}. Start with `sha start`.")
     print("To keep sha running when you're logged out: loginctl enable-linger $USER")
     if UPDATE_PATH.exists():
         subprocess.run(["systemctl", "--user", "enable", "--now", "sha-update.path"], check=False)
+    subprocess.run(["systemctl", "--user", "enable", "--now", "sha-presets.path"], check=False)
 
 
 USER_UNITS = Path.home() / ".config" / "systemd" / "user"
@@ -770,6 +784,40 @@ WantedBy=default.target
 """
 
 
+PRESETS_UNITS = {
+    "sha-presets.service": """\
+[Unit]
+Description=sha: write the model servers' presets with the prompt cache size from Settings
+
+[Service]
+Type=oneshot
+ExecStart=@SHA@ presets
+""",
+    "sha-presets.path": """\
+[Unit]
+Description=sha: the prompt cache size changed in Settings
+
+[Path]
+PathChanged=@DATA@/@FILE@
+Unit=sha-presets.service
+
+[Install]
+WantedBy=default.target
+""",
+}
+
+
+def install_presets_units() -> None:
+    from .models import CACHE_FILE
+
+    USER_UNITS.mkdir(parents=True, exist_ok=True)
+    values = {"@SHA@": str(Path(sys.executable).with_name("sha")), "@DATA@": str(HOME_DATA), "@FILE@": CACHE_FILE}
+    for name, text in PRESETS_UNITS.items():
+        for k, v in values.items():
+            text = text.replace(k, v)
+        (USER_UNITS / name).write_text(text)
+
+
 def remove_update_timer() -> None:
     """A computer no longer looks for releases by itself (SPEC §3.9): the hourly timer an earlier release
     installed is stopped and deleted, with its drop-ins. The service it started is kept: the path unit starts it."""
@@ -795,7 +843,7 @@ def install_update_units() -> None:
 
 def cmd_uninstall(a) -> None:
     subprocess.run(["systemctl", "--user", "stop", *[f"{s}.service" for s in SERVICES]], check=False)
-    update_units = ["sha-update.timer", "sha-update.path", "sha-update.service"]
+    update_units = ["sha-update.timer", "sha-update.path", "sha-update.service", *PRESETS_UNITS]
     subprocess.run(["systemctl", "--user", "disable", "--now", *update_units], check=False)
     for unit in UNITS:
         (QUADLET_DIR / unit).unlink(missing_ok=True)
@@ -1482,6 +1530,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     inst.set_defaults(fn=cmd_install)
     sub.add_parser("uninstall", help="remove the systemd units (keeps your data)").set_defaults(fn=cmd_uninstall)
+    sub.add_parser("presets", help="write the model servers' presets again; restart those that changed").set_defaults(
+        fn=cmd_presets
+    )
     for action in ("start", "stop", "restart"):
         sub.add_parser(action, help=f"{action} sha").set_defaults(fn=lambda a, x=action: systemctl(x))
     sub.add_parser("status", help="what's running").set_defaults(fn=cmd_status)
