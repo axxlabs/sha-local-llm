@@ -797,9 +797,9 @@ class Channel:
         await r.reply(texts_frame(r.account))
 
     async def _prompt(self, r: Request) -> None:
-        """The Prompt pane's view of what the model receives (SPEC §7.4): its parts in order, each labelled."""
+        """The Prompt pane's view of what the model receives (SPEC §7.4): each agent's parts in order, each labelled."""
         if self.agent is not None:
-            await r.reply({"t": "prompt", "parts": self.agent.preview(r.account)})
+            await r.reply({"t": "prompt", "agents": self.agent.preview(r.account)})
 
     async def _knowledge(self, r: Request) -> None:
         """The Memory pane, opened: the knowledge database's entries."""

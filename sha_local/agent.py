@@ -952,9 +952,30 @@ class Agent:
         return run
 
     def preview(self, account: Account) -> list[dict]:
-        """The Prompt pane's view of a request's prompt (context.preview), with a request's tools, and the web
-        agent's system prompt with its own."""
-        return context.preview(account, self.config.timezone, self.tool_list("request"), self.tool_list("web", depth=1))
+        """The Prompt pane's tabs: one per side that runs have (`scopes.side`), each its prompt (`context.preview`)
+        with the tools of the side's first kind and the first message of each kind on it."""
+        firsts = {
+            "request": ("A topic's first message", account.rules, "(the message)"),
+            WAKEUP: ("Or a wakeup's first message", account.wakeup_rules, "(the wakeup's brief)"),
+            "web": (
+                "A mission's first message",
+                "",
+                scopes.brief(MISSION, chars=each.WEB_CHARS, mission="(the mission)"),
+            ),
+            "item": (
+                "Or a for_each item's first message",
+                "",
+                scopes.brief(ITEM, chars=each.ITEM_CHARS, instruction="(the instruction)", item="(the item)"),
+            ),
+        }
+        agents = []
+        for side in dict.fromkeys(map(scopes.side, scopes.KINDS)):
+            kind = next(k for k in scopes.KINDS if scopes.side(k) == side)
+            tools = self.tool_list(kind, int(kind in scopes.CHILDREN))
+            own = [first for k, first in firsts.items() if scopes.side(k) == side]
+            parts = context.preview(tools, side, own, self.config.timezone)
+            agents.append({"id": side, "name": scopes.NAMES.get(side, side), "parts": parts})
+        return agents
 
     def tool_list(self, kind: str, depth: int = 0, wakeup: bool = False) -> list[dict]:
         """A run's tools (SPEC §4.2): its side's (`scopes.side`), one list for a request and a scheduled run; a run of

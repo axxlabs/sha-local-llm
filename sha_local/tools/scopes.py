@@ -136,6 +136,7 @@ SHARED, COPIED, FRESH = "shared", "copied", "fresh"
 WEB, TOPIC, BOTH, APART = "web", "topic", "both", "apart"
 SIDES = (WEB, TOPIC, BOTH, APART)
 WEB_KINDS = ("item", "web")
+NAMES = {TOPIC: "Assistant", WEB: "Web agent"}
 
 
 def side(kind: str) -> str:

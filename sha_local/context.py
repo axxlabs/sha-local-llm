@@ -270,20 +270,20 @@ def head(tools: list[dict], side: str) -> list[dict]:
 HEAD = 1  # messages in `head`
 
 
-def preview(account: Account, timezone: str, tools: list[dict], web_tools: list[dict]) -> list[dict]:
-    """What the model receives, for the Prompt pane (SPEC §7.4): `head` with a request's `tools`, then a new topic's
-    first message as `build` makes it and a wakeup's as `_child` does, then the web agent's `head`, each part
-    labelled, the run's own words as placeholders. Nothing here calls the model."""
+def preview(tools: list[dict], side: str, firsts: list[tuple[str, str, str]], timezone: str) -> list[dict]:
+    """What the model receives, for one tab of the Prompt pane (SPEC §7.4): `head` with the side's `tools`, then each
+    `(label, own text, words)` of `firsts` as the run's first message, the run's own words as placeholders. Nothing
+    here calls the model."""
     now = time.time()
-
-    def first(own: str, words: str) -> str:
-        return with_custom(own, dated([{"role": "user", "content": words}], now, timezone))[0]["content"]
-
     return [
-        {"label": "System prompt", "text": head(tools, TOPIC)[0]["content"]},
-        {"label": "A topic's first message", "text": first(account.rules, "(the message)")},
-        {"label": "Or a wakeup's first message", "text": first(account.wakeup_rules, "(the wakeup's brief)")},
-        {"label": "The web agent's system prompt", "text": head(web_tools, WEB)[0]["content"]},
+        {"label": "System prompt", "text": head(tools, side)[0]["content"]},
+        *(
+            {
+                "label": label,
+                "text": with_custom(own, dated([{"role": "user", "content": words}], now, timezone))[0]["content"],
+            }
+            for label, own, words in firsts
+        ),
     ]
 
 
