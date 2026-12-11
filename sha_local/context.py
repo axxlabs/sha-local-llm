@@ -44,9 +44,10 @@ from pathlib import Path
 from . import dates, markers, topics
 from .accounts import Account, turn_time
 from .llm import REPLY_TOKENS
-from .tools.scopes import TOPIC, WEB
+from .tools.scopes import PRIVATE, TOPIC, WEB
 
 PROMPTS = Path(__file__).parent / "prompts"
+PROMPT_FILES = {TOPIC: "system.md", WEB: "web.md", PRIVATE: "private.md"}
 CHARS_PER_TOKEN = 3.2
 IMAGE_TOKENS = 1200
 TURNS_BUDGET = 20_000  # tokens of the topic's turns, at most
@@ -81,7 +82,7 @@ class TooLong(Exception):
 
 
 def system_prompt(tools: list[dict], side: str) -> str:
-    """The side's prompt as written (`prompts/system.md`, `prompts/web.md`), with the side's skills and the run's
+    """The side's prompt as written (`PROMPT_FILES`), with the side's skills and the run's
     tools listed where it puts them (SPEC §3.5): each tool as "name: description", in name order. Nothing in it from
     the time or the person, so it's the same for every run of one kind and every account."""
     fn = [t.get("function") or {} for t in tools]
@@ -92,7 +93,7 @@ def system_prompt(tools: list[dict], side: str) -> str:
 def _system(tools: tuple[str, ...], side: str) -> str:
     from . import skills
 
-    text = (PROMPTS / ("web.md" if side == WEB else "system.md")).read_text().strip()
+    text = (PROMPTS / PROMPT_FILES[side]).read_text().strip()
     return _listed(_listed(text, "skills", skills.listing(side).splitlines()), "tools", list(tools))
 
 

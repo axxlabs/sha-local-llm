@@ -1,7 +1,7 @@
 ---
 name: calendar
 description: Reading and changing the user's calendar.
-side: web
+side: private
 tools: calendar_
 ---
 # Calendar

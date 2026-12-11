@@ -3,8 +3,8 @@
 """Skills (SPEC §3.5.8-11): the how-to for each kind of work, out of the base prompt.
 
 Each skill is a Markdown file in `sha_local/skills/`, shipped and reviewed like code (the model never writes one),
-with a short header: `name`, `description`, `side` (web or topic: the runs that list and read it), and optionally
-`sites` (hosts) and `tools` (a tool-name prefix). The base prompt lists its side's by name and description
+with a short header: `name`, `description`, `side` (topic, web or private: the runs that list and read it), and
+optionally `sites` (hosts) and `tools` (a tool-name prefix). The base prompt lists its side's by name and description
 (static, so the prompt stays cached), and the model reads one with `skill_read`. The harness also adds a skill
 itself, once per task, the first time the task opens one of its sites or calls one of its tools: a site's own
 how-to can't be skipped by forgetting to read it.
@@ -17,8 +17,7 @@ from functools import cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .tools.registry import BOTH, Registry, TaskState, Tool, ToolContext, ToolResult, params, string
-from .tools.scopes import side
+from .tools.registry import SIDES, Registry, TaskState, Tool, ToolContext, ToolResult, params, string
 
 DIR = Path(__file__).parent / "skills"
 ADDED = "[sha added the {name} skill for this step]"
@@ -88,7 +87,7 @@ def added(skill: Skill) -> str:
 
 async def skill_read(args: dict, ctx: ToolContext) -> ToolResult:
     name = str(args.get("name", "")).strip().lower()
-    mine = of_side(side(ctx.task.kind))
+    mine = of_side(ctx.task.side)
     skill = mine.get(name)
     if skill is None:
         return ToolResult(f"There's no skill called “{name}”. Skills: {', '.join(mine)}.", error=True)
@@ -104,5 +103,5 @@ def register(reg: Registry) -> None:
             params(["name"], name=string("The skill's name")),
             skill_read,
         ),
-        BOTH,
+        SIDES,
     )

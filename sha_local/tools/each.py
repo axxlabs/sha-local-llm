@@ -1,24 +1,28 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Axxlabs Limited
 """Sub-tasks (SPEC §3.3.32-44): `for_each`, the same work on each item of a list, each in a run of its own;
-and `web`, one mission online in a run of its own: the web agent.
+`web` and `private`, one mission in a run of its own: the web agent, on the open web, and the private agent, in
+the user's own accounts. No run has both: text goes from one to the other only in a mission the topic wrote.
 
 A request that reads ten orders in its own context holds ten orders' pages, and runs out of window or of steps
 before the last. Here each item is a sub-task: the same system prompt and tools (less those it can't use), then
 the instruction and that one item, none of the topic's turns and none of the other items' pages. The agent runs them
 one after another (`ToolContext.each`, agent.py), each with its own step limit, under the parent's rules (the
 same approvals, addresses shown, "always allow" and record), and gives back one short result per item: a longer
-one is cut. The tool only checks the call.
+one is cut. The tool only checks the call. An item has the side of the run that called `for_each`; `web` and
+`private` with `items` run the mission once per item on their own side.
 
-`web` is the same run without the list (`agent._child` runs both), on the web side: one mission, a wakeup's steps,
-a longer result (`WEB_CHARS`), cut the same way. Sub-tasks nest to a depth of two (`scopes.MAX_DEPTH`): a request's
-web agent, or a scheduled run's wakeup, may run a `for_each`.
+An agent is the same run without the list (`agent._child` runs both): one mission, a wakeup's steps, a longer
+result (`AGENT_CHARS`), cut the same way. Sub-tasks nest to a depth of two (`scopes.MAX_DEPTH`): a request's agent,
+or a scheduled run's wakeup, may run a `for_each`.
 """
 
 from __future__ import annotations
 
+from functools import partial
+
 from ..policy import addresses
-from .registry import BOTH, TOPIC, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import AGENTS, PRIVATE, TOPIC, WEB, Registry, Tool, ToolContext, ToolResult, params, string
 
 NAME = "for_each"
 MAX_ITEMS = 20  # a call's items: each may take ITEM_STEPS model calls, one after another
@@ -26,15 +30,15 @@ ITEM_STEPS = 8  # model calls one item may take; the last must answer
 ITEM_CHARS = 1_500  # of one item's result: twenty fit in less than two pages
 CUT = " …(cut by sha)"  # ends a longer one
 MAX_ITEM = 500  # characters of one item as given
-WEB_TOOL = "web"
-WEB_CHARS = 4_000  # of its result: about a thousand tokens
+AGENT_TOOLS = {WEB: "web", PRIVATE: "private"}
+AGENT_CHARS = 4_000  # of its result: about a thousand tokens
 MAX_MISSION = 10_000
 NESTED = "{name} can't be used this deep in sub-tasks. Do the work here."
 
 
 def tree_calls(own: int) -> int:
     """The model calls a request or scheduled run has for everything under it (SPEC §3.3.26-31): its own steps
-    and one full `for_each`. Every call at any depth takes one: a web agent's too, and a second `for_each` has
+    and one full `for_each`. Every call at any depth takes one: an agent's too, and a second `for_each` has
     what the first left."""
     return own + MAX_ITEMS * ITEM_STEPS
 
@@ -42,18 +46,12 @@ def tree_calls(own: int) -> int:
 MAX_INSTRUCTION = 2_000
 
 
-async def for_each(args: dict, ctx: ToolContext) -> ToolResult:
-    if ctx.each is None:
-        return ToolResult(NESTED.format(name=NAME), error=True)
-    items = args.get("items")
+def checked_items(items, ctx: ToolContext) -> list[str] | ToolResult:
     if isinstance(items, str):  # a list written as lines
         items = [line for line in items.splitlines() if line.strip()]
     if not isinstance(items, list) or not items:
         return ToolResult("items: a list, one item each.", error=True)
     items = [" ".join(str(i).split())[:MAX_ITEM] for i in items if str(i).strip()]
-    instruction = str(args.get("instruction", "")).strip()[:MAX_INSTRUCTION]
-    if not instruction:
-        return ToolResult("instruction: what to do with one item.", error=True)
     if len(items) > MAX_ITEMS:
         return ToolResult(f"{len(items)} items: {MAX_ITEMS} at most a call. Call again for the rest.", error=True)
     # A link's reference on the page in view becomes its address, as the page has it: by the time an item runs,
@@ -67,17 +65,39 @@ async def for_each(args: dict, ctx: ToolContext) -> ToolResult:
                 return ToolResult(f"No link {by_ref.group(1)} on the page in view. Give its address.", error=True)
             items[n] = address or item
     # One no page showed asks at the item's first open (SPEC §5.2.29).
-    items = [addresses.shown_for(item, ctx.task.seen_urls) or item for item in items]  # as the gate opens it
-    return await ctx.each(items, instruction)
+    return [addresses.shown_for(item, ctx.task.seen_urls) or item for item in items]  # as the gate opens it
 
 
-async def web(args: dict, ctx: ToolContext) -> ToolResult:
-    if ctx.web is None:
-        return ToolResult(NESTED.format(name=WEB_TOOL), error=True)
-    mission = str(args.get("mission", "")).strip()[:MAX_MISSION]
-    if not mission:
+async def for_each(args: dict, ctx: ToolContext) -> ToolResult:
+    if ctx.each is None:
+        return ToolResult(NESTED.format(name=NAME), error=True)
+    instruction = str(args.get("instruction", "")).strip()[:MAX_INSTRUCTION]
+    items = checked_items(args.get("items"), ctx)
+    if isinstance(items, ToolResult):
+        return items
+    if not instruction:
+        return ToolResult("instruction: what to do with one item.", error=True)
+    return await ctx.each(items, instruction, ctx.task.side)
+
+
+async def mission(side: str, args: dict, ctx: ToolContext) -> ToolResult:
+    if ctx.agent is None or ctx.each is None:
+        return ToolResult(NESTED.format(name=AGENT_TOOLS[side]), error=True)
+    text = str(args.get("mission", "")).strip()[:MAX_MISSION]
+    if not text:
         return ToolResult("mission: what to do or find and what to reply.", error=True)
-    return await ctx.web(mission)
+    if not args.get("items"):
+        return await ctx.agent(side, text)
+    items = checked_items(args["items"], ctx)
+    if isinstance(items, ToolResult):
+        return items
+    return await ctx.each(items, text, side)
+
+
+AGENT_WORK = {
+    WEB: "Do one mission on the open web in a fresh context: search, pages, forms, bookings.",
+    PRIVATE: "Do one mission in the user's own accounts in a fresh context: email, WhatsApp, Drive, calendar.",
+}
 
 
 def register(reg: Registry) -> None:
@@ -97,15 +117,24 @@ def register(reg: Registry) -> None:
             ),
             for_each,
         ),
-        BOTH,
+        AGENTS,
     )
-    reg.add(
-        Tool(
-            WEB_TOOL,
-            "Do one mission online in a fresh context: search, pages, email, calendar, Drive, WhatsApp, forms. "
-            "Returns only the result, or why it failed.",
-            params(["mission"], mission=string("What to do or find and what to reply. Complete on its own")),
-            web,
-        ),
-        TOPIC,
-    )
+    for side, name in AGENT_TOOLS.items():
+        reg.add(
+            Tool(
+                name,
+                f"{AGENT_WORK[side]} Returns only the result, or why it failed.",
+                params(
+                    ["mission"],
+                    mission=string("What to do or find and what to reply. Complete on its own"),
+                    items={
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional: run the mission once per item, each in a fresh context. "
+                        f"At most {MAX_ITEMS}",
+                    },
+                ),
+                partial(mission, side),
+            ),
+            TOPIC,
+        )

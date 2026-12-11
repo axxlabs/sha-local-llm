@@ -24,6 +24,7 @@ from .. import messages
 from ..approvals import Field
 from ..policy import chats
 from ..policy.gate import Action, explain
+from ..policy.urls import host_of
 from . import chat_send, guard
 from .browser_page import code_result, page_url, place
 from .registry import Outside, Tool, ToolContext, ToolResult, params, string
@@ -40,9 +41,9 @@ OPEN_WAIT_MS = 500  # for a clicked chat to name itself (SPEC §3.4.121)
 OPEN_POLL_MS = 80
 TIMEOUT = 120  # seconds for one piece of harness code
 
-NOT_LINKED = "WhatsApp Web isn't linked in this browser. Call browser_hand_to_the_user, then this again."
-NOT_LOADED = "WhatsApp Web didn't load its chats in 45 seconds. Try again, or use the browser."
-FAILED = "WhatsApp Web didn't do what was expected ({what}). Use the browser instead (the whatsapp skill)."
+NOT_LINKED = "WhatsApp Web isn't linked in this browser."
+NOT_LOADED = "WhatsApp Web didn't load its chats in 45 seconds. Try again."
+FAILED = "WhatsApp Web didn't do what was expected ({what})."
 
 
 def _literal(value: str) -> str:
@@ -258,6 +259,10 @@ async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str
                 return ToolResult(FAILED.format(what="the browser isn't on it"), error=True)
         state = json.loads(await _run(session, LOAD)).get("state")
         if state == "qr":
+            if refused := await guard.hand_over(ctx, host_of(HOME)):
+                return refused
+            state = json.loads(await _run(session, LOAD)).get("state")
+        if state == "qr":
             return ToolResult(NOT_LINKED, error=True)
         if state != "chats":
             return ToolResult(NOT_LOADED, error=True)
@@ -276,8 +281,7 @@ async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str
         near = [chats.clean(n) for n in found.get("near") or [] if chats.clean(n)]
         seen = "Chats whose names contain those words: " + ", ".join(f"“{n}”" for n in near) + ". " if near else ""
         return ToolResult(
-            f"No chat called “{name}” in the chat list. {seen}Call again with the exact name, or ask the user; an "
-            "older chat may need WhatsApp's search box, in the browser.",
+            f"No chat called “{name}” in the chat list. {seen}Call again with the exact name, or ask the user.",
             error=True,
         )
     now = await opened(session, found["title"])

@@ -20,7 +20,7 @@ from .. import dates, messages
 from ..approvals import Field
 from ..policy import recipients
 from . import google, guard
-from .registry import WEB, Outside, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import PRIVATE, Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
 API = "https://www.googleapis.com/calendar/v3"
 OWN = {"", "primary", "main", "my calendar", "my own", "mine", "default", "your calendar", "personal"}
@@ -447,7 +447,7 @@ def register(reg: Registry) -> None:
             ),
             calendar_list,
         ),
-        WEB,
+        PRIVATE,
     )
     reg.add(
         Tool(
@@ -466,7 +466,7 @@ def register(reg: Registry) -> None:
             ),
             calendar_add,
         ),
-        WEB,
+        PRIVATE,
     )
     reg.add(
         Tool(
@@ -486,7 +486,7 @@ def register(reg: Registry) -> None:
             ),
             calendar_update,
         ),
-        WEB,
+        PRIVATE,
     )
     reg.add(
         Tool(
@@ -500,5 +500,5 @@ def register(reg: Registry) -> None:
             ),
             calendar_delete,
         ),
-        WEB,
+        PRIVATE,
     )

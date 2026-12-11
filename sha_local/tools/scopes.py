@@ -3,7 +3,7 @@
 """What a run knows, by who owns it (SPEC §3.3.21-25).
 
 A run is one model loop: a person's request, a topic's scheduled run, or a sub-task (a topic's wakeup under its
-scheduled run, one item of a `for_each`, or a web agent). Sub-tasks nest to a depth of two. Its tools read and
+scheduled run, an item of a list, a web or private agent). Sub-tasks nest to a depth of two. Its tools read and
 write one object, `TaskState` (`ctx.task`), which is four owned parts:
 
 - `Page`: what the harness knows of the page the browser shows. The browser's: one per account.
@@ -119,7 +119,8 @@ class Own:
     """One model loop's own."""
 
     topic: int = 0  # the topic it works in (SPEC §4.1)
-    kind: str = "request"  # request | scheduled | item | web | wakeup
+    kind: str = "request"  # request | scheduled | item | web | private | wakeup
+    side: str = "topic"
     item: int = 0  # an item of a `for_each`: its place, from 1
     # A wakeup (SPEC §4.1): where its `report` call puts {"message", "found", "done", "question"}. None: this isn't
     # one, and `report` refuses.
@@ -128,19 +129,16 @@ class Own:
 
 
 SCOPES: dict[str, type] = {"page": Page, "grants": Grants, "tree": Tree, "own": Own}
-KINDS = ("request", "scheduled", "item", "web", "wakeup")
-# Sub-tasks (tools/each.py): a `for_each`'s item, a web agent, a scheduled run's wakeup
-CHILDREN = ("item", "web", "wakeup")
-MAX_DEPTH = 2  # sub-tasks nest this deep: a request or scheduled run, a web agent or wakeup, a `for_each`'s items
+KINDS = ("request", "scheduled", "item", "web", "private", "wakeup")
+# Sub-tasks (tools/each.py): an item of a list, a web agent, a private agent, a scheduled run's wakeup
+CHILDREN = ("item", "web", "private", "wakeup")
+MAX_DEPTH = 2  # sub-tasks nest this deep: a request or scheduled run, an agent or wakeup, a list's items
 SHARED, COPIED, FRESH = "shared", "copied", "fresh"
-WEB, TOPIC, BOTH, APART = "web", "topic", "both", "apart"
-SIDES = (WEB, TOPIC, BOTH, APART)
-WEB_KINDS = ("item", "web")
-NAMES = {TOPIC: "Assistant", WEB: "Web agent"}
-
-
-def side(kind: str) -> str:
-    return WEB if kind in WEB_KINDS else TOPIC
+TOPIC, WEB, PRIVATE = "topic", "web", "private"
+SIDES = (TOPIC, WEB, PRIVATE)
+AGENTS = (WEB, PRIVATE)
+APART = ()
+NAMES = {TOPIC: "Assistant", WEB: "Web agent", PRIVATE: "Private agent"}
 
 
 def _row(request: str, scheduled: str, child: str) -> dict[str, str]:
@@ -181,6 +179,7 @@ TABLE: dict[str, dict[str, str]] = {
     # Own
     "topic": _row(FRESH, FRESH, COPIED),
     "kind": _OWN,
+    "side": _OWN,
     "item": _OWN,
     "report": _OWN,  # only the wakeup itself ends the check
     "skills": _OWN,  # a loop's own reading (the person's call for items)

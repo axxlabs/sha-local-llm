@@ -22,12 +22,13 @@ from ..items import Image
 from ..llm import ModelUnavailable
 from ..markers import neutralise
 from ..policy import addresses
-from .scopes import APART, BOTH, SIDES, TOPIC, WEB, TaskState
+from .scopes import AGENTS, APART, PRIVATE, SIDES, TOPIC, WEB, TaskState
 
 __all__ = [
+    "AGENTS",
     "APART",
-    "BOTH",
-    "MAIL",
+    "PRIVATE",
+    "SIDES",
     "TOPIC",
     "WEB",
     "Outside",
@@ -43,9 +44,6 @@ __all__ = [
 log = logging.getLogger("sha.tools")
 
 
-MAIL = "mail"  # an Outside part's origin: an email
-
-
 @dataclass(frozen=True)
 class Outside:
     """Text a tool got from outside (a page, a search, an email, a file, an event), as it came, and the page address
@@ -54,9 +52,6 @@ class Outside:
 
     text: str
     base: str = ""
-    # "mail": from an email (its text, its links). Its addresses are never shown ones: opening one always asks
-    # (SPEC §5.2). "": a page, a search, a file, an event, a chat.
-    origin: str = ""
 
 
 @dataclass
@@ -92,10 +87,10 @@ class ToolContext:
     task: TaskState
     browser: Any = None  # tools.browser.AccountBrowser: this account's own browser context, if available
     send: Callable[..., Awaitable[None]] | None = None  # message the person now (text, image=None), mid-task
-    # Run each item as a sub-task of this run (tools/each.py `for_each`); None two sub-tasks deep (scopes.MAX_DEPTH)
-    each: Callable[[list[str], str], Awaitable[ToolResult]] | None = None
-    # Run one mission as a web agent under this run (tools/each.py `web`); None two sub-tasks deep
-    web: Callable[[str], Awaitable[ToolResult]] | None = None
+    # Run each item as a sub-task of this run on a side (tools/each.py); None two sub-tasks deep (scopes.MAX_DEPTH)
+    each: Callable[[list[str], str, str], Awaitable[ToolResult]] | None = None
+    # Run one mission as the agent of a side under this run (tools/each.py); None two sub-tasks deep
+    agent: Callable[[str, str], Awaitable[ToolResult]] | None = None
 
 
 Handler = Callable[[dict, ToolContext], Awaitable[ToolResult]]
@@ -156,18 +151,19 @@ def string(description: str) -> dict:
 class Registry:
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
-        self._sides: dict[str, str] = {}
+        self._sides: dict[str, tuple[str, ...]] = {}
 
-    def add(self, tool: Tool, side: str) -> None:
-        assert side in SIDES, side
+    def add(self, tool: Tool, sides: str | tuple[str, ...]) -> None:
+        sides = (sides,) if isinstance(sides, str) else sides
+        assert set(sides) <= set(SIDES), sides
         self._tools[tool.name] = tool
-        self._sides[tool.name] = side
+        self._sides[tool.name] = sides
 
     def specs(self, side: str, without: Iterable[str] = (), extra: Iterable[str] = ()) -> list[dict]:
-        """A run's tool list (SPEC §4.2): its side's tools and both sides' in name order, less `without`, then
-        `extra` (tools kept apart) in order."""
+        """A run's tool list (SPEC §4.2): its side's tools in name order, less `without`, then `extra` (tools kept
+        apart) in order."""
         gone = set(without)
-        common = [n for n in sorted(self._tools) if self._sides[n] in (side, BOTH) and n not in gone]
+        common = [n for n in sorted(self._tools) if side in self._sides[n] and n not in gone]
         return [self._tools[n].spec() for n in [*common, *(n for n in extra if n in self._tools)]]
 
     def names(self) -> list[str]:
@@ -195,8 +191,8 @@ class Registry:
         result.text = neutralise(result.text)  # no harness marker comes from outside (SPEC §9.3)
         if not result.error:
             # The one place that records shown addresses: from outside parts only (SPEC 5.2.27, 5.2.46-49)
+            seen = ctx.task.mail_urls if PRIVATE in self._sides[name] else ctx.task.seen_urls
             for part in result.outside:
-                seen = ctx.task.mail_urls if part.origin == MAIL else ctx.task.seen_urls
                 addresses.remember(seen, part.text, base=part.base)
             if line := " ".join(result.did.split()):
                 ctx.task.record.append(f"{name}: {line}"[:MAX_DID])

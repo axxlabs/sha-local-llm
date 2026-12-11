@@ -9,6 +9,9 @@ import ipaddress
 import socket
 from urllib.parse import urlsplit
 
+PRIVATE_HOSTS = frozenset(
+    {"web.whatsapp.com", "mail.google.com", "drive.google.com", "docs.google.com", "calendar.google.com"}
+)
 TWO_LEVEL_SUFFIXES = {"co", "com", "org", "net", "gov", "edu", "ac", "or", "ne", "go"}
 LOCAL_SUFFIXES = (".local", ".localhost", ".internal", ".lan", ".home", ".arpa")
 
@@ -61,6 +64,10 @@ def host_of(url: str) -> str:
     except ValueError:
         return ""
     return host.removeprefix("www.")
+
+
+def private_host(url: str) -> bool:
+    return host_of(url) in PRIVATE_HOSTS
 
 
 def check_url(url: str) -> tuple[str | None, str | None]:

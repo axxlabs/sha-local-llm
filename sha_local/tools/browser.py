@@ -19,7 +19,6 @@ import logging
 from dataclasses import replace
 from urllib.parse import urlsplit
 
-from ..approvals import Field
 from ..policy import chats
 from ..policy.browser import TYPING, classify, form_for, is_message_box, offered, open_action, opens, signed
 from ..policy.gate import explain
@@ -32,13 +31,14 @@ from .browser_page import (
     code_result,
     element_label,
     human_type,
+    landed_privately,
     place,
     read_page,
     run_code,
 )
 from .browser_pool import BrowserPool
 from .page_view import browser_read_more
-from .registry import WEB, Registry, Tool, ToolContext, ToolResult, params
+from .registry import PRIVATE, WEB, Registry, Tool, ToolContext, ToolResult, params
 
 log = logging.getLogger("sha.browser")
 
@@ -158,6 +158,9 @@ def make_handler(name: str):
         session = ctx.browser  # this account's own context, never another's (SPEC §3.4)
         if session is None:
             return ToolResult("The browser isn't available right now.", error=True)
+        now = await read_page(session, ctx) if session.is_open() else ""
+        if guard.closed_here(ctx, now) and (refused := await landed_privately(session, now, ctx)) and not opens(name):
+            return refused
         if refused := check_targets(name, args, ctx):  # before any card: a call that would fail never asks
             return refused
         if opens(name):  # the same rules as fetch_url (SPEC §5.2 rules 5–7)
@@ -294,9 +297,7 @@ async def browser_hand_to_the_user(args: dict, ctx: ToolContext) -> ToolResult:
     if why or not site:
         return guard.blocked(why)
     host = (urlsplit(url).hostname or site).lower().removeprefix("www.")  # the exact host (SPEC 5.8.3)
-    title = f"sha needs you in the browser: {host}"
-    _, refused = await guard.ask(ctx, "handover", title, [Field("Site", host, "info")])
-    if refused:
+    if refused := await guard.hand_over(ctx, host):
         return refused
     page = await call_with_snapshot(session, "browser_snapshot", {}, ctx)
     page.text = HANDED + page.text
@@ -337,7 +338,9 @@ async def register(reg: Registry, pool: BrowserPool, wait: float = 60) -> int:
     if count:
         from . import whatsapp  # it uses this module's pieces
 
-        for tool in (*HARNESS_TOOLS, *whatsapp.TOOLS):
+        for tool in HARNESS_TOOLS:
             reg.add(tool, WEB)
+        for tool in whatsapp.TOOLS:
+            reg.add(tool, PRIVATE)
     log.info("browser: %d tools, one context per account", count)
     return count

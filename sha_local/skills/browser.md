@@ -7,7 +7,7 @@ tools: browser_
 # Using the browser
 
 This browser is the user's, on this computer; it keeps sign-ins.
-Use a specific tool when there is one; browse as a last resort. Never open email in the browser.
+Use a specific tool when there is one; browse as a last resort. Email, WhatsApp, Drive and calendar pages don't open here.
 
 - browser_navigate, then browser_snapshot. Click by reference: `- button "Add to trolley" [ref=e12]` is e12. Read long pages on with browser_read_more.
 - browser_take_screenshot when layout matters. The user can watch this browser.

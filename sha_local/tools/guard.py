@@ -28,11 +28,13 @@ from ..policy import addresses, chats
 from ..policy.browser import open_action
 from ..policy.chats import user_driven
 from ..policy.gate import Action, Facts, Verdict, decide, explain
-from ..policy.urls import check_url, host_of
+from ..policy.urls import check_url, host_of, private_host
 from . import trust
-from .registry import MAIL, ToolContext, ToolResult
+from .registry import PRIVATE, ToolContext, ToolResult
 
 STOPPED = "This wasn't done: the user stopped it."
+MAIL = "mail"
+PRIVATE_HOST = "{host} opens only in the private agent"
 
 
 def facts(ctx: ToolContext) -> Facts:
@@ -217,6 +219,9 @@ async def open_address(
     """Opening an address, in the browser or by fetch_url, through the gate (SPEC §5.2.24-32): the gate's verdict,
     and the result to return instead when it doesn't open. `later`: an address written now for a later run (a
     schedule's prompt): only one nothing showed asks now; a home page asks when it opens."""
+    if closed_here(ctx, url):
+        why = PRIVATE_HOST.format(host=host_of(url))
+        return url, Verdict("block", why), blocked(why)
     action = open_action(url)
     # Later, with "open any" on: no address card now; the schedule's own card shows every address (SPEC §5.2.66)
     if later and decide(action, facts(ctx)).why in ("open", "open_any"):
@@ -246,10 +251,19 @@ async def open_address(
     return url, verdict, None
 
 
-FROM_MAIL = "Open link from email?"
+FROM_MAIL = "Open link from your accounts?"
 SEARCH_INSTEAD = "Not opened: that's a search engine's results page. Search with web_search instead."
 TOO_LONG = f"Not opened: address over {MAX_VALUE:,} characters."
 THIS_ADDRESS = "this address"
+
+
+async def hand_over(ctx: ToolContext, host: str) -> ToolResult | None:
+    _, refused = await ask(ctx, "handover", f"sha needs you in the browser: {host}", [Field("Site", host, "info")])
+    return refused
+
+
+def closed_here(ctx: ToolContext, url: str) -> bool:
+    return ctx.task.side != PRIVATE and private_host(url)
 
 
 def opened(ctx: ToolContext, url: str) -> None:

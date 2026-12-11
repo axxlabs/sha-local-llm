@@ -179,21 +179,26 @@ LANDED_PRIVATELY = (
 )
 
 
-async def landed_privately(session, url: str) -> ToolResult | None:
+async def landed_privately(session, url: str, ctx: ToolContext) -> ToolResult | None:
     """Where the browser actually is, after any click, redirect or script: a page on a local or private address (a
-    router, this computer), however it got there, is left at once and never read (SPEC §5.2). Its address is
-    checked as written and as its name resolves now."""
+    router, this computer), or one of the person's accounts outside the private agent, however it got there, is left
+    at once and never read (SPEC §5.2). Its address is checked as written and as its name resolves now."""
     from ..policy.urls import check_url, resolves_privately
+    from .guard import PRIVATE_HOST, blocked, closed_here
 
     if not url.lower().startswith(("http://", "https://")):
         return None
     host = urlsplit(url).hostname or ""
-    _, why = check_url(url)
-    if why is None and not await resolves_privately(host):
-        return None
+    if closed_here(ctx, url):
+        refused = blocked(PRIVATE_HOST.format(host=host_of(url)))
+    else:
+        _, why = check_url(url)
+        if why is None and not await resolves_privately(host):
+            return None
+        refused = ToolResult(LANDED_PRIVATELY.format(host=host or url), error=True)
     with contextlib.suppress(Exception):
         await session.call("browser_navigate", {"url": "about:blank"})
-    return ToolResult(LANDED_PRIVATELY.format(host=host or url), error=True)
+    return refused
 
 
 async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext, close_banner: bool = True) -> ToolResult:
@@ -211,7 +216,7 @@ async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext, c
             )
     first = snapshot_of(result.full or result.text)
     url, secret, doc, tall = await page_facts(session, ctx, result.full or result.text)  # once per call (SPEC 5.2.50)
-    if refused := await landed_privately(session, url):
+    if refused := await landed_privately(session, url, ctx):
         return refused
     result.text, result.full = hide_values(result.text, secret), hide_values(result.full, secret)
     if not result.error and first and doc and doc != ctx.task.whole_page:

@@ -123,6 +123,7 @@ TOOL_LABELS = {
     "message_user": None,
     "for_each": "each item in turn",
     "web": "online",
+    "private": "accounts",
 }
 TOOL_GROUPS = (
     ("browser_", "browser"),
@@ -195,6 +196,7 @@ CALL_WORDS = {
     "browser_hand_to_the_user": lambda a: "Handed you the browser",
     "for_each": lambda a: f"Worked through {len(a.get('items') or [])} items, one at a time",
     "web": lambda a: f"Did online: {_brief(a.get('mission', ''))}",
+    "private": lambda a: f"Did in your accounts: {_brief(a.get('mission', ''))}",
 }
 
 
@@ -213,12 +215,13 @@ def each_stopped(done: int, of: int) -> str:
     return f"Stopped after {done} of {of} items"
 
 
-def web_start(mission: str) -> str:
-    """A `web` line as its web agent starts: its steps' lines go under it."""
-    return f"Working online: {_brief(mission)}"
+def agent_start(side: str, mission: str) -> str:
+    """A `web` or `private` line as its agent starts: its steps' lines go under it."""
+    return f"{AGENT_WORKING[side]}: {_brief(mission)}"
 
 
-WEB_STOPPED = "Online work stopped"
+AGENT_WORKING = {"web": "Working online", "private": "Working in your accounts"}
+AGENT_STOPPED = {"web": "Online work stopped", "private": "Accounts work stopped"}
 
 
 def call_line(name: str, args: dict, failed: bool) -> str:
