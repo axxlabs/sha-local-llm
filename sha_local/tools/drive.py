@@ -24,7 +24,7 @@ import httpx
 from .. import dates, documents
 from ..approvals import Field
 from . import google, guard
-from .registry import Outside, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import BOTH, Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
 API = "https://www.googleapis.com/drive/v3/files"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
@@ -847,7 +847,8 @@ def register(reg: Registry) -> None:
                 account=ACCOUNT_ARG,
             ),
             drive_search,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -855,7 +856,8 @@ def register(reg: Registry) -> None:
             "What's in a folder of the user's Google Drive (My Drive if none is given), folders first.",
             params([], folder=FOLDER_ARG, account=ACCOUNT_ARG),
             drive_list,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -864,7 +866,8 @@ def register(reg: Registry) -> None:
             "PDFs (scanned pages come as images), pictures and text files. Long files come in parts.",
             params(["id"], id=ID_ARG, part={"type": "integer", "description": "Optional: which part, from 1"}),
             drive_read,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -883,7 +886,8 @@ def register(reg: Registry) -> None:
                 account=ACCOUNT_ARG,
             ),
             drive_create,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -897,7 +901,8 @@ def register(reg: Registry) -> None:
                 trash={"type": "boolean", "description": "Move it to the trash (Drive keeps it 30 days)"},
             ),
             drive_change,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -915,5 +920,6 @@ def register(reg: Registry) -> None:
                 rows=string("The new values for those cells, as CSV lines"),
             ),
             drive_edit,
-        )
+        ),
+        BOTH,
     )

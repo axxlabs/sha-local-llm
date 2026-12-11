@@ -565,7 +565,7 @@ class Agent:
     async def warm(self) -> None:
         """Load the chosen model and read the fixed start of every request (the system prompt and the tool
         definitions) once, so the first message after a start or a model change doesn't wait for it (§3.2)."""
-        tools = self.registry.specs()
+        tools = self.tool_list("request")
         msgs = [*context.head(tools), {"role": "user", "content": "."}]
         try:
             await self.llm.chat(msgs, tools, max_tokens=1)
@@ -711,7 +711,7 @@ class Agent:
             session = self.session(account)
             if topic and session.last_tokens and session.last_prompt:
                 parts = context.prompt_parts(
-                    session.last_prompt, session.last_task_len, self.registry.specs(), session.last_tokens
+                    session.last_prompt, session.last_task_len, self.tool_list(kind), session.last_tokens
                 )
                 window = await self.llm.context_tokens(self.config.context_tokens)
                 topics.set_prompt(account, topic, parts, window, session.last_cache, self._history(account, topic))
@@ -751,7 +751,7 @@ class Agent:
         request = after_task(prompt, answer, titles.ask(asked))
         try:
             reply = await self.llm.chat(
-                request, self.registry.specs(), max_tokens=500, who=account.address, thinking=False
+                request, self.tool_list("request"), max_tokens=500, who=account.address, thinking=False
             )
         except (ModelUnavailable, ContextOverflow):
             return
@@ -953,7 +953,7 @@ class Agent:
 
     def preview(self, account: Account) -> list[dict]:
         """The Prompt pane's view of a request's prompt (context.preview), with a request's tools."""
-        return context.preview(account, self.config.timezone, self.registry.specs())
+        return context.preview(account, self.config.timezone, self.tool_list("request"))
 
     def tool_list(self, kind: str, depth: int = 0, wakeup: bool = False) -> list[dict]:
         """A run's tools (SPEC §4.2): one list for a request and a scheduled run; a run of another kind has none it
@@ -962,7 +962,7 @@ class Agent:
         without = ["create_scheduled_topic"] if wakeup else []
         if depth >= scopes.MAX_DEPTH:
             without += [each.NAME, each.DELEGATE]
-        return self.registry.specs(without, [background.REPORT] if kind == WAKEUP else [])
+        return self.registry.specs(scopes.side(kind), without, [background.REPORT] if kind == WAKEUP else [])
 
     # ---- the steps every run shares (SPEC §3.3, §4)
 
@@ -1346,7 +1346,9 @@ class Agent:
         prompt, session.last_prompt = session.last_prompt, None
         told = said or check.get("shown", "")  # sha's own words about a check name no topic
         if told and topic and prompt and not check.get("skip"):
-            parts = context.prompt_parts(prompt, session.last_task_len, self.registry.specs(), session.last_tokens)
+            parts = context.prompt_parts(
+                prompt, session.last_task_len, self.tool_list("scheduled"), session.last_tokens
+            )
             window = await self.llm.context_tokens(self.config.context_tokens)
             topics.set_prompt(account, topic, parts, window, session.last_cache, self._history(account, topic))
             await self._topic(account, topic, told, prompt, asked, waits=False)

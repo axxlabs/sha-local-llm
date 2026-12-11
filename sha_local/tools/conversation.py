@@ -9,7 +9,7 @@ import bisect
 import datetime as dt
 
 from .. import accounts, dates, markers, search, topics
-from .registry import Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import BOTH, Registry, Tool, ToolContext, ToolResult, params, string
 
 MAX_FOUND = 12_000  # characters topic_search returns: the newest entries first
 ENTRY_CHARS = 2_000  # of one entry's lines, so one long page doesn't fill it all
@@ -154,7 +154,8 @@ def register(reg: Registry) -> None:
                 text=string("The text to find"),
             ),
             topic_search,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -162,7 +163,8 @@ def register(reg: Registry) -> None:
             "Rename the topic you're working in, when the user asks.",
             params(["title"], title=string("The new title")),
             topic_rename,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -170,6 +172,9 @@ def register(reg: Registry) -> None:
             "Send the user a short message now and keep working. Your final answer still ends the task.",
             params(["text"], text=string("The message, one or two sentences")),
             message_user,
-        )
+        ),
+        BOTH,
     )
-    reg.add(Tool("current_time", "The current date and time in the household's timezone.", params(), current_time))
+    reg.add(
+        Tool("current_time", "The current date and time in the household's timezone.", params(), current_time), BOTH
+    )

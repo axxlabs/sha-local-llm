@@ -133,6 +133,13 @@ KINDS = ("request", "scheduled", "item", "delegate", "wakeup")
 CHILDREN = ("item", "delegate", "wakeup")
 MAX_DEPTH = 2  # sub-tasks nest this deep: a request or scheduled run, a `delegate` or wakeup, a `for_each`'s items
 SHARED, COPIED, FRESH = "shared", "copied", "fresh"
+WEB, TOPIC, BOTH, APART = "web", "topic", "both", "apart"
+SIDES = (WEB, TOPIC, BOTH, APART)
+WEB_KINDS = ("item", "delegate")
+
+
+def side(kind: str) -> str:
+    return WEB if kind in WEB_KINDS else TOPIC
 
 
 def _row(request: str, scheduled: str, child: str) -> dict[str, str]:

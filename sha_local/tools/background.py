@@ -31,7 +31,7 @@ from ..accounts import Account
 from ..approvals import Field
 from ..policy import addresses
 from . import guard
-from .registry import Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import APART, BOTH, Registry, Tool, ToolContext, ToolResult, params, string
 from .scopes import ChildResult, brief
 
 log = logging.getLogger("sha.background")
@@ -545,7 +545,8 @@ def register(reg: Registry) -> None:
                 },
             ),
             create_scheduled_topic,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -553,7 +554,8 @@ def register(reg: Registry) -> None:
             "Stop this topic from checking on its own.",
             params(),
             topic_stop,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -562,7 +564,8 @@ def register(reg: Registry) -> None:
             "opening at 10:00). Its schedule goes on from there.",
             params(["at"], at=string("Local time, YYYY-MM-DD HH:MM")),
             topic_next_check,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -581,7 +584,7 @@ def register(reg: Registry) -> None:
             ),
             report,
         ),
-        apart=True,  # a wakeup's only (SPEC §4.2)
+        APART,  # a wakeup's only (SPEC §4.2)
     )
 
 

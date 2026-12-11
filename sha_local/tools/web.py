@@ -14,7 +14,7 @@ from ..approvals import Field
 from ..policy.gate import Action, explain
 from ..policy.urls import check_url, public_address
 from . import guard
-from .registry import Outside, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import BOTH, Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
 MAX_PAGE_BYTES = 5_000_000
 MAX_PAGE_CHARS = 12_000
@@ -228,7 +228,8 @@ def register(reg: Registry) -> None:
             "the results. Read a result with fetch_url on its reference: its links hold no address.",
             params(["query"], query=string("Specific search words, e.g. 'Flat Iron Kings Cross opening hours'")),
             web_search,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -242,7 +243,8 @@ def register(reg: Registry) -> None:
                 ),
             ),
             fetch_url,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -251,5 +253,6 @@ def register(reg: Registry) -> None:
             "photo found while browsing).",
             params(["url"], url=string("The image's full http(s) address"), caption=string("A short caption")),
             show_image,
-        )
+        ),
+        BOTH,
     )

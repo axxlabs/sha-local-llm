@@ -22,10 +22,14 @@ from ..items import Image
 from ..llm import ModelUnavailable
 from ..markers import neutralise
 from ..policy import addresses
-from .scopes import TaskState
+from .scopes import APART, BOTH, SIDES, TOPIC, WEB, TaskState
 
 __all__ = [
+    "APART",
+    "BOTH",
     "MAIL",
+    "TOPIC",
+    "WEB",
     "Outside",
     "Registry",
     "TaskState",
@@ -152,18 +156,18 @@ def string(description: str) -> dict:
 class Registry:
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
-        self._apart: set[str] = set()  # tools in no list unless a kind of run adds them (`specs`)
+        self._sides: dict[str, str] = {}
 
-    def add(self, tool: Tool, apart: bool = False) -> None:
+    def add(self, tool: Tool, side: str) -> None:
+        assert side in SIDES, side
         self._tools[tool.name] = tool
-        if apart:
-            self._apart.add(tool.name)
+        self._sides[tool.name] = side
 
-    def specs(self, without: Iterable[str] = (), extra: Iterable[str] = ()) -> list[dict]:
-        """A run's tool list (SPEC §4.2): the common tools in name order, less `without`, then `extra` (tools kept
-        apart) in order. With no arguments: the list of a request and of a scheduled run."""
+    def specs(self, side: str, without: Iterable[str] = (), extra: Iterable[str] = ()) -> list[dict]:
+        """A run's tool list (SPEC §4.2): its side's tools and both sides' in name order, less `without`, then
+        `extra` (tools kept apart) in order."""
         gone = set(without)
-        common = [n for n in sorted(self._tools) if n not in self._apart and n not in gone]
+        common = [n for n in sorted(self._tools) if self._sides[n] in (side, BOTH) and n not in gone]
         return [self._tools[n].spec() for n in [*common, *(n for n in extra if n in self._tools)]]
 
     def names(self) -> list[str]:

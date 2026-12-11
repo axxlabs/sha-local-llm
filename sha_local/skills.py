@@ -16,7 +16,7 @@ from functools import cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .tools.registry import Registry, TaskState, Tool, ToolContext, ToolResult, params, string
+from .tools.registry import BOTH, Registry, TaskState, Tool, ToolContext, ToolResult, params, string
 
 DIR = Path(__file__).parent / "skills"
 ADDED = "[sha added the {name} skill for this step]"
@@ -94,5 +94,6 @@ def register(reg: Registry) -> None:
             "Read a skill: the how-to for a kind of work (the list is in your instructions). Read it before you start.",
             params(["name"], name=string("The skill's name, e.g. bookings")),
             skill_read,
-        )
+        ),
+        BOTH,
     )

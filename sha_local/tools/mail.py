@@ -24,7 +24,7 @@ from ..policy import recipients
 from ..policy.addresses import key as address_key
 from . import google, guard
 from .google import COMPOSE, MODIFY, READ, NotConnected, addresses, connections, pick, unavailable
-from .registry import MAIL, Outside, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import BOTH, MAIL, Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 MAX_RESULTS = 10
@@ -486,7 +486,8 @@ def register(reg: Registry) -> None:
                 mailbox=string("Optional: search only this address of theirs, e.g. their work one"),
             ),
             email_search,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -494,7 +495,8 @@ def register(reg: Registry) -> None:
             "Read one email in full by its id from email_search.",
             params(["id"], id=string("Message id")),
             email_read,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -512,7 +514,8 @@ def register(reg: Registry) -> None:
                 label=string("For label and unlabel: the label's name, e.g. 'Bills'"),
             ),
             email_change,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -520,7 +523,8 @@ def register(reg: Registry) -> None:
             "Send an email from the user's own address.",
             params(["to", "subject", "body"], **EMAIL_ARGS),
             email_send,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -528,5 +532,6 @@ def register(reg: Registry) -> None:
             "Save an email as a draft in the user's mailbox (not sent).",
             params(["to", "subject", "body"], **EMAIL_ARGS),
             email_draft,
-        )
+        ),
+        BOTH,
     )

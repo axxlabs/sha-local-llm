@@ -18,7 +18,7 @@ two (`scopes.MAX_DEPTH`): a request's `delegate`, or a scheduled run's wakeup, m
 from __future__ import annotations
 
 from ..policy import addresses
-from .registry import Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import BOTH, Registry, Tool, ToolContext, ToolResult, params, string
 
 NAME = "for_each"
 MAX_ITEMS = 20  # a call's items: each may take ITEM_STEPS model calls, one after another
@@ -96,7 +96,8 @@ def register(reg: Registry) -> None:
                 instruction=string("What to do with one item and what to reply. Complete on its own"),
             ),
             for_each,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -105,5 +106,6 @@ def register(reg: Registry) -> None:
             "result.",
             params(["instruction"], instruction=string("What to do and what to reply. Complete on its own")),
             delegate,
-        )
+        ),
+        BOTH,
     )

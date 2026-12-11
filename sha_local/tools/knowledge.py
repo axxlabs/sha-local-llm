@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable
 
 from .. import search
-from .registry import Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import BOTH, Registry, Tool, ToolContext, ToolResult, params, string
 
 FILE = "knowledge.json"
 VALUE_CHARS = 2_000
@@ -99,7 +99,8 @@ def register(reg: Registry) -> None:
                 tags={"type": "array", "items": {"type": "string"}, "description": "Words to find it by"},
             ),
             knowledge_add,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -107,7 +108,8 @@ def register(reg: Registry) -> None:
             "Finds saved facts about the user by keyword or tag.",
             params(["text"], text=string("Words to find")),
             knowledge_search,
-        )
+        ),
+        BOTH,
     )
     reg.add(
         Tool(
@@ -115,5 +117,6 @@ def register(reg: Registry) -> None:
             "Deletes a saved fact.",
             params(["id"], id={"type": "integer", "description": "The entry's id"}),
             knowledge_delete,
-        )
+        ),
+        BOTH,
     )
