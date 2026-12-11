@@ -71,23 +71,29 @@ def canon(url: str) -> str:
 class Seen(set):
     """The addresses shown in a topic, as `key`s; each as it was written, in the order shown (`urls`: what's kept
     from one run to the next, grants.py); and the latest shown address with a query or fragment for each scheme,
-    host and path (`full`): what a bare address of that page opens instead (`shown_for`)."""
+    host and path (`full`): what a bare address of that page opens instead (`shown_for`); and the service that showed
+    each first, when one did (`sources`)."""
 
     def __init__(self, *args) -> None:
         super().__init__(*args)
         self.full: dict[tuple, str] = {}
         self.urls: dict[tuple, str] = {}
+        self.sources: dict[tuple, str] = {}
 
-    def note(self, url: str) -> None:
+    def note(self, url: str, source: str = "") -> None:
         """An address shown, as written. Past MAX_SEEN the oldest is forgotten."""
         if (k := key(url)) is None:
             return
         self.add(k)
         self.urls.pop(k, None)  # the latest shown last
         self.urls[k] = url.strip()
+        if source:
+            self.sources.setdefault(k, source)
         while len(self.urls) > MAX_SEEN:
-            self.discard(next(iter(self.urls)))
-            del self.urls[next(iter(self.urls))]
+            oldest = next(iter(self.urls))
+            self.discard(oldest)
+            del self.urls[oldest]
+            self.sources.pop(oldest, None)
         if carries_data(url) and (page := _page(url)):
             self.full.pop(page, None)  # the latest shown last
             self.full[page] = url.strip()
@@ -112,12 +118,12 @@ def seen_in(text: str, base: str = "") -> set[tuple]:
     return {k for u in shown_in(text, base) if (k := key(u))}
 
 
-def remember(seen: set[tuple], text: str, base: str = "") -> None:
+def remember(seen: set[tuple], text: str, base: str = "", source: str = "") -> None:
     if not isinstance(seen, Seen) and len(seen) >= MAX_SEEN:
         return
     for url in shown_in(text, base):
         if isinstance(seen, Seen):
-            seen.note(url)
+            seen.note(url, source)
         elif k := key(url):
             seen.add(k)
 

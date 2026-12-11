@@ -33,13 +33,16 @@ from . import trust
 from .registry import PRIVATE, ToolContext, ToolResult
 
 STOPPED = "This wasn't done: the user stopped it."
-MAIL = "mail"
+PRIVATE_LINK = "private_link"
+ACCOUNTS = "your accounts"
 PRIVATE_HOST = "{host} opens only in the private agent"
 
 
 def facts(ctx: ToolContext) -> Facts:
     open_any = ctx.account is not None and trust.opens_any(ctx.account)
-    return Facts(shown=ctx.task.seen_urls, opened=ctx.task.opened_hosts, mail=ctx.task.mail_urls, open_any=open_any)
+    return Facts(
+        shown=ctx.task.seen_urls, opened=ctx.task.opened_hosts, private=ctx.task.private_urls, open_any=open_any
+    )
 
 
 def allow_key(action: Action) -> str:
@@ -85,7 +88,7 @@ def check(ctx: ToolContext, action: Action, tool: str, card: bool = False) -> Ve
     places = trust.dests(action)
     if ctx.account is not None and places:
         trust.seen(ctx.account, places)
-    if card or verdict.why == MAIL:
+    if card or verdict.why == PRIVATE_LINK:
         return verdict
     key = allow_key(action)
     if ctx.account is not None and trust.trusted(ctx.account, places):
@@ -237,10 +240,11 @@ async def open_address(
         if len(url) > MAX_VALUE:  # a card shows the whole address, or none
             return url, verdict, ToolResult(TOO_LONG, error=True)
         action = decided(action, verdict)
-        if verdict.why == MAIL:  # no tick: a link from an email asks every time
+        if verdict.why == PRIVATE_LINK:
+            source = ctx.task.private_urls.sources.get(addresses.key(url), ACCOUNTS)
             fields = [Field("Address", url, "info"), Field("Site", urlsplit(url).hostname or "", "info")]
-            why = explain(MAIL, action.site)
-            _, refused = await ask(ctx, "action", FROM_MAIL, fields, why=why)
+            why = explain(PRIVATE_LINK, source=source)
+            _, refused = await ask(ctx, "action", f"Open link from {source}?", fields, why=why)
             return url, verdict, refused
         title, fields = f"Open {action.site}?", [Field("Address", url, "info")]
         why = explain(verdict.why, action.site)
@@ -251,7 +255,6 @@ async def open_address(
     return url, verdict, None
 
 
-FROM_MAIL = "Open link from your accounts?"
 SEARCH_INSTEAD = "Not opened: that's a search engine's results page. Search with web_search instead."
 TOO_LONG = f"Not opened: address over {MAX_VALUE:,} characters."
 THIS_ADDRESS = "this address"

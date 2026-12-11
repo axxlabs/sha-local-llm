@@ -431,6 +431,9 @@ EVENT_ACCOUNT = string("Optional: the event's account, from calendar_list")
 EVENT_CALENDAR = string("Optional: the event's calendar, from calendar_list")
 
 
+SOURCE = "calendar"
+
+
 def register(reg: Registry) -> None:
     reg.add(
         Tool(
@@ -448,6 +451,7 @@ def register(reg: Registry) -> None:
             calendar_list,
         ),
         PRIVATE,
+        SOURCE,
     )
     reg.add(
         Tool(
@@ -467,6 +471,7 @@ def register(reg: Registry) -> None:
             calendar_add,
         ),
         PRIVATE,
+        SOURCE,
     )
     reg.add(
         Tool(
@@ -487,6 +492,7 @@ def register(reg: Registry) -> None:
             calendar_update,
         ),
         PRIVATE,
+        SOURCE,
     )
     reg.add(
         Tool(
@@ -501,4 +507,5 @@ def register(reg: Registry) -> None:
             calendar_delete,
         ),
         PRIVATE,
+        SOURCE,
     )

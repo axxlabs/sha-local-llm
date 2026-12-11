@@ -472,6 +472,9 @@ EMAIL_ARGS = dict(
 )
 
 
+SOURCE = "email"
+
+
 def register(reg: Registry) -> None:
     reg.add(
         Tool(
@@ -488,6 +491,7 @@ def register(reg: Registry) -> None:
             email_search,
         ),
         PRIVATE,
+        SOURCE,
     )
     reg.add(
         Tool(
@@ -497,6 +501,7 @@ def register(reg: Registry) -> None:
             email_read,
         ),
         PRIVATE,
+        SOURCE,
     )
     reg.add(
         Tool(
@@ -516,6 +521,7 @@ def register(reg: Registry) -> None:
             email_change,
         ),
         PRIVATE,
+        SOURCE,
     )
     reg.add(
         Tool(
@@ -525,6 +531,7 @@ def register(reg: Registry) -> None:
             email_send,
         ),
         PRIVATE,
+        SOURCE,
     )
     reg.add(
         Tool(
@@ -534,4 +541,5 @@ def register(reg: Registry) -> None:
             email_draft,
         ),
         PRIVATE,
+        SOURCE,
     )

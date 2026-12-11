@@ -341,6 +341,6 @@ async def register(reg: Registry, pool: BrowserPool, wait: float = 60) -> int:
         for tool in HARNESS_TOOLS:
             reg.add(tool, WEB)
         for tool in whatsapp.TOOLS:
-            reg.add(tool, PRIVATE)
+            reg.add(tool, PRIVATE, whatsapp.SOURCE)
     log.info("browser: %d tools, one context per account", count)
     return count

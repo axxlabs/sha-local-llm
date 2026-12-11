@@ -828,6 +828,9 @@ FOLDER_ARG = string(
 )
 
 
+SOURCE = "Drive"
+
+
 def register(reg: Registry) -> None:
     reg.add(
         Tool(
@@ -849,6 +852,7 @@ def register(reg: Registry) -> None:
             drive_search,
         ),
         PRIVATE,
+        SOURCE,
     )
     reg.add(
         Tool(
@@ -858,6 +862,7 @@ def register(reg: Registry) -> None:
             drive_list,
         ),
         PRIVATE,
+        SOURCE,
     )
     reg.add(
         Tool(
@@ -868,6 +873,7 @@ def register(reg: Registry) -> None:
             drive_read,
         ),
         PRIVATE,
+        SOURCE,
     )
     reg.add(
         Tool(
@@ -888,6 +894,7 @@ def register(reg: Registry) -> None:
             drive_create,
         ),
         PRIVATE,
+        SOURCE,
     )
     reg.add(
         Tool(
@@ -903,6 +910,7 @@ def register(reg: Registry) -> None:
             drive_change,
         ),
         PRIVATE,
+        SOURCE,
     )
     reg.add(
         Tool(
@@ -922,4 +930,5 @@ def register(reg: Registry) -> None:
             drive_edit,
         ),
         PRIVATE,
+        SOURCE,
     )

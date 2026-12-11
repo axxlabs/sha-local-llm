@@ -32,6 +32,7 @@ from .registry import Outside, Tool, ToolContext, ToolResult, params, string
 log = logging.getLogger("sha.whatsapp")
 
 SITE = "whatsapp.com"
+SOURCE = "a WhatsApp contact"
 HOME = "https://web.whatsapp.com/"
 MAX_SCREENS = 15  # of the chat list, looking for a chat
 READ_SCREENS = 10  # of a chat, scrolling up for older messages

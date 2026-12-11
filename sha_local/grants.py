@@ -6,7 +6,7 @@ What the person ticked "always allow" on, the addresses the topic was shown and 
 topic, not to one run: a wakeup, which runs later and after a restart, has them as the request that set it up did.
 One file per topic in the account's encrypted data:
 
-    grants/<topic>.json: {"allowed": [key…], "shown": [address…], "mail": [address…], "opened": [host…]}
+    grants/<topic>.json: {"allowed": [key…], "shown": [address…], "private": {address: source…}, "opened": [host…]}
 
 `shown` is in the order the addresses were shown and `opened` in the order the hosts were opened, the newest last;
 each list keeps its newest. "Always allow"
@@ -50,7 +50,9 @@ def load(account, topic: int) -> Grants:
     for url in data.get("shown") or []:
         grants.seen_urls.note(str(url))
     for url in data.get("mail") or []:
-        grants.mail_urls.note(str(url))
+        grants.private_urls.note(str(url))
+    for url, source in (data.get("private") or {}).items():
+        grants.private_urls.note(str(url), str(source))
     _LIVE[(account.id, topic)] = grants
     return grants
 
@@ -61,14 +63,18 @@ def save(account, topic: int, grants: Grants) -> None:
         return
     seen = grants.seen_urls
     shown = list(seen.urls.values())[-MAX_SHOWN:] if isinstance(seen, addresses.Seen) else []
-    mail = grants.mail_urls
-    from_mail = list(mail.urls.values())[-MAX_SHOWN:] if isinstance(mail, addresses.Seen) else []
+    held = grants.private_urls
+    private = (
+        {held.urls[k]: held.sources.get(k, "") for k in list(held.urls)[-MAX_SHOWN:]}
+        if isinstance(held, addresses.Seen)
+        else {}
+    )
     hosts = grants.opened_hosts
     opened = hosts.newest(MAX_OPENED) if isinstance(hosts, Hosts) else sorted(hosts)
     data = {
         "allowed": sorted(grants.allowed),
         "shown": shown,
-        "mail": from_mail,
+        "private": private,
         "opened": opened[-MAX_OPENED:],
     }
     file = path(account, topic)

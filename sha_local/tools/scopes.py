@@ -74,9 +74,9 @@ class Grants:
     # Addresses shown in the topic (links on pages, search results, the person's messages): opening one of these
     # exactly isn't the model writing an address (SPEC §5.2.24-32).
     seen_urls: set[tuple] = field(default_factory=addresses.Seen)
-    # Addresses an email showed (its text, its links): never shown ones; opening one asks every time, whatever the
-    # trust, unless a page or the person showed it too (SPEC §5.2)
-    mail_urls: set[tuple] = field(default_factory=addresses.Seen)
+    # Addresses a private side tool showed, with the service that showed each first: never shown ones; opening one
+    # asks every time, whatever the trust, unless a page or the person showed it too (SPEC §5.2)
+    private_urls: set[tuple] = field(default_factory=addresses.Seen)
     # hosts opened in the topic, "www." left off (SPEC §5.2): per host, so one opened page on a shared host
     # (a.github.io) or one of Google's doesn't vouch for every other one there
     opened_hosts: set[str] = field(default_factory=Hosts)
@@ -166,7 +166,7 @@ TABLE: dict[str, dict[str, str]] = {
     # Grants
     "allowed": _ALL,
     "seen_urls": _ALL,
-    "mail_urls": _ALL,
+    "private_urls": _ALL,
     "opened_hosts": _ALL,
     # Tree
     "root": _TREE,

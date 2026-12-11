@@ -152,12 +152,14 @@ class Registry:
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
         self._sides: dict[str, tuple[str, ...]] = {}
+        self._sources: dict[str, str] = {}
 
-    def add(self, tool: Tool, sides: str | tuple[str, ...]) -> None:
+    def add(self, tool: Tool, sides: str | tuple[str, ...], source: str = "") -> None:
         sides = (sides,) if isinstance(sides, str) else sides
         assert set(sides) <= set(SIDES), sides
         self._tools[tool.name] = tool
         self._sides[tool.name] = sides
+        self._sources[tool.name] = source
 
     def specs(self, side: str, without: Iterable[str] = (), extra: Iterable[str] = ()) -> list[dict]:
         """A run's tool list (SPEC §4.2): its side's tools in name order, less `without`, then `extra` (tools kept
@@ -191,9 +193,9 @@ class Registry:
         result.text = neutralise(result.text)  # no harness marker comes from outside (SPEC §9.3)
         if not result.error:
             # The one place that records shown addresses: from outside parts only (SPEC 5.2.27, 5.2.46-49)
-            seen = ctx.task.mail_urls if PRIVATE in self._sides[name] else ctx.task.seen_urls
+            seen = ctx.task.private_urls if PRIVATE in self._sides[name] else ctx.task.seen_urls
             for part in result.outside:
-                addresses.remember(seen, part.text, base=part.base)
+                addresses.remember(seen, part.text, base=part.base, source=self._sources[name])
             if line := " ".join(result.did.split()):
                 ctx.task.record.append(f"{name}: {line}"[:MAX_DID])
         return result
