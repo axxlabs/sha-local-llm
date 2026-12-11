@@ -36,10 +36,10 @@ def call_numbers(reply) -> dict:
     return out
 
 
-def step_point(prompt_tokens: int, window: int, numbers: dict) -> list:
+def step_point(prompt_tokens: int, window: int, numbers: dict, sub_task: bool) -> list:
     fill = min(100, round(100 * prompt_tokens / window)) if window > 0 else 0
     read = numbers["cached"] + numbers["new"]
-    return [fill, round(100 * numbers["cached"] / read) if read > 0 else None]
+    return [fill, round(100 * numbers["cached"] / read) if read > 0 else None, int(sub_task)]
 
 
 class Live:

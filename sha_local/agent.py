@@ -1028,7 +1028,7 @@ class Agent:
                 "parts": context.prompt_parts(msgs, task_len, run.tools, reply.prompt_tokens),
                 **numbers,
             }
-            history.append(live.step_point(reply.prompt_tokens, run.prompt.window, numbers))
+            history.append(live.step_point(reply.prompt_tokens, run.prompt.window, numbers, run.parent is not None))
             del history[: -live.HISTORY]
         if not main.bar:
             return
