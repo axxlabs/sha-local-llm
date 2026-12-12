@@ -27,7 +27,7 @@ from ..policy.gate import Action, explain
 from ..policy.urls import host_of
 from . import chat_send, guard
 from .browser_page import code_result, page_url, place
-from .registry import Outside, Tool, ToolContext, ToolResult, params, string
+from .registry import PRIVATE_READ, PRIVATE_WRITE, Outside, Tool, ToolContext, ToolResult, params, string
 
 log = logging.getLogger("sha.whatsapp")
 
@@ -536,8 +536,8 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
     )
 
 
-TOOLS = (
-    Tool(
+TOOLS = {
+    PRIVATE_READ: Tool(
         "whatsapp_read",
         "Read a WhatsApp chat of the user's (WhatsApp Web in their browser): opens the chat by its name and gives its "
         "latest messages, oldest first, with date, time and sender (the user's own as The user), and the message a "
@@ -552,7 +552,7 @@ TOOLS = (
         ),
         whatsapp_read,
     ),
-    Tool(
+    PRIVATE_WRITE: Tool(
         "whatsapp_send",
         "Send a WhatsApp message to one chat of the user's, in their name: the user approves it on a card first. "
         "Opens the chat by its name, types the message and sends it.",
@@ -563,4 +563,4 @@ TOOLS = (
         ),
         whatsapp_send,
     ),
-)
+}

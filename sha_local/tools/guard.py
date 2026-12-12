@@ -35,7 +35,7 @@ from .registry import PRIVATE, ToolContext, ToolResult
 STOPPED = "This wasn't done: the user stopped it."
 PRIVATE_LINK = "private_link"
 ACCOUNTS = "your accounts"
-PRIVATE_HOST = "{host} opens only in the private agent"
+PRIVATE_HOST = "{host} opens only in private_read or private_write"
 
 
 def facts(ctx: ToolContext) -> Facts:
@@ -266,7 +266,7 @@ async def hand_over(ctx: ToolContext, host: str) -> ToolResult | None:
 
 
 def closed_here(ctx: ToolContext, url: str) -> bool:
-    return ctx.task.side != PRIVATE and private_host(url)
+    return ctx.task.side not in PRIVATE and private_host(url)
 
 
 def opened(ctx: ToolContext, url: str) -> None:

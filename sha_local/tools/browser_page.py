@@ -181,7 +181,7 @@ LANDED_PRIVATELY = (
 
 async def landed_privately(session, url: str, ctx: ToolContext) -> ToolResult | None:
     """Where the browser actually is, after any click, redirect or script: a page on a local or private address (a
-    router, this computer), or one of the person's accounts outside the private agent, however it got there, is left
+    router, this computer), or one of the person's accounts outside the private agents, however it got there, is left
     at once and never read (SPEC §5.2). Its address is checked as written and as its name resolves now."""
     from ..policy.urls import check_url, resolves_privately
     from .guard import PRIVATE_HOST, blocked, closed_here

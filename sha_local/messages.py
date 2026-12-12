@@ -123,7 +123,8 @@ TOOL_LABELS = {
     "message_user": None,
     "for_each": "each item in turn",
     "web": "online",
-    "private": "accounts",
+    "private_read": "accounts",
+    "private_write": "accounts",
 }
 TOOL_GROUPS = (
     ("browser_", "browser"),
@@ -196,7 +197,8 @@ CALL_WORDS = {
     "browser_hand_to_the_user": lambda a: "Handed you the browser",
     "for_each": lambda a: f"Worked through {len(a.get('items') or [])} items, one at a time",
     "web": lambda a: f"Did online: {_brief(a.get('mission', ''))}",
-    "private": lambda a: f"Did in your accounts: {_brief(a.get('mission', ''))}",
+    "private_read": lambda a: f"Read from your accounts: {_brief(a.get('mission', ''))}",
+    "private_write": lambda a: f"Did in your accounts: {_brief(a.get('mission', ''))}",
 }
 
 
@@ -216,12 +218,20 @@ def each_stopped(done: int, of: int) -> str:
 
 
 def agent_start(side: str, mission: str) -> str:
-    """A `web` or `private` line as its agent starts: its steps' lines go under it."""
+    """An agent's line as it starts: its steps' lines go under it."""
     return f"{AGENT_WORKING[side]}: {_brief(mission)}"
 
 
-AGENT_WORKING = {"web": "Working online", "private": "Working in your accounts"}
-AGENT_STOPPED = {"web": "Online work stopped", "private": "Accounts work stopped"}
+AGENT_WORKING = {
+    "web": "Working online",
+    "private_read": "Reading your accounts",
+    "private_write": "Changing your accounts",
+}
+AGENT_STOPPED = {
+    "web": "Online work stopped",
+    "private_read": "Accounts reading stopped",
+    "private_write": "Accounts changes stopped",
+}
 
 
 def call_line(name: str, args: dict, failed: bool) -> str:

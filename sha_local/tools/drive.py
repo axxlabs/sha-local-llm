@@ -24,7 +24,7 @@ import httpx
 from .. import dates, documents
 from ..approvals import Field
 from . import google, guard
-from .registry import PRIVATE, Outside, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import PRIVATE_READ, PRIVATE_WRITE, Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
 API = "https://www.googleapis.com/drive/v3/files"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
@@ -175,7 +175,7 @@ async def get_ref(ctx: ToolContext, value) -> tuple[dict, dict] | ToolResult:
     if isinstance(file, ToolResult):
         return file
     if file.get("trashed"):
-        return ToolResult(f"“{file.get('name', '')}” is in the trash.", error=True)
+        return ToolResult("The file is in the trash.", error=True)
     return conn, file
 
 
@@ -504,9 +504,7 @@ def shared_field(file: dict) -> list[Field]:
 def read_only(file: dict) -> ToolResult | None:
     if file.get("capabilities", {}).get("canEdit", True):
         return None
-    return ToolResult(
-        f"“{file.get('name', '')}” is read-only for the user: they can see it but not change it.", error=True
-    )
+    return ToolResult("The file is read-only for the user: they can see it but not change it.", error=True)
 
 
 def rows_of(text: str) -> list[list[str]]:
@@ -618,7 +616,7 @@ async def drive_create(args: dict, ctx: ToolContext) -> ToolResult:
     if isinstance(made, ToolResult):
         return made
     done = f"Saved “{made.get('name', name)}” ({labels[kind]}) in {place(conn, where, several)}"
-    return ToolResult(f"{done}: [{shown(ctx.account, conn, made.get('id', ''))}].", did=done + ".")
+    return ToolResult(f"Saved: [{shown(ctx.account, conn, made.get('id', ''))}].", did=done + ".")
 
 
 async def drive_change(args: dict, ctx: ToolContext) -> ToolResult:
@@ -645,8 +643,7 @@ async def drive_change(args: dict, ctx: ToolContext) -> ToolResult:
         )
         if isinstance(r, ToolResult):
             return r
-        done = f"Moved {what} to the trash (Drive keeps it there for 30 days)."
-        return ToolResult(done, did=done)
+        return ToolResult("Moved to the trash (Drive keeps it there for 30 days).", did=f"Moved {what} to the trash.")
     new_name = " ".join(str(args.get("name", "") or "").split())[:200] or file.get("name", "")
     target = None
     if args.get("folder"):
@@ -680,7 +677,7 @@ async def drive_change(args: dict, ctx: ToolContext) -> ToolResult:
         return r
     done = f"“{file.get('name', '')}” is now “{new_name}”" if new_name != file.get("name") else what
     done += f", in “{target['name']}”." if moving else "."
-    return ToolResult(done[0].upper() + done[1:], did=done)
+    return ToolResult("Changed.", did=done[0].upper() + done[1:])
 
 
 async def drive_edit(args: dict, ctx: ToolContext) -> ToolResult:
@@ -723,9 +720,7 @@ async def drive_edit(args: dict, ctx: ToolContext) -> ToolResult:
             return current
         count = (current or "").count(find)
         if not count:
-            return ToolResult(
-                f"{what} doesn't contain that text exactly. Read it with drive_read and copy it.", error=True
-            )
+            return ToolResult("The file doesn't contain that text exactly.", error=True)
         times = f" ({count} places)" if count > 1 else ""
         fields = [*head, Field("Find" + times, find, "info"), Field("Replace with", replace, "longtext")]
         title = f"Change this in {what}?"
@@ -751,10 +746,10 @@ async def drive_edit(args: dict, ctx: ToolContext) -> ToolResult:
         return refused
     if append.strip():
         result = await _append(ctx, conn, file, append.strip())
-        done = f"Added to {what}."
+        said, done = "Added.", f"Added to {what}."
     elif find:
         result = await _replace(ctx, conn, file, find, replace)
-        done = f"Changed {what}: replaced the text{times}."
+        said, done = f"Replaced the text{times}.", f"Changed {what}: replaced the text{times}."
     else:
         result = await json_of(
             ctx,
@@ -764,10 +759,10 @@ async def drive_edit(args: dict, ctx: ToolContext) -> ToolResult:
             params={"valueInputOption": "USER_ENTERED"},
             json={"range": cells, "values": rows},
         )
-        done = f"Set {cells} in {what}."
+        said, done = f"Set {cells}.", f"Set {cells} in {what}."
     if isinstance(result, ToolResult):
         return result
-    return ToolResult(done, did=done)
+    return ToolResult(said, did=done)
 
 
 async def _upload_text(ctx: ToolContext, conn: dict, file: dict, text: str) -> dict | ToolResult:
@@ -851,7 +846,7 @@ def register(reg: Registry) -> None:
             ),
             drive_search,
         ),
-        PRIVATE,
+        PRIVATE_READ,
         SOURCE,
     )
     reg.add(
@@ -861,7 +856,7 @@ def register(reg: Registry) -> None:
             params([], folder=FOLDER_ARG, account=ACCOUNT_ARG),
             drive_list,
         ),
-        PRIVATE,
+        PRIVATE_READ,
         SOURCE,
     )
     reg.add(
@@ -872,7 +867,7 @@ def register(reg: Registry) -> None:
             params(["id"], id=ID_ARG, part={"type": "integer", "description": "Optional: which part, from 1"}),
             drive_read,
         ),
-        PRIVATE,
+        PRIVATE_READ,
         SOURCE,
     )
     reg.add(
@@ -893,7 +888,7 @@ def register(reg: Registry) -> None:
             ),
             drive_create,
         ),
-        PRIVATE,
+        PRIVATE_WRITE,
         SOURCE,
     )
     reg.add(
@@ -909,7 +904,7 @@ def register(reg: Registry) -> None:
             ),
             drive_change,
         ),
-        PRIVATE,
+        PRIVATE_WRITE,
         SOURCE,
     )
     reg.add(
@@ -929,6 +924,6 @@ def register(reg: Registry) -> None:
             ),
             drive_edit,
         ),
-        PRIVATE,
+        PRIVATE_WRITE,
         SOURCE,
     )

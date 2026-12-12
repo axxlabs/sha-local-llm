@@ -24,7 +24,7 @@ from ..policy import recipients
 from ..policy.addresses import key as address_key
 from . import google, guard
 from .google import COMPOSE, MODIFY, READ, NotConnected, addresses, connections, pick, unavailable
-from .registry import PRIVATE, Outside, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import PRIVATE_READ, PRIVATE_WRITE, Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 MAX_RESULTS = 10
@@ -311,7 +311,7 @@ def _compose(kind: str):
             await gmail(ctx, "POST", "/drafts", conn, json={"message": message})
             done = "saved as a draft (not sent)"
         said = f"The email was {done}. Subject: {subject}." + (f" Cc: {cc_ok}." if cc_ok else "")
-        return ToolResult(said, did=said)
+        return ToolResult(f"The email was {done}.", did=said)
 
     return handler
 
@@ -490,7 +490,7 @@ def register(reg: Registry) -> None:
             ),
             email_search,
         ),
-        PRIVATE,
+        PRIVATE_READ,
         SOURCE,
     )
     reg.add(
@@ -500,7 +500,7 @@ def register(reg: Registry) -> None:
             params(["id"], id=string("Message id")),
             email_read,
         ),
-        PRIVATE,
+        PRIVATE_READ,
         SOURCE,
     )
     reg.add(
@@ -520,7 +520,7 @@ def register(reg: Registry) -> None:
             ),
             email_change,
         ),
-        PRIVATE,
+        PRIVATE_WRITE,
         SOURCE,
     )
     reg.add(
@@ -530,7 +530,7 @@ def register(reg: Registry) -> None:
             params(["to", "subject", "body"], **EMAIL_ARGS),
             email_send,
         ),
-        PRIVATE,
+        PRIVATE_WRITE,
         SOURCE,
     )
     reg.add(
@@ -540,6 +540,6 @@ def register(reg: Registry) -> None:
             params(["to", "subject", "body"], **EMAIL_ARGS),
             email_draft,
         ),
-        PRIVATE,
+        PRIVATE_WRITE,
         SOURCE,
     )

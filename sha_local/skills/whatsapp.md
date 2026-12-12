@@ -1,7 +1,7 @@
 ---
 name: whatsapp
 description: Reading and sending the user's WhatsApp messages with WhatsApp Web.
-side: private
+side: private_read, private_write
 tools: whatsapp_
 ---
 # WhatsApp

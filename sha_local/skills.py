@@ -3,10 +3,10 @@
 """Skills (SPEC §3.5.8-11): the how-to for each kind of work, out of the base prompt.
 
 Each skill is a Markdown file in `sha_local/skills/`, shipped and reviewed like code (the model never writes one),
-with a short header: `name`, `description`, `side` (topic, web or private: the runs that list and read it), and
-optionally `sites` (hosts) and `tools` (a tool-name prefix). The base prompt lists its side's by name and description
-(static, so the prompt stays cached), and the model reads one with `skill_read`. The harness also adds a skill
-itself, once per task, the first time the task opens one of its sites or calls one of its tools: a site's own
+with a short header: `name`, `description`, `side` (one or more of `SIDES`, comma-separated: the runs that list and
+read it), and optionally `sites` (hosts) and `tools` (a tool-name prefix). The base prompt lists its side's by name
+and description (static, so the prompt stays cached), and the model reads one with `skill_read`. The harness also adds
+a skill itself, once per task, the first time the task opens one of its sites or calls one of its tools: a site's own
 how-to can't be skipped by forgetting to read it.
 """
 
@@ -28,7 +28,7 @@ class Skill:
     name: str
     description: str
     body: str
-    side: str
+    sides: tuple[str, ...]
     sites: tuple[str, ...] = ()
     tools: str = ""
 
@@ -42,7 +42,7 @@ def parse(text: str) -> Skill:
         name=meta["name"],
         description=meta["description"],
         body=body.strip(),
-        side=meta["side"],
+        sides=tuple(s.strip() for s in meta["side"].split(",")),
         sites=tuple(s.strip().lower() for s in meta.get("sites", "").split(",") if s.strip()),
         tools=meta.get("tools", ""),
     )
@@ -55,7 +55,7 @@ def all_skills() -> dict[str, Skill]:
 
 
 def of_side(side: str) -> dict[str, Skill]:
-    return {n: s for n, s in all_skills().items() if s.side == side}
+    return {n: s for n, s in all_skills().items() if side in s.sides}
 
 
 def listing(side: str) -> str:
@@ -71,7 +71,7 @@ def due(task: TaskState, tool: str) -> list[Skill]:
     """The skills the harness adds after this call: its site's or its tool's, not yet in the task."""
     host = _host(task.page_url) if task.browsed else ""  # a page an earlier request left open isn't this run's
     out = []
-    for s in all_skills().values():
+    for s in of_side(task.side).values():
         if s.name in task.skills:
             continue
         on_site = any(host == h or host.endswith("." + h) for h in s.sites)

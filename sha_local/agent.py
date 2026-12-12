@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Axxlabs Limited
 """The agent loop (SPEC §3.3): one continuous chat per account, tasks, approvals, commands.
 
-A run (a request, a topic's scheduled run, a sub-task: a scheduled run's wakeup, one item of a list, a web agent
-or a private agent, nested two deep at most) is a `Run`: its prompt, a log that only grows at its end and is cut rarely
+A run (a request, a topic's scheduled run, a sub-task: a scheduled run's wakeup, one item of a list, an agent,
+nested two deep at most) is a `Run`: its prompt, a log that only grows at its end and is cut rarely
 (`context.Prompt`, SPEC §4), its tools' state, and where its records go. Every run is started in one place
 (`_spawn`), its state built from one table (tools/scopes.py: what's the browser's, the topic's, the tree's and the
 run's own), and gives back one shape of result (`scopes.ChildResult`). The loops share two steps: `_model` (read
@@ -1220,7 +1220,7 @@ class Agent:
         # All of the step's results together (SPEC §4.2): through the one door
         await self._admit(run, step)
 
-    # ---- for_each, web and private (SPEC §3.3.32-44)
+    # ---- for_each and the agents (SPEC §3.3.32-44)
 
     async def _each(self, parent: Run, items: list[str], instruction: str, side: str) -> ToolResult:
         """Each item as a sub-task (`_item`), one after another in the parent's turn, then all their results at

@@ -20,7 +20,7 @@ from .. import dates, messages
 from ..approvals import Field
 from ..policy import recipients
 from . import google, guard
-from .registry import PRIVATE, Outside, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import PRIVATE_READ, PRIVATE_WRITE, Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
 API = "https://www.googleapis.com/calendar/v3"
 OWN = {"", "primary", "main", "my calendar", "my own", "mine", "default", "your calendar", "personal"}
@@ -156,7 +156,7 @@ async def which(ctx: ToolContext, args: dict) -> Cal | ToolResult:
 
 
 def read_only(cal: Cal) -> ToolResult:
-    return ToolResult(f"Read-only for the user: {cal.where}.", error=True)
+    return ToolResult("That calendar is read-only for the user.", error=True)
 
 
 # ---- times
@@ -325,8 +325,8 @@ async def calendar_add(args: dict, ctx: ToolContext) -> ToolResult:
     made = await call(ctx, "POST", cal.events, cal.conn, params={"sendUpdates": sends}, json=body)
     if isinstance(made, ToolResult):
         return made
-    added = f"Added: {describe(made, tz)}, {cal.where}" + ("; invitations sent." if sends == "all" else ".")
-    return ToolResult(added, did=added)
+    told = "; invitations sent." if sends == "all" else "."
+    return ToolResult(f"Added: [{made.get('id', '')}]{told}", did=f"Added: {describe(made, tz)}, {cal.where}{told}")
 
 
 async def _event(ctx: ToolContext, args: dict) -> tuple[Cal, dict] | ToolResult:
@@ -353,7 +353,7 @@ async def _event(ctx: ToolContext, args: dict) -> tuple[Cal, dict] | ToolResult:
     if isinstance(event, ToolResult):
         if "HTTP 404" in event.text:
             return ToolResult(
-                "No event has that id in any of the user's calendars. Find it with calendar_list; don't add a new one.",
+                "No event has that id in any of the user's calendars; don't add a new one.",
                 error=True,
             )
         return event
@@ -398,8 +398,8 @@ async def calendar_update(args: dict, ctx: ToolContext) -> ToolResult:
     done = await call(ctx, "PATCH", f"{cal.events}/{event['id']}", cal.conn, params={"sendUpdates": sends}, json=body)
     if isinstance(done, ToolResult):
         return done
-    changed = f"Changed: {describe(done, tz)}, {cal.where}" + ("; guests were told." if sends == "all" else ".")
-    return ToolResult(changed, did=changed)
+    told = "; guests were told." if sends == "all" else "."
+    return ToolResult(f"Changed{told}", did=f"Changed: {describe(done, tz)}, {cal.where}{told}")
 
 
 async def calendar_delete(args: dict, ctx: ToolContext) -> ToolResult:
@@ -420,8 +420,7 @@ async def calendar_delete(args: dict, ctx: ToolContext) -> ToolResult:
     )
     if isinstance(done, ToolResult):
         return done
-    deleted = f"Deleted “{event.get('summary', '')}”, {cal.where}."
-    return ToolResult(deleted, did=deleted)
+    return ToolResult("Deleted.", did=f"Deleted “{event.get('summary', '')}”, {cal.where}.")
 
 
 WHEN = "Local time 'YYYY-MM-DD HH:MM', or 'YYYY-MM-DD' for a whole day"
@@ -450,7 +449,7 @@ def register(reg: Registry) -> None:
             ),
             calendar_list,
         ),
-        PRIVATE,
+        PRIVATE_READ,
         SOURCE,
     )
     reg.add(
@@ -470,7 +469,7 @@ def register(reg: Registry) -> None:
             ),
             calendar_add,
         ),
-        PRIVATE,
+        PRIVATE_WRITE,
         SOURCE,
     )
     reg.add(
@@ -491,7 +490,7 @@ def register(reg: Registry) -> None:
             ),
             calendar_update,
         ),
-        PRIVATE,
+        PRIVATE_WRITE,
         SOURCE,
     )
     reg.add(
@@ -506,6 +505,6 @@ def register(reg: Registry) -> None:
             ),
             calendar_delete,
         ),
-        PRIVATE,
+        PRIVATE_WRITE,
         SOURCE,
     )

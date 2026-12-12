@@ -3,8 +3,8 @@
 """What a run knows, by who owns it (SPEC §3.3.21-25).
 
 A run is one model loop: a person's request, a topic's scheduled run, or a sub-task (a topic's wakeup under its
-scheduled run, an item of a list, a web or private agent). Sub-tasks nest to a depth of two. Its tools read and
-write one object, `TaskState` (`ctx.task`), which is four owned parts:
+scheduled run, an item of a list, an agent: web, private reader or private writer). Sub-tasks nest to a depth of two.
+Its tools read and write one object, `TaskState` (`ctx.task`), which is four owned parts:
 
 - `Page`: what the harness knows of the page the browser shows. The browser's: one per account.
 - `Grants`: what a topic may do without asking. The topic's, kept on disk (`grants.py`).
@@ -119,7 +119,7 @@ class Own:
     """One model loop's own."""
 
     topic: int = 0  # the topic it works in (SPEC §4.1)
-    kind: str = "request"  # request | scheduled | item | web | private | wakeup
+    kind: str = "request"  # request | scheduled | wakeup | item | an agent's side
     side: str = "topic"
     item: int = 0  # an item of a `for_each`: its place, from 1
     # A wakeup (SPEC §4.1): where its `report` call puts {"message", "found", "done", "question"}. None: this isn't
@@ -129,16 +129,17 @@ class Own:
 
 
 SCOPES: dict[str, type] = {"page": Page, "grants": Grants, "tree": Tree, "own": Own}
-KINDS = ("request", "scheduled", "item", "web", "private", "wakeup")
-# Sub-tasks (tools/each.py): an item of a list, a web agent, a private agent, a scheduled run's wakeup
-CHILDREN = ("item", "web", "private", "wakeup")
 MAX_DEPTH = 2  # sub-tasks nest this deep: a request or scheduled run, an agent or wakeup, a list's items
 SHARED, COPIED, FRESH = "shared", "copied", "fresh"
-TOPIC, WEB, PRIVATE = "topic", "web", "private"
-SIDES = (TOPIC, WEB, PRIVATE)
-AGENTS = (WEB, PRIVATE)
+TOPIC, WEB, PRIVATE_READ, PRIVATE_WRITE = "topic", "web", "private_read", "private_write"
+SIDES = (TOPIC, WEB, PRIVATE_READ, PRIVATE_WRITE)
+AGENTS = (WEB, PRIVATE_READ, PRIVATE_WRITE)
+PRIVATE = (PRIVATE_READ, PRIVATE_WRITE)
 APART = ()
-NAMES = {TOPIC: "Assistant", WEB: "Web agent", PRIVATE: "Private agent"}
+NAMES = {TOPIC: "Assistant", WEB: "Web agent", PRIVATE_READ: "Private reader", PRIVATE_WRITE: "Private writer"}
+# Sub-tasks (tools/each.py): an item of a list, an agent (its kind is its side), a scheduled run's wakeup
+CHILDREN = ("item", *AGENTS, "wakeup")
+KINDS = ("request", "scheduled", *CHILDREN)
 
 
 def _row(request: str, scheduled: str, child: str) -> dict[str, str]:

@@ -22,12 +22,14 @@ from ..items import Image
 from ..llm import ModelUnavailable
 from ..markers import neutralise
 from ..policy import addresses
-from .scopes import AGENTS, APART, PRIVATE, SIDES, TOPIC, WEB, TaskState
+from .scopes import AGENTS, APART, PRIVATE, PRIVATE_READ, PRIVATE_WRITE, SIDES, TOPIC, WEB, TaskState
 
 __all__ = [
     "AGENTS",
     "APART",
     "PRIVATE",
+    "PRIVATE_READ",
+    "PRIVATE_WRITE",
     "SIDES",
     "TOPIC",
     "WEB",
@@ -193,7 +195,7 @@ class Registry:
         result.text = neutralise(result.text)  # no harness marker comes from outside (SPEC §9.3)
         if not result.error:
             # The one place that records shown addresses: from outside parts only (SPEC 5.2.27, 5.2.46-49)
-            seen = ctx.task.private_urls if PRIVATE in self._sides[name] else ctx.task.seen_urls
+            seen = ctx.task.private_urls if set(PRIVATE) & set(self._sides[name]) else ctx.task.seen_urls
             for part in result.outside:
                 addresses.remember(seen, part.text, base=part.base, source=self._sources[name])
             if line := " ".join(result.did.split()):

@@ -58,7 +58,7 @@ DONE = ("yes", "no", "cannot")
 WAKE = (
     "[This topic woke up on its own{late}; the user isn't looking]\n"
     "Waiting for: {title}\n\nHow to check: {prompt}\n\nDone when: {done_when}\n\n"
-    "Check it now with web or private; never answer from memory. End with report."
+    "Check it now with web or private_read; never answer from memory. End with report."
 )
 # The scheduled run's first message, under the topic's turns (SPEC §4.1): the report, posted already
 SCHEDULED = (
