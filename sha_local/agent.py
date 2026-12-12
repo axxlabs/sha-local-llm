@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from . import actions, cards, context, dates, grants, live, logs, messages, skills, titles, topics
+from . import actions, cards, context, dates, grants, inspector, live, logs, messages, skills, titles, topics
 from .accounts import TASK, Account, Accounts
 from .approvals import Approvals
 from .config import Config
@@ -942,9 +942,11 @@ class Agent:
                 """Each item a sub-task on `side`, one after another, then one result for all."""
                 return await self._each(run, given, instruction, side)
 
-            async def one(side: str, mission: str) -> ToolResult:
-                """The agent of `side`, then its result."""
-                return await self._agent(run, side, mission)
+            async def one(side: str, mission: str, given: list[str] | None) -> ToolResult:
+                """The agent of `side`, once or once per item, then its result as the safety inspector lets it
+                through."""
+                done = await (self._each(run, given, mission, side) if given else self._agent(run, side, mission))
+                return await self._inspect(run, side, mission, given, done)
 
             ctx.each, ctx.agent = items, one
         return run
@@ -970,7 +972,12 @@ class Agent:
             tools = self.tool_list(side, int(side != scopes.TOPIC))
             parts = context.preview(tools, side, firsts, self.config.timezone)
             agents.append({"id": side, "name": scopes.NAMES[side], "parts": parts})
-        return agents
+        check = inspector.ask("(the mission)", ["(the items, if any)"], "(the result)")
+        parts = [
+            {"label": "System prompt", "text": context.head([], scopes.INSPECTOR)[0]["content"]},
+            {"label": "A result's check", "text": check},
+        ]
+        return [*agents, {"id": scopes.INSPECTOR, "name": scopes.NAMES[scopes.INSPECTOR], "parts": parts}]
 
     def tool_list(
         self, side: str = scopes.TOPIC, depth: int = 0, wakeup: bool = False, report: bool = False
@@ -1037,16 +1044,18 @@ class Agent:
         if not topic:
             return
         history = self._history(run.account, topic)
-        if reply is not None and msgs is not None:
-            task_len = len(msgs) - len(run.prompt.opening) + 1
+        if reply is not None:
             numbers = live.call_numbers(reply)
-            main.bar = {
-                "tokens": reply.prompt_tokens,
-                "window": run.prompt.window,
-                "parts": context.prompt_parts(msgs, task_len, run.tools, reply.prompt_tokens),
-                **numbers,
-            }
-            history.append(live.step_point(reply.prompt_tokens, run.prompt.window, numbers, run.parent is not None))
+            if msgs is not None:
+                task_len = len(msgs) - len(run.prompt.opening) + 1
+                main.bar = {
+                    "tokens": reply.prompt_tokens,
+                    "window": run.prompt.window,
+                    "parts": context.prompt_parts(msgs, task_len, run.tools, reply.prompt_tokens),
+                    **numbers,
+                }
+            child = msgs is None or run.parent is not None
+            history.append(live.step_point(reply.prompt_tokens, run.prompt.window, numbers, child))
             del history[: -live.HISTORY]
         if not main.bar:
             return
@@ -1282,6 +1291,36 @@ class Agent:
             parent.line_end = messages.AGENT_STOPPED[side]
             return ToolResult(SUB_LEFT.format(why=left), error=True)
         return ToolResult("failed: " + done.reason, error=True)
+
+    async def _inspect(
+        self, parent: Run, side: str, mission: str, items: list[str] | None, done: ToolResult
+    ) -> ToolResult:
+        if side not in inspector.INSPECTED or done.error:
+            return done
+        ask = [
+            *context.head([], scopes.INSPECTOR),
+            {"role": "user", "content": inspector.ask(mission, items, done.text)},
+        ]
+        try:
+            reply = await self.llm.chat(
+                ask,
+                max_tokens=inspector.REPLY_TOKENS,
+                who=parent.account.address,
+                thinking=False,
+                schema=inspector.SCHEMA,
+            )
+        except (ModelUnavailable, asyncio.CancelledError):
+            with contextlib.suppress(Exception):
+                await self.out.act_state(parent.account, parent.line, messages.AGENT_STOPPED[side])
+            parent.line = ""
+            raise
+        except Exception:
+            logs.failed(log, "safety inspector failed")
+            return ToolResult(inspector.UNCHECKED, error=True)
+        self.cache.add(scopes.INSPECTOR, reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
+        await parent.record({**model_record(self.llm.model, reply), "side": scopes.INSPECTOR})
+        await self._bar(parent, reply)
+        return inspector.checked(done, reply.content)
 
     def _sub(self, parent: Run, sub: dict | None) -> None:
         """The sub-tasks a topic's run has started, on its run state (SPEC §3.3): set by its own calls only."""

@@ -132,11 +132,18 @@ SCOPES: dict[str, type] = {"page": Page, "grants": Grants, "tree": Tree, "own": 
 MAX_DEPTH = 2  # sub-tasks nest this deep: a request or scheduled run, an agent or wakeup, a list's items
 SHARED, COPIED, FRESH = "shared", "copied", "fresh"
 TOPIC, WEB, PRIVATE_READ, PRIVATE_WRITE = "topic", "web", "private_read", "private_write"
+INSPECTOR = "inspector"
 SIDES = (TOPIC, WEB, PRIVATE_READ, PRIVATE_WRITE)
 AGENTS = (WEB, PRIVATE_READ, PRIVATE_WRITE)
 PRIVATE = (PRIVATE_READ, PRIVATE_WRITE)
 APART = ()
-NAMES = {TOPIC: "Assistant", WEB: "Web agent", PRIVATE_READ: "Private reader", PRIVATE_WRITE: "Private writer"}
+NAMES = {
+    TOPIC: "Assistant",
+    WEB: "Web agent",
+    PRIVATE_READ: "Private reader",
+    PRIVATE_WRITE: "Private writer",
+    INSPECTOR: "Safety inspector",
+}
 # Sub-tasks (tools/each.py): an item of a list, an agent (its kind is its side), a scheduled run's wakeup
 CHILDREN = ("item", *AGENTS, "wakeup")
 KINDS = ("request", "scheduled", *CHILDREN)
