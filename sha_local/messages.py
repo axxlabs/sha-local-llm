@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """Every text sha sends on its own (not written by the model). One place, so wording changes are one edit."""
 
@@ -91,7 +91,7 @@ it to you with buttons: **Approve** or **Decline**.
 Say **stop** to cancel what I'm doing. The sites my browser keeps and your background tasks are in the app's \
 Settings and Tasks.
 
-Open source (AGPL-3.0): {source}"""
+Source: {source}"""
 
 # What sha writes for someone else is signed, in code (SPEC §3.4): on the card, so the person sees it. One
 # signature per medium, and one way to tell it's already there.

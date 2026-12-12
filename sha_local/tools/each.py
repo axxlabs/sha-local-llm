@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """Sub-tasks (SPEC §3.3.32-44): `for_each`, the same work on each item of a list, each in a run of its own;
 `web`, `private_read` and `private_write`, one mission in a run of its own: the web agent, on the open web; the private

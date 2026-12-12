@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """Live diagnostics for the app's header (SPEC §7.4.43): the computer's CPU load and
 temperature, memory, and the GPU's load, temperature and memory, read every few seconds while someone has the app

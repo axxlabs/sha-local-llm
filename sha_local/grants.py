@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """A topic's grants, kept (SPEC §5.2, §5.3): what the topic may do without asking, the same in every run in it.
 

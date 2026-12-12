@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 Axxlabs Limited
 const PHONE_SIZE = { viewport: { width: 412, height: 839 }, screen: { width: 412, height: 915 } };
 const DESKTOP_SIZE = { viewport: { width: 824, height: 1678 }, screen: { width: 824, height: 1830 } };

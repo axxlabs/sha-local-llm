@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """Scheduled isn't a topic state any more (SPEC §4.1, 2026-12-06): a topic wakes on its own when it has a schedule
 not paused, so it can wait on the person and keep checking. A topic stored as "scheduled" is a plain one ("")."""

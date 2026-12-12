@@ -155,6 +155,5 @@ The end-to-end encryption (`sha_local/e2e/`) implements the same protocol as sha
 
 ## Licence
 
-Copyright (C) 2026 Axxlabs Limited. Licensed under the GNU Affero General Public License, version 3 or (at your
-option) any later version: see `LICENSE`. If you run a modified version for other people, including over a
-network, you must offer them its source (AGPL §13; set `source_url` under `[agent]` in the config).
+Copyright (C) 2026 Axxlabs Limited. PolyForm Noncommercial License 1.0.0: see `LICENSE`. Free for personal use.
+Commercial use needs a licence: hello@axxlabs.ai.

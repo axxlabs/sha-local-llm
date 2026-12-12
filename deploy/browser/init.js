@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 Axxlabs Limited
 // Runs in every page before the page's own scripts (SPEC §3.4).
 // The page's console calls never reach DevTools: an object logged to the console is previewed over CDP, which a

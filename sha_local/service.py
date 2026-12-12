@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """The agent process (runs in the sha-agent container): tools, agent, tunnel and the admin socket (SPEC §3.3)."""
 

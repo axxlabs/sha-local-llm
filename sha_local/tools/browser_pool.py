@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """The browser connections (SPEC §3.4.64-69): one Playwright MCP per person, started by
 sha-browser's supervisor, reached only through that person's own `AccountBrowser`."""

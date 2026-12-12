@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """Email connections (SPEC §3.4.46-48): a `mail.json` from before several accounts held one connection on
 its own; it becomes today's list, `{"connections": [it]}`. The tokens move as they are, never read for anything else.

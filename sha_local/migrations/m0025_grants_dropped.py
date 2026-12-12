@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """Every topic's grants go (`grants/<topic>.json`, SPEC 5.3.16, 2026-12-07): their shown addresses came from whole
 result texts, which held the calls' own arguments, so none of them can be told from one a page showed. The

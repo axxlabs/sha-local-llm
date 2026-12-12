@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """Security (SPEC §5.7): where sha's cards go (a site, a person, Google search, Drive…), how often each asked, and
 the trust the person chose for it from a list: a site "always ask", "read" (open it), "write" (also type on it,

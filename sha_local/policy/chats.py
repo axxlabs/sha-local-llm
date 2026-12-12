@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """Chats are user-driven (SPEC §5.2.17-23, 2026-11-27: "typing on whatsapp should always be user-driven… or any
 other chat too"; then: "'always allow' not available to enable free messaging to a given person").

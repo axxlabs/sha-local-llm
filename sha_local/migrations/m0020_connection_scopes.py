@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """Each Google connection keeps the permissions it was granted (SPEC §3.4.46-48, 2026-12-03: the person
 chooses what to give). Connections from before were made only with every box ticked, so they get all six."""

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """Configuration (SPEC §3.7).
 
@@ -136,7 +136,7 @@ class Config:
     models_dir: Path = Path.home() / "sha-models"
     models_device: str = "gpu"  # "gpu" or "cpu" (SPEC §3.2)
     max_model_calls: int = _default("max_model_calls")
-    source_url: str = "https://github.com/axxlabs/sha-local-llm"  # named in `help` (AGPL §13, SPEC §10.1)
+    source_url: str = "https://github.com/axxlabs/sha-local-llm"
     app_url: str = "https://app.sha.axxlabs.ai"  # where pairing links open the app (SPEC §6.4)
     device_url: str = ""  # the gateway's device endpoint, for the pairing link; derived from gateway_url if empty
     history_sync_days: int = _default("history_sync_days")

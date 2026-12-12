@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """What sha kept beside each browser goes (SPEC §3.4, 2026-12-09): the last open page (`browser.json`), the last
 searches (`searches/`), the shortened addresses of each topic's grants (`short`), and Security's LinkedIn chats

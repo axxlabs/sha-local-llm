@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """SHA-PQ v1: hybrid post-quantum pairing and a Double Ratchet with ML-KEM steps (SPEC §6.8).
 

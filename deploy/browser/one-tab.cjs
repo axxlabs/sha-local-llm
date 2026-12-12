@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 Axxlabs Limited
 // One tab per person (SPEC §3.4): Playwright MCP runs this for each page the browser opens. A page that opens while
 // another one is open (a pop-up, a modified click, a link init.js didn't catch) is closed, and its address opens in

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """A topic's grants have their own file (`grants/<topic>.json`, SPEC §5.3.16-20, 2026-12-06): what the
 person ticked "always allow" on was a topic's `allowed`, and the addresses its wakeups could open its schedule's

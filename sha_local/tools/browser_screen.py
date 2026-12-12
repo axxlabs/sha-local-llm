@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """The Browser panel's view (SPEC §3.4 "Browser view", §5.8, §6.5 "Browser frames"): a person's page as images,
 pulled from the browser container's streamer while a device of theirs shows the panel, and sent to those devices

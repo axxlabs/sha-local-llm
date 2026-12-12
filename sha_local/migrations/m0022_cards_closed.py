@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """Cards' states are records now (`cards.json`, SPEC §5.3.10-15). A card in the transcript that never got a
 state (its task was killed with it open) is closed as stopped: its `approval_state` goes in its topic, and it's

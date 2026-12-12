@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """Stored tool results go (SPEC §3.8): each account's `results/` folder, and the handles in the steps of its turns
 (`context.json`), whose first lines stay as the step's result."""
