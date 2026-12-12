@@ -47,7 +47,7 @@ Object.assign(config.browser.contextOptions, require("/etc/sha-browser/device.cj
 writeFileSync(CONFIG, JSON.stringify(config));
 
 // The browsers never open sha's own services: the search, the model, this supervisor, each other.
-const BLOCKED = ["http://sha-llm:8081", "http://sha-llm-upstream:8081", "http://sha-browser:8930"]
+const BLOCKED = ["http://sha-llm:8081", "http://sha-llm-upstream:8081", "http://sha-privatemode:8080", "http://sha-browser:8930"]
   .concat(Array.from({ length: 32 }, (_, i) => `http://sha-browser:${FIRST_PORT + i}`))
   .join(";");
 

@@ -79,6 +79,7 @@ To keep it running while you're logged out: `loginctl enable-linger $USER`.
 | `sha-search` | SearXNG | internet |
 | `sha-browser` | Playwright MCP, Chromium in a virtual display (Xvfb) with your household's language and timezone, so sites see an ordinary browser; a separate browser per person, each with its own profile (cookies, site data, everything a site stores) in an encrypted folder (gocryptfs, unlocked from sha's data key) | internet |
 | `sha-agent` | this repo: agent loop, tools, policy, approvals, end-to-end encryption, tunnel | both |
+| `sha-privatemode` | [Privatemode](https://www.privatemode.ai) proxy, only while a Privatemode key is set (Settings → Model → Remote): verifies Privatemode's enclaves by remote attestation and encrypts each remote model request to them | internet |
 
 All are rootless Podman containers managed by systemd Quadlet units (`deploy/quadlet/`), with capabilities
 dropped and read-only file systems where the image allows. Your data lives in `~/.local/share/sha/`;

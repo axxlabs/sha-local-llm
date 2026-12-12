@@ -33,6 +33,7 @@ class Known:
     name: str
     window: int
     images: bool
+    thinking_off: bool
 
 
 @dataclass(frozen=True)
@@ -42,16 +43,19 @@ class Provider:
     models: dict[str, Known]
 
 
+PRIVATEMODE = "privatemode"
 PROVIDERS = {
-    "deepseek": Provider(
-        "DeepSeek",
-        "https://api.deepseek.com",
+    PRIVATEMODE: Provider(
+        "Privatemode",
+        "http://sha-privatemode:8080/v1",
         {
-            "deepseek-flash": Known("DeepSeek Flash", 1_048_576, True),
-            "deepseek-v4-pro": Known("DeepSeek V4 Pro", 1_048_576, False),
+            "glm-5.3": Known("GLM-5.3", 1_048_576, False, True),
+            "glm-5.3-flash": Known("GLM-5.3-Flash", 1_048_576, True, True),
+            "gpt-oss-120b": Known("gpt-oss-120b", 131_072, False, False),
         },
     ),
 }
+UNVERIFIED = "getting latest secret"
 
 
 class RemoteFailed(ModelUnavailable):
@@ -60,13 +64,15 @@ class RemoteFailed(ModelUnavailable):
         self.why = why
 
 
-def listed_model(entry: dict) -> Known:
-    window = entry.get("context_window")
-    modalities = entry.get("input_modalities")
+def listed_model(entry: dict, known: Known | None) -> Known:
+    tasks = entry.get("tasks") or []
+    effort = (entry.get("capabilities") or {}).get("effort") or {}
+    none = effort.get("none") if isinstance(effort, dict) else None
     return Known(
-        str(entry.get("name") or entry["id"])[:64],
-        window if isinstance(window, int) and window > 0 else 0,
-        isinstance(modalities, list) and "image" in modalities,
+        known.name if known else str(entry["id"]),
+        known.window if known else 0,
+        "vision" in tasks or bool(known and known.images),
+        none.get("supported") is True if isinstance(none, dict) else bool(known and known.thinking_off),
     )
 
 
@@ -80,7 +86,7 @@ class Usage:
 class Remote:
     def __init__(self, hub: Backends, provider: str, model: str) -> None:
         self.hub, self.provider, self.model = hub, provider, model
-        self.about = hub.models_of(provider).get(model) or Known(model, 0, False)
+        self.about = hub.models_of(provider).get(model) or Known(model, 0, False, False)
         self.images = self.about.images
 
     @property
@@ -108,7 +114,7 @@ class Remote:
             "model": self.model,
             "messages": messages,
             "max_tokens": max_tokens,
-            "thinking": {"type": "enabled" if thinking else "disabled"},
+            **({} if thinking or not self.about.thinking_off else {"reasoning_effort": "none"}),
         }
         if tools:
             body.update(tools=tools, tool_choice=tool_choice)
@@ -126,7 +132,8 @@ class Remote:
             raise too_long
         if data is None:
             log.warning("%s answered HTTP %d", provider.name, r.status_code)
-            raise RemoteFailed(remote_failed(provider.name, r.status_code))
+            unverified = r.status_code == 500 and UNVERIFIED in r.text
+            raise RemoteFailed(remote_failed(provider.name, "unverified" if unverified else r.status_code))
         reply = reply_of(data, ms)
         out = int((data.get("usage") or {}).get("completion_tokens") or 0)
         reply.timings = {"predicted_n": out, "predicted_ms": ms} if out else {}
@@ -144,24 +151,19 @@ class Backends:
         self.client = httpx.AsyncClient(timeout=600)
         self.listed: dict[str, dict[str, Known]] = {}
         self.usage: dict[tuple[str, str], Usage] = {}
-        saved = vault.read_json(self.choices_path, None) if self.choices_path.exists() else None
-        self.agents = {
-            side: model for side, model in (saved or {}).items() if side in scopes.SIDES and self.valid(model)
-        }
-        context = (saved or {}).get("context")
+        saved = (vault.read_json(self.choices_path, None) if self.choices_path.exists() else None) or {}
+        self.agents = {side: model for side, model in saved.items() if side in scopes.SIDES and self.valid(model)}
+        context = saved.get("context")
         self.context_k = context if type(context) is int and self.context_fits(context) else CONTEXT_K[1]
-        keys = vault.read_json(self.keys_path, None) if self.keys_path.exists() else None
-        self.keys: dict[str, str] = {p: k for p, k in (keys or {}).items() if p in PROVIDERS and isinstance(k, str)}
+        if saved and saved != self._saved():
+            self._save()
+        keys = (vault.read_json(self.keys_path, None) if self.keys_path.exists() else None) or {}
+        self.keys: dict[str, str] = {p: k for p, k in keys.items() if p in PROVIDERS and isinstance(k, str)}
+        if keys != self.keys:
+            vault.write_json(self.keys_path, self.keys)
 
     def models_of(self, provider: str) -> dict[str, Known]:
-        known = PROVIDERS[provider].models
-        listed = self.listed.get(provider)
-        if not listed:
-            return known
-        return {
-            m: Known(about.name, about.window or getattr(known.get(m), "window", 0), about.images)
-            for m, about in listed.items()
-        }
+        return self.listed.get(provider) or PROVIDERS[provider].models
 
     @staticmethod
     def valid(model: object) -> bool:
@@ -192,7 +194,9 @@ class Backends:
         return CONTEXT_K[0] <= k <= self.context_max
 
     def choose(self, side: str, model: str) -> bool:
-        if side not in scopes.SIDES or not self.valid(model):
+        provider, _, name = model.partition("/")
+        listed = model == LOCAL or (provider in PROVIDERS and name in self.models_of(provider))
+        if side not in scopes.SIDES or not listed:
             return False
         self.agents[side] = model
         self._save()
@@ -205,9 +209,11 @@ class Backends:
         self._save()
         return True
 
+    def _saved(self) -> dict:
+        return {**{s: m for s, m in self.agents.items() if m != LOCAL}, "context": self.context_k}
+
     def _save(self) -> None:
-        chosen = {s: m for s, m in self.agents.items() if m != LOCAL}
-        self.vault.write_json(self.choices_path, {**chosen, "context": self.context_k})
+        self.vault.write_json(self.choices_path, self._saved())
 
     async def set_key(self, provider: str, key: str) -> None:
         if key:
@@ -232,10 +238,14 @@ class Backends:
             if not isinstance(data, list):
                 log.warning("%s didn't list its models", PROVIDERS[name].name)
                 continue
+            known = PROVIDERS[name].models
             self.listed[name] = {
-                str(m["id"]): listed_model(m)
+                str(m["id"]): listed_model(m, known.get(str(m["id"])))
                 for m in data
-                if isinstance(m, dict) and MODEL_ID.fullmatch(str(m.get("id", "")))
+                if isinstance(m, dict)
+                and MODEL_ID.fullmatch(str(m.get("id", "")))
+                and isinstance(m.get("tasks"), list)
+                and "tool_calling" in m["tasks"]
             }
 
     def turn(self, who: str):

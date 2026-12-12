@@ -41,6 +41,7 @@ UNITS = [
     "sha-llm-upstream-log.volume",
     "sha-browser.container",
     "sha-agent.container",
+    "sha-privatemode.container",
 ]
 SERVICES = ["sha-agent", "sha-browser", "sha-llm", "sha-llm-upstream"]
 BROWSER_IMAGE = "localhost/sha-browser:latest"
@@ -60,6 +61,7 @@ MODELS_INI = HOME_CONFIG.parent / "models.ini"  # deploy/models.ini's presets fo
 MODELS_UPSTREAM_INI = HOME_CONFIG.parent / "models-upstream.ini"  # and those for sha-llm-upstream
 LOCAL_PRESETS = HOME_CONFIG.parent / "models.local.ini"  # hot-staging only: presets added to models.ini (SPEC §3.2)
 BROWSER_CONFIG = HOME_CONFIG.parent / "browser.json"  # the browser's Playwright MCP configuration (SPEC §3.7)
+PRIVATEMODE_KEY = Path(f"/run/user/{os.getuid()}") / "sha-privatemode-key"
 
 
 def die(message: str) -> None:
@@ -428,6 +430,8 @@ def render_units(config: Config) -> dict[str, str]:
         "@RAM@": str(ram),
         **memory_limits(ram),
         "@RELEASE@": "" if RELEASE_NUMBER is None else str(RELEASE_NUMBER),
+        "@PRIVATEMODE_KEY@": str(PRIVATEMODE_KEY),
+        "@SHA@": str(Path(sys.executable).with_name("sha")),
     }
     out = {}
     for unit in UNITS:
@@ -748,13 +752,13 @@ def install() -> None:
         write_changed(path, text)
     remove_update_timer()
     install_update_units()
-    install_presets_units()
+    install_watch_units()
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
     print(f"Installed {len(UNITS)} units in {QUADLET_DIR}. Start with `sha start`.")
     print("To keep sha running when you're logged out: loginctl enable-linger $USER")
     if UPDATE_PATH.exists():
         subprocess.run(["systemctl", "--user", "enable", "--now", "sha-update.path"], check=False)
-    subprocess.run(["systemctl", "--user", "enable", "--now", "sha-presets.path"], check=False)
+    subprocess.run(["systemctl", "--user", "enable", "--now", "sha-presets.path", "sha-privatemode.path"], check=False)
 
 
 USER_UNITS = Path.home() / ".config" / "systemd" / "user"
@@ -807,12 +811,41 @@ WantedBy=default.target
 }
 
 
-def install_presets_units() -> None:
+PRIVATEMODE_UNITS = {
+    "sha-privatemode-key.service": """\
+[Unit]
+Description=sha: start the Privatemode proxy again with the key from Settings
+
+[Service]
+Type=oneshot
+ExecStart=systemctl --user restart sha-privatemode.service
+""",
+    "sha-privatemode.path": """\
+[Unit]
+Description=sha: the provider keys changed in Settings
+
+[Path]
+PathChanged=@DATA@/@KEYS@
+Unit=sha-privatemode-key.service
+
+[Install]
+WantedBy=default.target
+""",
+}
+
+
+def install_watch_units() -> None:
     from .models import CACHE_FILE
+    from .remote import KEYS_FILE
 
     USER_UNITS.mkdir(parents=True, exist_ok=True)
-    values = {"@SHA@": str(Path(sys.executable).with_name("sha")), "@DATA@": str(HOME_DATA), "@FILE@": CACHE_FILE}
-    for name, text in PRESETS_UNITS.items():
+    values = {
+        "@SHA@": str(Path(sys.executable).with_name("sha")),
+        "@DATA@": str(HOME_DATA),
+        "@FILE@": CACHE_FILE,
+        "@KEYS@": str(KEYS_FILE),
+    }
+    for name, text in {**PRESETS_UNITS, **PRIVATEMODE_UNITS}.items():
         for k, v in values.items():
             text = text.replace(k, v)
         (USER_UNITS / name).write_text(text)
@@ -842,8 +875,9 @@ def install_update_units() -> None:
 
 
 def cmd_uninstall(a) -> None:
-    subprocess.run(["systemctl", "--user", "stop", *[f"{s}.service" for s in SERVICES]], check=False)
-    update_units = ["sha-update.timer", "sha-update.path", "sha-update.service", *PRESETS_UNITS]
+    stopped = [*SERVICES, "sha-privatemode"]
+    subprocess.run(["systemctl", "--user", "stop", *[f"{s}.service" for s in stopped]], check=False)
+    update_units = ["sha-update.timer", "sha-update.path", "sha-update.service", *PRESETS_UNITS, *PRIVATEMODE_UNITS]
     subprocess.run(["systemctl", "--user", "disable", "--now", *update_units], check=False)
     for unit in UNITS:
         (QUADLET_DIR / unit).unlink(missing_ok=True)
@@ -893,6 +927,24 @@ def cmd_status(a) -> None:
     config = Config.load(HOME_CONFIG) if HOME_CONFIG.exists() else None
     if line := status_line((st or {}).get("gateway_version"), config is None or config.update_auto):
         print(line)
+
+
+def cmd_privatemode_key(a) -> None:
+    from .remote import KEYS_FILE, PRIVATEMODE
+    from .vault import RestError, Vault
+
+    data_key = unseal_data_key()
+    try:
+        keys = Vault(HOME_DATA, data_key).read_json(HOME_DATA / KEYS_FILE, None) if data_key else None
+    except (RestError, ValueError):
+        keys = None
+    key = (keys or {}).get(PRIVATEMODE)
+    if not isinstance(key, str) or not key:
+        PRIVATEMODE_KEY.unlink(missing_ok=True)
+        raise SystemExit(1)
+    fd = os.open(PRIVATEMODE_KEY, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(key)
 
 
 def cmd_logs(a) -> None:
@@ -1533,11 +1585,16 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("presets", help="write the model servers' presets again; restart those that changed").set_defaults(
         fn=cmd_presets
     )
+    sub.add_parser(
+        "privatemode-key", help="write the Privatemode key for its proxy; fails while no key is set"
+    ).set_defaults(fn=cmd_privatemode_key)
     for action in ("start", "stop", "restart"):
         sub.add_parser(action, help=f"{action} sha").set_defaults(fn=lambda a, x=action: systemctl(x))
     sub.add_parser("status", help="what's running").set_defaults(fn=cmd_status)
     s = sub.add_parser("logs", help="follow a service's log")
-    s.add_argument("service", nargs="?", default="agent", choices=["agent", "llm", "llm-upstream", "browser"])
+    s.add_argument(
+        "service", nargs="?", default="agent", choices=["agent", "llm", "llm-upstream", "browser", "privatemode"]
+    )
     s.set_defaults(fn=cmd_logs)
     s = sub.add_parser("pair", help="pair a person's device: shows a QR code to scan")
     s.add_argument("name", help="the person, e.g. Ana (a new name creates their account)")

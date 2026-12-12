@@ -25,9 +25,10 @@ def not_done(why: str) -> str:
     return f"This didn't finish: {why}."
 
 
-def remote_failed(provider: str, status: int | None) -> str:
+def remote_failed(provider: str, status: int | str | None) -> str:
     known = {
         None: f"{provider} can't be reached",
+        "unverified": f"{provider} couldn't be verified",
         0: f"no {provider} API key. Add it in Settings → Model",
         401: f"{provider} refused the API key. Check it in Settings → Model",
         402: f"the {provider} account has no credit",

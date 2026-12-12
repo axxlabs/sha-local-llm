@@ -117,7 +117,7 @@ def reply_of(data: dict, ms: int) -> Reply:
         calls,
         usage.get("prompt_tokens", 0),
         cached if isinstance(cached, int) else int(timings.get("cache_n", 0)),
-        (msg.get("reasoning_content") or "").strip(),
+        (msg.get("reasoning") or msg.get("reasoning_content") or "").strip(),
         ms,
         timings,
         unparsed,

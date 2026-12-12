@@ -1,0 +1,23 @@
+[Unit]
+Description=sha Privatemode proxy
+
+[Container]
+ContainerName=sha-privatemode
+Image=ghcr.io/edgelesssys/privatemode/privatemode-proxy:v1.67.0@sha256:a9ed696de934ae86b38698c54173d38bc731341d67bd45165536adf0c3593521
+Network=sha-egress.network
+SecurityLabelDisable=true
+DropCapability=ALL
+NoNewPrivileges=true
+ReadOnly=true
+Volume=@PRIVATEMODE_KEY@:/run/sha/privatemode-key:ro
+Volume=sha-privatemode-manifests:/workspace
+Exec=--api-key=@/run/sha/privatemode-key --workspace=/workspace
+PodmanArgs=--memory=512m --pids-limit=128
+
+[Service]
+ExecCondition=@SHA@ privatemode-key
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target
