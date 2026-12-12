@@ -108,8 +108,8 @@ async def mission(side: str, args: dict, ctx: ToolContext) -> ToolResult:
 
 
 AGENT_WORK = {
-    WEB: "Do one mission on the open web in a fresh context: search, pages, forms, bookings. Returns only the result, "
-    "or why it failed.",
+    WEB: "Do one mission on the open web in a fresh context: search, pages, forms, bookings, sign-ins (hands the "
+    "browser to the user). Returns only the result, or why it failed.",
     PRIVATE_READ: "Read the user's own accounts in a fresh context: email, WhatsApp, Drive, calendar. Returns only "
     "what was asked, or why it failed.",
     PRIVATE_WRITE: "Send or change in the user's own accounts in a fresh context: email, WhatsApp, Drive, calendar. "
