@@ -1,9 +1,9 @@
 ---
-name: bookings
-description: Booking tables, appointments, tickets and stays: how to brief the mission, where to book, to the confirmation.
+name: restaurant-booking
+description: Finding and booking a restaurant table: how to brief the mission, where to book, to the confirmation.
 side: topic, web
 ---
-# Bookings
+# Restaurant booking
 
 ## Assistant: the mission
 
