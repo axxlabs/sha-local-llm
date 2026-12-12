@@ -36,6 +36,7 @@ from .. import (
     live,
     logs,
     messages,
+    remote,
     reports,
     search,
     titles,
@@ -339,6 +340,7 @@ class Channel:
         reader = reader or diagnostics.Reader(
             model=self.models.load_info if self.models is not None else None,
             busy=lambda: self.agent is not None and self.agent.busy(),
+            backends=getattr(self.models, "backends", None),
         )
         while True:
             await asyncio.sleep(every)
@@ -706,8 +708,7 @@ class Channel:
         if outcome == "loaded":
             if account is not None:
                 account.audit({"model_set": model, "via": "settings"})
-            if self.agent is not None:
-                self._spawn(self.agent.warm())
+            self._spawn(self.settle())
         if outcome != "busy":
             await self.to_household(await self.models.listing())
         return outcome
@@ -730,8 +731,7 @@ class Channel:
             if account is not None:
                 for key in changed:
                     account.audit({f"{key}_set": self.models.options[key], "via": "settings"})
-            if self.agent is not None:
-                self._spawn(self.agent.warm())
+            self._spawn(self.settle())
         await self.to_household(await self.models.listing())
 
     async def _model_cache(self, r: Request) -> None:
@@ -750,9 +750,35 @@ class Channel:
         if (mib := await self.models.change_cache()) is not None:
             if account is not None:
                 account.audit({"cache_set": mib, "via": "settings"})
-            if self.agent is not None:
-                self._spawn(self.agent.warm())
+            self._spawn(self.settle())
         await self.to_household(await self.models.listing())
+
+    async def settle(self, load: bool = False) -> None:
+        if load or not self.models.needed():
+            await self.models.follow()
+        if self.agent is not None:
+            await self.agent.warm()
+
+    async def _model_remote(self, r: Request) -> None:
+        backends = getattr(self.models, "backends", None)
+        if backends is None:
+            await r.reply({"t": "error", "code": "unknown_type"})
+            return
+        if r.msg.get("t") == "model_key":
+            provider, key = clean_text(r.msg.get("provider"), 32) or "", r.msg.get("key")
+            if provider not in remote.PROVIDERS or not isinstance(key, str) or len(key) > remote.KEY_CHARS:
+                await r.reply({"t": "error", "code": "bad_key"})
+                return
+            await backends.set_key(provider, key.strip())
+            r.account.audit({"provider_key": provider, "set": bool(key.strip()), "via": "settings"})
+        else:
+            agent, model = clean_text(r.msg.get("agent"), 32) or "", clean_text(r.msg.get("model"), 100) or ""
+            if not backends.choose(agent, model):
+                await r.reply({"t": "error", "code": "bad_agent_model"})
+                return
+            r.account.audit({"agent_model": agent, "model": model, "via": "settings"})
+            self._spawn(self.settle(load=True))
+        await self.to_household(await self.models.listing(fresh=False))
 
     async def _model_download(self, r: Request) -> None:
         """Settings → Model → Download (SPEC §3.2): anyone in the household may start one; one at a time. Its
@@ -1180,6 +1206,8 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "model_cache": Channel._model_cache,
     "model_set_cancel": Channel._model,
     "model_download": Channel._model_download,
+    "model_agent": Channel._model_remote,
+    "model_key": Channel._model_remote,
     "model_download_cancel": Channel._model_download,
     "trace_request": Channel._trace,
     "full_result_request": Channel._full_result,

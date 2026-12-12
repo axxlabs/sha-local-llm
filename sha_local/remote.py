@@ -1,0 +1,258 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Axxlabs Limited
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import re
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import httpx
+
+from .llm import LLM, REPLY_TOKENS, ModelUnavailable, Reply, overflow, reply_of
+from .messages import remote_failed
+from .tools import scopes
+from .vault import Vault
+
+log = logging.getLogger("sha.remote")
+
+LOCAL = "local"
+CHOICES_FILE = "agent-models.json"
+KEYS_FILE = Path("keys") / "providers.json"
+KEY_CHARS = 200
+MODEL_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
+
+
+@dataclass(frozen=True)
+class Known:
+    name: str
+    window: int
+    images: bool
+
+
+@dataclass(frozen=True)
+class Provider:
+    name: str
+    url: str
+    models: dict[str, Known]
+
+
+PROVIDERS = {
+    "deepseek": Provider(
+        "DeepSeek",
+        "https://api.deepseek.com",
+        {
+            "deepseek-flash": Known("DeepSeek Flash", 1_048_576, True),
+            "deepseek-v4-pro": Known("DeepSeek V4 Pro", 1_048_576, False),
+        },
+    ),
+}
+
+
+class RemoteFailed(ModelUnavailable):
+    def __init__(self, why: str) -> None:
+        super().__init__(why)
+        self.why = why
+
+
+def listed_model(entry: dict) -> Known:
+    window = entry.get("context_window")
+    modalities = entry.get("input_modalities")
+    return Known(
+        str(entry.get("name") or entry["id"])[:64],
+        window if isinstance(window, int) and window > 0 else 0,
+        isinstance(modalities, list) and "image" in modalities,
+    )
+
+
+@dataclass
+class Usage:
+    prompt: int = 0
+    cached: int = 0
+    out: int = 0
+
+
+class Remote:
+    def __init__(self, hub: Backends, provider: str, model: str) -> None:
+        self.hub, self.provider, self.model = hub, provider, model
+        self.about = hub.models_of(provider).get(model) or Known(model, 0, False)
+        self.images = self.about.images
+
+    async def context_tokens(self, cap: int) -> int:
+        return min(cap, self.about.window or cap)
+
+    async def chat(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        max_tokens: int = REPLY_TOKENS,
+        who: str | None = None,
+        tool_choice: str = "auto",
+        thinking: bool = True,
+    ) -> Reply:
+        provider = PROVIDERS[self.provider]
+        key = self.hub.keys.get(self.provider)
+        if not key:
+            raise RemoteFailed(remote_failed(provider.name, 0))
+        body: dict = {
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "thinking": {"type": "enabled" if thinking else "disabled"},
+        }
+        if tools:
+            body.update(tools=tools, tool_choice=tool_choice)
+        start = time.monotonic()
+        try:
+            r = await self.hub.client.post(
+                f"{provider.url}/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"}
+            )
+            data = r.json() if r.status_code < 400 else None
+        except (httpx.HTTPError, ValueError) as e:
+            log.warning("%s: %s", provider.name, type(e).__name__)
+            raise RemoteFailed(remote_failed(provider.name, None)) from None
+        ms = int((time.monotonic() - start) * 1000)
+        if too_long := overflow(r.status_code, r.text):
+            raise too_long
+        if data is None:
+            log.warning("%s answered HTTP %d", provider.name, r.status_code)
+            raise RemoteFailed(remote_failed(provider.name, r.status_code))
+        reply = reply_of(data, ms)
+        out = int((data.get("usage") or {}).get("completion_tokens") or 0)
+        reply.timings = {"predicted_n": out, "predicted_ms": ms} if out else {}
+        used = self.hub.usage.setdefault((self.provider, self.model), Usage())
+        used.prompt += reply.prompt_tokens
+        used.cached += reply.cached_tokens
+        used.out += out
+        return reply
+
+
+class Backends:
+    def __init__(self, local: LLM, vault: Vault, data_dir: Path, cap: int) -> None:
+        self.local, self.vault, self.cap = local, vault, cap
+        self.choices_path, self.keys_path = data_dir / CHOICES_FILE, data_dir / KEYS_FILE
+        self.client = httpx.AsyncClient(timeout=600)
+        self.listed: dict[str, dict[str, Known]] = {}
+        self.usage: dict[tuple[str, str], Usage] = {}
+        saved = vault.read_json(self.choices_path, None) if self.choices_path.exists() else None
+        self.agents = {
+            side: model for side, model in (saved or {}).items() if side in scopes.SIDES and self.valid(model)
+        }
+        keys = vault.read_json(self.keys_path, None) if self.keys_path.exists() else None
+        self.keys: dict[str, str] = {p: k for p, k in (keys or {}).items() if p in PROVIDERS and isinstance(k, str)}
+
+    def models_of(self, provider: str) -> dict[str, Known]:
+        known = PROVIDERS[provider].models
+        listed = self.listed.get(provider)
+        if not listed:
+            return known
+        return {
+            m: Known(about.name, about.window or getattr(known.get(m), "window", 0), about.images)
+            for m, about in listed.items()
+        }
+
+    @staticmethod
+    def valid(model: object) -> bool:
+        if model == LOCAL:
+            return True
+        provider, _, name = str(model).partition("/")
+        return provider in PROVIDERS and bool(MODEL_ID.fullmatch(name))
+
+    def choice(self, side: str) -> str:
+        return self.agents.get(side, LOCAL)
+
+    def of(self, side: str):
+        chosen = self.choice(side)
+        if chosen == LOCAL:
+            return self.local
+        provider, _, model = chosen.partition("/")
+        return Remote(self, provider, model)
+
+    @property
+    def uses_local(self) -> bool:
+        return any(self.choice(side) == LOCAL for side in scopes.SIDES)
+
+    def choose(self, side: str, model: str) -> bool:
+        if side not in scopes.SIDES or not self.valid(model):
+            return False
+        self.agents[side] = model
+        self.vault.write_json(self.choices_path, {s: m for s, m in self.agents.items() if m != LOCAL})
+        return True
+
+    async def set_key(self, provider: str, key: str) -> None:
+        if key:
+            self.keys[provider] = key
+        else:
+            self.keys.pop(provider, None)
+        self.vault.write_json(self.keys_path, self.keys)
+        await self.refresh(provider)
+
+    async def refresh(self, provider: str | None = None) -> None:
+        for name in [provider] if provider else list(PROVIDERS):
+            self.listed.pop(name, None)
+            if not (key := self.keys.get(name)):
+                continue
+            try:
+                r = await self.client.get(
+                    f"{PROVIDERS[name].url}/models", headers={"Authorization": f"Bearer {key}"}, timeout=20
+                )
+                data = r.json().get("data") if r.status_code == 200 else None
+            except (httpx.HTTPError, ValueError, AttributeError):
+                data = None
+            if not isinstance(data, list):
+                log.warning("%s didn't list its models", PROVIDERS[name].name)
+                continue
+            self.listed[name] = {
+                str(m["id"]): listed_model(m)
+                for m in data
+                if isinstance(m, dict) and MODEL_ID.fullmatch(str(m.get("id", "")))
+            }
+
+    def turn(self, who: str):
+        return self.local.turn(who) if self.uses_local else contextlib.nullcontext()
+
+    def paused(self, who: str):
+        return self.local.paused(who)
+
+    def queued(self, who: str) -> bool:
+        return self.local.queued(who)
+
+    def listing(self) -> dict:
+        providers = [
+            {
+                "id": p,
+                "name": provider.name,
+                "key": p in self.keys,
+                "models": [
+                    {"id": m, "name": about.name, "images": about.images, "window": about.window}
+                    for m, about in self.models_of(p).items()
+                ],
+            }
+            for p, provider in PROVIDERS.items()
+        ]
+        agents = [{"id": s, "name": scopes.NAMES[s], "model": self.choice(s)} for s in scopes.SIDES]
+        return {"providers": providers, "agents": agents}
+
+    def stats(self) -> list[dict]:
+        out: dict[str, dict] = {}
+        for side in scopes.SIDES:
+            if (chosen := self.choice(side)) == LOCAL:
+                continue
+            if chosen not in out:
+                provider, _, model = chosen.partition("/")
+                used = self.usage.get((provider, model), Usage())
+                window = Remote(self, provider, model).about.window
+                out[chosen] = {
+                    "provider": PROVIDERS[provider].name,
+                    "model": model,
+                    "window": min(self.cap, window or self.cap),
+                    "agents": [],
+                    "in": used.prompt,
+                    "cached": used.cached,
+                    "out": used.out,
+                }
+            out[chosen]["agents"].append(scopes.NAMES[side])
+        return list(out.values())

@@ -100,10 +100,36 @@ def split_call(content: str) -> tuple[str, bool]:
     return (content[: m.start()].strip(), True) if m else (content, False)
 
 
+def reply_of(data: dict, ms: int) -> Reply:
+    msg = data["choices"][0]["message"]
+    calls = [
+        ToolCall(c.get("id") or f"call{i}", c["function"]["name"], c["function"].get("arguments") or "{}")
+        for i, c in enumerate(msg.get("tool_calls") or [])
+    ]
+    usage = data.get("usage") or {}
+    timings = {k: v for k, v in (data.get("timings") or {}).items() if k in TIMINGS and isinstance(v, (int, float))}
+    cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+    content, unparsed = split_call((msg.get("content") or "").strip())
+    if unparsed:
+        log.warning("a tool call written as text, not parsed: cut from the reply")
+    return Reply(
+        content,
+        calls,
+        usage.get("prompt_tokens", 0),
+        cached if isinstance(cached, int) else int(timings.get("cache_n", 0)),
+        (msg.get("reasoning_content") or "").strip(),
+        ms,
+        timings,
+        unparsed,
+    )
+
+
 class Model(Protocol):
-    """What the agent needs from the model server (the real one is `LLM`; tests give a scripted one)."""
+    """What the agent needs from a model backend: the local model servers (`LLM`) or a remote provider
+    (`remote.Remote`)."""
 
     model: str
+    images: bool
 
     async def chat(
         self,
@@ -114,14 +140,13 @@ class Model(Protocol):
         tool_choice: str = "auto",
         thinking: bool = True,
     ) -> Reply: ...
-    def turn(self, who: str) -> contextlib.AbstractAsyncContextManager: ...
-    def paused(self, who: str) -> contextlib.AbstractAsyncContextManager: ...
-    def queued(self, who: str) -> bool: ...
     async def context_tokens(self, cap: int) -> int: ...
 
 
 class LLM:
     """One model call at a time: there is one GPU (SPEC §3.3)."""
+
+    images = True
 
     def __init__(self, url: str, model: str, timeout: float = 600, upstream: str = "") -> None:
         # The model servers (SPEC §3.2): Prism ML's llama.cpp, then upstream llama.cpp's, if any.
@@ -256,29 +281,7 @@ class LLM:
         finally:
             if not mine:
                 self._release()
-        msg = data["choices"][0]["message"]
-        calls = [
-            ToolCall(c.get("id") or f"call{i}", c["function"]["name"], c["function"].get("arguments") or "{}")
-            for i, c in enumerate(msg.get("tool_calls") or [])
-        ]
-        usage = data.get("usage", {})
-        timings = {k: v for k, v in (data.get("timings") or {}).items() if k in TIMINGS and isinstance(v, (int, float))}
-        # The prompt tokens found in the slot's cache: llama.cpp gives them in `usage.prompt_tokens_details` and in
-        # `timings.cache_n` (tools/server: server-task.cpp, server-common.cpp)
-        cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
-        content, unparsed = split_call((msg.get("content") or "").strip())
-        if unparsed:
-            log.warning("a tool call written as text, not parsed: cut from the reply")
-        return Reply(
-            content,
-            calls,
-            usage.get("prompt_tokens", 0),
-            cached if isinstance(cached, int) else int(timings.get("cache_n", 0)),
-            (msg.get("reasoning_content") or "").strip(),
-            ms,
-            timings,
-            unparsed,
-        )
+        return reply_of(data, ms)
 
     async def _failed(self) -> bool:
         """The model server says the model's last load failed."""

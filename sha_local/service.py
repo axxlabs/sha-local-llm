@@ -21,6 +21,7 @@ from .e2e import crypto
 from .e2e.channel import Channel
 from .llm import LLM
 from .models import ModelChoice
+from .remote import Backends
 from .tools import (
     background,
     browser,
@@ -68,6 +69,7 @@ class Service:
             module.register(self.registry)
         self.browser = browser_pool.BrowserPool(config.browser_url)
         self.llm = LLM(config.llm_url, config.llm_model, upstream=config.llm_upstream_url)
+        self.backends = Backends(self.llm, self.vault, data, config.context_tokens)
         self.models = ModelChoice(
             self.vault,
             data,
@@ -90,6 +92,8 @@ class Service:
             self.models,
             self.browser,
         )
+        self.models.backends = self.backends
+        self.models.needed = lambda: self.backends.uses_local
         self.models.downloads = Downloads(self.vault, data, config.models_dir, self.channel.download_progress)
         self.follower = update.Follower(data, config.update_auto)  # matches the gateway's release (SPEC §3.9)
         self.tunnel = Tunnel(
@@ -102,7 +106,7 @@ class Service:
             on_gateway_release=self._gateway_said,
         )
         self.channel.wrong_version = self.follower.wrong_version
-        self.agent = Agent(config, self.accounts, self.llm, self.registry, self.channel, self.browser)
+        self.agent = Agent(config, self.accounts, self.backends, self.registry, self.channel, self.browser)
         self.channel.agent = self.agent
         self.models.busy = self.agent.working
         self.background = background.Runner(self.accounts, self.agent, config.timezone)
@@ -150,8 +154,9 @@ class Service:
 
     async def _warm(self) -> None:
         """A saved choice that can't load goes back to the default first (SPEC §3.2), then the model warms."""
+        await self.backends.refresh()
         try:
-            await self.models.start()
+            await self.models.follow()
         except Exception:
             logs.failed(log, "checking the saved model failed")
         await self.agent.warm()

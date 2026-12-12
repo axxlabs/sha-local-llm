@@ -32,9 +32,11 @@ class Reader:
         sys: Path = Path("/sys"),
         model: Callable[[], Awaitable[dict | None]] | None = None,
         busy: Callable[[], bool] = lambda: False,
+        backends=None,
     ) -> None:
         self.proc, self.sys = proc, sys
         self.busy = busy
+        self.backends = backends
         self.model = model  # what the model server holds, or None
         self._cpu: tuple[int, int] | None = None
         self._gpu = None  # NVML's handle for the first GPU, once it's opened; False: there's none
@@ -116,10 +118,13 @@ class Reader:
             out["cpu"] = cpu
         if mem := self.memory():
             out["mem"] = {"used": mem[0], "total": mem[1]}
-        if gpu := self.gpu():
+        local = self.backends is None or self.backends.uses_local
+        if local and (gpu := self.gpu()):
             out["gpu"] = gpu
-        if self.model is not None and (model := await self.model()):
+        if local and self.model is not None and (model := await self.model()):
             out["model"] = model
+        if self.backends is not None and (remote := self.backends.stats()):
+            out["remote"] = remote
         if self.busy():
             out["busy"] = True
         return out

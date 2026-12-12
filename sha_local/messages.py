@@ -25,6 +25,22 @@ def not_done(why: str) -> str:
     return f"This didn't finish: {why}."
 
 
+def remote_failed(provider: str, status: int | None) -> str:
+    known = {
+        None: f"{provider} can't be reached",
+        0: f"no {provider} API key. Add it in Settings → Model",
+        401: f"{provider} refused the API key. Check it in Settings → Model",
+        402: f"the {provider} account has no credit",
+        429: f"{provider} is limiting requests. Try again later",
+    }
+    if status in known:
+        return known[status]
+    return f"{provider} is down" if status >= 500 else f"{provider} refused the request (HTTP {status})"
+
+
+PHOTO_NOT_SHOWN = " [photo not shown]"
+
+
 def load_failed(model: str, back: str) -> str:
     """A model tried from Settings → Model didn't load (SPEC §3.2); the app says the same in its own words."""
     return f"{model} couldn't load on this computer. Back on {back}."

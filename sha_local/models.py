@@ -370,6 +370,8 @@ class ModelChoice:
         self.device = device
         self.cap = cap
         self.busy: Callable[[], bool] = lambda: False
+        self.needed: Callable[[], bool] = lambda: True
+        self.backends = None
         self.want: dict[str, str] = {}
         self.cache_want: int | None = None
         self.data_dir = data_dir
@@ -477,6 +479,8 @@ class ModelChoice:
             out["cache"] = {"value": live, "max": most}
             if self.cache_want is not None:
                 out["cache"]["want"] = self.cache_want
+        if self.backends is not None:
+            out["remote"] = self.backends.listing()
         if self.downloads is not None and (state := self.downloads.status()):
             out["download"] = state
         if self.trying:
@@ -742,6 +746,13 @@ class ModelChoice:
             await self.llm.client.post(
                 f"{before.removesuffix('/v1')}/models/load", json={"model": previous}, timeout=30
             )
+
+    async def follow(self) -> None:
+        if self.needed():
+            await self.start()
+            return
+        async with self.llm.lock:
+            await self._clear(None)
 
     async def start(self) -> None:
         """At start, the household's model is loaded at its context: a model server loads nothing on its own. A

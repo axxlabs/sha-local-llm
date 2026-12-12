@@ -30,8 +30,9 @@ from .approvals import Approvals
 from .config import Config
 from .items import Image
 from .live import call_numbers
-from .llm import ContextOverflow, Model, ModelFailed, ModelUnavailable, Reply
+from .llm import ContextOverflow, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
+from .remote import Backends, RemoteFailed
 from .tools import background, each, scopes
 from .tools.registry import Registry, ToolContext, ToolResult
 
@@ -189,6 +190,7 @@ ITEM = (
 )
 MISSION = "[sha: a mission. Do only this. Reply with its result, under {chars} characters.]\n{mission}"
 LAST_STEP = "[sha: last step. Reply now with what was found.]"
+SCREENSHOT = "browser_take_screenshot"
 NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: nothing is posted
 # A `for_each` whose items ended early, as its parent reads it
 ITEMS_LEFT = "Stopped at item {n} of {of}: {why}. Items {n} to {of} weren't done."
@@ -204,6 +206,9 @@ class OutOfSteps(Exception):
 def why_ended(e: Exception) -> str:
     """Why a run didn't complete (SPEC §3.3.1), as the text it keeps and says: a request, a scheduled run and a
     sub-task alike."""
+    if isinstance(e, RemoteFailed):
+        log.error("run ended: %s", e.why)
+        return e.why
     for kind, why in (
         (ModelFailed, messages.MODEL_FAILED),  # before ModelUnavailable: it is one
         (ModelUnavailable, messages.MODEL_DOWN),
@@ -294,7 +299,7 @@ class _Pausing:
 
 class Agent:
     def __init__(
-        self, config: Config, accounts: Accounts, llm: Model, registry: Registry, out: AgentOut, browser=None
+        self, config: Config, accounts: Accounts, llm: Backends, registry: Registry, out: AgentOut, browser=None
     ) -> None:
         self.config = config
         self.accounts = accounts
@@ -565,11 +570,13 @@ class Agent:
     async def warm(self) -> None:
         """Load the chosen model and read the fixed start of every request (the system prompt and the tool
         definitions) once, so the first message after a start or a model change doesn't wait for it (§3.2)."""
+        if not self.llm.uses_local:
+            return
         tools = self.tool_list()
         msgs = [*context.head(tools, scopes.TOPIC), {"role": "user", "content": "."}]
         try:
-            await self.llm.chat(msgs, tools, max_tokens=1)
-            log.info("model %s ready", self.llm.model)
+            await self.llm.local.chat(msgs, tools, max_tokens=1)
+            log.info("model %s ready", self.llm.local.model)
         except Exception as e:
             log.warning("warming the model failed: %s", e)
 
@@ -713,7 +720,7 @@ class Agent:
                 parts = context.prompt_parts(
                     session.last_prompt, session.last_task_len, self.tool_list(), session.last_tokens
                 )
-                window = await self.llm.context_tokens(self.config.context_tokens)
+                window = await self.llm.of(scopes.TOPIC).context_tokens(self.config.context_tokens)
                 topics.set_prompt(account, topic, parts, window, session.last_cache, self._history(account, topic))
             # The task's last request, still in the prompt cache: the topic's title is asked at its end, so it
             # costs only its own words (SPEC §3.2.36-38, §5.4, §7.4).
@@ -750,7 +757,9 @@ class Agent:
         asked = asked.split("\n\n", 1)[0]  # the message that started the task, not later notes
         request = after_task(prompt, answer, titles.ask(asked))
         try:
-            reply = await self.llm.chat(request, self.tool_list(), max_tokens=500, who=account.address, thinking=False)
+            reply = await self.llm.of(scopes.TOPIC).chat(
+                request, self.tool_list(), max_tokens=500, who=account.address, thinking=False
+            )
         except (ModelUnavailable, ContextOverflow):
             return
         self.cache.add("title", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
@@ -800,6 +809,9 @@ class Agent:
                 return
             photos_sent.extend(photos)
             text = text + " [photo]" * len(photos)
+            if not self.llm.of(scopes.TOPIC).images:
+                message["content"] += messages.PHOTO_NOT_SHOWN * len(photos)
+                return
             message["content"] = with_images(message["content"], photos)
 
         take_photos(first)
@@ -822,7 +834,7 @@ class Agent:
             await self.out.step(account, entry)
 
         tools = self.tool_list()  # as `_spawn` gives it
-        window = await self.llm.context_tokens(self.config.context_tokens)
+        window = await self.llm.of(scopes.TOPIC).context_tokens(self.config.context_tokens)
         if topic:
             await self.announce_cut(account, topic, window)
 
@@ -979,6 +991,8 @@ class Agent:
         has none it could only fail with. `report` only in a wakeup, at the end; no `create_scheduled_topic` in a
         wakeup or under it; no sub-task tools at the depth limit."""
         without = ["create_scheduled_topic"] if wakeup else []
+        if not self.llm.of(side).images:
+            without.append(SCREENSHOT)
         if depth >= scopes.MAX_DEPTH:
             without += [each.NAME, *each.AGENT_TOOLS.values()]
         return self.registry.specs(side, without, [background.REPORT] if report else [])
@@ -994,17 +1008,18 @@ class Agent:
         # The tree's budget, read here, at any depth (SPEC §3.3)
         if tree.budget.left <= 0:
             raise OutOfSteps
-        prompt.window = await self.llm.context_tokens(self.config.context_tokens)
+        llm = self.llm.of(run.ctx.task.side)
+        prompt.window = await llm.context_tokens(self.config.context_tokens)
         try:
             msgs = prompt.messages()
-            reply = await self.llm.chat(msgs, run.tools, who=run.account.address)
+            reply = await llm.chat(msgs, run.tools, who=run.account.address)
         except ContextOverflow as e:
             log.warning("the model server refused the prompt as too long: %s", e)
             prompt.refused(e.prompt_tokens, e.window)
             await self._admit(run, again=True)
             try:
                 msgs = prompt.messages()
-                reply = await self.llm.chat(msgs, run.tools, who=run.account.address)
+                reply = await llm.chat(msgs, run.tools, who=run.account.address)
             except ContextOverflow as again:
                 raise context.TooLong(str(again)) from again
         prompt.counted(reply.prompt_tokens, len(msgs))
@@ -1014,7 +1029,7 @@ class Agent:
         run.calls += 1
         tree.budget.take()
         self.cache.add(kind, reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
-        await run.record(model_record(self.llm.model, reply))
+        await run.record(model_record(llm.model, reply))
         await self._bar(run, reply, msgs)
         return reply, msgs
 
@@ -1057,7 +1072,7 @@ class Agent:
             "steps": self.config.max_model_calls,
             "cuts": main.ctx.task.cuts,
             **({"unnoted": main.ctx.task.unnoted} if main.ctx.task.unnoted else {}),
-            "model": self.llm.model,
+            "model": self.llm.of(run.ctx.task.side).model,
             "history": [list(p) for p in history],
             **({"sub": {"n": run.sub["n"], "of": run.sub["of"]}} if run.sub and reply is not None else {}),
         }
@@ -1071,9 +1086,10 @@ class Agent:
         end of the run's own prompt, which the server has cached: it costs the question and the reply (SPEC §4
         "Notes"). `step`: the new results, as stubs, before the question. Not part of the prompt; the reply is the
         notes, "" for none. A wakeup's reply that is one `report` call is notes too."""
-        request = [*run.prompt.messages(), *(step or []), {"role": "user", "content": question}]
+        request = [*run.prompt.messages(), *map(context.strip, step or []), {"role": "user", "content": question}]
+        llm = self.llm.of(run.ctx.task.side)
         try:
-            reply = await self.llm.chat(
+            reply = await llm.chat(
                 request,
                 run.tools,
                 max_tokens=context.NOTES_TOKENS,
@@ -1084,7 +1100,7 @@ class Agent:
             log.warning("couldn't ask for notes: %s", e)
             return ""
         self.cache.add("notes", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
-        await run.record({**model_record(self.llm.model, reply), "side": "notes"})
+        await run.record({**model_record(llm.model, reply), "side": "notes"})
         # A reply that calls a tool isn't notes (seen with tool_choice "none": the call kept as "sha's notes"), except
         # a wakeup's report (2026-12-08: the one summary of the whole check was discarded)
         calls = reply.tool_calls
@@ -1214,7 +1230,7 @@ class Agent:
                     **({"_skill": skill} if skill else {}),
                 }
             )
-            for image in result.images:
+            for image in result.images if self.llm.of(run.ctx.task.side).images else []:
                 shot = with_images(f"[Image returned by {call.name}]", [image])
                 step.append({"role": "user", "_kind": "image", "content": shot})
         # All of the step's results together (SPEC §4.2): through the one door
@@ -1367,7 +1383,7 @@ class Agent:
         told = said or check.get("shown", "")  # sha's own words about a check name no topic
         if told and topic and prompt and not check.get("skip"):
             parts = context.prompt_parts(prompt, session.last_task_len, self.tool_list(), session.last_tokens)
-            window = await self.llm.context_tokens(self.config.context_tokens)
+            window = await self.llm.of(scopes.TOPIC).context_tokens(self.config.context_tokens)
             topics.set_prompt(account, topic, parts, window, session.last_cache, self._history(account, topic))
             await self._topic(account, topic, told, prompt, asked, waits=False)
         return scopes.result(scopes.ERROR if why else scopes.OK, said, why, record)
