@@ -186,13 +186,12 @@ class CacheStats:
 
 STEP_AIM = 5
 STEP_LINE = "Step {n} of {aim}."
-STEP_OVER = " Reply now: what was found, what is left."
 ITEM = (
     f"[sha: one item of a list. Do only this. Aim to finish in {STEP_AIM} steps. Reply with its result, under "
     "{chars} characters.]\n{instruction}\n\nItem: {item}"
 )
 MISSION = "[sha: a mission. Do only this. Reply with its result, under {chars} characters.]\n{mission}"
-LAST_STEP = "[sha: last step. Reply now with what was found.]"
+LAST_STEP = "[sha: last step. Reply now: what was found or done, what is left.]"
 SCREENSHOT = "browser_take_screenshot"
 NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: nothing is posted
 # A `for_each` whose items ended early, as its parent reads it
@@ -860,7 +859,7 @@ class Agent:
         )
         given: dict = {"root": kind, "topic": topic, "record": kept if kept is not None else [], "photos": photos_sent}
         # One budget for everything under it, at every depth (SPEC §3.3.26-31): its own steps and one full for_each
-        given.update(budget=scopes.Budget(each.tree_calls(self.config.max_model_calls)))
+        given.update(budget=scopes.Budget(self.config.max_model_calls + each.MAX_ITEMS * (STEP_AIM + 1)))
         run = self._spawn(kind, account, prompt, record, **given)
         ctx = run.ctx
         if out is not None:
@@ -1174,8 +1173,8 @@ class Agent:
         )
         step: list[dict] = []
         told = ""
-        if run.parent and run.kind != WAKEUP:
-            told = STEP_LINE.format(n=run.calls + 1, aim=STEP_AIM) + (STEP_OVER if run.calls >= STEP_AIM else "")
+        if run.parent and run.kind != WAKEUP and run.calls < STEP_AIM:
+            told = STEP_LINE.format(n=run.calls + 1, aim=STEP_AIM)
         for call in reply.tool_calls:
             before = len(ctx.task.record)
             if call.name in run.names:
@@ -1279,7 +1278,7 @@ class Agent:
 
     async def _agent(self, parent: Run, side: str, mission: str) -> ToolResult:
         """One mission as the agent of `side` (`_child`), in the parent's turn: an item without the list, with a
-        wakeup's steps and a longer result. Its line in the chat first, its steps' lines under it; `_tools` says how
+        longer result. Its line in the chat first, its steps' lines under it; `_tools` says how
         it ended, on the same line."""
         parent.line = line = f"sub-{secrets.token_hex(6)}"
         above = parent.parent.line if parent.parent else ""
@@ -1289,7 +1288,7 @@ class Agent:
         ask = scopes.brief(MISSION, chars=each.AGENT_CHARS, mission=mission)
         self._sub(parent, {"name": name})
         try:
-            done = await self._child(side, side, parent, sub, ask, self.config.max_model_calls, each.AGENT_CHARS)
+            done = await self._child(side, side, parent, sub, ask, each.AGENT_CHARS)
         except BaseException:
             parent.line = ""
             with contextlib.suppress(Exception):
@@ -1320,9 +1319,7 @@ class Agent:
         sub = {"n": 1, "of": 1, "item": title[:120], "name": WAKEUP}
         self._sub(parent, {"name": WAKEUP})
         try:
-            done = await self._child(
-                WAKEUP, scopes.TOPIC, parent, sub, brief, self.config.max_model_calls, each.AGENT_CHARS, report={}
-            )
+            done = await self._child(WAKEUP, scopes.TOPIC, parent, sub, brief, each.AGENT_CHARS, report={})
         finally:
             self._sub(parent, None)
         await self._bar(parent)  # the bar shows no sub-task running
@@ -1397,24 +1394,25 @@ class Agent:
 
     async def _item(self, parent: Run, sub: dict, item: str, instruction: str, side: str) -> scopes.ChildResult:
         """One item of a list: a sub-task (`_child`) on `side` given the instruction and the item, with an item's
-        step limit (`each.ITEM_STEPS`) and result size (`each.ITEM_CHARS`)."""
+        result size (`each.ITEM_CHARS`)."""
         ask = scopes.brief(ITEM, chars=each.ITEM_CHARS, instruction=instruction, item=item)
         mine = cards.ITEM.set(sub["n"])  # a card it raises says which item's it is (cards.py)
         try:
-            done = await self._child("item", side, parent, sub, ask, each.ITEM_STEPS, each.ITEM_CHARS, item=sub["n"])
+            done = await self._child("item", side, parent, sub, ask, each.ITEM_CHARS, item=sub["n"])
         finally:
             cards.ITEM.reset(mine)
         return done
 
     async def _child(
-        self, kind: str, side: str, parent: Run, sub: dict, ask: str, steps: int, chars: int, **given
+        self, kind: str, side: str, parent: Run, sub: dict, ask: str, chars: int, **given
     ) -> scopes.ChildResult:
         """A sub-task, an item's, an agent's and a wakeup's alike: a run of its own whose prompt is the head with
         its own tools (cached when they're its parent's), then `ask`; none of the topic's turns,
-        nothing of any other sub-task. Its own step limit (`steps`), the last call answering with what it has. Its tools
-        run under the parent's rules and on the parent's page (`scopes.TABLE`: the same approvals, shown addresses,
-        opened sites, "always allow", record and page). Its records carry `sub`, so the full record nests them under the
-        call. Its result (`scopes.ChildResult`): a text over `chars` is cut there."""
+        nothing of any other sub-task. Its step limit: a request's for a wakeup; else `STEP_AIM` steps, then one call
+        that answers with what it has. Its tools run under the parent's rules and on the parent's page (`scopes.TABLE`:
+        the same approvals, shown addresses, opened sites, "always allow", record and page). Its records carry `sub`,
+        so the full record nests them under the call. Its result (`scopes.ChildResult`): a text over `chars` is cut
+        there."""
         wakeup = kind == WAKEUP
         tools = self.tool_list(side, parent.depth + 1, wakeup or parent.wakeup, wakeup)  # as `_spawn` gives it
         head = context.head(tools, side)
@@ -1442,6 +1440,7 @@ class Agent:
             return scopes.result(outcome, text, reason, task.record[before:], report)
 
         asked = False  # a wakeup ends with `report`, asked for once (SPEC §3.5.18)
+        steps = self.config.max_model_calls if wakeup else STEP_AIM + 1
         try:
             for step in range(steps):
                 last = step == steps - 1

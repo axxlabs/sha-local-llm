@@ -38,8 +38,7 @@ from .registry import (
 )
 
 NAME = "for_each"
-MAX_ITEMS = 20  # a call's items: each may take ITEM_STEPS model calls, one after another
-ITEM_STEPS = 8  # model calls one item may take; the last must answer
+MAX_ITEMS = 20  # a call's items, one after another
 ITEM_CHARS = 1_500  # of one item's result: twenty fit in less than two pages
 CUT = " …(cut by sha)"  # ends a longer one
 MAX_ITEM = 500  # characters of one item as given
@@ -47,15 +46,6 @@ AGENT_TOOLS = {WEB: "web", PRIVATE_READ: "private_read", PRIVATE_WRITE: "private
 AGENT_CHARS = 4_000  # of its result: about a thousand tokens
 MAX_MISSION = 10_000
 NESTED = "{name} can't be used this deep in sub-tasks. Do the work here."
-
-
-def tree_calls(own: int) -> int:
-    """The model calls a request or scheduled run has for everything under it (SPEC §3.3.26-31): its own steps
-    and one full `for_each`. Every call at any depth takes one: an agent's too, and a second `for_each` has
-    what the first left."""
-    return own + MAX_ITEMS * ITEM_STEPS
-
-
 MAX_INSTRUCTION = 2_000
 
 
