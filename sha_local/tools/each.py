@@ -99,10 +99,12 @@ async def mission(side: str, args: dict, ctx: ToolContext) -> ToolResult:
     text = str(args.get("mission", "")).strip()[:MAX_MISSION]
     if not text:
         return ToolResult("mission: what to do or find and what to reply.", error=True)
-    items = checked_items(args["items"], ctx) if args.get("items") else None
+    if not args.get("items"):
+        return await ctx.agent(side, text)
+    items = checked_items(args["items"], ctx)
     if isinstance(items, ToolResult):
         return items
-    return await ctx.agent(side, text, items)
+    return await ctx.each(items, text, side)
 
 
 AGENT_WORK = {

@@ -113,7 +113,6 @@ class Model(Protocol):
         who: str | None = None,
         tool_choice: str = "auto",
         thinking: bool = True,
-        schema: dict | None = None,
     ) -> Reply: ...
     def turn(self, who: str) -> contextlib.AbstractAsyncContextManager: ...
     def paused(self, who: str) -> contextlib.AbstractAsyncContextManager: ...
@@ -235,14 +234,11 @@ class LLM:
         who: str | None = None,
         tool_choice: str = "auto",
         thinking: bool = True,
-        schema: dict | None = None,
     ) -> Reply:
         body = {"model": self.served, "messages": messages, "max_tokens": max_tokens}
         if tools:
             body["tools"] = tools
             body["tool_choice"] = tool_choice
-        if schema:
-            body["response_format"] = {"type": "json_schema", "json_schema": {"schema": schema}}
         if not thinking:
             # No thinking, by the sampler: a budget of 0 closes the thinking block at once, and the prompt is
             # rendered as for any other call, so the cached prompt still matches (SPEC §3.2.36). The

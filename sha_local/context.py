@@ -44,16 +44,10 @@ from pathlib import Path
 from . import dates, markers, topics
 from .accounts import Account, turn_time
 from .llm import REPLY_TOKENS
-from .tools.scopes import INSPECTOR, PRIVATE_READ, PRIVATE_WRITE, TOPIC, WEB
+from .tools.scopes import PRIVATE_READ, PRIVATE_WRITE, TOPIC, WEB
 
 PROMPTS = Path(__file__).parent / "prompts"
-PROMPT_FILES = {
-    TOPIC: "system.md",
-    WEB: "web.md",
-    PRIVATE_READ: "private_read.md",
-    PRIVATE_WRITE: "private_write.md",
-    INSPECTOR: "inspector.md",
-}
+PROMPT_FILES = {TOPIC: "system.md", WEB: "web.md", PRIVATE_READ: "private_read.md", PRIVATE_WRITE: "private_write.md"}
 CHARS_PER_TOKEN = 3.2
 IMAGE_TOKENS = 1200
 TURNS_BUDGET = 20_000  # tokens of the topic's turns, at most
