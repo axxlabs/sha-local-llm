@@ -7,8 +7,8 @@ side: topic, web
 
 ## Assistant: the mission
 
-1. Choosing a place: ask web for a list only. Do not check availability.
-2. The user narrows down first. Then check availability.
+1. Choosing a place: one Google search. Ask for names, rating and price as Google shows them. Nothing else.
+2. The user narrows down first. Then details or availability, one place per mission.
 3. Give the goal, not the route. No guessed addresses.
 4. To book: date, time, party size, name, contact. Missing: ask the user.
 
