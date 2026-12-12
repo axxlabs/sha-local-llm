@@ -133,10 +133,10 @@ REJECT_NAME = re.compile(
     re.I,
 )
 COOKIE_NEAR = 40
-WHOLE_PAGE_STEP_MS = 250
-WHOLE_PAGE_GROW_MS = 600
+WHOLE_PAGE_STEP_MS = 25
+WHOLE_PAGE_GROW_MS = 60
 WHOLE_PAGE_SCREENS = 10
-WHOLE_PAGE_BUDGET_MS = 5000
+WHOLE_PAGE_BUDGET_MS = 500
 WHOLE_PAGE = (
     "async (page) => { const { budget, screens, grow, step } = "
     + json.dumps(
