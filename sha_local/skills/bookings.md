@@ -7,19 +7,16 @@ side: topic, web
 
 ## Assistant: the mission
 
-1. Missing date, time, party size, name or contact: ask the user first.
-2. One mission for the whole booking: place, branch or city, date, time, party size, the details to give.
-3. Give the goal, not the route. No guessed addresses, no named site.
-4. Say what else is acceptable: nearest times, another day, or only the exact slot.
-5. Say when to stop: availability only, or booked with the confirmation.
+1. Choosing a place: ask web for a list only. Do not check availability.
+2. The user narrows down first. Then check availability.
+3. Give the goal, not the route. No guessed addresses.
+4. To book: date, time, party size, name, contact. Missing: ask the user.
 
 ## Web agent: the booking
 
-1. Search Google for the place first. Its reserve or find-a-table control is the first route.
-2. No such control, or it fails: the place's own booking page or its booking system.
-3. Confirm the branch.
-4. Check the exact date, time and party size before entering details. Not free: reply the nearest.
-5. Fill in details from the mission. Missing: reply what is missing.
-6. Before booking, match the page's date, time and party size to the mission.
-7. Book only what the mission asked: another time or price, reply it instead.
-8. Reply the confirmation as shown: venue, address, date, time, party, name, reference, cancellation terms. None shown: say so.
+1. Google first: its reserve or find-a-table control.
+2. Else the place's own booking page.
+3. Check branch, date, time and party size before booking. Not free: reply the nearest.
+4. Missing details: reply what is missing.
+5. Book only what the mission asked.
+6. Reply the confirmation as shown, with reference and cancellation terms.
