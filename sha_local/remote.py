@@ -23,6 +23,8 @@ LOCAL = "local"
 CHOICES_FILE = "agent-models.json"
 KEYS_FILE = Path("keys") / "providers.json"
 KEY_CHARS = 200
+K = 1024
+CONTEXT_K = (32, 128)
 MODEL_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 
 
@@ -81,8 +83,13 @@ class Remote:
         self.about = hub.models_of(provider).get(model) or Known(model, 0, False)
         self.images = self.about.images
 
+    @property
+    def window(self) -> int:
+        chosen = self.hub.context_k * K
+        return min(chosen, self.about.window or chosen)
+
     async def context_tokens(self, cap: int) -> int:
-        return min(cap, self.about.window or cap)
+        return self.window
 
     async def chat(
         self,
@@ -131,8 +138,8 @@ class Remote:
 
 
 class Backends:
-    def __init__(self, local: LLM, vault: Vault, data_dir: Path, cap: int) -> None:
-        self.local, self.vault, self.cap = local, vault, cap
+    def __init__(self, local: LLM, vault: Vault, data_dir: Path) -> None:
+        self.local, self.vault = local, vault
         self.choices_path, self.keys_path = data_dir / CHOICES_FILE, data_dir / KEYS_FILE
         self.client = httpx.AsyncClient(timeout=600)
         self.listed: dict[str, dict[str, Known]] = {}
@@ -141,6 +148,8 @@ class Backends:
         self.agents = {
             side: model for side, model in (saved or {}).items() if side in scopes.SIDES and self.valid(model)
         }
+        context = (saved or {}).get("context")
+        self.context_k = context if type(context) is int and self.context_fits(context) else CONTEXT_K[1]
         keys = vault.read_json(self.keys_path, None) if self.keys_path.exists() else None
         self.keys: dict[str, str] = {p: k for p, k in (keys or {}).items() if p in PROVIDERS and isinstance(k, str)}
 
@@ -175,12 +184,30 @@ class Backends:
     def uses_local(self) -> bool:
         return any(self.choice(side) == LOCAL for side in scopes.SIDES)
 
+    @property
+    def context_max(self) -> int:
+        return max((m.window for p in PROVIDERS for m in self.models_of(p).values()), default=0) // K or K
+
+    def context_fits(self, k: int) -> bool:
+        return CONTEXT_K[0] <= k <= self.context_max
+
     def choose(self, side: str, model: str) -> bool:
         if side not in scopes.SIDES or not self.valid(model):
             return False
         self.agents[side] = model
-        self.vault.write_json(self.choices_path, {s: m for s, m in self.agents.items() if m != LOCAL})
+        self._save()
         return True
+
+    def set_context(self, k: object) -> bool:
+        if type(k) is not int or not self.context_fits(k):
+            return False
+        self.context_k = k
+        self._save()
+        return True
+
+    def _save(self) -> None:
+        chosen = {s: m for s, m in self.agents.items() if m != LOCAL}
+        self.vault.write_json(self.choices_path, {**chosen, "context": self.context_k})
 
     async def set_key(self, provider: str, key: str) -> None:
         if key:
@@ -234,7 +261,8 @@ class Backends:
             for p, provider in PROVIDERS.items()
         ]
         agents = [{"id": s, "name": scopes.NAMES[s], "model": self.choice(s)} for s in scopes.SIDES]
-        return {"providers": providers, "agents": agents}
+        context = {"value": self.context_k, "min": CONTEXT_K[0], "max": self.context_max}
+        return {"providers": providers, "agents": agents, "context": context}
 
     def stats(self) -> list[dict]:
         out: dict[str, dict] = {}
@@ -244,11 +272,10 @@ class Backends:
             if chosen not in out:
                 provider, _, model = chosen.partition("/")
                 used = self.usage.get((provider, model), Usage())
-                window = Remote(self, provider, model).about.window
                 out[chosen] = {
                     "provider": PROVIDERS[provider].name,
                     "model": model,
-                    "window": min(self.cap, window or self.cap),
+                    "window": Remote(self, provider, model).window,
                     "agents": [],
                     "in": used.prompt,
                     "cached": used.cached,
