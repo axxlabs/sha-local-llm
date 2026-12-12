@@ -184,9 +184,12 @@ class CacheStats:
         }
 
 
+STEP_AIM = 5
+STEP_LINE = "Step {n} of {aim}."
+STEP_OVER = " Reply now: what was found, what is left."
 ITEM = (
-    "[sha: one item of a list. Do only this. Reply with its result, under {chars} characters.]\n"
-    "{instruction}\n\nItem: {item}"
+    f"[sha: one item of a list. Do only this. Aim to finish in {STEP_AIM} steps. Reply with its result, under "
+    "{chars} characters.]\n{instruction}\n\nItem: {item}"
 )
 MISSION = "[sha: a mission. Do only this. Reply with its result, under {chars} characters.]\n{mission}"
 LAST_STEP = "[sha: last step. Reply now with what was found.]"
@@ -1170,6 +1173,9 @@ class Agent:
             }
         )
         step: list[dict] = []
+        told = ""
+        if run.parent and run.kind != WAKEUP:
+            told = STEP_LINE.format(n=run.calls + 1, aim=STEP_AIM) + (STEP_OVER if run.calls >= STEP_AIM else "")
         for call in reply.tool_calls:
             before = len(ctx.task.record)
             if call.name in run.names:
@@ -1217,6 +1223,7 @@ class Agent:
             # result, and kept when the result is cut (context.cut).
             due = skills.due(ctx.task, call.name)
             skill = "\n\n".join(skills.added(k) for k in due)
+            after = "\n\n".join(filter(None, [skill, told if call is reply.tool_calls[-1] else ""]))
             if not run.quiet:  # shown like a skill the model read (SPEC §7.4.34-36)
                 for k in due:
                     await self.out.act(account, messages.skill_line(k.name), under=under)
@@ -1224,10 +1231,10 @@ class Agent:
                 {
                     "role": "tool",
                     "tool_call_id": call.id,
-                    "content": text + (f"\n\n{skill}" if skill else ""),
+                    "content": text + (f"\n\n{after}" if after else ""),
                     "_kind": result.kind,
                     "_name": call.name,
-                    **({"_skill": skill} if skill else {}),
+                    **({"_after": after} if after else {}),
                 }
             )
             for image in result.images if self.llm.of(run.ctx.task.side).images else []:

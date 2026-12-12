@@ -295,7 +295,7 @@ class Prompt:
     what's already there.
 
     `task` holds the run's messages with the harness's own keys (`_name`: the tool's; `_cut`: a stub stands for it
-    now; `_kind`; `_skill`), stripped when sent."""
+    now; `_kind`; `_after`: a skill and a sub-task's step line added after a result), stripped when sent."""
 
     open: Callable[[list[dict]], list[dict]]  # the opening for this first message (`build`)
     task: list[dict]
@@ -384,9 +384,9 @@ def _units(task: list[dict]) -> list[list[int]]:
 
 
 def _own(m: dict) -> str:
-    """A tool message's result, without the skill added after it."""
+    """A tool message's result, without what was added after it."""
     content = m.get("content") or ""
-    return content[: -len(m["_skill"]) - 2] if m.get("_skill") else content
+    return content[: -len(m["_after"]) - 2] if m.get("_after") else content
 
 
 def _long(m: dict) -> bool:
@@ -403,9 +403,9 @@ def stub(text: str, tokens: int = 0) -> str:
     return RESULT_CUT.format(size=f", {tokens:,} tokens" if tokens else "", start=gist(text))
 
 
-def _with_skill(m: dict, text: str) -> str:
-    """The skill added with a result stays (SPEC §3.5.8-11)."""
-    return text + "\n\n" + m["_skill"] if m.get("_skill") else text
+def _with_after(m: dict, text: str) -> str:
+    """What was added after a result stays: its skill (SPEC §3.5.8-11), a sub-task's step line."""
+    return text + "\n\n" + m["_after"] if m.get("_after") else text
 
 
 def cuttable(task: list[dict]) -> list[list[int]]:
@@ -433,7 +433,7 @@ def _stub(task: list[dict], units: list[list[int]], scale: float = 1.0) -> list[
                 continue
             own = _own(m)
             text = stub(own, math.ceil(len(own) / CHARS_PER_TOKEN * scale))
-            task[i] = {**m, "content": _with_skill(m, text), "_cut": True}
+            task[i] = {**m, "content": _with_after(m, text), "_cut": True}
             names.append(m.get("_name", ""))
     return names
 
@@ -470,7 +470,7 @@ def stubbed(prompt: Prompt, m: dict) -> dict:
         return {"role": "user", "content": SHOT_CUT, "_kind": "image", "_cut": True}
     if not _long(m):
         return m
-    return {**m, "content": _with_skill(m, stub(_own(m), prompt.size([{"content": _own(m)}])))}
+    return {**m, "content": _with_after(m, stub(_own(m), prompt.size([{"content": _own(m)}])))}
 
 
 def _start(prompt: Prompt, m: dict, room: int) -> dict:
@@ -478,8 +478,8 @@ def _start(prompt: Prompt, m: dict, room: int) -> dict:
     line that says where it was cut. Still a whole result to a later cut."""
     own = _own(m)
     tokens = prompt.size([{"content": own}])
-    chars = max(int(room / prompt.scale * CHARS_PER_TOKEN) - len(_with_skill(m, "")) - 60, GIST_CHARS)
-    return {**m, "content": _with_skill(m, own[:chars] + RESULT_CUT_HERE.format(tokens=tokens))}
+    chars = max(int(room / prompt.scale * CHARS_PER_TOKEN) - len(_with_after(m, "")) - 60, GIST_CHARS)
+    return {**m, "content": _with_after(m, own[:chars] + RESULT_CUT_HERE.format(tokens=tokens))}
 
 
 def admit(prompt: Prompt, step: list[dict], reserve: int = 0) -> None:
