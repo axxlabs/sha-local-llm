@@ -18,7 +18,7 @@ import httpx
 log = logging.getLogger("sha.llm")
 
 
-REPLY_TOKENS = 4096  # a reply's tokens, its thinking included: room every prompt leaves in the window (SPEC §4)
+REPLY_TOKENS = 16384  # a reply's tokens, its thinking included: room every prompt leaves in the window (SPEC §4)
 TIMINGS = ("prompt_n", "prompt_ms", "predicted_n", "predicted_ms", "cache_n")
 
 
