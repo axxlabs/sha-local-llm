@@ -13,17 +13,14 @@ a message whose chat can't be read isn't typed at all.
 
 from __future__ import annotations
 
+import json
 import re
 
-# The open chat's name, from the conversation pane's header (`#main header`): its first `span[dir=auto]`, the title
-# WhatsApp Web shows above the messages. Empty when no chat is open. Fixed code: nothing from the model goes in.
+WHATSAPP_TITLE = '#main header [data-testid="conversation-info-header-chat-title"]'
 WHATSAPP = (
-    "async (page) => { const h = page.locator('#main header').first(); "
-    "if (!(await h.count())) return JSON.stringify({ chat: '' }); "
-    "const s = h.locator('span[dir=\"auto\"]').first(); "
-    "const t = (await s.count()) ? await s.innerText({ timeout: 2000 }) "
-    ": (await h.innerText({ timeout: 2000 })).split('\\n')[0]; "
-    "return JSON.stringify({ chat: t || '' }); }"
+    "async (page) => { "
+    f"const t = page.locator({json.dumps(WHATSAPP_TITLE)}).first(); "
+    "return JSON.stringify({ chat: (await t.count()) ? await t.innerText({ timeout: 2000 }) : '' }); }"
 )
 
 # Sites that are chats as a whole (their registrable domain), with the code that reads which chat is open.

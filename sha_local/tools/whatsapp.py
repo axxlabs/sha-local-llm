@@ -2,12 +2,11 @@
 # Copyright (C) 2026 Axxlabs Limited
 """WhatsApp Web, read and sent by fixed code in the person's own browser (SPEC §3.4.59-63).
 
-The model names a chat; this code opens WhatsApp Web if it isn't open, finds the chat in the chat list (scrolled a
-screen at a time, never typed into the search box: on a chat site everything typed is the person's, SPEC §5.2
-rule 2), clicks it with the mouse brought there first, and waits for the chat's header and message box to name it.
-Reading gives the latest messages; sending is a card like any message typed on a site, then the text pasted in one
-piece and the Send button clicked (tools/chat_send.py); nothing looks for the message after. Seen 2026-11-29:
-opening one chat through the page took a request's 40 steps.
+The model names a chat; this code opens WhatsApp Web if it isn't open, types the name into WhatsApp Web's search
+box, clicks the one chat or contact result titled exactly that name, empties the box, and waits for the chat's
+header title and message box to name it. Reading gives the latest messages; sending is a card like any message typed
+on a site, then the text pasted in one piece and the Send button clicked (tools/chat_send.py); nothing looks for the
+message after.
 
 The code runs through `browser_run_code_unsafe`, a tool the model can't call. Only validated values go into it:
 the chat's name and the text as JSON string literals, numbers made here. Its results echo the code, so they're
@@ -18,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import re
 
 from .. import messages
@@ -25,7 +25,7 @@ from ..approvals import Field
 from ..policy import chats
 from ..policy.gate import Action, explain
 from ..policy.urls import host_of
-from . import chat_send, guard
+from . import chat_send, guard, human
 from .browser_page import code_result, page_url, place
 from .registry import PRIVATE_READ, PRIVATE_WRITE, Outside, Tool, ToolContext, ToolResult, bounded, params, string
 
@@ -34,17 +34,24 @@ log = logging.getLogger("sha.whatsapp")
 SITE = "whatsapp.com"
 SOURCE = "a WhatsApp contact"
 HOME = "https://web.whatsapp.com/"
-MAX_SCREENS = 15  # of the chat list, looking for a chat
 READ_SCREENS = 10  # of a chat, scrolling up for older messages
 DEFAULT_COUNT, MAX_COUNT = 20, 50
 MAX_TEXT = 4000
 OPEN_WAIT_MS = 500  # for a clicked chat to name itself (SPEC §3.4.121)
 OPEN_POLL_MS = 80
+SEARCH_WAIT_MS = 3000
+SEARCH_QUIET_MS = 600
 TIMEOUT = 120  # seconds for one piece of harness code
 
 NOT_LINKED = "WhatsApp Web isn't linked in this browser."
 NOT_LOADED = "WhatsApp Web didn't load its chats in 45 seconds. Try again."
 FAILED = "WhatsApp Web didn't do what was expected ({what})."
+NOT_CONFIRMED = "Tool failed: clicked “{title}” but {seen}, so the chat isn't confirmed. Calling again won't help."
+SEEN = {
+    "unread": "WhatsApp showed no chat name",
+    "disagree": "the chat's header and message box name different chats",
+    "other": "WhatsApp shows “{shown}”",
+}
 
 
 def _literal(value: str) -> str:
@@ -66,7 +73,7 @@ LOAD = (
     "return JSON.stringify({ state: 'loading' }); }"
 )
 
-# Mouse to a point in steps, as a fast person moves it (tools/human.py does the same for elements, SPEC §3.4.123).
+# Mouse to a point in steps, as a fast person moves it (tools/human.py does the same for elements).
 _MOVE = (
     "const move = async (x, y) => { "
     "await page.mouse.move(x + (Math.random() - 0.5) * 30, y + (Math.random() - 0.5) * 12, "
@@ -77,64 +84,53 @@ _MOVE = (
 )
 
 
-def find_code(chat: str, screens: int = MAX_SCREENS) -> str:
-    """Find the chat named in the chat list and click it: the list from its top, a screen at a time. Returns the
-    title clicked, or the titles seen that contain the name's words."""
+SEARCH_BOX = '#side input[type="text"]'
+RESULTS = '#pane-side [role="row"]:has([data-testid="cell-frame-container"])'
+RESULT_TITLE = '[data-testid="cell-frame-title"] span[title]'
+
+
+def find_code(chat: str, rng: random.Random | None = None) -> str:
+    rng = rng or random.Random()
     return (
         "async (page) => { "
         f"const want = JSON.parse({_literal(chat)}); "
         "const norm = (t) => (t || '').normalize('NFC').replace(/\\s+/g, ' ').trim().toLowerCase(); "
-        "const w = norm(want), words = w.split(' ').filter(Boolean); "
-        "const pane = page.locator('#pane-side'); "
-        "if (!(await pane.count())) return JSON.stringify({ error: 'no chat list' }); "
-        + _MOVE
-        + "const box = await pane.boundingBox(); if (!box) return JSON.stringify({ error: 'no chat list' }); "
-        "await move(box.x + box.width / 2, box.y + box.height / 2); "
-        # A wheel turn scrolls after it returns: wait until the list has moved and stopped (SPEC §3.4.122)
-        "const settled = async (before) => { let last = before; "
-        "for (const until = Date.now() + 600; Date.now() < until; ) { await page.waitForTimeout(40); "
-        "const t = await pane.evaluate((el) => el.scrollTop); if (t !== before && t === last) return t; "
-        "last = t; } return last; }; "
-        "await pane.evaluate((el) => { el.scrollTop = 0; }); "
-        "await page.waitForTimeout(60 + Math.floor(Math.random() * 80)); "
-        "const near = new Set(); "
-        f"for (let i = 0; i < {int(screens)}; i++) {{ "
-        "const rows = await pane.evaluate((el) => { const list = el.getBoundingClientRect(); "
-        "const top = Math.max(list.top, 0), bottom = Math.min(list.bottom, innerHeight); "
-        'return Array.from(el.querySelectorAll(\'[role="row"], [role="listitem"]\')).map((r) => { '
-        "const s = r.querySelector('span[title]'); const b = r.getBoundingClientRect(); "
-        "return { title: s ? s.getAttribute('title') : (r.innerText || '').split('\\n')[0], "
-        "x: b.x + b.width / 3, y: b.y + b.height / 2, away: b.y + b.height / 2 - (top + bottom) / 2, "
-        "seen: b.top >= top && b.bottom <= bottom }; }); }); "
-        "const hits = rows.filter((r) => r.title && norm(r.title) === w); "
-        "rows.forEach((r) => { if (r.title && words.every((x) => norm(r.title).includes(x))) near.add(r.title); }); "
-        "if (hits.length > 1) return JSON.stringify({ several: hits.map((r) => r.title) }); "
-        "const hit = hits[0]; "
-        "if (hit && hit.seen) { await move(hit.x, hit.y); await page.mouse.click(hit.x, hit.y); "
-        "return JSON.stringify({ title: hit.title }); } "
-        "const before = await pane.evaluate((el) => el.scrollTop); "
-        "await page.mouse.wheel(0, Math.floor(hit ? hit.away : box.height * (0.7 + Math.random() * 0.2))); "
-        "if ((await settled(before)) === before) break; "
-        "await page.waitForTimeout(60 + Math.floor(Math.random() * 100)); } "
-        "await pane.evaluate((el) => { el.scrollTop = 0; }); "
-        "return JSON.stringify({ near: Array.from(near).slice(0, 10) }); }"
+        f"const box = page.locator({json.dumps(SEARCH_BOX)}); "
+        "if (!(await box.count())) return JSON.stringify({ error: 'no search box' }); "
+        "const look = () => page.evaluate(([res, sel]) => JSON.stringify(["
+        "document.querySelectorAll('#pane-side h2').length, Array.from(document.querySelectorAll(res), (r) => { "
+        "const s = r.querySelector(sel); return s ? s.getAttribute('title') : ''; })]), "
+        f"{json.dumps([RESULTS, RESULT_TITLE])}); "
+        f"try {{ {{ const el = box; {human.move_to_element(rng)}}} "
+        "await box.focus(); await box.fill(''); const before = await look(); "
+        + human.keys_code(chat)
+        + "let last = before, since = Date.now(), settled = false; "
+        f"for (const until = Date.now() + {SEARCH_WAIT_MS}; Date.now() < until && !settled; ) {{ "
+        "await page.waitForTimeout(100); const now = await look(); "
+        "if (now !== last) { last = now; since = Date.now(); } "
+        f"settled = last !== before && Date.now() - since >= {SEARCH_QUIET_MS}; }} "
+        "if (!settled) return JSON.stringify({ error: 'its search results didn\\'t settle' }); "
+        "const titles = JSON.parse(last)[1]; "
+        "const hits = titles.flatMap((t, i) => (norm(t) === norm(want) ? [i] : [])); "
+        "if (hits.length !== 1) return JSON.stringify({ titles, hits: hits.length }); "
+        f"{{ const el = page.locator({json.dumps(RESULTS)}).nth(hits[0]); {human.move_to_element(rng)}"
+        "await el.click({ timeout: 5000 }); } "
+        "return JSON.stringify({ title: titles[hits[0]] }); "
+        "} finally { await box.fill('').catch(() => {}); } }"
     )
 
 
 def opened_code(chat: str, wait_ms: int = OPEN_WAIT_MS) -> str:
-    """The open chat's names: its header's and its message box's label ("Type a message to Sam"), read again until
-    either names the chat wanted, for `wait_ms` at most."""
     return (
         "async (page) => { "
         f"const want = JSON.parse({_literal(chat)}); "
         "const norm = (t) => (t || '').normalize('NFC').replace(/\\s+/g, ' ').trim().toLowerCase(); "
-        "const read = () => page.evaluate(() => { const h = document.querySelector('#main header'); "
-        "let header = ''; if (h) { const s = Array.from(h.querySelectorAll('span[dir=\"auto\"], span[title]'))"
-        ".map((x) => (x.innerText || x.getAttribute('title') || '').trim()).find(Boolean); "
-        "header = s || (h.innerText || '').trim().split('\\n')[0]; } "
+        "const read = () => page.evaluate((title) => { const h = document.querySelector('#main header'); "
+        "const t = document.querySelector(title); "
         "const b = document.querySelector('#main footer div[contenteditable=\"true\"]'); "
-        "const box = b ? (b.getAttribute('aria-label') || b.getAttribute('aria-placeholder') || "
-        "b.getAttribute('title') || '') : ''; return { header, box }; }); "
+        "const from = b ? ['aria-label', 'aria-placeholder', 'title'].find((a) => b.getAttribute(a)) || '' : ''; "
+        "return { main: !!h, titled: !!t, header: t ? t.innerText : '', all: h ? h.innerText : '', input: !!b, from, "
+        f"box: from ? b.getAttribute(from) : '' }}; }}, {json.dumps(chats.WHATSAPP_TITLE)}); "
         "const named = (n) => { const m = n.box.match(/^\\s*type a message to (.+?)\\s*$/i); "
         "return norm(n.header) === norm(want) || (m && norm(m[1]) === norm(want)); }; "
         f"const until = Date.now() + {int(wait_ms)}; let n = await read(); "
@@ -230,25 +226,34 @@ async def _run(session, code: str):
     return code_result(await session.call("browser_run_code_unsafe", {"code": code}, timeout=TIMEOUT))
 
 
-async def opened(session, chat: str, wait_ms: int = OPEN_WAIT_MS) -> str:
-    """The open chat's name: its header and its message box's label, which must agree when both read
-    (policy/chats.py), waited for until they name the chat wanted. "" if neither reads, or they disagree."""
-    try:
-        n = json.loads(await _run(session, opened_code(chat, wait_ms)))
-        return chats.resolve(SITE, str(n.get("header") or ""), [str(n.get("box") or "")])
-    except Exception:
-        log.warning("couldn't read the open chat")
-        return ""
+async def opened(session, chat: str, wait_ms: int = OPEN_WAIT_MS) -> tuple[str, str, str]:
+    n = json.loads(await _run(session, opened_code(chat, wait_ms)))
+    header = chats.clean(n.get("header"))
+    box = chats.named_by_box(SITE, [str(n.get("box") or "")])
+    want = _norm(chat)
+    facts = (
+        f"header: in page {bool(n.get('main'))}, title element {bool(n.get('titled'))}, length {len(header)}; "
+        f"box: in page {bool(n.get('input'))}, label from {n.get('from') or 'none'}, "
+        f"label form matched {bool(box)}, length {len(box)}; header=box {_norm(header) == _norm(box)}, "
+        f"header=wanted {_norm(header) == want}, box=wanted {_norm(box) == want}, "
+        f"wanted in header text {want in _norm(str(n.get('all') or ''))}"
+    )
+    if not header and not box:
+        return "unread", "", facts
+    if header and box and _norm(header) != _norm(box):
+        return "disagree", "", facts
+    shown = header or box
+    return ("ok" if _norm(shown) == want else "other"), shown, facts
 
 
 async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str] | ToolResult:
-    """WhatsApp Web open, the chat named found and clicked, its header checked: (session, the chat's name)."""
+    """WhatsApp Web open, the chat named found by search and clicked, its name checked: (session, the chat's name)."""
     session = ctx.browser  # this account's own context (SPEC §3.4)
     if session is None:
         return ToolResult("The browser isn't available right now.", error=True)
     name = chats.clean(chat)
     if not name:
-        return ToolResult("Give the chat's name as WhatsApp shows it, e.g. 'Sam Smith'.", error=True)
+        return ToolResult("Give the chat's name as WhatsApp shows it.", error=True)
     try:
         if place(await page_url(session))[0] != SITE:  # the page's address (SPEC 5.2.50-52)
             _, _, refused = await guard.open_address(ctx, HOME, tool)  # a home page (SPEC §5.2.24-32)
@@ -267,33 +272,26 @@ async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str
             return ToolResult(NOT_LINKED, error=True)
         if state != "chats":
             return ToolResult(NOT_LOADED, error=True)
-        if _norm(now := await opened(session, name, 0)) == _norm(name):  # already open
+        outcome, now, _ = await opened(session, name, 0)
+        if outcome == "ok":
             return session, now
         found = json.loads(await _run(session, find_code(name)))
+        if found.get("error"):
+            return ToolResult(FAILED.format(what=found["error"]), error=True)
+        if not found.get("title"):
+            titles = ", ".join(f"“{t}”" for t in dict.fromkeys(chats.clean(t) for t in found.get("titles") or []) if t)
+            if found.get("hits"):
+                return ToolResult(f"{found['hits']} chats are called “{name}”: ask the user which one.", error=True)
+            seen = f"Search results: {titles}." if titles else "Search found no chats."
+            return ToolResult(f"No chat called “{name}”. {seen}", error=True)
+        outcome, now, facts = await opened(session, name)
     except Exception as e:
         log.warning("whatsapp: %s", type(e).__name__)
         return ToolResult(FAILED.format(what="its page didn't answer"), error=True)
-    if found.get("error"):
-        return ToolResult(FAILED.format(what=found["error"]), error=True)
-    if found.get("several"):
-        names = ", ".join(f"“{chats.clean(n)}”" for n in found["several"])
-        return ToolResult(f"Several chats are called that ({names}). Ask the user which one.", error=True)
-    if not found.get("title"):
-        near = [chats.clean(n) for n in found.get("near") or [] if chats.clean(n)]
-        seen = "Chats whose names contain those words: " + ", ".join(f"“{n}”" for n in near) + ". " if near else ""
-        return ToolResult(
-            f"No chat called “{name}” in the chat list. {seen}Call again with the exact name, or ask the user.",
-            error=True,
-        )
-    now = await opened(session, found["title"])
-    if _norm(now) != _norm(found["title"]):
-        return ToolResult(
-            FAILED.format(
-                what=f"half a second after the click the chat shown is “{now or 'none'}”, not "
-                f"“{chats.clean(found['title'])}”"
-            ),
-            error=True,
-        )
+    if outcome != "ok":
+        log.warning("whatsapp open-check %s: %s", outcome, facts)
+        seen = SEEN[outcome].format(shown=now)
+        return ToolResult(NOT_CONFIRMED.format(title=chats.clean(found["title"]), seen=seen), error=True)
     return session, now
 
 
@@ -536,12 +534,12 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
 TOOLS = {
     PRIVATE_READ: Tool(
         "whatsapp_read",
-        "Read a WhatsApp chat of the user's (WhatsApp Web in their browser): opens the chat by its name and gives its "
-        "latest messages, oldest first, with date, time and sender (the user's own as The user), and the message a "
-        "reply quotes. Media aren't opened.",
+        "Read a WhatsApp chat of the user's (WhatsApp Web in their browser): opens the chat by its exact name and "
+        "gives its latest messages, oldest first, with date, time and sender (the user's own as The user), and the "
+        "message a reply quotes. Media aren't opened.",
         params(
             ["chat"],
-            chat=string("The chat's name as WhatsApp shows it, e.g. 'Natalia Lavratti' or a group's name"),
+            chat=string("The chat's exact name as WhatsApp shows it, a person's or a group's"),
             count={
                 "type": "integer",
                 "description": f"Latest messages, 1-{MAX_COUNT}; {DEFAULT_COUNT} if not given",
@@ -552,10 +550,10 @@ TOOLS = {
     PRIVATE_WRITE: Tool(
         "whatsapp_send",
         "Send a WhatsApp message to one chat of the user's, in their name: the user approves it on a card first. "
-        "Opens the chat by its name, types the message and sends it.",
+        "Opens the chat by its exact name, types the message and sends it.",
         params(
             ["chat", "text"],
-            chat=string("The chat's name as WhatsApp shows it"),
+            chat=string("The chat's exact name as WhatsApp shows it"),
             text=string("The message, plain text; new lines are kept"),
         ),
         whatsapp_send,
