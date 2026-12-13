@@ -151,30 +151,17 @@ def address(account) -> str:
     return found[0] if found else ""
 
 
-def pick(account, mailbox: str = "", scope: str | None = None) -> dict | None:
-    """The connection for an address the model or the person named (exact, or a single partial match), or the
-    first one when none was named; with `scope`, among those granted it."""
-    conns = connections(account, scope)
-    wanted = mailbox.strip().lower()
-    if not wanted:
-        return conns[0] if conns else None
-    for match in (
-        [c for c in conns if c["email"].lower() == wanted],
-        [c for c in conns if wanted in c["email"].lower()],
-    ):
-        if len(match) == 1:
-            return match[0]
-    return None
+def pick(account, address: str, scope: str | None = None) -> dict | None:
+    """The connection with exactly this address; with `scope`, among those granted it."""
+    wanted = address.strip().lower()
+    return next((c for c in connections(account, scope) if c["email"].lower() == wanted), None)
 
 
 def _http() -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=TRANSPORT, timeout=20)
 
 
-async def access_token(ctx: ToolContext, conn: dict | None = None) -> str:
-    conn = conn or pick(ctx.account)
-    if not conn:
-        raise NotConnected
+async def access_token(ctx: ToolContext, conn: dict) -> str:
     key = (ctx.account.id, conn["email"].lower())
     cached = _tokens.get(key)
     if cached and cached[1] > time.time() + 60:
@@ -223,12 +210,8 @@ async def disconnect(account, email: str = "") -> bool:
     return revoked
 
 
-async def request(ctx, method: str, url: str, conn: dict | None = None, scope: str | None = None, **kw):
-    """A request to a Google API as the running account (its first connection granted `scope`, by default). Raises
-    NotConnected."""
-    conn = conn or pick(ctx.account, scope=scope)
-    if conn is None:
-        raise NotConnected
+async def request(ctx, method: str, url: str, conn: dict, **kw):
+    """A request to a Google API through one connection of the running account. Raises NotConnected."""
     token = await access_token(ctx, conn)
     async with _http() as http:
         headers = {**kw.pop("headers", {}), "Authorization": f"Bearer {token}"}

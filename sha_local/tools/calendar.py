@@ -38,15 +38,15 @@ class NoCalendar(Exception):
     pass
 
 
-async def api(ctx: ToolContext, method: str, path: str, conn: dict | None = None, **kw) -> dict:
-    r = await google.request(ctx, method, API + path, conn, scope=google.EVENTS, **kw)
+async def api(ctx: ToolContext, method: str, path: str, conn: dict, **kw) -> dict:
+    r = await google.request(ctx, method, API + path, conn, **kw)
     if r.status_code == 403 and "insufficient" in r.text.lower():
         raise NoCalendar
     r.raise_for_status()
     return r.json() if r.content else {}
 
 
-async def call(ctx: ToolContext, method: str, path: str, conn: dict | None = None, **kw) -> dict | ToolResult:
+async def call(ctx: ToolContext, method: str, path: str, conn: dict, **kw) -> dict | ToolResult:
     """The API call, or the result that explains why it couldn't be made."""
     try:
         return await api(ctx, method, path, conn, **kw)

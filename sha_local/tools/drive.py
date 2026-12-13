@@ -89,8 +89,8 @@ def _api_name(url: str) -> str:
     return "Google Drive API"
 
 
-async def api(ctx: ToolContext, method: str, url: str, conn: dict | None, **kw) -> httpx.Response:
-    r = await google.request(ctx, method, url, conn, scope=google.DRIVE, **kw)
+async def api(ctx: ToolContext, method: str, url: str, conn: dict, **kw) -> httpx.Response:
+    r = await google.request(ctx, method, url, conn, **kw)
     if r.status_code == 403:
         text = r.text.lower()
         if "insufficient" in text:
@@ -101,7 +101,7 @@ async def api(ctx: ToolContext, method: str, url: str, conn: dict | None, **kw) 
     return r
 
 
-async def call(ctx: ToolContext, method: str, url: str, conn: dict | None, **kw) -> httpx.Response | ToolResult:
+async def call(ctx: ToolContext, method: str, url: str, conn: dict, **kw) -> httpx.Response | ToolResult:
     """The API call, or the result that explains why it couldn't be made."""
     try:
         return await api(ctx, method, url, conn, **kw)
@@ -117,7 +117,7 @@ async def call(ctx: ToolContext, method: str, url: str, conn: dict | None, **kw)
         return ToolResult(f"Google Drive answered HTTP {e.response.status_code}.", error=True)
 
 
-async def json_of(ctx: ToolContext, method: str, url: str, conn: dict | None, **kw) -> dict | ToolResult:
+async def json_of(ctx: ToolContext, method: str, url: str, conn: dict, **kw) -> dict | ToolResult:
     r = await call(ctx, method, url, conn, **kw)
     if isinstance(r, ToolResult):
         return r
