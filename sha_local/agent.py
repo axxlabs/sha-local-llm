@@ -1001,7 +1001,7 @@ class Agent:
 
     # ---- the steps every run shares (SPEC §3.3, §4)
 
-    async def _model(self, run: Run) -> tuple[Reply, list[dict]]:
+    async def _model(self, run: Run, tool_choice: str = "auto") -> tuple[Reply, list[dict]]:
         """One model call of a run, and the request it was given. The prompt fits by `_admit`; a prompt the server
         refuses as too long (its estimate was low, the window smaller than thought) has its counts corrected, its
         latest step admitted again by them, and is sent one more time; refused again, `context.TooLong`. Never
@@ -1014,14 +1014,14 @@ class Agent:
         prompt.window = await llm.context_tokens(self.config.context_tokens)
         try:
             msgs = prompt.messages()
-            reply = await llm.chat(msgs, run.tools, who=run.account.address)
+            reply = await llm.chat(msgs, run.tools, who=run.account.address, tool_choice=tool_choice)
         except ContextOverflow as e:
             log.warning("the model server refused the prompt as too long: %s", e)
             prompt.refused(e.prompt_tokens, e.window)
             await self._admit(run, again=True)
             try:
                 msgs = prompt.messages()
-                reply = await llm.chat(msgs, run.tools, who=run.account.address)
+                reply = await llm.chat(msgs, run.tools, who=run.account.address, tool_choice=tool_choice)
             except ContextOverflow as again:
                 raise context.TooLong(str(again)) from again
         prompt.counted(reply.prompt_tokens, len(msgs))
@@ -1446,10 +1446,10 @@ class Agent:
                 last = step == steps - 1
                 if last:  # no more tool calls: it answers with what it has (a wakeup: its report)
                     prompt.add({"role": "user", "content": background.LAST_REPORT if wakeup else LAST_STEP})
-                reply, _ = await self._model(run)
+                reply, _ = await self._model(run, "auto" if wakeup or not last else "none")
                 reports = reply.tool_calls and all(c.name == background.REPORT for c in reply.tool_calls)
-                if last and reply.calls and not (wakeup and reports and not reply.unparsed_call):
-                    # it still calls a tool: no answer (seen with "none": the call as text)
+                refused = reply.calls and not (reports and not reply.unparsed_call) if wakeup else reply.tool_calls
+                if last and refused:
                     return done(scopes.ERROR, reason=messages.STEP_LIMIT)
                 if not reply.tool_calls and wakeup:  # words are no report
                     if asked or last:
