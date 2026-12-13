@@ -135,8 +135,8 @@ AGENTS = (WEB, PRIVATE_READ, PRIVATE_WRITE)
 PRIVATE = (PRIVATE_READ, PRIVATE_WRITE)
 APART = ()
 NAMES = {TOPIC: "Assistant", WEB: "Web agent", PRIVATE_READ: "Private reader", PRIVATE_WRITE: "Private writer"}
-# Sub-tasks (tools/each.py): an item of a list, an agent (its kind is its side), a scheduled run's wakeup
-CHILDREN = ("item", *AGENTS, "wakeup")
+# Sub-tasks (tools/each.py): an item of a list, an agent (its kind is its tool's name), a scheduled run's wakeup
+CHILDREN = ("item", *AGENTS, "delegate", "wakeup")
 KINDS = ("request", "scheduled", *CHILDREN)
 
 

@@ -42,7 +42,6 @@ MIN_EVERY = 5  # minutes
 MAX_EVERY = 7 * 24 * 60
 MAX_AHEAD = 366 * 86400
 MAX_TITLE = 120
-MAX_PROMPT = 2000
 IDLE_AFTER = 5 * 60  # seconds without input from anyone before a wakeup runs
 CHECK_EVERY = 30.0
 NOW_EVERY = 1.0  # while a Run now waits for the model: it starts as soon as the model is free
@@ -50,7 +49,6 @@ MAX_AT = 6
 REPEATS = ("once", "daily", "weekly", "monthly")
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 SPAN = {"once": 1440, "daily": 1440, "weekly": 7 * 1440, "monthly": 30 * 1440}  # minutes, for "later than planned"
-MAX_DONE_WHEN = 300
 NEVER = "never"
 REPORT = "report"
 DONE = ("yes", "no", "cannot")
@@ -166,12 +164,12 @@ def describe(n: int, s: dict, tz: ZoneInfo) -> str:
 # ---- validation
 
 
-def _clean(value, limit: int) -> str:
-    return " ".join(str(value or "").split())[:limit]
+def _clean(value) -> str:
+    return " ".join(str(value or "").split())
 
 
 def _prompt(value) -> str:
-    return "\n".join(" ".join(line.split()) for line in str(value or "").strip().splitlines())[:MAX_PROMPT]
+    return "\n".join(" ".join(line.split()) for line in str(value or "").strip().splitlines())
 
 
 def _every(value) -> tuple[int | None, str]:
@@ -326,15 +324,17 @@ def parse_checks(text: str, tz: ZoneInfo, now: float) -> tuple[dict | None, str]
 
 def _done_when(value) -> str:
     """What ends it, or NEVER; "" when not given."""
-    text = _clean(value, MAX_DONE_WHEN)
+    text = _clean(value)
     return NEVER if text.lower().rstrip(".") == NEVER else text
 
 
 def _validate(title, prompt, when, done_when):
     """`when`: the schedule, or why it isn't one."""
-    title, prompt = _clean(title, MAX_TITLE), _prompt(prompt)
+    title, prompt = _clean(title), _prompt(prompt)
     if not title:
         return None, "give a short title: what you're waiting for"
+    if len(title) > MAX_TITLE:
+        return None, f"waiting_for over {MAX_TITLE} characters"
     if not prompt:
         return None, "give `prompt`: how each wakeup checks, what to look at and how"
     ends = _done_when(done_when)
@@ -700,9 +700,11 @@ def edit(account: Account, n: int, changes: dict) -> str:
         return "it doesn't check on its own"
     new, now = dict(s), time.time()
     if "title" in changes:
-        new["title"] = _clean(changes["title"], MAX_TITLE)
+        new["title"] = _clean(changes["title"])
         if not new["title"]:
             return "what it waits for can't be empty"
+        if len(new["title"]) > MAX_TITLE:
+            return f"what it waits for is over {MAX_TITLE} characters"
     if "prompt" in changes:
         new["prompt"] = _prompt(changes["prompt"])
         if not new["prompt"]:

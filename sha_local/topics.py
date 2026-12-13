@@ -199,11 +199,6 @@ def scheduled(entry: dict) -> bool:
     return bool(s) and not s.get("paused")
 
 
-def active(account) -> list[dict]:
-    """The topics that go on without the person in them: scheduled, or waiting on them."""
-    return [e for e in all_topics(account) if scheduled(e) or e.get("state") == "waiting"]
-
-
 def for_app(entry: dict) -> dict:
     """A topic as the app's `topic` item carries it (SPEC §6.5): its state and, if scheduled, when it wakes."""
     out = {

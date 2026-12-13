@@ -204,16 +204,16 @@ class OutOfSteps(Exception):
     """The tree's model calls are spent (SPEC §3.3.26-31)."""
 
 
-def why_ended(e: Exception) -> str:
+def why_ended(e: Exception, sub: bool = False) -> str:
     """Why a run didn't complete (SPEC §3.3.1), as the text it keeps and says: a request, a scheduled run and a
-    sub-task alike."""
+    sub-task alike, but a full sub-task's context isn't its topic's."""
     if isinstance(e, RemoteFailed):
         log.error("run ended: %s", e.why)
         return e.why
     for kind, why in (
         (ModelFailed, messages.MODEL_FAILED),  # before ModelUnavailable: it is one
         (ModelUnavailable, messages.MODEL_DOWN),
-        (context.TooLong, messages.TOO_LONG),  # the window, not the model
+        (context.TooLong, messages.SUB_TOO_LONG if sub else messages.TOO_LONG),  # the window, not the model
         (OutOfSteps, messages.TREE_LIMIT),
     ):
         if isinstance(e, kind):
@@ -681,7 +681,6 @@ class Agent:
                 answer = messages.not_done(why)
             if runs:
                 context.settle(runs[0].prompt.log, answer)
-                context.expire(account, topic)
             state = runs[0].ctx.task if runs else None
             how = scopes.ERROR if why else scopes.OK
             if not answer.strip() and not wake:
@@ -913,9 +912,9 @@ class Agent:
                 """Each item a sub-task on `side`, one after another, then one result for all."""
                 return await self._each(run, given, instruction, side)
 
-            async def one(side: str, mission: str) -> ToolResult:
-                """The agent of `side`, then its result."""
-                return await self._agent(run, side, mission)
+            async def one(name: str, side: str, mission: str) -> ToolResult:
+                """The agent `name` on `side`, then its result."""
+                return await self._agent(run, name, side, mission)
 
             ctx.each, ctx.agent = items, one
         return run
@@ -953,7 +952,7 @@ class Agent:
         if not self.llm.of(side).images:
             without.append(SCREENSHOT)
         if depth >= scopes.MAX_DEPTH:
-            without += [each.NAME, *each.AGENT_TOOLS.values()]
+            without += each.SUB_TASK_TOOLS
         return self.registry.specs(side, without, [background.REPORT] if report else [])
 
     # ---- the steps every run shares (SPEC §3.3, §4)
@@ -1134,23 +1133,22 @@ class Agent:
         await self._bar(parent)  # its items are done: the bar shows no item running
         return ToolResult("\n\n".join(out), error=failed == len(items))
 
-    async def _agent(self, parent: Run, side: str, mission: str) -> ToolResult:
-        """One mission as the agent of `side` (`_child`), in the parent's turn: an item without the list, with a
-        longer result. Its line in the chat first, its steps' lines under it; `_tools` says how
-        it ended, on the same line."""
+    async def _agent(self, parent: Run, name: str, side: str, mission: str) -> ToolResult:
+        """One mission as the agent `name` on `side` (`_child`), in the parent's turn: an item without the list, with
+        a longer result; a `delegate` is one on the parent's own side. Its line in the chat first, its steps' lines
+        under it; `_tools` says how it ended, on the same line."""
         parent.line = line = f"sub-{secrets.token_hex(6)}"
         above = parent.parent.line if parent.parent else ""
-        await self.out.act(parent.account, messages.agent_start(side, mission), line=line, under=above)
-        name = each.AGENT_TOOLS[side]
+        await self.out.act(parent.account, messages.agent_start(name, mission), line=line, under=above)
         sub = {"n": 1, "of": 1, "item": mission[:120], "name": name}
         ask = scopes.brief(MISSION, chars=each.AGENT_CHARS, mission=mission)
         self._sub(parent, {"name": name})
         try:
-            done = await self._child(side, side, parent, sub, ask)
+            done = await self._child(name, side, parent, sub, ask)
         except BaseException:
             parent.line = ""
             with contextlib.suppress(Exception):
-                await self.out.act_state(parent.account, line, messages.AGENT_STOPPED[side])
+                await self.out.act_state(parent.account, line, messages.AGENT_STOPPED[name])
             raise
         finally:
             self._sub(parent, None)
@@ -1159,7 +1157,7 @@ class Agent:
             return ToolResult(done.text)
         left = NO_STEPS if parent.ctx.task.budget.left <= 0 else ""
         if left:
-            parent.line_end = messages.AGENT_STOPPED[side]
+            parent.line_end = messages.AGENT_STOPPED[name]
             return ToolResult(SUB_LEFT.format(why=left), error=True)
         return ToolResult("failed: " + done.reason, error=True)
 
@@ -1327,7 +1325,7 @@ class Agent:
         except ModelUnavailable:
             raise  # the model is down: the whole request ends
         except Exception as e:
-            return done(scopes.ERROR, reason=why_ended(e))
+            return done(scopes.ERROR, reason=why_ended(e, sub=True))
         return done(scopes.ERROR, reason=messages.STEP_LIMIT)
 
 

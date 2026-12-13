@@ -12,6 +12,7 @@ NOTHING_TO_STOP = "Nothing is running."
 MODEL_DOWN = "the model isn't running"
 MODEL_FAILED = "the model couldn't load on this computer. Choose another in Settings → Model"
 TOO_LONG = "this topic is full for this model. Start a new topic"
+SUB_TOO_LONG = "its context is full"
 STEP_LIMIT = "it ran out of steps"
 TREE_LIMIT = "its sub-tasks used all its steps"  # the tree's budget (SPEC §3.3)
 FAILED = "something went wrong on this computer"
@@ -132,6 +133,7 @@ TOOL_LABELS = {
     "web": "online",
     "private_read": "accounts",
     "private_write": "accounts",
+    "delegate": "sub-task",
 }
 TOOL_GROUPS = (
     ("browser_", "browser"),
@@ -206,6 +208,7 @@ CALL_WORDS = {
     "web": lambda a: f"Did online: {_brief(a.get('mission', ''))}",
     "private_read": lambda a: f"Read from your accounts: {_brief(a.get('mission', ''))}",
     "private_write": lambda a: f"Did in your accounts: {_brief(a.get('mission', ''))}",
+    "delegate": lambda a: f"Did a sub-task: {_brief(a.get('mission', ''))}",
 }
 
 
@@ -224,20 +227,22 @@ def each_stopped(done: int, of: int) -> str:
     return f"Stopped after {done} of {of} items"
 
 
-def agent_start(side: str, mission: str) -> str:
+def agent_start(name: str, mission: str) -> str:
     """An agent's line as it starts: its steps' lines go under it."""
-    return f"{AGENT_WORKING[side]}: {_brief(mission)}"
+    return f"{AGENT_WORKING[name]}: {_brief(mission)}"
 
 
 AGENT_WORKING = {
     "web": "Working online",
     "private_read": "Reading your accounts",
     "private_write": "Changing your accounts",
+    "delegate": "Working on a sub-task",
 }
 AGENT_STOPPED = {
     "web": "Online work stopped",
     "private_read": "Accounts reading stopped",
     "private_write": "Accounts changes stopped",
+    "delegate": "Sub-task stopped",
 }
 
 

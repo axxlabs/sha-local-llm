@@ -25,13 +25,12 @@ import datetime as dt
 import json
 import math
 import re
-import shutil
 import time
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 
-from . import dates, markers, topics
+from . import dates, markers
 from .accounts import Account
 from .llm import REPLY_TOKENS
 from .tools.scopes import PRIVATE_READ, PRIVATE_WRITE, TOPIC, WEB
@@ -43,7 +42,6 @@ IMAGE_TOKENS = 1200
 SCALE = (0.5, 3.0)  # real tokens per estimated one: what the server's counts may move the estimate to
 IMAGE_NOT_SHOWN = "[image not shown]"
 NO_RESULT = "[sha: no result, the run ended]"
-KEEP_TOPICS = 30 * 86400
 
 
 class TooLong(Exception):
@@ -219,15 +217,6 @@ def exchange(account: Account, topic: int, asked: str, answer: str, at: float, t
 
 def did_note(record: list[str]) -> str:
     return "\n\n[sha's record of what this check did:\n" + "\n".join(f"- {d}" for d in record) + "]" if record else ""
-
-
-def expire(account: Account, keep: int) -> None:
-    live = {e["n"] for e in topics.active(account)} | {keep}
-    old = time.time() - KEEP_TOPICS
-    for folder in account.log_folders():
-        if int(folder.name) not in live and max((f.stat().st_mtime for f in folder.iterdir()), default=0) < old:
-            shutil.rmtree(folder, ignore_errors=True)
-            account.vault.forget(folder)
 
 
 @dataclass

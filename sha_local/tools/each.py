@@ -13,9 +13,10 @@ same approvals, addresses shown, "always allow" and record), and gives back each
 be short (`ITEM_CHARS`). The tool only checks the call. An item has the side of the run that called `for_each`; an
 agent's tool with `items` runs the mission once per item on its own side.
 
-An agent is the same run without the list (`agent._child` runs both): one mission, a wakeup's steps, a longer
-result asked for (`AGENT_CHARS`). Sub-tasks nest to a depth of two (`scopes.MAX_DEPTH`): a request's agent,
-or a scheduled run's wakeup, may run a `for_each`.
+An agent is the same run without the list (`agent._child` runs both): one mission, a longer result asked for
+(`AGENT_CHARS`). `delegate` is an agent on the caller's own side. Sub-tasks nest to a depth of two
+(`scopes.MAX_DEPTH`): a request's agent or delegate, or a scheduled run's wakeup, may run a `for_each` or a
+`delegate`.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from .registry import (
     AGENTS,
     PRIVATE_READ,
     PRIVATE_WRITE,
+    SIDES,
     TOPIC,
     WEB,
     Registry,
@@ -40,12 +42,11 @@ from .registry import (
 NAME = "for_each"
 MAX_ITEMS = 20  # a call's items, one after another
 ITEM_CHARS = 1_500  # of one item's result: twenty fit in less than two pages
-MAX_ITEM = 500  # characters of one item as given
 AGENT_TOOLS = {WEB: "web", PRIVATE_READ: "private_read", PRIVATE_WRITE: "private_write"}
 AGENT_CHARS = 4_000  # of its result: about a thousand tokens
-MAX_MISSION = 10_000
+DELEGATE = "delegate"
 NESTED = "{name} can't be used this deep in sub-tasks. Do the work here."
-MAX_INSTRUCTION = 2_000
+SUB_TASK_TOOLS = (NAME, DELEGATE, *AGENT_TOOLS.values())
 
 
 def checked_items(items, ctx: ToolContext) -> list[str] | ToolResult:
@@ -53,7 +54,7 @@ def checked_items(items, ctx: ToolContext) -> list[str] | ToolResult:
         items = [line for line in items.splitlines() if line.strip()]
     if not isinstance(items, list) or not items:
         return ToolResult("items: a list, one item each.", error=True)
-    items = [" ".join(str(i).split())[:MAX_ITEM] for i in items if str(i).strip()]
+    items = [" ".join(str(i).split()) for i in items if str(i).strip()]
     if len(items) > MAX_ITEMS:
         return ToolResult(f"{len(items)} items: {MAX_ITEMS} at most a call. Call again for the rest.", error=True)
     # A link's reference on the page in view becomes its address, as the page has it: by the time an item runs,
@@ -73,7 +74,7 @@ def checked_items(items, ctx: ToolContext) -> list[str] | ToolResult:
 async def for_each(args: dict, ctx: ToolContext) -> ToolResult:
     if ctx.each is None:
         return ToolResult(NESTED.format(name=NAME), error=True)
-    instruction = str(args.get("instruction", "")).strip()[:MAX_INSTRUCTION]
+    instruction = str(args.get("instruction", "")).strip()
     items = checked_items(args.get("items"), ctx)
     if isinstance(items, ToolResult):
         return items
@@ -82,14 +83,16 @@ async def for_each(args: dict, ctx: ToolContext) -> ToolResult:
     return await ctx.each(items, instruction, ctx.task.side)
 
 
-async def mission(side: str, args: dict, ctx: ToolContext) -> ToolResult:
+async def mission(side: str | None, args: dict, ctx: ToolContext) -> ToolResult:
+    name = AGENT_TOOLS.get(side, DELEGATE)
     if ctx.agent is None or ctx.each is None:
-        return ToolResult(NESTED.format(name=AGENT_TOOLS[side]), error=True)
-    text = str(args.get("mission", "")).strip()[:MAX_MISSION]
+        return ToolResult(NESTED.format(name=name), error=True)
+    text = str(args.get("mission", "")).strip()
     if not text:
         return ToolResult("mission: what to do or find and what to reply.", error=True)
+    side = side or ctx.task.side
     if not args.get("items"):
-        return await ctx.agent(side, text)
+        return await ctx.agent(name, side, text)
     items = checked_items(args["items"], ctx)
     if isinstance(items, ToolResult):
         return items
@@ -144,3 +147,12 @@ def register(reg: Registry) -> None:
             ),
             TOPIC,
         )
+    reg.add(
+        Tool(
+            DELEGATE,
+            "One sub-task in a fresh context with the same tools. Returns only its result.",
+            params(["mission"], mission=string("What to do or find and what to reply. Complete on its own")),
+            partial(mission, None),
+        ),
+        SIDES,
+    )
