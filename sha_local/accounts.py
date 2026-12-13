@@ -230,7 +230,9 @@ class Account:
                 continue
         return out
 
-    def items(self, after: int = 0, before: int | None = None, since: float = 0, limit: int = 10_000) -> list[dict]:
+    def items(
+        self, after: int = 0, before: int | None = None, since: float = 0, limit: int = 10_000, topic: int | None = None
+    ) -> list[dict]:
         """Items shown in the app (messages, approval cards and their states, topics), by sequence number."""
         out = []
         for e in self.read_transcript():
@@ -238,6 +240,8 @@ class Account:
             if not item or item.get("seq", 0) <= after or (before is not None and item["seq"] >= before):
                 continue
             if since and item.get("ts", 0) < since:
+                continue
+            if topic is not None and item.get("topic") != topic:
                 continue
             out.append(item)
         return out[-limit:]

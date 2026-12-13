@@ -658,7 +658,15 @@ class Channel:
         if not isinstance(before, int) or before < 1:
             return
         limit = limit if isinstance(limit, int) and 1 <= limit <= HISTORY_LIMIT else HISTORY_LIMIT
-        await r.reply({"t": "history", "items": fit(r.account.items(before=before, limit=limit))})
+        topic = r.msg.get("topic")
+        if topic is not None and (type(topic) is not int or topic < 1):
+            return
+        window = r.account.items(before=before, topic=topic)
+        items = fit(window[-limit:])
+        more = topic is not None and bool(items) and len(items) < len(window)
+        await r.reply(
+            {"t": "history", "items": items, **({"topic": topic} if topic else {}), **({"more": True} if more else {})}
+        )
 
     async def _history_settings(self, r: Request) -> None:
         await r.reply({"t": "history_settings", "days": r.account.history_days})
