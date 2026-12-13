@@ -114,6 +114,7 @@ def estimate(messages: list[dict]) -> int:
                 )
         else:
             total += len(content or "") / CHARS_PER_TOKEN
+        total += len(m.get("reasoning_content") or "") / CHARS_PER_TOKEN
         for call in m.get("tool_calls") or []:
             total += len(call["function"]["arguments"]) / CHARS_PER_TOKEN
     return int(total)
@@ -518,7 +519,9 @@ def _text(m: dict) -> str:
     else:
         text = str(content or "")
     calls = [c.get("function", {}) for c in m.get("tool_calls") or [] if isinstance(c, dict)]
-    return "\n".join([text, *(f"→ {c.get('name', '')}({c.get('arguments', '')})" for c in calls)]).strip()
+    return "\n".join(
+        [m.get("reasoning_content") or "", text, *(f"→ {c.get('name', '')}({c.get('arguments', '')})" for c in calls)]
+    ).strip()
 
 
 def prompt_record(msgs: list[dict], task_len: int, tools: list[str]) -> dict:

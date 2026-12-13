@@ -112,7 +112,7 @@ class Remote:
             raise RemoteFailed(remote_failed(provider.name, 0))
         body: dict = {
             "model": self.model,
-            "messages": messages,
+            "messages": [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages],
             "max_tokens": max_tokens,
             **({} if thinking or not self.about.thinking_off else {"reasoning_effort": "none"}),
         }

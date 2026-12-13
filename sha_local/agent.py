@@ -1161,16 +1161,7 @@ class Agent:
     async def _tools(self, run: Run, reply: Reply) -> None:
         """Run a reply's tool calls and add them to the run's prompt: the reply, then each call's result."""
         account, ctx, prompt = run.account, run.ctx, run.prompt
-        prompt.add(
-            {
-                "role": "assistant",
-                "content": reply.content or "",
-                "tool_calls": [
-                    {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.arguments}}
-                    for c in reply.tool_calls
-                ],
-            }
-        )
+        prompt.add(reply.message())
         step: list[dict] = []
         told = ""
         if run.parent and run.kind != WAKEUP and run.calls < STEP_AIM:
@@ -1456,7 +1447,7 @@ class Agent:
                         return done(scopes.ERROR, reason=messages.NO_REPORT)
                     asked = True
                     await run.record({"kind": "check", "name": "report"})
-                    prompt.add({"role": "assistant", "content": reply.content or ""})
+                    prompt.add(reply.message())
                     prompt.add({"role": "user", "content": background.REPORT_RETRY})
                     continue
                 if not reply.tool_calls:

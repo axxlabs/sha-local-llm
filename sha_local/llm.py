@@ -88,6 +88,23 @@ class Reply:
         """The reply calls a tool, parsed or not: it isn't an answer."""
         return bool(self.tool_calls) or self.unparsed_call
 
+    def message(self) -> dict:
+        return {
+            "role": "assistant",
+            "content": self.content or "",
+            **({"reasoning_content": self.reasoning} if self.reasoning else {}),
+            **(
+                {
+                    "tool_calls": [
+                        {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.arguments}}
+                        for c in self.tool_calls
+                    ]
+                }
+                if self.tool_calls
+                else {}
+            ),
+        }
+
 
 # A tool call in the chat template's own markup, left in the content when the server's parser didn't take it
 # (seen: asked with tool_choice "none", the model wrote `<tool_call>...` as its notes).
