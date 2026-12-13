@@ -100,4 +100,4 @@ WHY = {
 
 def why(error: str) -> str:
     """The code's error, said for the model."""
-    return WHY.get(error, error[:120])
+    return WHY.get(error, error)

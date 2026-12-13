@@ -171,7 +171,7 @@ async def show_image(args: dict, ctx: ToolContext) -> ToolResult:
             error=True,
         )
     guard.opened(ctx, url)
-    caption = " ".join(str(args.get("caption", "") or "").split())[:300]
+    caption = " ".join(str(args.get("caption", "") or "").split())
     await ctx.send(caption, picture)
     return ToolResult("Sent the image to the person's chat. Carry on; don't describe it unless they ask.")
 
@@ -184,6 +184,8 @@ async def read(url: str, ctx: ToolContext) -> ToolResult:
     assert page is not None
     if page.status >= 400:
         return ToolResult(f"The page returned HTTP {page.status}.", error=True)
+    if len(page.body) > MAX_PAGE_BYTES:
+        return ToolResult(f"Not read: over {MAX_PAGE_BYTES:,} bytes.", error=True)
     final_url, ctype, body = page.url, page.ctype, page.body
     # Where a redirect went is the site's; the address asked for is the call's (SPEC 5.2.49)
     landed = [Outside(final_url)] if final_url != url else []

@@ -114,16 +114,12 @@ def signature(name: str, medium: str = "email") -> str:
     return SIGNATURES[medium].format(name=name)
 
 
-def signed(text: str, name: str = "", medium: str = "email", limit: int | None = None) -> str:
-    """Text for someone else, ending with the signature (never twice), within `limit` characters with the
-    signature kept whole."""
+def signed(text: str, name: str = "", medium: str = "email") -> str:
+    """Text for someone else, ending with the signature (never twice)."""
     text = text.strip()
     if ALREADY_SIGNED.search(text):
-        return text[:limit] if limit else text
-    sig, sep = signature(name, medium), SEPARATORS[medium]
-    if limit:
-        text = text[: max(0, limit - len(sig) - len(sep))]
-    return f"{text}{sep}{sig}".strip()
+        return text
+    return f"{text}{SEPARATORS[medium]}{signature(name, medium)}".strip()
 
 
 # A tool the model starts using, as a grey line in the chat (SPEC §7.4.37-39). None: not shown (the time,

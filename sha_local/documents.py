@@ -60,17 +60,20 @@ def image(data: bytes) -> Image | None:
         return None
 
 
-def text_parts(text: str, number: int = 1) -> Part:
-    """Plain text, cut in parts of MAX_TEXT characters at line ends where it can."""
+def text_parts(text: str, number: int = 1, size: int = MAX_TEXT) -> Part:
+    """Plain text, cut in parts of `size` characters at line ends where it can."""
     text = text.replace("\r\n", "\n").strip()
     parts, rest = [], text
     while rest:
-        cut = len(rest) if len(rest) <= MAX_TEXT else (rest.rfind("\n", MAX_TEXT // 2, MAX_TEXT) + 1 or MAX_TEXT)
+        cut = len(rest) if len(rest) <= size else (rest.rfind("\n", size // 2, size) + 1 or size)
         parts.append(rest[:cut])
         rest = rest[cut:]
     parts = parts or [""]
-    number = max(1, min(number, len(parts)))
-    return Part(parts[number - 1], number=number, total=len(parts))
+    if number > len(parts):
+        return Part("", number=number, total=len(parts))
+    start = sum(len(p) for p in parts[: number - 1])
+    where = f"characters {start + 1:,}-{start + len(parts[number - 1]):,} of {len(text):,}"
+    return Part(parts[number - 1], number=number, total=len(parts), where=where)
 
 
 def _pdf_pages(data: bytes) -> list[tuple[str, object]]:
@@ -85,9 +88,9 @@ def _pdf_pages(data: bytes) -> list[tuple[str, object]]:
     return pages
 
 
-def pdf_parts(data: bytes, number: int = 1) -> Part:
-    """A PDF, part by part: pages in order until a part holds MAX_TEXT characters or MAX_IMAGES scanned pages.
-    Raises ValueError when it isn't a PDF that opens (damaged, or locked with a password)."""
+def pdf_parts(data: bytes, number: int = 1, size: int = MAX_TEXT) -> Part:
+    """A PDF, part by part: pages in order until a part holds `size` characters (a longer page alone) or
+    MAX_IMAGES scanned pages. Raises ValueError when it isn't a PDF that opens (damaged, or locked with a password)."""
     import pypdfium2 as pdfium
 
     try:
@@ -99,19 +102,20 @@ def pdf_parts(data: bytes, number: int = 1) -> Part:
     start, chars, scans = 0, 0, 0
     for i, (text, _) in enumerate(pages):
         scan = len(text) < MIN_PAGE_TEXT
-        if i > start and (chars + len(text) > MAX_TEXT or scans + scan > MAX_IMAGES):
+        if i > start and (chars + len(text) > size or scans + scan > MAX_IMAGES):
             spans.append((start, i))
             start, chars, scans = i, 0, 0
         chars += len(text)
         scans += scan
     spans.append((start, len(pages)))
-    number = max(1, min(number, len(spans)))
+    if number > len(spans):
+        return Part("", number=number, total=len(spans))
     first, end = spans[number - 1]
     out, images = [], []
     for i in range(first, end):
         text, page = pages[i]
         if len(text) >= MIN_PAGE_TEXT:
-            out.append(f"--- page {i + 1} ---\n{text[:MAX_TEXT]}")
+            out.append(f"--- page {i + 1} ---\n{text}")
             continue
         out.append(f"--- page {i + 1} --- [no text: a scan, shown as image {len(images) + 1}]")
         scale = min(2.0, MAX_SIDE / max(page.get_width(), page.get_height(), 1))
@@ -121,13 +125,13 @@ def pdf_parts(data: bytes, number: int = 1) -> Part:
     return Part("\n\n".join(out), images, number, len(spans), where)
 
 
-def read(data: bytes, mime: str, number: int = 1) -> Part | None:
+def read(data: bytes, mime: str, number: int = 1, size: int = MAX_TEXT) -> Part | None:
     """A file as the model reads it, or None when it's a kind that can't be read (a Word file, a zip)."""
     if mime == "application/pdf" or data[:5] == b"%PDF-":
-        return pdf_parts(data, number)
+        return pdf_parts(data, number, size)
     if mime.startswith("image/"):
         img = image(data)
         return Part("[the file is a picture: image 1]", [img]) if img else None
     if mime.startswith(TEXT_TYPES):
-        return text_parts(data.decode("utf-8", errors="replace"), number)
+        return text_parts(data.decode("utf-8", errors="replace"), number, size)
     return None

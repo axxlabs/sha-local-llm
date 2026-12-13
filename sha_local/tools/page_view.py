@@ -126,19 +126,18 @@ def _prune(nodes: list[Node], names: list[str]) -> list[Node]:
     return out
 
 
-def view(text: str) -> tuple[str, list[str]]:
-    """A browser result for the model: its snapshot pruned, and the parts of a long page after the first."""
+def view(text: str) -> tuple[str, list[str], str]:
+    """A browser result for the model: its snapshot pruned, the parts of a long page or text, and their fence."""
     m = YAML.search(text)
     if not m:
-        if len(text) > PART_CHARS:  # not a page (a script's output): only the start
-            return text[:PART_CHARS] + "\n[… cut to fit]", []
-        return text, []
+        parts = split(text, PART_CHARS)
+        return (parts[0] + more(1, len(parts)), parts, "text") if len(parts) > 1 else (text, [], "text")
     head, tail = text[: m.start()], text[m.end() :]
     parts = split(prune(m.group(1)), PART_CHARS)
     first = head + "```yaml\n" + parts[0] + "\n```" + tail
     if len(parts) > 1:
         first += more(1, len(parts))
-    return first, parts
+    return first, parts, "yaml"
 
 
 def split(body: str, size: int) -> list[str]:
@@ -148,18 +147,23 @@ def split(body: str, size: int) -> list[str]:
     parts: list[list[str]] = [[]]
     parents: list[tuple[int, str]] = []  # the lines above the current one, by indent
     n = 0
-    for line in body.splitlines():
+    for line in _pieces(body, size):
         indent = len(line) - len(line.lstrip())
         while parents and parents[-1][0] >= indent:
             parents.pop()
         if parts[-1] and n + len(line) + 1 > size and (indent <= 4 or n > size * 1.2):
             parts.append([p for _, p in parents])
             n = sum(len(p) + 1 for p in parts[-1])
-        parts[-1].append(line[:size])
+        parts[-1].append(line)
         n += len(line) + 1
         if line.rstrip().endswith(":"):
             parents.append((indent, line))
     return ["\n".join(part) for part in parts]
+
+
+def _pieces(body: str, size: int):
+    for line in body.splitlines():
+        yield from (line[i : i + size] for i in range(0, len(line), size)) if line else [line]
 
 
 def more(shown: int, total: int) -> str:
@@ -171,10 +175,10 @@ def more(shown: int, total: int) -> str:
 
 def for_model(ctx: ToolContext, result: ToolResult) -> None:
     """After the harness read the whole page (refs, labels): what the model gets of it."""
-    text, parts = view(result.text)
+    text, parts, fence = view(result.text)
     result.text = text
-    if parts:  # a page with no snapshot leaves the parts of the last page as they were
-        ctx.task.page_parts, ctx.task.parts_url, ctx.task.parts_fence = parts, ctx.task.page_url, "yaml"
+    if parts:  # a short result with no snapshot leaves the parts of the last page as they were
+        ctx.task.page_parts, ctx.task.parts_url, ctx.task.parts_fence = parts, ctx.task.page_url, fence
 
 
 async def browser_read_more(args: dict, ctx: ToolContext) -> ToolResult:

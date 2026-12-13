@@ -9,9 +9,9 @@ import bisect
 import datetime as dt
 
 from .. import accounts, dates, markers, search, topics
-from .registry import SIDES, TOPIC, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import SIDES, TOPIC, Registry, Tool, ToolContext, ToolResult, bounded, integer, params, string
 
-MAX_FOUND = 12_000  # characters topic_search returns: the newest entries first
+MAX_FOUND = 100
 ENTRY_CHARS = 2_000  # of one entry's lines, so one long page doesn't fill it all
 LINE_CHARS = 300  # of one line, around where the text is
 
@@ -86,7 +86,16 @@ async def topic_search(args: dict, ctx: ToolContext) -> ToolResult:
         n = int(str(args.get("number", 0) or 0).strip().lstrip("#"))
     except ValueError:
         return ToolResult("number: a topic's number, or 0 for all.", error=True)
-    pattern = search.phrase_re(search.phrase_of(str(args.get("text", ""))[: search.MAX_QUERY]))
+    text = str(args.get("text", ""))
+    if len(text) > search.MAX_QUERY:
+        return ToolResult(f"text: at most {search.MAX_QUERY:,} characters.", error=True)
+    count = bounded(args, "max", 1, MAX_FOUND, 10)
+    if isinstance(count, ToolResult):
+        return count
+    skip = bounded(args, "skip", 0, None, 0)
+    if isinstance(skip, ToolResult):
+        return skip
+    pattern = search.phrase_re(search.phrase_of(text))
     if pattern is None:
         return ToolResult("text: what to search for.", error=True)
     live = {e["n"] for e in topics.all_topics(ctx.account)}
@@ -99,20 +108,19 @@ async def topic_search(args: dict, ctx: ToolContext) -> ToolResult:
         if (lines := _lines(text, pattern))
     ]
     found.sort(key=lambda f: -f[0])
-    out, size = [], 0
-    for when, t, kind, lines in found:
+    if not found:
+        return ToolResult(f"Nothing in {f'topic {n}' if n else 'the topics'} has that text.")
+    out = []
+    for when, t, kind, lines in found[skip : skip + count]:
         body = markers.neutralise("\n".join(lines))
         if len(body) > ENTRY_CHARS:
             body = body[:ENTRY_CHARS] + "…"
         stamp = dt.datetime.fromtimestamp(when, tz).strftime("%d/%m/%Y %H:%M") if when else "?"
-        entry = f"[topic {t}, {kind}, {stamp}]\n{body}"
-        if size + len(entry) > MAX_FOUND:
-            out.append(f"[{len(found) - len(out)} older entries not shown]")
-            break
-        out.append(entry)
-        size += len(entry) + 2
-    if not out:
-        return ToolResult(f"Nothing in {f'topic {n}' if n else 'the topics'} has that text.")
+        out.append(f"[topic {t}, {kind}, {stamp}]\n{body}")
+    if skip + count < len(found):
+        out.append(f"(Entries {skip + 1}-{skip + len(out)} of {len(found)}; skip={skip + count} for the next.)")
+    elif not out:
+        return ToolResult(f"skip: 0-{len(found) - 1}.", error=True)
     return ToolResult("\n\n".join(out))
 
 
@@ -134,7 +142,7 @@ async def message_user(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult("Give the text to send.", error=True)
     if ctx.send is None:
         return ToolResult("Can't send messages right now.", error=True)
-    await ctx.send(text[:1000])
+    await ctx.send(text)
     return ToolResult("Sent. Carry on with the task.")
 
 
@@ -152,6 +160,8 @@ def register(reg: Registry) -> None:
                 ["number", "text"],
                 number={"type": "integer", "description": "The topic's number; 0: all topics"},
                 text=string("The text to find"),
+                max=integer(f"Entries, newest first, 1-{MAX_FOUND}; 10 if not given"),
+                skip=integer("Entries to pass over first; 0 if not given"),
             ),
             topic_search,
         ),

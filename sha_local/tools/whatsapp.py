@@ -27,7 +27,7 @@ from ..policy.gate import Action, explain
 from ..policy.urls import host_of
 from . import chat_send, guard
 from .browser_page import code_result, page_url, place
-from .registry import PRIVATE_READ, PRIVATE_WRITE, Outside, Tool, ToolContext, ToolResult, params, string
+from .registry import PRIVATE_READ, PRIVATE_WRITE, Outside, Tool, ToolContext, ToolResult, bounded, params, string
 
 log = logging.getLogger("sha.whatsapp")
 
@@ -300,7 +300,6 @@ async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str
 META = re.compile(r"^\[(?P<when>[^\]]+)\]\s*(?P<who>.*?):\s*$")
 TIME = re.compile(r"\d{1,2}:\d{2}(?:\s?[AaPp]\.?[Mm]\.?)?")
 BLOCKS = frozenset(["div", "p", "li", "ul", "ol", "table", "tbody", "thead", "tr", "blockquote", "h1", "h2", "h3"])
-QUOTE_MAX = 120
 
 
 def _walk(node, path: tuple = ()):
@@ -435,7 +434,6 @@ def message_line(m: dict) -> str:
     if m["replied"]:
         author, quoted = m["replied"]
         author = "The user" if author.strip().casefold() == "you" else chats.clean(author)
-        quoted = quoted if len(quoted) <= QUOTE_MAX else quoted[:QUOTE_MAX] + "…"
         body += f" (reply to {author}: “{quoted}”)" if author else f" (reply to “{quoted}”)"
     return f"[{m['when']}] {who}: {body}"
 
@@ -445,14 +443,13 @@ def _undrawn(n: int) -> str:
 
 
 async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
+    count = bounded(args, "count", 1, MAX_COUNT, DEFAULT_COUNT)
+    if isinstance(count, ToolResult):
+        return count
     opened = await open_chat(ctx, str(args.get("chat", "")), "whatsapp_read")
     if isinstance(opened, ToolResult):
         return opened
     session, name = opened
-    try:
-        count = max(1, min(MAX_COUNT, int(args.get("count") or DEFAULT_COUNT)))
-    except (TypeError, ValueError):
-        count = DEFAULT_COUNT
     try:
         got = json.loads(await _run(session, read_code(count)))
     except Exception as e:
@@ -486,7 +483,7 @@ async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
     if not shown:
         return ToolResult(f"No messages shown in “{name}”.")
     head = f"WhatsApp chat “{name}”, its latest {shown} messages, oldest first:"
-    tail = "There are earlier messages, not read." if more else "Earlier messages weren't checked."
+    tail = f"Earlier messages exist: count up to {MAX_COUNT}." if more else "Earlier messages weren't checked."
     # The messages as the chat shows them; the chat's name the call gave is never in them
     return ToolResult(head + "\n" + "\n".join(lines) + "\n" + tail, outside=[Outside(line) for line in lines])
 
@@ -547,7 +544,7 @@ TOOLS = {
             chat=string("The chat's name as WhatsApp shows it, e.g. 'Natalia Lavratti' or a group's name"),
             count={
                 "type": "integer",
-                "description": f"How many of the latest messages, up to {MAX_COUNT}; 20 if not given",
+                "description": f"Latest messages, 1-{MAX_COUNT}; {DEFAULT_COUNT} if not given",
             },
         ),
         whatsapp_read,

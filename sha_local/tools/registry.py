@@ -39,6 +39,8 @@ __all__ = [
     "Tool",
     "ToolContext",
     "ToolResult",
+    "bounded",
+    "integer",
     "params",
     "string",
 ]
@@ -150,6 +152,20 @@ def string(description: str) -> dict:
     return {"type": "string", "description": description}
 
 
+def integer(description: str) -> dict:
+    return {"type": "integer", "description": description}
+
+
+def bounded(args: dict, name: str, low: int, high: int | None, default: int) -> int | ToolResult:
+    value = args.get(name)
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int) or value < low or (high is not None and value > high):
+        span = f"{low:,} or more" if high is None else f"{low:,}-{high:,}"
+        return ToolResult(f"{name}: a whole number, {span}.", error=True)
+    return value
+
+
 class Registry:
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
@@ -191,7 +207,7 @@ class Registry:
             raise
         except Exception as e:  # a failing tool must not end the task; the model can adjust
             logs.failed(log, "tool %s failed", name)
-            return ToolResult(f"{name} failed: {type(e).__name__}: {str(e)[:300]}", error=True)
+            return ToolResult(f"{name} failed: {type(e).__name__}: {e}", error=True)
         result.text = neutralise(result.text)  # no harness marker comes from outside (SPEC §9.3)
         if not result.error:
             # The one place that records shown addresses: from outside parts only (SPEC 5.2.27, 5.2.46-49)

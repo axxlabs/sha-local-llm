@@ -10,13 +10,13 @@ import re
 from collections.abc import Callable
 
 from .. import search
-from .registry import TOPIC, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import TOPIC, Registry, Tool, ToolContext, ToolResult, bounded, integer, params, string
 
 FILE = "knowledge.json"
 VALUE_CHARS = 2_000
 TAGS = 10  # tags of one entry, at most
 TAG_CHARS = 40  # of one tag
-MAX_FOUND = 12_000  # characters knowledge_search returns: the best matches first
+MAX_FOUND = 100
 _WORD = re.compile(r"\w+")
 # Told of every change: the channel sends the entries to the person's devices, so an open Memory pane stays current.
 WATCHERS: list[Callable[[object], None]] = []
@@ -62,20 +62,31 @@ async def knowledge_add(args: dict, ctx: ToolContext) -> ToolResult:
 
 async def knowledge_search(args: dict, ctx: ToolContext) -> ToolResult:
     """The entries whose value or tags share a word with the text, the most shared words first (SPEC §3.4)."""
-    wanted = words(str(args.get("text", ""))[: search.MAX_QUERY])
+    text = str(args.get("text", ""))
+    if len(text) > search.MAX_QUERY:
+        return ToolResult(f"text: at most {search.MAX_QUERY:,} characters.", error=True)
+    wanted = words(text)
     if not wanted:
         return ToolResult("text: words to find.", error=True)
+    count = bounded(args, "max", 1, MAX_FOUND, 20)
+    if isinstance(count, ToolResult):
+        return count
+    skip = bounded(args, "skip", 0, None, 0)
+    if isinstance(skip, ToolResult):
+        return skip
     found = [(len(wanted & words(" ".join([e["value"], *e["tags"]]))), e) for e in entries(ctx.account)]
     found = sorted((f for f in found if f[0]), key=lambda f: -f[0])
-    out, size = [], 0
-    for i, (_, e) in enumerate(found):
-        line = f"[{e['id']}] {e['value']}" + (f" (tags: {', '.join(e['tags'])})" if e["tags"] else "")
-        if size + len(line) > MAX_FOUND:
-            out.append(f"[{len(found) - i} more not shown]")
-            break
-        out.append(line)
-        size += len(line) + 1
-    return ToolResult("\n".join(out) if out else "No entry matches.")
+    if not found:
+        return ToolResult("No entry matches.")
+    out = [
+        f"[{e['id']}] {e['value']}" + (f" (tags: {', '.join(e['tags'])})" if e["tags"] else "")
+        for _, e in found[skip : skip + count]
+    ]
+    if skip + count < len(found):
+        out.append(f"(Entries {skip + 1}-{skip + len(out)} of {len(found)}; skip={skip + count} for the next.)")
+    elif not out:
+        return ToolResult(f"skip: 0-{len(found) - 1}.", error=True)
+    return ToolResult("\n".join(out))
 
 
 async def knowledge_delete(args: dict, ctx: ToolContext) -> ToolResult:
@@ -106,7 +117,12 @@ def register(reg: Registry) -> None:
         Tool(
             "knowledge_search",
             "Finds saved facts about the user by keyword or tag.",
-            params(["text"], text=string("Words to find")),
+            params(
+                ["text"],
+                text=string("Words to find"),
+                max=integer(f"Entries, best matches first, 1-{MAX_FOUND}; 20 if not given"),
+                skip=integer("Entries to pass over first; 0 if not given"),
+            ),
             knowledge_search,
         ),
         TOPIC,

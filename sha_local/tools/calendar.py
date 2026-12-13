@@ -20,13 +20,24 @@ from .. import dates, messages
 from ..approvals import Field
 from ..policy import recipients
 from . import google, guard
-from .registry import PRIVATE_READ, PRIVATE_WRITE, Outside, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import (
+    PRIVATE_READ,
+    PRIVATE_WRITE,
+    Outside,
+    Registry,
+    Tool,
+    ToolContext,
+    ToolResult,
+    bounded,
+    integer,
+    params,
+    string,
+)
 
 API = "https://www.googleapis.com/calendar/v3"
 OWN = {"", "primary", "main", "my calendar", "my own", "mine", "default", "your calendar", "personal"}
-MAX_EVENTS = 25
+MAX_EVENTS = 2500
 SEARCH_SPAN = dt.timedelta(days=365)  # a search with words and no end: this far either side of its start
-MAX_TEXT = 4_000
 NO_CALENDAR = (
     "The calendar isn't connected for this person yet: their Google connection was made before sha could use "
     "calendars. Tell them to connect again in the app (Settings → Connections → Add) and allow the calendar "
@@ -108,6 +119,18 @@ def accounts(ctx: ToolContext, account) -> list[dict] | ToolResult:
     return [conn]
 
 
+async def calendar_list_of(ctx: ToolContext, conn: dict) -> list | ToolResult:
+    items, token = [], None
+    while True:
+        query = {"maxResults": 250} | ({"pageToken": token} if token else {})
+        found = await call(ctx, "GET", "/users/me/calendarList", conn, params=query)
+        if isinstance(found, ToolResult):
+            return found
+        items += found.get("items", [])
+        if not (token := found.get("nextPageToken")):
+            return items
+
+
 async def calendars(ctx: ToolContext, conns: list[dict]) -> list[Cal] | ToolResult:
     """Every calendar of these accounts. An account given the events but not the list of calendars has its own
     calendar only."""
@@ -116,12 +139,12 @@ async def calendars(ctx: ToolContext, conns: list[dict]) -> list[Cal] | ToolResu
         if not google.granted(conn, google.CALENDARS):
             cals.append(own(conn))
             continue
-        found = await call(ctx, "GET", "/users/me/calendarList", conn, params={"maxResults": 250})
+        found = await calendar_list_of(ctx, conn)
         if isinstance(found, ToolResult):
             if len(conns) == 1:
                 return found
             continue
-        for c in found.get("items", []):
+        for c in found:
             if not (isinstance(c, dict) and c.get("id")):
                 continue
             if c.get("primary"):
@@ -222,6 +245,9 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
     if isinstance(start, dt.date) and not isinstance(start, dt.datetime):
         start = dt.datetime.combine(start, dt.time(), tz)
     words = " ".join(str(args.get("query", "") or "").split())
+    count = bounded(args, "max", 1, MAX_EVENTS, 25)
+    if isinstance(count, ToolResult):
+        return count
     if end is None and words:  # a search: a year either side (one day found nothing for "natalia", 2026-11-29)
         start, end = start - SEARCH_SPAN, start + SEARCH_SPAN
     elif end is None:
@@ -229,7 +255,7 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
     elif not isinstance(end, dt.datetime):
         end = dt.datetime.combine(end + dt.timedelta(days=1), dt.time(), tz)  # through the end of that day
     query = {"timeMin": start.isoformat(), "timeMax": end.isoformat(), "singleEvents": "true"}
-    query |= {"orderBy": "startTime", "maxResults": MAX_EVENTS}
+    query |= {"orderBy": "startTime", "maxResults": count}
     if words:
         query["q"] = words
     conns = accounts(ctx, args.get("account"))
@@ -240,7 +266,7 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
     if isinstance(cals, ToolResult):
         return cals
     cals = cals if isinstance(cals, list) else [cals]
-    rows, empty, failed, outside = [], [], [], []
+    rows, empty, failed, outside, cut = [], [], [], [], []
     for cal in cals:
         found = await call(ctx, "GET", cal.events, cal.conn, params=query)
         if isinstance(found, ToolResult):
@@ -255,12 +281,19 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
             rows.append((from_api(e.get("start", {}), tz), f"{line}, {cal.where}"))
         if not events:
             empty.append(cal.where)
+        if found.get("nextPageToken"):
+            cut.append((from_api(events[-1].get("start", {}), tz), cal.where))
     out = [line for _, line in sorted(rows, key=lambda r: r[0])]
     span = f"from {dates.editable(start)} to {dates.editable(end)}"
     if empty:
         out.append(f"No events {span} in: " + "; ".join(empty) + ".")
     if failed:
         out.append("Couldn't read: " + "; ".join(failed) + ".")
+    if cut:
+        out.append(
+            f"More events in {'; '.join(w for _, w in cut)}: start “{min(t for t, _ in cut)}” and end "
+            f"“{dates.editable(end)}”, or a higher max."
+        )
     return ToolResult("\n".join(out), outside=outside)
 
 
@@ -288,8 +321,8 @@ def event_body(values: list[str], tz, invited: tuple[str, ...]) -> dict | str:
         end = start + (dt.timedelta(hours=1) if isinstance(start, dt.datetime) else dt.timedelta(days=1))
     if type(end) is not type(start) or end <= start:
         return "the end must be after the start, and both times or both whole days"
-    body = {"summary": title[:300], "start": to_api(start, tz), "end": to_api(end, tz)}
-    body |= {"location": where[:300], "description": notes[:MAX_TEXT]}
+    body = {"summary": title, "start": to_api(start, tz), "end": to_api(end, tz)}
+    body |= {"location": where, "description": notes}
     body["attendees"] = [{"email": g} for g in invited]
     return body
 
@@ -310,7 +343,7 @@ async def calendar_add(args: dict, ctx: ToolContext) -> ToolResult:
         dates.editable(start),
         dates.editable(end) if end else "",
         " ".join(str(args.get("location", "") or "").split()),
-        messages.signed(str(args.get("notes", "") or ""), medium="event", limit=MAX_TEXT),
+        messages.signed(str(args.get("notes", "") or ""), medium="event"),
         str(args.get("guests", "") or "").strip(),
     )
     fields += [Field("Calendar", cal.name, "info"), day_field(fields[1].value)]
@@ -383,7 +416,7 @@ async def calendar_update(args: dict, ctx: ToolContext) -> ToolResult:
         dates.editable(start) if start else from_api(event.get("start", {}), tz),
         dates.editable(end) if end else from_api(event.get("end", {}), tz),
         new("location", event.get("location", "")),
-        str(args.get("notes") or event.get("description", "") or "").strip()[:MAX_TEXT],
+        str(args.get("notes") or event.get("description", "") or "").strip(),
         new("guests", current_guests),
     )
     fields += [Field("Calendar", cal.name, "info"), day_field(fields[1].value)]
@@ -446,6 +479,7 @@ def register(reg: Registry) -> None:
                 query=string("Optional words to match"),
                 account=string("Optional: the account's address; all accounts if not given"),
                 calendar=string("Optional: the calendar's name; all calendars if not given"),
+                max=integer(f"Events per calendar, 1-{MAX_EVENTS:,}; 25 if not given"),
             ),
             calendar_list,
         ),
