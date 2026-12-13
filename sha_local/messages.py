@@ -18,6 +18,7 @@ TREE_LIMIT = "its sub-tasks used all its steps"  # the tree's budget (SPEC §3.3
 FAILED = "something went wrong on this computer"
 NO_REPORT = "it didn't say what it found"  # a wakeup that ended without `report`
 NO_RESULT = "it gave no result"  # a sub-task's empty answer
+SUB_STOPPED = "the user stopped it"
 RESTARTED = "sha restarted"  # a run left on a topic by a process that ended (SPEC §3.3.52)
 
 

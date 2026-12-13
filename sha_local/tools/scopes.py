@@ -254,13 +254,16 @@ def brief(template: str, **parts) -> str:
 
 
 OK, ERROR = "ok", "error"
+FAILED = "failed: {why}."
+PARTIAL = " Partial report:\n{text}"
 
 
 @dataclass(frozen=True)
 class ChildResult:
     """What every child gives back to whoever started it. `outcome`: ok; error (it didn't finish). `reason`: why it
-    didn't finish, as text (SPEC §3.3.1). `text`: its answer or message, safe to put in a prompt. `changed`: its
-    record. `report`: a wakeup's `report` call, its texts as safe as `text`."""
+    didn't finish, as text (SPEC §3.3.1). `text`: its answer or message (one that didn't finish: its partial
+    report), safe to put in a prompt. `changed`: its record. `report`: a wakeup's `report` call, its texts as safe
+    as `text`."""
 
     outcome: str
     text: str = ""
@@ -271,6 +274,12 @@ class ChildResult:
     @property
     def ok(self) -> bool:
         return self.outcome != ERROR
+
+    @property
+    def told(self) -> str:
+        if self.ok:
+            return self.text
+        return FAILED.format(why=self.reason) + (PARTIAL.format(text=self.text) if self.text else "")
 
 
 def result(outcome: str, text: str = "", reason: str = "", changed=(), report: dict | None = None) -> ChildResult:

@@ -197,19 +197,27 @@ def log_of(account: Account, topic: int, name: str = "") -> Log:
     return Log(account, path, messages)
 
 
-def settle(log: Log, answer: str) -> None:
-    last = next((i for i in range(len(log.messages) - 1, -1, -1) if log.messages[i].get("role") == "assistant"), -1)
-    if last == len(log.messages) - 1 and (last < 0 or not log.messages[last].get("tool_calls")):
-        return
+def _last_said(log: Log) -> int:
+    return next((i for i in range(len(log.messages) - 1, -1, -1) if log.messages[i].get("role") == "assistant"), -1)
+
+
+def close_calls(log: Log) -> None:
+    last = _last_said(log)
     answered = {m.get("tool_call_id") for m in log.messages[last + 1 :] if m.get("role") == "tool"}
     for call in log.messages[last].get("tool_calls") or [] if last >= 0 else []:
         if call["id"] not in answered:
             log.add({"role": "tool", "tool_call_id": call["id"], "content": NO_RESULT})
+
+
+def settle(log: Log, answer: str) -> None:
+    last = _last_said(log)
+    if last == len(log.messages) - 1 and (last < 0 or not log.messages[last].get("tool_calls")):
+        return
+    close_calls(log)
     log.add({"role": "assistant", "content": answer})
 
 
-def exchange(account: Account, topic: int, asked: str, answer: str, at: float, timezone: str) -> None:
-    log = log_of(account, topic)
+def exchange(log: Log, asked: str, answer: str, at: float, timezone: str) -> None:
     settle(log, answer)
     log.add(dated({"role": "user", "content": asked}, at, timezone))
     log.add({"role": "assistant", "content": answer})

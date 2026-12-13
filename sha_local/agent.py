@@ -191,12 +191,11 @@ ITEM = (
     "{chars} characters.]\n{instruction}\n\nItem: {item}"
 )
 MISSION = "[sha: a mission. Do only this. Reply with its result, under {chars} characters.]\n{mission}"
-LAST_STEP = "[sha: last step. Reply now: what was found or done, what is left.]"
+CLOSING = "[sha: ended: {why}. Reply now: what was found or done, what is left.]"
 SCREENSHOT = "browser_take_screenshot"
 NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: nothing is posted
 # A `for_each` whose items ended early, as its parent reads it
-ITEMS_LEFT = "Stopped at item {n} of {of}: {why}. Items {n} to {of} weren't done."
-SUB_LEFT = "Stopped: {why}. The mission wasn't finished."  # an agent that ended early, as its parent reads it
+ITEMS_LEFT = "Items {n} to {of} weren't done: {why}."
 NO_STEPS = "the request ran out of steps"
 WAKEUP = "wakeup"  # a scheduled run's sub-task (`_wakeup`)
 
@@ -205,7 +204,7 @@ class OutOfSteps(Exception):
     """The tree's model calls are spent (SPEC §3.3.26-31)."""
 
 
-def why_ended(e: Exception, sub: bool = False) -> str:
+def why_ended(e: BaseException, sub: bool = False) -> str:
     """Why a run didn't complete (SPEC §3.3.1), as the text it keeps and says: a request, a scheduled run and a
     sub-task alike, but a full sub-task's context isn't its topic's."""
     if isinstance(e, RemoteFailed):
@@ -215,7 +214,8 @@ def why_ended(e: Exception, sub: bool = False) -> str:
         (ModelFailed, messages.MODEL_FAILED),  # before ModelUnavailable: it is one
         (ModelUnavailable, messages.MODEL_DOWN),
         (context.TooLong, messages.SUB_TOO_LONG if sub else messages.TOO_LONG),  # the window, not the model
-        (OutOfSteps, messages.TREE_LIMIT),
+        (OutOfSteps, NO_STEPS if sub else messages.TREE_LIMIT),
+        (asyncio.CancelledError, messages.SUB_STOPPED),
     ):
         if isinstance(e, kind):
             log.error("run ended: %s: %s", why, e)
@@ -1057,10 +1057,16 @@ class Agent:
             told = STEP_LINE.format(n=run.calls + 1, aim=STEP_AIM)
         for call in reply.tool_calls:
             before = len(ctx.task.record)
-            if call.name in run.names:
-                result = await self.registry.call(call.name, call.arguments, ctx)
-            else:  # a tool the run wasn't given
-                result = ToolResult(f"There is no tool called {call.name}.", error=True)
+            try:
+                if call.name in run.names:
+                    result = await self.registry.call(call.name, call.arguments, ctx)
+                else:  # a tool the run wasn't given
+                    result = ToolResult(f"There is no tool called {call.name}.", error=True)
+            except BaseException as e:
+                if told := getattr(e, "told", ""):
+                    for message in [*step, {"role": "tool", "tool_call_id": call.id, "content": told}]:
+                        prompt.add(message)
+                raise
             text = result.text or "(no output)"
             did = action_lines(ctx.task.record[before:])
             line, run.line = run.line, ""  # a for_each's or web's own line, shown when its sub-tasks started
@@ -1130,17 +1136,19 @@ class Agent:
             for n, item in enumerate(items, 1):
                 await self.out.act_state(parent.account, line, messages.each_progress(n, of))
                 done = await self._item(parent, {"n": n, "of": of, "item": item[:120]}, item, instruction, side)
-                left = NO_STEPS if parent.ctx.task.budget.left <= 0 else ""
-                if left:  # the rest don't start: the parent ends next
-                    parent.line_end = messages.each_stopped(n - 1, of)
-                    out.append(ITEMS_LEFT.format(n=n, of=of, why=left))
-                    return ToolResult("\n\n".join(out), error=n == 1)
                 failed += not done.ok
-                out.append(f"{n}. {item}\n{done.text if done.ok else 'failed: ' + done.reason}")
-        except BaseException:  # Stop, or the model down: the line says where it ended
+                out.append(f"{n}. {item}\n{done.told}")
+                if parent.ctx.task.budget.left <= 0 and n < of:  # the rest don't start: the parent ends next
+                    parent.line_end = messages.each_stopped(n, of)
+                    out.append(ITEMS_LEFT.format(n=n + 1, of=of, why=NO_STEPS))
+                    return ToolResult("\n\n".join(out), error=failed == n)
+        except BaseException as e:  # Stop, or the model down: the line says where it ended
             parent.line = ""
             with contextlib.suppress(Exception):
                 await self.out.act_state(parent.account, line, messages.each_stopped(len(out), of))
+            if told := getattr(e, "told", ""):
+                out.append(f"{len(out) + 1}. {items[len(out)]}\n{told}")
+            e.told = "\n\n".join(out)
             raise
         finally:
             self._sub(parent, None)
@@ -1167,13 +1175,9 @@ class Agent:
         finally:
             self._sub(parent, None)
         await self._bar(parent)
-        if done.ok:
-            return ToolResult(done.text)
-        left = NO_STEPS if parent.ctx.task.budget.left <= 0 else ""
-        if left:
+        if not done.ok and parent.ctx.task.budget.left <= 0:
             parent.line_end = messages.AGENT_STOPPED[name]
-            return ToolResult(SUB_LEFT.format(why=left), error=True)
-        return ToolResult("failed: " + done.reason, error=True)
+        return ToolResult(done.told, error=not done.ok)
 
     def _sub(self, parent: Run, sub: dict | None) -> None:
         """The sub-tasks a topic's run has started, on its run state (SPEC §3.3): set by its own calls only."""
@@ -1226,8 +1230,9 @@ class Agent:
             check["why"] = done.reason  # on record, said or not
         if text:
             await self.send(account, text)
-        if skip and (text or record):
-            answer = text + context.did_note(list(record))
+        partial = "" if done.ok or not done.text else done.told
+        if skip and (text or record or partial):
+            answer = "\n\n".join(filter(None, [text, partial])) + context.did_note(list(record))
             context.exchange(log, WOKE.format(n=n), answer, time.time(), self.config.timezone)
 
     async def _followed(
@@ -1275,10 +1280,12 @@ class Agent:
         """A sub-task, an item's, an agent's and a wakeup's alike: a run of its own whose prompt is the head with its
         own tools (cached when they're its parent's), then a log of its own that starts with `ask`; nothing of the
         topic's log, nothing of any other sub-task. Its step limit: a request's for a wakeup; else `STEP_AIM`
-        steps, then one call that answers with what it has. Its tools run under the parent's rules and on the
+        steps. One that ends without its answer gets one closing call (`_close`) when the model can be asked, and
+        gives back why, with what it wrote itself. Its tools run under the parent's rules and on the
         parent's page (`scopes.TABLE`: the same approvals, shown addresses, opened sites, "always allow", record
         and page). Its records carry `sub`, so the full record nests them under the call. Its result
-        (`scopes.ChildResult`): its answer, whole."""
+        (`scopes.ChildResult`): its answer, whole. When the tree ends during it, the exception carries that result as
+        its parent reads it (`told`)."""
         wakeup = kind == WAKEUP
         tools = self.tool_list(side, parent.depth + 1, wakeup or parent.wakeup, wakeup)  # as `_spawn` gives it
         head = context.head(tools, side)
@@ -1308,39 +1315,59 @@ class Agent:
             return scopes.result(outcome, text, reason, task.record[before:], report)
 
         asked = False  # a wakeup ends with `report`, asked for once (SPEC §3.5.18)
-        steps = self.config.max_model_calls if wakeup else STEP_AIM + 1
+        steps = self.config.max_model_calls if wakeup else STEP_AIM
+        why = messages.STEP_LIMIT
         try:
-            for step in range(steps):
-                last = step == steps - 1
-                if last:  # no more tool calls: it answers with what it has (a wakeup: its report)
-                    prompt.add({"role": "user", "content": background.LAST_REPORT if wakeup else LAST_STEP})
-                reply, _ = await self._model(run, "auto" if wakeup or not last else "none")
-                reports = reply.tool_calls and all(c.name == background.REPORT for c in reply.tool_calls)
-                refused = reply.calls and not (reports and not reply.unparsed_call) if wakeup else reply.tool_calls
-                if last and refused:
-                    return done(scopes.ERROR, reason=messages.STEP_LIMIT)
-                if not reply.tool_calls and wakeup:  # words are no report
-                    if asked or last:
-                        return done(scopes.ERROR, reason=messages.NO_REPORT)
-                    asked = True
-                    await run.record({"kind": "check", "name": "report"})
-                    prompt.add({"role": "user", "content": background.REPORT_RETRY})
-                    continue
-                if not reply.tool_calls:
-                    text = messages.split_replies(reply.content or "")[0].strip()
-                    if not text:
-                        return done(scopes.ERROR, reason=messages.STEP_LIMIT if last else messages.NO_RESULT)
-                    return done(scopes.OK, text)
-                await self._tools(run, reply)
-                if task.report:  # the wakeup's outcome: it ends here
-                    return done(scopes.OK, task.report["message"], report=task.report)
-                if last:  # its last call, a report that was refused
-                    return done(scopes.ERROR, reason=messages.STEP_LIMIT)
+            try:
+                for step in range(steps):
+                    last = wakeup and step == steps - 1
+                    if last:
+                        prompt.add({"role": "user", "content": background.LAST_REPORT})
+                    reply, _ = await self._model(run)
+                    reports = reply.tool_calls and all(c.name == background.REPORT for c in reply.tool_calls)
+                    if last and reply.calls and not (reports and not reply.unparsed_call):
+                        break
+                    if not reply.tool_calls and wakeup:  # words are no report
+                        if asked or last:
+                            why = messages.NO_REPORT
+                            break
+                        asked = True
+                        await run.record({"kind": "check", "name": "report"})
+                        prompt.add({"role": "user", "content": background.REPORT_RETRY})
+                        continue
+                    if not reply.tool_calls:
+                        if text := messages.split_replies(reply.content or "")[0].strip():
+                            return done(scopes.OK, text)
+                        why = messages.NO_RESULT
+                        break
+                    await self._tools(run, reply)
+                    if task.report:  # the wakeup's outcome: it ends here
+                        return done(scopes.OK, task.report["message"], report=task.report)
+            except (asyncio.CancelledError, ModelUnavailable):
+                raise
+            except Exception as e:
+                why = why_ended(e, sub=True)
+            closing = "" if wakeup else await self._close(run, why)
+            return done(scopes.ERROR, closing or own_report(prompt), why)
+        except BaseException as e:
+            e.told = done(scopes.ERROR, own_report(prompt), why_ended(e, sub=True)).told
+            raise
+
+    async def _close(self, run: Run, why: str) -> str:
+        context.close_calls(run.prompt.log)
+        run.prompt.add({"role": "user", "content": CLOSING.format(why=why)})
+        try:
+            reply, _ = await self._model(run, "none")
         except ModelUnavailable:
-            raise  # the model is down: the whole request ends
-        except Exception as e:
-            return done(scopes.ERROR, reason=why_ended(e, sub=True))
-        return done(scopes.ERROR, reason=messages.STEP_LIMIT)
+            raise
+        except Exception:
+            return ""
+        return messages.split_replies(reply.content or "")[0].strip()
+
+
+def own_report(prompt: context.Prompt) -> str:
+    said = (m.get("content") or "" for m in prompt.log.messages[prompt.start :] if m.get("role") == "assistant")
+    return "\n\n".join(filter(None, (messages.split_replies(t)[0].strip() for t in said)))
 
 
 def with_images(text: str, images: list[Image]) -> list[dict]:
