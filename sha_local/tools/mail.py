@@ -425,6 +425,8 @@ async def email_change(args: dict, ctx: ToolContext) -> ToolResult:
     title += " on" if change == "label" else (" from" if change == "unlabel" else "")
     title += f" {'this email' if len(listed) == 1 else f'these {len(listed)} emails'}?"
     fields = [Field("Emails", "\n".join(listed), "info")]
+    if len(connections(ctx.account, MODIFY)) > 1:
+        fields.append(Field("Mailbox", conn["email"], "info"))
     if change in ("label", "unlabel"):
         fields.append(Field("Label", label))
     _, refused = await guard.send(ctx, "email_change", title, fields, what=f"email_{change}")
@@ -510,7 +512,7 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "email_read",
-            "Read one email in full by its id from email_search.",
+            "Read one email in full by its mailbox and id from email_search.",
             params(["mailbox", "id"], mailbox=string("Connected address the email is in"), id=string("Email id")),
             email_read,
         ),
@@ -520,7 +522,7 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "email_change",
-            "Change emails in the user's mailbox by their ids from email_search: archive (out of the inbox), inbox, "
+            "Change emails of one mailbox by their ids from email_search: archive (out of the inbox), inbox, "
             "read, unread, star, unstar, important, not_important, spam, not_spam, trash, untrash, label or unlabel "
             "(with the label's name; a new name makes the label).",
             params(
