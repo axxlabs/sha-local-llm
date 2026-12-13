@@ -14,9 +14,10 @@ import logging
 import re
 from email.headerregistry import Address
 from email.message import EmailMessage
-from html import unescape
+from html import escape, unescape
 
 import httpx
+import mistune
 
 from .. import documents, messages
 from ..approvals import Field
@@ -274,7 +275,30 @@ def _recipients(labels: list[str]) -> guard.Builder:
 Addresses = tuple[Address, ...]
 
 
-def build(to: Addresses, cc: Addresses, subject: str, body: str, reply: dict | None) -> EmailMessage:
+LINK_SCHEMES = ("http:", "https:", "mailto:")
+
+
+class EmailHtml(mistune.HTMLRenderer):
+    def link(self, text: str, url: str, title: str | None = None) -> str:
+        return super().link(text, url, title) if url.lower().lstrip().startswith(LINK_SCHEMES) else text
+
+    def image(self, text: str, url: str, title: str | None = None) -> str:
+        return self.link(text or escape(url), url, title)
+
+
+markdown_html = mistune.create_markdown(
+    escape=True, hard_wrap=True, renderer=EmailHtml(), plugins=["table", "strikethrough", "url"]
+)
+
+
+def html_part(text: str, signature: str) -> str:
+    html = markdown_html(text).replace("<table>", '<table border="1" cellpadding="4" cellspacing="0">')
+    if signature.strip():
+        html += "<p>" + escape(signature.strip()).replace("\n", "<br>\n") + "</p>\n"
+    return f"<html><body>\n{html}</body></html>\n"
+
+
+def build(to: Addresses, cc: Addresses, subject: str, text: str, signature: str, reply: dict | None) -> EmailMessage:
     m = EmailMessage()
     if to:
         m["To"] = to
@@ -284,7 +308,8 @@ def build(to: Addresses, cc: Addresses, subject: str, body: str, reply: dict | N
     if reply and reply.get("message-id"):
         m["In-Reply-To"] = reply["message-id"]
         m["References"] = f"{reply.get('references', '')} {reply['message-id']}".strip()
-    m.set_content(body)
+    m.set_content(text + signature)
+    m.add_alternative(html_part(text, signature), subtype="html")
     return m
 
 
@@ -331,7 +356,8 @@ def _compose(kind: str):
             )
         several = len(connections(ctx.account, COMPOSE)) > 1
         fields = [Field("From", conn["email"])] if several else []  # which of their addresses (SPEC §3.4)
-        body = messages.signed(str(args.get("body", "")), ctx.account.label)
+        text = str(args.get("body", "")).strip()
+        body = messages.signed(text, ctx.account.label)
         fields += [
             Field("To", " ".join(str(args.get("to", "")).split())),
             Field("Cc", " ".join(str(args.get("cc", "") or "").split())),
@@ -347,7 +373,7 @@ def _compose(kind: str):
             return refused
         found: recipients.Recipients = decision.built
         to_ok, cc_ok = recipients.render(found.of("To")), recipients.render(found.of("Cc"))
-        email = build(_people(found.of("To")), _people(found.of("Cc")), subject, body, reply)
+        email = build(_people(found.of("To")), _people(found.of("Cc")), subject, text, body[len(text) :], reply)
         raw = base64.urlsafe_b64encode(email.as_bytes()).decode()
         message = {"raw": raw, **({"threadId": thread} if thread else {})}
         if kind == "email":
@@ -511,7 +537,7 @@ NO_MODIFY = (
 EMAIL_ARGS = dict(
     to=string("Recipients: name <address>, comma-separated"),
     subject=string("Subject line, always for a new email (for a reply, empty uses Re: and the original subject)"),
-    body=string("The message text, plain text"),
+    body=string("The message text, Markdown"),
     cc=string("Optional Cc recipients"),
     reply_to=string("Optional: id of the email this replies to, in the “from” mailbox"),
     **{"from": string("Optional: connected address it is from; first one if not given; required with reply_to")},
