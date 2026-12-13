@@ -58,6 +58,7 @@ def model_record(model: str, reply) -> dict:
         ],
         "prompt_tokens": reply.prompt_tokens,
         "cached_tokens": reply.cached_tokens,
+        "usage": reply.usage,
         "ms": reply.ms,
         **({"timings": reply.timings} if reply.timings else {}),
     }
@@ -314,6 +315,7 @@ class Agent:
         self.last_input = time.time()  # the household's last message or card answer: background checks wait on it
         self.cache = CacheStats()  # the model server's cache hits, by kind of call (SPEC §3.2)
         self.histories: dict[tuple[str, int], list[list]] = {}
+        self.spent: dict[str, dict[int, live.Spent]] = {}
         self.scale = 1.0  # real prompt tokens per estimated one, from the server's latest count (context.Prompt)
         self.browser_actions = actions.Browser(self)  # Settings → Your browser, and the chat commands for it
 
@@ -985,7 +987,10 @@ class Agent:
         run.calls += 1
         tree.budget.take()
         self.cache.add(kind, reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
+        topic, spent = run.ctx.task.topic, self._spent(run.account)
         await run.record(model_record(llm.model, reply))
+        if topic:
+            spent.setdefault(topic, live.Spent()).add(TASK.get() or "", live.agent_of(run.sub), llm.model, reply.usage)
         await self._bar(run, reply, msgs)
         return reply, msgs
 
@@ -995,6 +1000,14 @@ class Agent:
             stored = (topics.get(account, topic) or {}).get("prompt") or {}
             self.histories[key] = [list(p) for p in stored.get("history") or []][-live.HISTORY :]
         return self.histories[key]
+
+    def _spent(self, account: Account) -> dict[int, live.Spent]:
+        if account.id not in self.spent:
+            self.spent[account.id] = live.spent_of(account.read_transcript())
+        return self.spent[account.id]
+
+    def usage(self, account: Account, topics: set[int]) -> list[dict]:
+        return [{"topic": n, **s.value()} for n, s in self._spent(account).items() if n in topics]
 
     async def _bar(self, run: Run, reply: Reply | None = None, msgs: list[dict] | None = None) -> None:
         """The topic's context bar, live (SPEC §7.4.40-42, §6.5 `context`): after each model call of a run
@@ -1027,6 +1040,7 @@ class Agent:
             "steps": self.config.max_model_calls,
             "model": self.llm.of(run.ctx.task.side).model,
             "history": [list(p) for p in history],
+            **({"usage": spent.value()} if (spent := self._spent(run.account).get(topic)) else {}),
             **({"sub": {"n": run.sub["n"], "of": run.sub["of"]}} if run.sub and reply is not None else {}),
         }
         try:

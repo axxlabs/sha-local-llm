@@ -136,7 +136,7 @@ class Remote:
             unverified = r.status_code == 500 and UNVERIFIED in r.text
             raise RemoteFailed(remote_failed(provider.name, "unverified" if unverified else r.status_code))
         reply = reply_of(data, ms)
-        out = int((data.get("usage") or {}).get("completion_tokens") or 0)
+        out = reply.usage.get("out", 0)
         reply.timings = {"predicted_n": out, "predicted_ms": ms} if out else {}
         used = self.hub.usage.setdefault((self.provider, self.model), Usage())
         used.prompt += reply.prompt_tokens

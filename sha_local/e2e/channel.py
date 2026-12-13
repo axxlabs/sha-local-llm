@@ -408,6 +408,8 @@ class Channel:
 
     async def history_changed(self, account: Account) -> None:
         """History before `start` is gone (its length, or Clear history): connected devices delete it too."""
+        if self.agent is not None:
+            self.agent.spent.pop(account.id, None)
         await self.to_devices(account, {"t": "history_start", "start": account.history_start()})
 
     async def _send(self, account: Account, device: Device, message: dict) -> bool:
@@ -641,6 +643,7 @@ class Channel:
                 "waiting": waits,
                 # Each topic's latest model call: the context bar of a task running now (SPEC §7.4)
                 "context": self.live.of(r.account, {t["topic"] for t in known}),
+                **({"usage": self.agent.usage(r.account, {t["topic"] for t in known})} if self.agent else {}),
                 **({"more": True} if more else {}),
                 **({"release": RELEASE_NUMBER} if RELEASE_NUMBER is not None else {}),  # SPEC §10.2
                 # The gateway takes problem reports: the app shows Feedback (SPEC §7.7.10). Absent: it hides it.

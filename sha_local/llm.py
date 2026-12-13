@@ -82,6 +82,7 @@ class Reply:
     ms: int = 0  # how long the call took, waiting for the GPU included
     timings: dict = field(default_factory=dict)  # llama.cpp's: prompt_ms, prompt_n, predicted_ms, predicted_n
     unparsed_call: bool = False  # the content held a tool call the server didn't parse: cut from it (`split_call`)
+    usage: dict = field(default_factory=dict)
 
     @property
     def calls(self) -> bool:
@@ -126,6 +127,7 @@ def reply_of(data: dict, ms: int) -> Reply:
     usage = data.get("usage") or {}
     timings = {k: v for k, v in (data.get("timings") or {}).items() if k in TIMINGS and isinstance(v, (int, float))}
     cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+    cached = cached if isinstance(cached, int) else timings.get("cache_n")
     content, unparsed = split_call((msg.get("content") or "").strip())
     if unparsed:
         log.warning("a tool call written as text, not parsed: cut from the reply")
@@ -133,12 +135,24 @@ def reply_of(data: dict, ms: int) -> Reply:
         content,
         calls,
         usage.get("prompt_tokens", 0),
-        cached if isinstance(cached, int) else int(timings.get("cache_n", 0)),
+        int(cached or 0),
         (msg.get("reasoning") or msg.get("reasoning_content") or "").strip(),
         ms,
         timings,
         unparsed,
+        reported_usage(usage, cached, timings),
     )
+
+
+def reported_usage(usage: dict, cached: int | float | None, timings: dict) -> dict:
+    prompt, out = usage.get("prompt_tokens"), usage.get("completion_tokens")
+    out = out if isinstance(out, int) else timings.get("predicted_n")
+    counts = {
+        "in": max(prompt - int(cached or 0), 0) if isinstance(prompt, int) else None,
+        "cached": cached,
+        "out": out,
+    }
+    return {k: int(v) for k, v in counts.items() if v is not None}
 
 
 class Model(Protocol):

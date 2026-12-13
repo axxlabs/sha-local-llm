@@ -42,6 +42,55 @@ def step_point(prompt_tokens: int, window: int, numbers: dict, sub_task: bool) -
     return [fill, round(100 * numbers["cached"] / read) if read > 0 else None, int(sub_task)]
 
 
+def agent_of(sub: dict | None) -> str:
+    if not sub:
+        return "assistant"
+    while isinstance(sub.get("sub"), dict):
+        sub = sub["sub"]
+    return str(sub.get("name") or "item")
+
+
+def recorded_usage(record: dict) -> dict:
+    if isinstance(record.get("usage"), dict):
+        return record["usage"]
+    prompt, cached = int(record.get("prompt_tokens") or 0), int(record.get("cached_tokens") or 0)
+    out = (record.get("timings") or {}).get("predicted_n")
+    return {"in": max(prompt - cached, 0), "cached": cached, **({"out": int(out)} if out is not None else {})}
+
+
+class Spent:
+    def __init__(self) -> None:
+        self.task = ""
+        self.request: dict[tuple[str, str], dict] = {}
+        self.all: dict[tuple[str, str], dict] = {}
+
+    def add(self, task: str, agent: str, model: str, usage: dict) -> None:
+        if task != self.task:
+            self.task, self.request = task, {}
+        for scope in (self.request, self.all):
+            sums = scope.setdefault((agent, model), {"in": 0, "cached": 0, "out": 0})
+            for k, v in sums.items():
+                sums[k] = v + usage[k] if v is not None and isinstance(usage.get(k), int) else None
+
+    def value(self) -> dict:
+        def rows(scope: dict) -> list[dict]:
+            return [
+                {"agent": a, "model": m, **{k: v for k, v in sums.items() if v is not None}}
+                for (a, m), sums in scope.items()
+            ]
+
+        return {"request": rows(self.request), "all": rows(self.all)}
+
+
+def spent_of(records: list[dict]) -> dict[int, Spent]:
+    out: dict[int, Spent] = {}
+    for e in records:
+        if e.get("kind") == "model" and isinstance(e.get("topic"), int) and e["topic"] > 0:
+            spent = out.setdefault(e["topic"], Spent())
+            spent.add(str(e.get("task", "")), agent_of(e.get("sub")), str(e.get("model", "")), recorded_usage(e))
+    return out
+
+
 class Live:
     """Each topic's latest `context` value, per account, and its sending, held back to once every `every` seconds
     per topic. `send(account, message)` goes to that account's connected devices only."""
