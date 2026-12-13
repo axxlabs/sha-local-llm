@@ -110,8 +110,8 @@ def host_language() -> str:
 
 # Presets no release ships any more, to the one a saved choice (`[models] model`, model.json) now means.
 RENAMED = {
-    old: "bonsai-2.5-27b-ptq1"  # Qwen3.6 35B, Qwen3.8 27B, Qwen3.5 4B, then Bonsai 2 9B removed
-    for base in ("qwen3.6-35b-12gb", "qwen3.6-35b", "qwen3.6-35b-8gb", "qwen3.8-27b", "qwen3.5-4b", "bonsai-2-9b-ptq1")
+    old: "bonsai-2.5-27b-ptq1"  # Qwen3.6 35B, Qwen3.8 27B, Qwen3.5 4B removed
+    for base in ("qwen3.6-35b-12gb", "qwen3.6-35b", "qwen3.6-35b-8gb", "qwen3.8-27b", "qwen3.5-4b")
     for old in (base, f"{base}-128k")
 }
 
