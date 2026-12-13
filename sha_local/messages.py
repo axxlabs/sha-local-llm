@@ -11,7 +11,7 @@ NOTHING_TO_STOP = "Nothing is running."
 # check's message (`check_failed`) and to the run above a sub-task
 MODEL_DOWN = "the model isn't running"
 MODEL_FAILED = "the model couldn't load on this computer. Choose another in Settings → Model"
-TOO_LONG = "it's more than the model can hold at once. Ask for less, or start a new topic"  # nothing more to cut
+TOO_LONG = "this topic is full for this model. Start a new topic"
 STEP_LIMIT = "it ran out of steps"
 TREE_LIMIT = "its sub-tasks used all its steps"  # the tree's budget (SPEC §3.3)
 FAILED = "something went wrong on this computer"
@@ -37,9 +37,6 @@ def remote_failed(provider: str, status: int | str | None) -> str:
     if status in known:
         return known[status]
     return f"{provider} is down" if status >= 500 else f"{provider} refused the request (HTTP {status})"
-
-
-PHOTO_NOT_SHOWN = " [photo not shown]"
 
 
 def load_failed(model: str, back: str) -> str:
@@ -73,9 +70,6 @@ def split_replies(text: str) -> tuple[str, list[str]]:
                 replies.append(line)
     return REPLIES.sub("", text).rstrip(), replies[:MAX_REPLIES]
 
-
-# Said in a topic when more of it left the model's view (SPEC §4.1.29-34).
-CUT_NOTE = "Older messages here are out of sha's view now; it reads them again when it needs to."
 
 NOT_EDITABLE = "Cards can't be edited now, so that one was declined. Update the app, and tell me what to change."
 

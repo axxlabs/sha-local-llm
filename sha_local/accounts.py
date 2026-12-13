@@ -5,7 +5,7 @@
 Every file is encrypted at rest through the data folder's vault (SPEC §3.8.17-31).
 
 An account is a person on this computer: a random id, a display name, a random routing tag (the gateway counts
-tags for billing and learns nothing else), the transcript and the context. Each device of the account
+tags for billing and learns nothing else), the transcript and the logs. Each device of the account
 has its own file under `devices/` (mode 0600) with its public keys, push subscription, binding certificate and
 ratchet state.
 """
@@ -37,6 +37,7 @@ TASK: ContextVar[str | None] = ContextVar("sha_task", default=None)
 
 VERSION = 2
 FULL_RESULTS = "full-results"
+LOGS = "logs"
 # The person's texts (SPEC §3.5.19-38): Your Prompt and Wakeups, each once at the start of a run's first user message.
 # 2,000 characters (~600 tokens) is room for a dozen rules while every request still reads it, and a small model
 # still follows a list that short.
@@ -59,18 +60,13 @@ def _log_line(entry: dict) -> bytes:
 
 
 def epoch(stamp) -> float | None:
-    """A time as written in the logs or the context: epoch seconds, or ISO local time with or without an offset."""
+    """A time as written in the logs: epoch seconds, or ISO local time with or without an offset."""
     if isinstance(stamp, (int, float)):
         return float(stamp)
     try:
         return dt.datetime.fromisoformat(str(stamp)).timestamp()
     except ValueError:
         return None
-
-
-def turn_time(turn: dict) -> float:
-    """When a turn of the conversation context was recorded, in epoch seconds (0 if unknown)."""
-    return epoch(turn.get("t", turn.get("ts"))) or 0.0
 
 
 def _before(stamp, cutoff: float) -> bool:
@@ -212,6 +208,16 @@ class Account:
                 return str(entry.get("text", ""))
         return None
 
+    def log_file(self, topic: int, name: str = "") -> Path:
+        return self.dir / LOGS / str(topic) / f"{name or 'topic'}.jsonl"
+
+    def log_folders(self) -> list[Path]:
+        folder = self.dir / LOGS
+        return sorted(p for p in folder.iterdir() if p.is_dir()) if folder.exists() else []
+
+    def log_files(self) -> list[Path]:
+        return [f for d in self.log_folders() for f in sorted(d.glob("*.jsonl"))]
+
     def audit(self, entry: dict) -> None:
         self.vault.append(self.dir / "audit.jsonl", _log_line(entry))
 
@@ -261,32 +267,41 @@ class Account:
         changed = False
         for path in (self.dir / "transcript.jsonl", self.dir / "audit.jsonl", *self.full_results_files()):
             changed = self._keep_log(path, cutoff) or changed
-        conv = self.load_context()
-        turns = [t for t in conv.get("turns", []) if not _before(t.get("t", t.get("ts")), cutoff)]
-        if len(turns) != len(conv.get("turns", [])):
-            conv["turns"] = turns
-            self.save_context(conv)
-            changed = True
+        for path in self.log_files():
+            changed = self._keep_messages(path, cutoff) or changed
         return changed
 
+    def _keep_messages(self, path: Path, cutoff: float) -> bool:
+        records = self.vault.records(path)
+        kept = [r for r in records if not _older(r, cutoff)]
+        while kept and json.loads(kept[0])["message"].get("role") != "user":
+            kept.pop(0)
+        if len(kept) == len(records):
+            return False
+        self.vault.rewrite(path, kept)
+        return True
+
     def clear_history(self) -> None:
-        """Delete the transcript, the full results, the audit, the conversation context and every topic, with
+        """Delete the transcript, the full results, the audit, the logs and every topic, with
         whatever they were checking on (SPEC §3.8.17-31). Sequence and topic numbers carry on."""
         from . import cards, grants, topics
 
         grants.clear(self)
         for path in (self.dir / "transcript.jsonl", self.dir / "audit.jsonl", *self.full_results_files()):
             self.vault.rewrite(path, [])
-        (self.dir / "context.json").unlink(missing_ok=True)
+        shutil.rmtree(self.dir / LOGS, ignore_errors=True)
+        self.vault.forget(self.dir / LOGS)
         topics.clear(self)
         cards.clear(self)
 
     def forget_topic(self, n: int) -> None:
-        """Delete topic n's chat items from the transcript, and its full results (Delete topic, SPEC §4.1)."""
+        """Delete topic n's chat items from the transcript, its full results and its logs (Delete topic, SPEC §4.1)."""
         from . import grants
 
         grants.forget(self, n)
         self.vault.rewrite(self.full_results_file(n), [])
+        shutil.rmtree(self.log_file(n).parent, ignore_errors=True)
+        self.vault.forget(self.log_file(n).parent)
         path = self.dir / "transcript.jsonl"
         kept = []
         for line in self.vault.records(path):
@@ -300,15 +315,6 @@ class Account:
                 continue
             kept.append(line)
         self.vault.rewrite(path, kept)
-
-    def load_context(self) -> dict:
-        """The kept turns of the topics (SPEC §4)."""
-        conv = self.vault.read_json(self.dir / "context.json", None) or {"turns": []}
-        conv.setdefault("turns", [])
-        return conv
-
-    def save_context(self, context: dict) -> None:
-        self.vault.write_json(self.dir / "context.json", context)
 
 
 class Accounts:
@@ -401,7 +407,7 @@ class Accounts:
             return None
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as out, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-            for f in [*sorted(acct.dir.iterdir()), *acct.full_results_files()]:
+            for f in [*sorted(acct.dir.iterdir()), *acct.full_results_files(), *acct.log_files()]:
                 if not f.is_file() or f.name.endswith(".tmp"):
                     continue
                 name = f.relative_to(acct.dir).as_posix()

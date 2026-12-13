@@ -10,10 +10,11 @@ changes the brief; a wakeup never does. The model moves its own next check with 
 than 5 minutes after the last. The schedule is the topic's own (topics.json).
 Scheduled runs start only when the household is idle (nobody typed or answered a card for 5 minutes, no request
 running), one at a time, in the topic. A scheduled run first starts its wakeup, a sub-task that is fresh: its
-schedule alone, none of the topic's turns, no past reports. The wakeup decides: it ends with `report` (its message,
+schedule alone, none of the topic's log, no past reports. The wakeup decides: it ends with `report` (its message,
 what it found, done yes, no or cannot, a question). The computer (`finish`) then writes the schedule's state, decides
-from the report and the schedule's kind whether the message shows, posts it and keeps the report as a turn. Only
-then does the scheduled run read the report with the topic's turns, for follow-up work; it can't change the report.
+from the report and the schedule's kind whether the message shows, posts it. Only then
+does the scheduled run read the report at the end of the topic's log, which keeps it, for follow-up work; it can't
+change the report.
 """
 
 from __future__ import annotations
@@ -50,7 +51,6 @@ REPEATS = ("once", "daily", "weekly", "monthly")
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 SPAN = {"once": 1440, "daily": 1440, "weekly": 7 * 1440, "monthly": 30 * 1440}  # minutes, for "later than planned"
 MAX_DONE_WHEN = 300
-MAX_QUIET = 300  # a report that doesn't show, kept as the topic's quiet turn
 NEVER = "never"
 REPORT = "report"
 DONE = ("yes", "no", "cannot")
@@ -60,7 +60,7 @@ WAKE = (
     "Waiting for: {title}\n\nHow to check: {prompt}\n\nDone when: {done_when}\n\n"
     "Check it now with web or private_read; never answer from memory. End with report."
 )
-# The scheduled run's first message, under the topic's turns (SPEC §4.1): the report, posted already
+# The scheduled run's first message, at the end of the topic's log (SPEC §4.1): the report, posted already
 SCHEDULED = (
     "[sha: this topic's check {n} ran. Its report, already posted:]\n{report}\n\n"
     "[sha: follow-up work this report needs: do it, then say what was done. None: reply NONE.]"
@@ -485,7 +485,7 @@ async def report(args: dict, ctx: ToolContext) -> ToolResult:
 
 
 def report_lines(r: dict) -> str:
-    """A report as text: the scheduled run's first message, and the notes of a cut."""
+    """A report as text: the scheduled run's first message."""
     found = [f"- {f}" for f in r.get("found") or []]
     return "\n".join(
         [

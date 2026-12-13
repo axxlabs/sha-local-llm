@@ -73,7 +73,7 @@ FULL_RESULT_PART_CHARS = REPLY_BYTES // 6
 FULL_RESULT_ID = re.compile(r"^[0-9a-f]{16}$")
 
 
-TRACE_KINDS = ("user", "prompt", "model", "tool", "check", "cut", "item", "stopped", "answer")
+TRACE_KINDS = ("user", "prompt", "model", "tool", "check", "item", "stopped", "answer")
 STEP_CHARS = 8_000  # of each text in a live step: the whole record stays in the transcript
 
 

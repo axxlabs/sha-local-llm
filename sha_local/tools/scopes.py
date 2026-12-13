@@ -105,8 +105,6 @@ class Tree:
     photos: list[Image] = field(default_factory=list)  # photos the person sent in it, in order ("photo 1")
     budget: Budget = field(default_factory=Budget)
     browsed: bool = False  # it read the browser's page: only then is the page's site this run's (skills.py)
-    cuts: int = 0  # cuts of its prompts so far (the context bar)
-    unnoted: int = 0  # of them, cuts of results with no notes kept (SPEC §4.2)
 
     @property
     def attended(self) -> bool:
@@ -175,8 +173,6 @@ TABLE: dict[str, dict[str, str]] = {
     "budget": _TREE,
     "photos": _TREE,
     "browsed": _TREE,
-    "cuts": _TREE,
-    "unnoted": _TREE,
     # Own
     "topic": _row(FRESH, FRESH, COPIED),
     "kind": _OWN,

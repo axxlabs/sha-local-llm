@@ -33,7 +33,7 @@ class ModelFailed(ModelUnavailable):
 
 class ContextOverflow(Exception):
     """The model server refused a prompt longer than its window (llama.cpp's `exceed_context_size_error`, HTTP
-    400; it never truncates). Not the model being down: the agent cuts the prompt and asks again (SPEC §4)."""
+    400; it never truncates). Not the model being down: the run ends, the topic full for this model (SPEC §4)."""
 
     def __init__(self, message: str, prompt_tokens: int = 0, window: int = 0) -> None:
         super().__init__(message)

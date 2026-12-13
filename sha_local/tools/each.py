@@ -7,14 +7,14 @@ them: text goes from one to another only in a mission the topic wrote.
 
 A request that reads ten orders in its own context holds ten orders' pages, and runs out of window or of steps
 before the last. Here each item is a sub-task: the same system prompt and tools (less those it can't use), then
-the instruction and that one item, none of the topic's turns and none of the other items' pages. The agent runs them
+the instruction and that one item, none of the topic's log and none of the other items' pages. The agent runs them
 one after another (`ToolContext.each`, agent.py), each with its own step limit, under the parent's rules (the
-same approvals, addresses shown, "always allow" and record), and gives back one short result per item: a longer
-one is cut. The tool only checks the call. An item has the side of the run that called `for_each`; an agent's tool
-with `items` runs the mission once per item on its own side.
+same approvals, addresses shown, "always allow" and record), and gives back each item's result whole, asked to
+be short (`ITEM_CHARS`). The tool only checks the call. An item has the side of the run that called `for_each`; an
+agent's tool with `items` runs the mission once per item on its own side.
 
 An agent is the same run without the list (`agent._child` runs both): one mission, a wakeup's steps, a longer
-result (`AGENT_CHARS`), cut the same way. Sub-tasks nest to a depth of two (`scopes.MAX_DEPTH`): a request's agent,
+result asked for (`AGENT_CHARS`). Sub-tasks nest to a depth of two (`scopes.MAX_DEPTH`): a request's agent,
 or a scheduled run's wakeup, may run a `for_each`.
 """
 
@@ -40,7 +40,6 @@ from .registry import (
 NAME = "for_each"
 MAX_ITEMS = 20  # a call's items, one after another
 ITEM_CHARS = 1_500  # of one item's result: twenty fit in less than two pages
-CUT = " …(cut by sha)"  # ends a longer one
 MAX_ITEM = 500  # characters of one item as given
 AGENT_TOOLS = {WEB: "web", PRIVATE_READ: "private_read", PRIVATE_WRITE: "private_write"}
 AGENT_CHARS = 4_000  # of its result: about a thousand tokens

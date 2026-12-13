@@ -8,17 +8,16 @@ send it to the background (a schedule: it wakes up on its own, inside the topic)
 topic's title, state and schedule live:
 
     {"next": N, "topics": {"<n>": {"n", "title", "first", "created", "last", "state", "seen", "news"?,
-                                    "open_card"?, "question"?, "schedule"?, "shown_from"?, "cut"?}}}
+                                    "open_card"?, "question"?, "schedule"?}}}
 
 `state`: "" (a plain topic), "waiting" (it waits on the person: a question or a card), "done" or "failed" (its
 schedule ended). Scheduled isn't a state: a topic with a `schedule` not paused wakes on its own, whatever its state,
 so one can wait on the person and keep checking (`scheduled()`).
 `last`: when anything last happened in it (an item in it, or a change the app is told of: a card, a run's state, a
 schedule's check); `news`: the number of its latest item new to the person (sha's message or card);
-`open_card`: the card waiting on the person, written only by cards.py; `shown_from`: where the turns the model is
-shown start, after the first exchange, once the topic was cut (context.fit_topic), and `cut`: how many hidden turns
-the person was told of. The app is told every change with a `topic` item, and gets every topic at each sync: what
-the screen shows now comes from here, never from the app's cache (SPEC §6.6).
+`open_card`: the card waiting on the person, written only by cards.py. The app is told every change with a `topic`
+item, and gets every topic at each sync: what the screen shows now comes from here, never from the app's cache
+(SPEC §6.6).
 """
 
 from __future__ import annotations

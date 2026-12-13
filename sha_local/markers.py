@@ -3,8 +3,8 @@
 """The harness's own markers, kept out of what pages, emails and messages say (SPEC §9.3).
 
 A few shapes come from sha itself: the tags of the system prompts and of <preferences>, a background check's header,
-a request's record and notes, an added skill, sha's own lines ("[sha: …]": a reply not sent, the question before a
-cut, a result cut, a sub-task's first line; "[sha check]", "[sha app, …"). Text from outside (a page, an email, a
+a request's record and notes, an added skill, sha's own lines ("[sha: …]": a reply not sent, a result the run
+never got, a sub-task's first line; "[sha check]", "[sha app, …"). Text from outside (a page, an email, a
 WhatsApp chat, a search result) could carry the same words and pass as them. Every tool result goes through
 `neutralise` (in `Registry.call`), which rewrites each marker it carries so it no longer has that shape: quoted text
 stays readable, and the real markers, written by the harness outside tool results, are the only ones there are.
