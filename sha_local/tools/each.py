@@ -28,7 +28,6 @@ from .registry import (
     AGENTS,
     PRIVATE_READ,
     PRIVATE_WRITE,
-    SIDES,
     TOPIC,
     WEB,
     Registry,
@@ -154,5 +153,5 @@ def register(reg: Registry) -> None:
             params(["mission"], mission=string("What to do or find and what to reply. Complete on its own")),
             partial(mission, None),
         ),
-        SIDES,
+        AGENTS,
     )
