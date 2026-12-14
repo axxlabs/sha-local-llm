@@ -87,7 +87,7 @@ class AgentOut(Protocol):
     async def note(self, account: Account, text: str) -> None: ...  # the harness telling the person (SPEC §4.1)
     async def step(self, account: Account, event: dict) -> None: ...  # one of its records, as it happens
     async def context(self, account: Account, value: dict) -> None: ...  # a model call, for the context bar (§7.4)
-    async def waiting(self, account: Account, waits: list[dict]) -> None: ...  # topics waiting behind another
+    async def waiting(self, account: Account, waits: list[dict], queued: list[int]) -> None: ...
     async def unsent(self, account: Account, seq: int, topic: int) -> None: ...
     async def card(self, account: Account, card: dict) -> None: ...
     async def state(self, account: Account, approval_id: str, state: str, topic: int = 0) -> None: ...
@@ -464,19 +464,25 @@ class Agent:
             return True
         return cancelled
 
-    async def drop_waiting(self, account: Account, topic: int | None = None) -> list[Waiting]:
+    def _take_waiting(self, account: Account, topic: int | None) -> list[Waiting]:
         live = self.session(account)
-        dropped = [m for m in live.queue if topic is None or m.topic == topic]
+        taken = [m for m in live.queue if topic is None or m.topic == topic]
+        live.queue = [m for m in live.queue if not (topic is None or m.topic == topic)]
+        return taken
+
+    async def drop_waiting(self, account: Account, topic: int | None = None) -> list[Waiting]:
+        dropped = self._take_waiting(account, topic)
         if dropped:
-            live.queue = [m for m in live.queue if not (topic is None or m.topic == topic)]
             await self._waiting_frame(account)
         return dropped
 
     async def cancel_waiting(self, account: Account, topic: int | None = None) -> bool:
-        dropped = await self.drop_waiting(account, topic)
+        dropped = self._take_waiting(account, topic)
         for message in dropped:
             if message.seq:
                 await self.out.unsent(account, message.seq, message.topic)
+        if dropped:
+            await self._waiting_frame(account)
         return bool(dropped)
 
     async def clear(self, account: Account) -> None:
@@ -491,6 +497,7 @@ class Agent:
             await work()
         finally:
             live.queue = held + live.queue
+            await self._waiting_frame(account)
             await self._next(account)
 
     async def halt_all(self, why: str) -> None:
@@ -634,9 +641,13 @@ class Agent:
         seen = dict.fromkeys(m.topic for m in live.queue if m.topic != live.topic)
         return [{"topic": n, "behind": live.topic} for n in seen]
 
+    def waiting_seqs(self, account: Account) -> list[int]:
+        live = self.sessions.get(account.address)
+        return [m.seq for m in live.queue if m.seq] if live else []
+
     async def _waiting_frame(self, account: Account) -> None:
         try:
-            await self.out.waiting(account, self.waits(account))
+            await self.out.waiting(account, self.waits(account), self.waiting_seqs(account))
         except Exception:
             log.warning("couldn't send a waiting message")
 

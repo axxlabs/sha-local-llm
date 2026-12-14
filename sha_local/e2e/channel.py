@@ -375,9 +375,9 @@ class Channel:
         await self.publish(account, item)
         self.screens.changed(account)
 
-    async def waiting(self, account: Account, waits: list[dict]) -> None:
+    async def waiting(self, account: Account, waits: list[dict], queued: list[int]) -> None:
         """The topics waiting behind another topic's run, each with the one it's behind (SPEC §4.1)."""
-        await self.to_devices(account, {"t": "waiting", "topics": waits})
+        await self.to_devices(account, {"t": "waiting", "topics": waits, "queued": queued})
 
     async def unsent(self, account: Account, seq: int, topic: int) -> None:
         await self.publish(account, {"t": "msg_state", "msg": seq, "state": "not_sent", "topic": topic})
@@ -643,6 +643,7 @@ class Channel:
                 "start": start,
                 "topics": known,
                 "waiting": waits,
+                "queued": self.agent.waiting_seqs(r.account) if self.agent is not None else [],
                 # Each topic's latest model call: the context bar of a task running now (SPEC §7.4)
                 "context": self.live.of(r.account, {t["topic"] for t in known}),
                 **({"usage": self.agent.usage(r.account, {t["topic"] for t in known})} if self.agent else {}),
