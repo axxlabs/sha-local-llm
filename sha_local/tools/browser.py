@@ -38,7 +38,7 @@ from .browser_page import (
 )
 from .browser_pool import BrowserPool
 from .page_view import browser_read_more
-from .registry import WEB, Registry, Tool, ToolContext, ToolResult, params
+from .registry import NOT_A_PARAMETER, WEB, Registry, Tool, ToolContext, ToolResult, params
 
 log = logging.getLogger("sha.browser")
 
@@ -77,7 +77,6 @@ TARGET = f"The element's ref: {human.REF_FORM}"
 TARGET_KEYS = {"target", "startTarget", "endTarget"}
 ELEMENT_KEYS = {"element", "startElement", "endElement"}
 NOT_A_REF = "{param}: the element's ref, " + human.REF_FORM + "."
-NOT_A_PARAMETER = "{param}: not a parameter."
 NOT_ON_PAGE = "{param}: {ref} isn't on the page now. Take a snapshot and use a ref from it."
 
 

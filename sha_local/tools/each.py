@@ -11,7 +11,7 @@ the instruction and that one item, none of the topic's log and none of the other
 one after another (`ToolContext.each`, agent.py), each with its own step limit, under the parent's rules (the
 same approvals, addresses shown, "always allow" and record), and gives back each item's result whole, asked to
 be short (`ITEM_CHARS`). The tool only checks the call. An item has the side of the run that called `for_each`; an
-agent's tool with `items` runs the mission once per item on its own side.
+agent's tool given a list of missions runs each as an item on its own side, its brief only its own mission.
 
 An agent is the same run without the list (`agent._child` runs both): one mission, a longer result asked for
 (`AGENT_CHARS`). `delegate` is an agent on the caller's own side. Sub-tasks nest to any depth: a sub-task has the
@@ -26,6 +26,7 @@ from ..policy import addresses
 from . import human
 from .registry import (
     AGENTS,
+    NOT_A_PARAMETER,
     PRIVATE_READ,
     PRIVATE_WRITE,
     TOPIC,
@@ -44,6 +45,10 @@ ITEM_CHARS = 1_500  # of one item's result: twenty fit in less than two pages
 AGENT_TOOLS = {WEB: "web", PRIVATE_READ: "private_read", PRIVATE_WRITE: "private_write"}
 AGENT_CHARS = 4_000  # of its result: about a thousand tokens
 DELEGATE = "delegate"
+MISSION_MISSING = "mission: missing. One mission, or a list of missions."
+MISSION_FORM = "mission: one mission, or a list of missions, each non-empty text."
+DELEGATE_MISSING = "mission: missing. One mission."
+DELEGATE_FORM = "mission: one mission, as text."
 
 
 def checked_items(items, ctx: ToolContext) -> list[str] | ToolResult:
@@ -81,22 +86,32 @@ async def for_each(args: dict, ctx: ToolContext) -> ToolResult:
     return await ctx.each(items, instruction, ctx.task.side)
 
 
-async def mission(side: str | None, args: dict, ctx: ToolContext) -> ToolResult:
-    name = AGENT_TOOLS.get(side, DELEGATE)
-    text = str(args.get("mission", "")).strip()
-    if not text:
-        return ToolResult("mission: what to do or find and what to reply.", error=True)
-    side = side or ctx.task.side
-    if not args.get("items"):
-        return await ctx.agent(name, side, text)
-    items = checked_items(args["items"], ctx)
-    if isinstance(items, ToolResult):
-        return items
-    return await ctx.each(items, text, side)
+async def mission(side: str, args: dict, ctx: ToolContext) -> ToolResult:
+    if "items" in args:
+        return ToolResult(NOT_A_PARAMETER.format(param="items"), error=True)
+    given = args.get("mission")
+    if given in (None, []) or (isinstance(given, str) and not given.strip()):
+        return ToolResult(MISSION_MISSING, error=True)
+    if isinstance(given, str):
+        return await ctx.agent(AGENT_TOOLS[side], side, given.strip())
+    if not isinstance(given, list) or not all(isinstance(m, str) and m.strip() for m in given):
+        return ToolResult(MISSION_FORM, error=True)
+    if len(given) > MAX_ITEMS:
+        return ToolResult(f"{len(given)} missions: {MAX_ITEMS} at most a call. Call again for the rest.", error=True)
+    return await ctx.each([m.strip() for m in given], "", side)
+
+
+async def delegate(args: dict, ctx: ToolContext) -> ToolResult:
+    given = args.get("mission")
+    if given is None or (isinstance(given, str) and not given.strip()):
+        return ToolResult(DELEGATE_MISSING, error=True)
+    if not isinstance(given, str):
+        return ToolResult(DELEGATE_FORM, error=True)
+    return await ctx.agent(DELEGATE, ctx.task.side, given.strip())
 
 
 AGENT_WORK = {
-    WEB: "Do one mission on the open web in a fresh context: search, pages, forms, bookings, sign-ins (hands the "
+    WEB: "Do a mission on the open web in a fresh context: search, pages, forms, bookings, sign-ins (hands the "
     "browser to the user). Returns only the result, or why it failed.",
     PRIVATE_READ: "Read the user's own accounts in a fresh context: email, WhatsApp, Drive, calendar. Returns only "
     "what was asked, or why it failed.",
@@ -131,12 +146,10 @@ def register(reg: Registry) -> None:
                 AGENT_WORK[side],
                 params(
                     ["mission"],
-                    mission=string("What to do or find and what to reply. Complete on its own"),
-                    items={
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Optional: run the mission once per item, each in a fresh context. "
-                        f"At most {MAX_ITEMS}",
+                    mission={
+                        "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+                        "description": "What to do or find and what to reply. Complete on its own. A list runs each "
+                        f"mission in a fresh context. At most {MAX_ITEMS}",
                     },
                 ),
                 partial(mission, side),
@@ -148,7 +161,7 @@ def register(reg: Registry) -> None:
             DELEGATE,
             "One sub-task in a fresh context with the same tools. Returns only its result.",
             params(["mission"], mission=string("What to do or find and what to reply. Complete on its own")),
-            partial(mission, None),
+            delegate,
         ),
         AGENTS,
     )

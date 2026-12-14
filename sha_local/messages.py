@@ -160,8 +160,8 @@ def _host(url: str) -> str:
 
 
 def _brief(text: str, limit: int = 80) -> str:
-    """An instruction's first words, on one line."""
-    text = " ".join(str(text).split())
+    """An instruction's first words, on one line; a list's, one after another."""
+    text = " ".join(("; ".join(map(str, text)) if isinstance(text, list) else str(text)).split())
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 

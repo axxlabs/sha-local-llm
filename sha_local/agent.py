@@ -1283,8 +1283,12 @@ class Agent:
         return scopes.result(scopes.ERROR if why else scopes.OK, said, why, record)
 
     async def _item(self, parent: Run, sub: dict, item: str, instruction: str, side: str) -> scopes.ChildResult:
-        """One item of a list: a sub-task (`_child`) on `side` given the instruction and the item."""
-        ask = scopes.brief(ITEM, chars=each.ITEM_CHARS, instruction=instruction, item=item)
+        """One item of a list: a sub-task (`_child`) on `side` given the instruction and the item; with no
+        instruction, the item is a whole mission."""
+        if instruction:
+            ask = scopes.brief(ITEM, chars=each.ITEM_CHARS, instruction=instruction, item=item)
+        else:
+            ask = scopes.brief(MISSION, chars=each.ITEM_CHARS, mission=item)
         mine = cards.ITEM.set(sub["n"])  # a card it raises says which item's it is (cards.py)
         try:
             done = await self._child("item", side, parent, sub, ask, item=sub["n"])

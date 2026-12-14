@@ -27,6 +27,7 @@ from .scopes import AGENTS, APART, PRIVATE, PRIVATE_READ, PRIVATE_WRITE, SIDES, 
 __all__ = [
     "AGENTS",
     "APART",
+    "NOT_A_PARAMETER",
     "PRIVATE",
     "PRIVATE_READ",
     "PRIVATE_WRITE",
@@ -79,6 +80,7 @@ class ToolResult:
     why: str = ""
 
 
+NOT_A_PARAMETER = "{param}: not a parameter."
 MAX_DID = 300  # characters of one line of a request's record
 
 
@@ -90,7 +92,8 @@ class ToolContext:
     task: TaskState
     browser: Any = None  # tools.browser.AccountBrowser: this account's own browser context, if available
     send: Callable[..., Awaitable[None]] | None = None  # message the person now (text, image=None), mid-task
-    # Run each item as a sub-task of this run on a side (tools/each.py)
+    # Run each item as a sub-task of this run on a side, given the instruction; with none, each item is a mission
+    # (tools/each.py)
     each: Callable[[list[str], str, str], Awaitable[ToolResult]] | None = None
     # Run one mission as an agent or a delegate on a side under this run (tools/each.py)
     agent: Callable[[str, str, str], Awaitable[ToolResult]] | None = None
