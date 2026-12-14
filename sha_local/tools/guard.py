@@ -34,6 +34,8 @@ from . import trust
 from .registry import PRIVATE, ToolContext, ToolResult
 
 STOPPED = "This wasn't done: the user stopped it."
+USER_DECLINED = "The user declined this."
+NO_RETRY = "Do not retry: find another path, or abort."
 PRIVATE_LINK = "private_link"
 ACCOUNTS = "your accounts"
 PRIVATE_HOST = "{host} opens only in private_read or private_write"
@@ -132,12 +134,10 @@ def stopped(decision: Decision, then: str = "", declined: str = "") -> ToolResul
     if declined:
         text = declined + (f" They said: “{decision.note}”. Follow that." if decision.note else "")
         return ToolResult(text, error=True, why=DECLINED)
-    text = STOPPED
-    if decision.note:
-        text += f" They said: “{decision.note}”. Follow that."
-    else:
-        text += " " + (then or "Don't retry it unchanged; ask them how they'd like to go on.")
-    return ToolResult(text, error=True, why=DECLINED)
+    if decision.reason != "declined":
+        return ToolResult(STOPPED, error=True, why=DECLINED)
+    said = f"They said: “{decision.note}”. Follow that." if decision.note else then or NO_RETRY
+    return ToolResult(f"{USER_DECLINED} {said}", error=True, why=DECLINED)
 
 
 async def ask(
