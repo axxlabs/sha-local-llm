@@ -11,7 +11,7 @@ the instruction and that one item, none of the topic's log and none of the other
 one after another (`ToolContext.each`, agent.py), each with its own step limit, under the parent's rules (the
 same approvals, addresses shown, "always allow" and record), and gives back each item's result whole, asked to
 be short (`ITEM_CHARS`). The tool only checks the call. An item has the side of the run that called `for_each`; an
-agent's tool given a list of missions runs each as an item on its own side, its brief only its own mission.
+agent's tool given a list of missions runs each as an item on its own side, briefed as that one mission alone.
 
 An agent is the same run without the list (`agent._child` runs both): one mission, a longer result asked for
 (`AGENT_CHARS`). `delegate` is an agent on the caller's own side. Sub-tasks nest to any depth: a sub-task has the
@@ -52,11 +52,9 @@ DELEGATE_FORM = "mission: one mission, as text."
 
 
 def checked_items(items, ctx: ToolContext) -> list[str] | ToolResult:
-    if isinstance(items, str):  # a list written as lines
-        items = [line for line in items.splitlines() if line.strip()]
-    if not isinstance(items, list) or not items:
+    if not isinstance(items, list) or not items or not all(isinstance(i, str) and i.strip() for i in items):
         return ToolResult("items: a list, one item each.", error=True)
-    items = [" ".join(str(i).split()) for i in items if str(i).strip()]
+    items = [" ".join(i.split()) for i in items]
     if len(items) > MAX_ITEMS:
         return ToolResult(f"{len(items)} items: {MAX_ITEMS} at most a call. Call again for the rest.", error=True)
     # A link's reference on the page in view becomes its address, as the page has it: by the time an item runs,

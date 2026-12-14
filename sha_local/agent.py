@@ -197,7 +197,7 @@ CLOSING = (
 SCREENSHOT = "browser_take_screenshot"
 NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: nothing is posted
 # A `for_each` whose items ended early, as its parent reads it
-ITEMS_LEFT = "Items {n} to {of} weren't done: {why}."
+ITEMS_LEFT = "{Word}s {n} to {of} weren't done: {why}."
 NO_STEPS = "the request ran out of steps"
 WAKEUP = "wakeup"  # a scheduled run's sub-task (`_wakeup`)
 
@@ -239,7 +239,7 @@ class Run:
     record: Callable[[dict], Awaitable[None]]  # a record of the run: to the transcript and its full record, live
     called: bool = False  # its first model call was made
     parent: Run | None = None  # a sub-task: the run it's part of
-    sub: dict | None = None  # a sub-task's place among the others ({"n", "of", "item"}; an agent's: "name" too)
+    sub: dict | None = None  # a sub-task's place among the others ({"n", "of", "item", "word"}; an agent's: "name")
     calls: int = 0  # its model calls so far: its steps
     bar: dict = field(default_factory=dict)  # the prompt of its tree's latest call, for the context bar (SPEC §7.4)
     line: str = ""  # its `for_each` or `web` call's line in the chat, while that call runs: its sub-tasks'
@@ -818,7 +818,7 @@ class Agent:
 
         async def record(entry: dict, sub: dict | None = None) -> None:
             """The task's transcript. Each record also goes to the app as it happens, for the run's full record (SPEC
-            §7.4.37-39), a background check's too. `sub`: it's of one item of a `for_each` ({"n", "of", "item"}):
+            §7.4.37-39), a background check's too. `sub`: it's of one item of a list ({"n", "of", "item", "word"}):
             nested under that call in the record."""
             nonlocal steps_shown
             entry = {**entry, **({"sub": sub} if sub else {})}
@@ -1145,23 +1145,25 @@ class Agent:
         # §7.4.34-36); `_tools` says how it ended, on the same line. An app from before shows the first words only.
         parent.line = line = f"each-{secrets.token_hex(6)}"
         of = len(items)
+        word = "item" if instruction else "mission"
         above = parent.parent.line if parent.parent else ""  # a sub-task's own for_each: under its line
-        await self.out.act(parent.account, messages.each_start(of), line=line, under=above)
+        await self.out.act(parent.account, messages.each_start(of, word), line=line, under=above)
         self._sub(parent, {"name": each.NAME, "of": of})
         try:
             for n, item in enumerate(items, 1):
-                await self.out.act_state(parent.account, line, messages.each_progress(n, of))
-                done = await self._item(parent, {"n": n, "of": of, "item": item[:120]}, item, instruction, side)
+                await self.out.act_state(parent.account, line, messages.each_progress(n, of, word))
+                sub = {"n": n, "of": of, "item": item[:120], "word": word}
+                done = await self._item(parent, sub, item, instruction, side)
                 failed += not done.ok
                 out.append(f"{n}. {item}\n{done.told}")
                 if parent.ctx.task.budget.left <= 0 and n < of:  # the rest don't start: the parent ends next
-                    parent.line_end = messages.each_stopped(n, of)
-                    out.append(ITEMS_LEFT.format(n=n + 1, of=of, why=NO_STEPS))
+                    parent.line_end = messages.each_stopped(n, of, word)
+                    out.append(ITEMS_LEFT.format(Word=word.capitalize(), n=n + 1, of=of, why=NO_STEPS))
                     return ToolResult("\n\n".join(out), error=failed == n)
         except BaseException as e:  # Stop, or the model down: the line says where it ended
             parent.line = ""
             with contextlib.suppress(Exception):
-                await self.out.act_state(parent.account, line, messages.each_stopped(len(out), of))
+                await self.out.act_state(parent.account, line, messages.each_stopped(len(out), of, word))
             if told := getattr(e, "told", ""):
                 out.append(f"{len(out) + 1}. {items[len(out)]}\n{told}")
             e.told = "\n\n".join(out)
@@ -1284,11 +1286,11 @@ class Agent:
 
     async def _item(self, parent: Run, sub: dict, item: str, instruction: str, side: str) -> scopes.ChildResult:
         """One item of a list: a sub-task (`_child`) on `side` given the instruction and the item; with no
-        instruction, the item is a whole mission."""
+        instruction, the item is a whole mission, briefed as an agent's."""
         if instruction:
             ask = scopes.brief(ITEM, chars=each.ITEM_CHARS, instruction=instruction, item=item)
         else:
-            ask = scopes.brief(MISSION, chars=each.ITEM_CHARS, mission=item)
+            ask = scopes.brief(MISSION, chars=each.AGENT_CHARS, mission=item)
         mine = cards.ITEM.set(sub["n"])  # a card it raises says which item's it is (cards.py)
         try:
             done = await self._child("item", side, parent, sub, ask, item=sub["n"])

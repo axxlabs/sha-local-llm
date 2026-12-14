@@ -217,19 +217,19 @@ CALL_WORDS = {
 }
 
 
-def each_start(of: int) -> str:
-    """A `for_each` line as its items start: all an app from before shows of it."""
-    return f"Working through {of} items, one at a time"
+def each_start(of: int, word: str) -> str:
+    """A `for_each` line, or a list of missions' (`word`), as its items start: all an app from before shows of it."""
+    return f"Working through {of} {word}s, one at a time"
 
 
-def each_progress(n: int, of: int) -> str:
+def each_progress(n: int, of: int, word: str) -> str:
     """A `for_each` line while its items run (SPEC §7.4.34-36)."""
-    return f"Working through {of} items: item {n} of {of}"
+    return f"Working through {of} {word}s: {word} {n} of {of}"
 
 
-def each_stopped(done: int, of: int) -> str:
+def each_stopped(done: int, of: int, word: str) -> str:
     """A `for_each` line when the request ended before its items did."""
-    return f"Stopped after {done} of {of} items"
+    return f"Stopped after {done} of {of} {word}s"
 
 
 def agent_start(name: str, mission: str) -> str:
