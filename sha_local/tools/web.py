@@ -14,8 +14,10 @@ from ..approvals import Field
 from ..policy.gate import Action, explain
 from ..policy.urls import check_url, public_address
 from . import guard
+from .human import REF_FORM, is_ref
 from .registry import TOPIC, WEB, Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
+OPEN_RESULT = f"Open a result by its ref, {REF_FORM}, with fetch_url or browser_click"
 MAX_PAGE_BYTES = 5_000_000
 MAX_PAGE_CHARS = 12_000
 MAX_REDIRECTS = 5
@@ -33,16 +35,18 @@ HEADERS = {
 
 async def fetch_url(args: dict, ctx: ToolContext) -> ToolResult:
     """fetch_url's address (or a link's ref on the page in view) through the gate (SPEC §5.2), then read."""
-    from .browser_page import REF, link_address
+    from .browser_page import link_address
 
-    url = str(args.get("url", "")).strip()
-    by_ref = REF.match(url)
+    asked = args.get("url")
+    by_ref = is_ref(asked)
+    if not by_ref and not (isinstance(asked, str) and asked.strip().lower().startswith(("http://", "https://"))):
+        return ToolResult(f"url: a link's ref, {REF_FORM}, or an http(s) address.", error=True)
+    url = asked.strip()
     if by_ref:  # a link on the page in view, by its reference: its address as the page has it
-        url = link_address(ctx, by_ref.group(1)) or ""
+        url = link_address(ctx, asked) or ""
         if not url:
             return ToolResult(
-                f"No link {by_ref.group(1)} on the page in view. A ref lasts only while its page is open: "
-                "search again, or open the page again, for new refs.",
+                f"url: {asked} isn't a link on the page now. Search again, or open the page again, for new refs.",
                 error=True,
             )
     url, _, refused = await guard.open_address(ctx, url, "fetch_url")
@@ -51,7 +55,7 @@ async def fetch_url(args: dict, ctx: ToolContext) -> ToolResult:
     result = await read(url, ctx)
     if not result.error and not by_ref:  # a link followed opens its page's site, not the redirect's (google.com)
         guard.opened(ctx, url)
-    result.url = url if url != str(args.get("url", "")).strip() else ""
+    result.url = url if url != asked.strip() else ""
     return result
 
 
@@ -85,8 +89,7 @@ async def web_search(args: dict, ctx: ToolContext) -> ToolResult:
     # dec › jens..."): seen 2026-12-04, the model rebuilt addresses from it for fetch_url, wrong ones, each a card.
     # A click follows the redirect to the real page.
     result.text = (
-        f"Google's results for “{query}” (its answer box, when it has one, comes first; read a result with "
-        f"fetch_url on its reference, e.g. e12):\n{result.text}"
+        f"Google's results for “{query}”. Its answer box, when it has one, comes first. {OPEN_RESULT}.\n{result.text}"
     )
     return result
 
@@ -227,7 +230,7 @@ def register(reg: Registry) -> None:
             "web_search",
             "Search the web with Google. Returns Google's results page: its answer box first when it has one "
             "(directions and travel times, weather, opening hours, prices, flights, scores, conversions), then "
-            "the results. Read a result with fetch_url on its reference: its links hold no address.",
+            f"the results. {OPEN_RESULT}: its links hold no address.",
             params(["query"], query=string("Specific search words, e.g. 'Flat Iron Kings Cross opening hours'")),
             web_search,
         ),
@@ -240,9 +243,7 @@ def register(reg: Registry) -> None:
             "numbers on the actual page.",
             params(
                 ["url"],
-                url=string(
-                    "A link's reference on the page in view (e12), or an address the user gave or a page showed"
-                ),
+                url=string(f"A link's ref ({REF_FORM}), or an address the user gave or a page showed"),
             ),
             fetch_url,
         ),

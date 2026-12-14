@@ -16,11 +16,12 @@ import re
 
 import mcp.types as mt
 
-REF = re.compile(r"^(?:f\d+)?e\d+$")  # Playwright MCP's snapshot references: e12, or f1e3 inside a frame
+REF = re.compile(r"(?:f[0-9]+)?e[0-9]+")
+REF_FORM = "the id after ref= in the page's snapshot"
 
 
 def is_ref(value) -> bool:
-    return isinstance(value, str) and bool(REF.match(value))
+    return isinstance(value, str) and bool(REF.fullmatch(value))
 
 
 def _locator(ref: str) -> str:

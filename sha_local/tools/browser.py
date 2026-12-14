@@ -73,31 +73,62 @@ async def run_approved(session, name: str, args: dict, ctx: ToolContext) -> Tool
     return await call_with_snapshot(session, name, args, ctx)
 
 
-NOT_ON_PAGE = (
-    "{ref} isn't in the latest snapshot. Take a snapshot and give the element's reference exactly as shown after "
-    "ref=, like e12 or f8e31."
-)
+TARGET = f"The element's ref: {human.REF_FORM}"
+TARGET_KEYS = {"target", "startTarget", "endTarget"}
+ELEMENT_KEYS = {"element", "startElement", "endElement"}
+NOT_A_REF = "{param}: the element's ref, " + human.REF_FORM + "."
+NOT_A_PARAMETER = "{param}: not a parameter."
+NOT_ON_PAGE = "{param}: {ref} isn't on the page now. Take a snapshot and use a ref from it."
+
+
+def owned(schema):
+    if not isinstance(schema, dict):
+        return schema
+    out = dict(schema)
+    if isinstance(props := schema.get("properties"), dict):
+        out["properties"] = {
+            key: {**owned(value), "description": TARGET} if key in TARGET_KEYS else owned(value)
+            for key, value in props.items()
+            if key not in ELEMENT_KEYS
+        }
+        out["required"] = [key for key in schema.get("required", []) if key not in ELEMENT_KEYS]
+    if isinstance(schema.get("items"), dict):
+        out["items"] = owned(schema["items"])
+    return out
+
+
+def misfit(args: dict, schema: dict, where: str = "") -> ToolResult | None:
+    props = schema.get("properties") or {}
+    missing = [key for key in schema.get("required", []) if key in TARGET_KEYS and key not in args]
+    for key in [*args, *missing]:
+        value, param = args.get(key), where + key
+        if key not in props:
+            return ToolResult(NOT_A_PARAMETER.format(param=param), error=True)
+        if key in TARGET_KEYS and not human.is_ref(value):
+            return ToolResult(NOT_A_REF.format(param=param), error=True)
+        items = props[key].get("items") or {}
+        for item in value if isinstance(value, list) and "properties" in items else []:
+            if isinstance(item, dict) and (refused := misfit(item, items, param + ".")):
+                return refused
+    return None
+
+
+def element_args(args: dict, where: str = ""):
+    for key, value in args.items():
+        if key in TARGET_KEYS:
+            yield where + key, value
+        elif isinstance(value, list):
+            for item in value:
+                if isinstance(item, dict):
+                    yield from element_args(item, f"{where}{key}.")
 
 
 def check_targets(name: str, args: dict, ctx: ToolContext) -> ToolResult | None:
-    """Typing and clicks go only to elements of the latest snapshot; typing never into a password or code field."""
-    spec = TYPING.get(name)
-    if name == "browser_click":
-        # A click is labelled, and asks or not, by the page's own line for its element (SPEC §5.2): one the open
-        # page never showed has no label, so it's refused, never run unlabelled.
-        ref = str(args.get("target", ""))
-        return (
-            None
-            if not human.is_ref(ref) or ref in ctx.task.ref_lines
-            else ToolResult(NOT_ON_PAGE.format(ref=ref), error=True)
-        )
-    if spec is None or not spec.checks_targets:
-        return None
-    for ref in spec.targets(args):
+    for param, ref in element_args(args):
         if ref not in ctx.task.ref_lines:
-            return ToolResult(NOT_ON_PAGE.format(ref=ref or "That element"), error=True)
+            return ToolResult(NOT_ON_PAGE.format(param=param, ref=ref), error=True)
         label = element_label(ctx.task.ref_lines[ref], ref)
-        if SECRET_FIELD.search(label):
+        if name in TYPING and SECRET_FIELD.search(label):
             return ToolResult(f"“{label}” is a sign-in field. Call browser_hand_to_the_user.", error=True)
     return None
 
@@ -153,8 +184,10 @@ def labelled(name: str, args: dict, ctx: ToolContext) -> dict:
     return out
 
 
-def make_handler(name: str):
+def make_handler(name: str, schema: dict):
     async def handler(args: dict, ctx: ToolContext) -> ToolResult:
+        if refused := misfit(args, schema):
+            return refused
         session = ctx.browser  # this account's own context, never another's (SPEC §3.4)
         if session is None:
             return ToolResult("The browser isn't available right now.", error=True)
@@ -271,7 +304,7 @@ def clicked_on(args: dict, ctx: ToolContext) -> str:
     """A click for the request's record (SPEC §4): the page's own label of what it clicks, and the site. A click
     may change things (a basket, a booking), so a later request must know it happened."""
     ref = str(args.get("target", ""))
-    label = element_label(ctx.task.ref_lines.get(ref, ""), ref) or " ".join(str(args.get("element", "")).split())
+    label = element_label(ctx.task.ref_lines.get(ref, ""), ref)
     host = urlsplit(ctx.task.page_url).hostname or ""
     site = site_of(host) if host else ""
     return f"Clicked “{label}”" + (f" on {site}" if site else "")
@@ -335,7 +368,8 @@ async def register(reg: Registry, pool: BrowserPool, wait: float = 60) -> int:
     for t in tools:
         if not offered(t.name):
             continue
-        reg.add(Tool(t.name, t.description or "", t.inputSchema, make_handler(t.name)), WEB)
+        schema = owned(t.inputSchema)
+        reg.add(Tool(t.name, t.description or "", schema, make_handler(t.name, schema)), WEB)
         count += 1
     if count:
         from . import whatsapp  # it uses this module's pieces

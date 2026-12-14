@@ -24,6 +24,7 @@ from __future__ import annotations
 from functools import partial
 
 from ..policy import addresses
+from . import human
 from .registry import (
     AGENTS,
     PRIVATE_READ,
@@ -61,11 +62,14 @@ def checked_items(items, ctx: ToolContext) -> list[str] | ToolResult:
     from .browser_page import REF, link_address
 
     for n, item in enumerate(items):
-        if by_ref := REF.match(item):
-            address = link_address(ctx, by_ref.group(1))
-            if not address and ctx.task.last_snapshot:  # with no page in view it's an id that looks like one
-                return ToolResult(f"No link {by_ref.group(1)} on the page in view. Give its address.", error=True)
-            items[n] = address or item
+        if not human.is_ref(item):
+            if REF.match(item):
+                return ToolResult(f"items: a link's ref is {human.REF_FORM}.", error=True)
+            continue
+        address = link_address(ctx, item)
+        if not address and ctx.task.last_snapshot:  # with no page in view it's an id that looks like one
+            return ToolResult(f"items: {item} isn't a link on the page now. Give its address.", error=True)
+        items[n] = address or item
     # One no page showed asks at the item's first open (SPEC §5.2.29).
     return [addresses.shown_for(item, ctx.task.seen_urls) or item for item in items]  # as the gate opens it
 
@@ -119,7 +123,7 @@ def register(reg: Registry) -> None:
                 items={
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "One link reference (e12), address, name or id each",
+                    "description": f"One link's ref ({human.REF_FORM}), address, name or id each",
                 },
                 instruction=string("What to do with one item and what to reply. Complete on its own"),
             ),

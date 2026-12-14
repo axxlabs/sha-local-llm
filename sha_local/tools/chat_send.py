@@ -15,6 +15,8 @@ import json
 import random
 import re
 
+from . import human
+
 # Sites whose message boxes send this way: how to find the Send button. Fixed code. WhatsApp Web's button carries
 # a send icon (its label is in the person's language).
 SEND_BUTTON = {
@@ -88,7 +90,7 @@ def code(site: str, box: str, text: str, check: str = "", rng: random.Random | N
 
 def ref_box(ref: str) -> str:
     """The box as a locator expression, from a snapshot reference checked here."""
-    if not re.fullmatch(r"(?:f\d+)?e\d+", ref or ""):
+    if not human.is_ref(ref):
         raise ValueError("not an element reference")
     return f"page.locator({json.dumps(f'aria-ref={ref}')})"
 

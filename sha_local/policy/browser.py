@@ -149,7 +149,7 @@ def _fill_fields(args: dict) -> list[dict]:
 def _fill_form(args: dict, where: str) -> Form:
     fields = []
     for i, f in enumerate(_fill_fields(args), 1):
-        label = f.get("name") or f.get("element") or f"Field {i}"
+        label = f.get("name") or f"Field {i}"
         value = str(f.get("value", ""))
         fields.append(Field(label, value, "longtext" if "\n" in value else "text"))
     return Form(f"Fill in {len(fields)} field{'s' if len(fields) != 1 else ''}{where}?", fields)
@@ -174,8 +174,7 @@ class Typing:
     types: Callable[[dict], bool]  # whether this call carries words out (else it's a read)
     form: Callable[[dict, str], Form]  # the card: (args, " on <site>")
     entered: Callable[[dict, list[str]], str]  # what went, said as fact: (args, the targets' page labels)
-    targets: Callable[[dict], list[str]] = lambda a: [str(a.get("target", ""))]  # elements typed into: checked
-    checks_targets: bool = True  # the targets must be in the latest snapshot and not a password or code field
+    targets: Callable[[dict], list[str]] = lambda a: [str(a.get("target", ""))]  # elements typed into
 
 
 TYPING: dict[str, Typing] = {
@@ -203,13 +202,11 @@ TYPING: dict[str, Typing] = {
             f"Press the key “{a.get('key', '')}”{where}?", [Field("Key", str(a.get("key", "")))]
         ),
         entered=lambda a, _: f"Pressed: {a.get('key', '')}.",
-        checks_targets=False,
     ),
     "browser_handle_dialog": Typing(
         types=lambda a: bool(a.get("promptText")),
         form=lambda a, where: Form(f"Answer the page's pop-up{where}?", [Field("Text", str(a.get("promptText", "")))]),
         entered=lambda a, _: f"Answered the pop-up: “{a.get('promptText', '')}”.",
-        checks_targets=False,
     ),
 }
 
