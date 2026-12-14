@@ -1360,9 +1360,9 @@ class Agent:
             except Exception as e:
                 why = why_ended(e, sub=True)
             closing = "" if wakeup else await self._close(run, why)
-            return done(scopes.ERROR, closing or own_report(prompt), why)
+            return done(scopes.ERROR, closing, why)
         except BaseException as e:
-            e.told = done(scopes.ERROR, own_report(prompt), why_ended(e, sub=True)).told
+            e.told = done(scopes.ERROR, reason=why_ended(e, sub=True)).told
             raise
 
     async def _close(self, run: Run, why: str) -> str:
@@ -1379,11 +1379,6 @@ class Agent:
             return ""
         context.close_calls(log)
         return messages.split_replies(reply.content or "")[0].strip()
-
-
-def own_report(prompt: context.Prompt) -> str:
-    said = (m.get("content") or "" for m in prompt.log.messages[prompt.start :] if m.get("role") == "assistant")
-    return "\n\n".join(filter(None, (messages.split_replies(t)[0].strip() for t in said)))
 
 
 def with_images(text: str, images: list[Image]) -> list[dict]:
