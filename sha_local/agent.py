@@ -192,7 +192,8 @@ ITEM = (
 MISSION = "[sha: a mission. Do only this. Reply with its result, under {chars} characters.]\n{mission}"
 CLOSING = (
     "[sha: ended: {why}. This was the mission:]\n{mission}\n"
-    "[sha: no tool calls now. Reply with what was found or done so far, shortened, and what is left.]"
+    "[sha: no tool calls now. Reply with what was read or done so far, as the sources say it, shortened, "
+    "and what is left. Nothing read or done: say so.]"
 )
 SCREENSHOT = "browser_take_screenshot"
 NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: nothing is posted
