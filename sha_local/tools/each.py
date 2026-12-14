@@ -14,9 +14,8 @@ be short (`ITEM_CHARS`). The tool only checks the call. An item has the side of 
 agent's tool with `items` runs the mission once per item on its own side.
 
 An agent is the same run without the list (`agent._child` runs both): one mission, a longer result asked for
-(`AGENT_CHARS`). `delegate` is an agent on the caller's own side. Sub-tasks nest to a depth of two
-(`scopes.MAX_DEPTH`): a request's agent or delegate, or a scheduled run's wakeup, may run a `for_each` or a
-`delegate`.
+(`AGENT_CHARS`). `delegate` is an agent on the caller's own side. Sub-tasks nest to any depth: a sub-task has the
+sub-task tools of its side and the step limit of its kind.
 """
 
 from __future__ import annotations
@@ -45,8 +44,6 @@ ITEM_CHARS = 1_500  # of one item's result: twenty fit in less than two pages
 AGENT_TOOLS = {WEB: "web", PRIVATE_READ: "private_read", PRIVATE_WRITE: "private_write"}
 AGENT_CHARS = 4_000  # of its result: about a thousand tokens
 DELEGATE = "delegate"
-NESTED = "{name} can't be used this deep in sub-tasks. Do the work here."
-SUB_TASK_TOOLS = (NAME, DELEGATE, *AGENT_TOOLS.values())
 
 
 def checked_items(items, ctx: ToolContext) -> list[str] | ToolResult:
@@ -75,8 +72,6 @@ def checked_items(items, ctx: ToolContext) -> list[str] | ToolResult:
 
 
 async def for_each(args: dict, ctx: ToolContext) -> ToolResult:
-    if ctx.each is None:
-        return ToolResult(NESTED.format(name=NAME), error=True)
     instruction = str(args.get("instruction", "")).strip()
     items = checked_items(args.get("items"), ctx)
     if isinstance(items, ToolResult):
@@ -88,8 +83,6 @@ async def for_each(args: dict, ctx: ToolContext) -> ToolResult:
 
 async def mission(side: str | None, args: dict, ctx: ToolContext) -> ToolResult:
     name = AGENT_TOOLS.get(side, DELEGATE)
-    if ctx.agent is None or ctx.each is None:
-        return ToolResult(NESTED.format(name=name), error=True)
     text = str(args.get("mission", "")).strip()
     if not text:
         return ToolResult("mission: what to do or find and what to reply.", error=True)

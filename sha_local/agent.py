@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Axxlabs Limited
 """The agent loop (SPEC §3.3): one continuous chat per account, tasks, approvals, commands.
 
-A run (a request, a topic's scheduled run, a sub-task: a scheduled run's wakeup, one item of a list, an agent,
-nested two deep at most) is a `Run`: its prompt, the head and a log that only grows at its end
+A run (a request, a topic's scheduled run, a sub-task: a scheduled run's wakeup, one item of a list, an agent)
+is a `Run`: its prompt, the head and a log that only grows at its end
 (`context.Prompt`, SPEC §4), its tools' state, and where its records go. Every run is started in one place
 (`_spawn`), its state built from one table (tools/scopes.py: what's the browser's, the topic's, the tree's and the
 run's own), and gives back one shape of result (`scopes.ChildResult`). The loops share two steps: `_model` (read
@@ -239,7 +239,6 @@ class Run:
     record: Callable[[dict], Awaitable[None]]  # a record of the run: to the transcript and its full record, live
     called: bool = False  # its first model call was made
     parent: Run | None = None  # a sub-task: the run it's part of
-    depth: int = 0  # sub-tasks above it: 0 for a request or scheduled run (`scopes.MAX_DEPTH`)
     sub: dict | None = None  # a sub-task's place among the others ({"n", "of", "item"}; an agent's: "name" too)
     calls: int = 0  # its model calls so far: its steps
     bar: dict = field(default_factory=dict)  # the prompt of its tree's latest call, for the context bar (SPEC §7.4)
@@ -904,7 +903,7 @@ class Agent:
         """Start a run (SPEC §3.3.21-25): the one place a run's state, its tools' context and
         the run itself are made. Its state comes from the table (`scopes.spawn`): a request or a scheduled run gets
         the owners' objects (the browser's page, the topic's grants); a sub-task what the table says of the run it's
-        under (`parent`). `given`: what it starts with. A run above `scopes.MAX_DEPTH` may start sub-tasks."""
+        under (`parent`). `given`: what it starts with."""
         if parent is None:
             # The browser is reached only through this account's own context (SPEC §3.4).
             browser = self.browser.for_account(account.id) if self.browser else None
@@ -927,21 +926,19 @@ class Agent:
             addresses.remember(held.seen_urls, " ".join((schedule or {}).get("addresses") or []))  # SPEC §4.1.55
             state = scopes.spawn(kind, page=page, grants=held, **given)
         ctx = ToolContext(account, approvals, self.config, state, browser, send)
-        depth = parent.depth + 1 if parent is not None else 0
         wakeup = kind == WAKEUP or (parent is not None and parent.wakeup)
-        tools = self.tool_list(state.side, depth, wakeup, kind == WAKEUP)
-        run = Run(account, ctx, prompt, tools, write, parent=parent, sub=sub, depth=depth, wakeup=wakeup)
-        if depth < scopes.MAX_DEPTH:  # sub-tasks nest two deep (tools/each.py)
+        tools = self.tool_list(state.side, wakeup, kind == WAKEUP)
+        run = Run(account, ctx, prompt, tools, write, parent=parent, sub=sub, wakeup=wakeup)
 
-            async def items(given: list[str], instruction: str, side: str) -> ToolResult:
-                """Each item a sub-task on `side`, one after another, then one result for all."""
-                return await self._each(run, given, instruction, side)
+        async def items(given: list[str], instruction: str, side: str) -> ToolResult:
+            """Each item a sub-task on `side`, one after another, then one result for all."""
+            return await self._each(run, given, instruction, side)
 
-            async def one(name: str, side: str, mission: str) -> ToolResult:
-                """The agent `name` on `side`, then its result."""
-                return await self._agent(run, name, side, mission)
+        async def one(name: str, side: str, mission: str) -> ToolResult:
+            """The agent `name` on `side`, then its result."""
+            return await self._agent(run, name, side, mission)
 
-            ctx.each, ctx.agent = items, one
+        ctx.each, ctx.agent = items, one
         return run
 
     def preview(self, account: Account) -> list[dict]:
@@ -962,22 +959,18 @@ class Agent:
         agents = []
         for side in scopes.SIDES:
             firsts = topic if side == scopes.TOPIC else agent
-            tools = self.tool_list(side, int(side != scopes.TOPIC))
+            tools = self.tool_list(side)
             parts = context.preview(tools, side, firsts, self.config.timezone)
             agents.append({"id": side, "name": scopes.NAMES[side], "parts": parts})
         return agents
 
-    def tool_list(
-        self, side: str = scopes.TOPIC, depth: int = 0, wakeup: bool = False, report: bool = False
-    ) -> list[dict]:
+    def tool_list(self, side: str = scopes.TOPIC, wakeup: bool = False, report: bool = False) -> list[dict]:
         """A run's tools (SPEC §4.2): its side's, one list for a request and a scheduled run; a run of another kind
         has none it could only fail with. `report` only in a wakeup, at the end; no `create_scheduled_topic` in a
-        wakeup or under it; no sub-task tools at the depth limit."""
+        wakeup or under it."""
         without = ["create_scheduled_topic"] if wakeup else []
         if not self.llm.of(side).images:
             without.append(SCREENSHOT)
-        if depth >= scopes.MAX_DEPTH:
-            without += each.SUB_TASK_TOOLS
         return self.registry.specs(side, without, [background.REPORT] if report else [])
 
     # ---- the steps every run shares (SPEC §3.3, §4)
@@ -1204,7 +1197,7 @@ class Agent:
 
     def _sub(self, parent: Run, sub: dict | None) -> None:
         """The sub-tasks a topic's run has started, on its run state (SPEC §3.3): set by its own calls only."""
-        if parent.depth == 0:
+        if parent.parent is None:
             self.run_change(parent.account, parent.ctx.task.topic, sub=sub)
 
     async def _wakeup(self, parent: Run, brief: str) -> tuple[scopes.ChildResult, int]:
@@ -1310,7 +1303,7 @@ class Agent:
         (`scopes.ChildResult`): its answer, whole. When the tree ends during it, the exception carries that result as
         its parent reads it (`told`)."""
         wakeup = kind == WAKEUP
-        tools = self.tool_list(side, parent.depth + 1, wakeup or parent.wakeup, wakeup)  # as `_spawn` gives it
+        tools = self.tool_list(side, wakeup or parent.wakeup, wakeup)  # as `_spawn` gives it
         head = context.head(tools, side)
         # A wakeup's brief opens with the person's Wakeups text; a sub-task's with neither text: its parent, which
         # wrote its brief, read Your Prompt (SPEC §3.5.19-38). Then its date line: when it started (SPEC §4.2.44).
