@@ -31,10 +31,11 @@ def set_trust(account: Account, dest: str, level: str, via: str) -> bool:
     return True
 
 
-def set_opens_any(account: Account, on: bool, via: str) -> None:
-    """Security's "Open websites to read without asking" (SPEC §5.7)."""
-    trust.set_opens_any(account, on)
-    account.audit({"open_any": bool(on), "via": via})
+def set_switch(account: Account, name: str, on: bool, via: str) -> None:
+    """Security's switches (SPEC §5.7): "Open websites to read without asking", "Message people without asking
+    after the first approval"."""
+    trust.set_switch(account, name, on)
+    account.audit({name: bool(on), "via": via})
 
 
 def link_person(account: Account, dest: str, to: str, via: str) -> bool:

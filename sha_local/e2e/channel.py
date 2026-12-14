@@ -113,8 +113,8 @@ def knowledge_list(account: Account) -> dict:
 
 
 def security_list(account: Account) -> dict:
-    """Security's list and its one switch (SPEC §5.7)."""
-    return {"t": "security", "items": trust.listing(account), "open_any": trust.opens_any(account)}
+    """Security's list and its switches (SPEC §5.7)."""
+    return {"t": "security", "items": trust.listing(account), **trust.switches(account)}
 
 
 def _cut(value, cap: int):
@@ -954,10 +954,11 @@ class Channel:
             if ok and actions.set_trust(r.account, dest, level, via="security"):
                 return  # every device gets the list (security_changed)
             await r.reply({"t": "error", "code": "bad_value"})
-        if r.msg.get("t") == "security_open_any":  # "Open websites to read without asking"
+        switch = str(r.msg.get("t")).removeprefix("security_")
+        if switch in trust.SWITCHES:
             on = r.msg.get("on")
             if isinstance(on, bool):
-                actions.set_opens_any(r.account, on, via="security")
+                actions.set_switch(r.account, switch, on, via="security")
                 return  # every device gets the list (security_changed)
             await r.reply({"t": "error", "code": "bad_value"})
         if r.msg.get("t") == "security_link":  # "Same person as…"; `to` "" undoes it
@@ -1252,6 +1253,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "security_set": Channel._security,
     "security_link": Channel._security,
     "security_open_any": Channel._security,
+    "security_message_on_approval": Channel._security,
     "connections_request": Channel._connections,
     "email_disconnect": Channel._connections,
     "connect_start": Channel._connect,

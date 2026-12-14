@@ -6,8 +6,9 @@ privately: forms, searches) or "post" (also post publicly there); a person "alwa
 (chats and emails to them); anything else "always ask" or "allow".
 
 An action may go to several places (an email to two people, an invite to guests): it skips its card only when
-every one is trusted enough. Trust is set only by the person, from the app's Security pane (e2e/channel.py): no
-tool, argument or message from the model reaches `set_level`. Kept encrypted in the account's own folder.
+every one is trusted enough. Trust is set only by the person, from the app's Security pane (e2e/channel.py) or by
+approving a message card with its switch on (guard.trust_people): no tool, argument or message from the model
+reaches `set_level`. Kept encrypted in the account's own folder.
 """
 
 from __future__ import annotations
@@ -75,10 +76,14 @@ def dests(action: Action) -> list[tuple[str, str]]:
     return [(SAME.get(action.what, action.what), "allow"), *people]  # an invite also writes to its guests
 
 
-def _load(account: Account) -> dict:
+def _data(account: Account) -> dict:
     path = account.dir / FILE
     data = account.vault.read_json(path, None) if path.exists() else None
-    found = data.get("dests") if isinstance(data, dict) else None
+    return data if isinstance(data, dict) else {}
+
+
+def _load(account: Account) -> dict:
+    found = _data(account).get("dests")
     return {k: v for k, v in (found or {}).items() if isinstance(k, str) and isinstance(v, dict)}
 
 
@@ -86,10 +91,17 @@ def _load(account: Account) -> dict:
 # so an open Security pane is always current.
 WATCHERS: list[Callable[[Account], None]] = []
 
+SWITCHES = ("open_any", "message_on_approval")
 
-def _save(account: Account, found: dict, open_any: bool | None = None) -> None:
-    keep = open_any if open_any is not None else opens_any(account)
-    account.vault.write_json(account.dir / FILE, {"dests": found, **({"open_any": True} if keep else {})})
+
+def switches(account: Account) -> dict[str, bool]:
+    data = _data(account)
+    return {name: data.get(name) is True for name in SWITCHES}
+
+
+def _save(account: Account, found: dict, **changed: bool) -> None:
+    on = [name for name, value in (switches(account) | changed).items() if value]
+    account.vault.write_json(account.dir / FILE, {"dests": found, **dict.fromkeys(on, True)})
     for watcher in WATCHERS:
         watcher(account)
 
@@ -98,14 +110,19 @@ def opens_any(account: Account) -> bool:
     """Security's "Open websites to read without asking" (SPEC §5.7, 2026-12-03): no "Open site?" card for a
     site's plain home page sha typed (links it read never ask). A path or extra host labels sha wrote still ask:
     they can carry data."""
-    path = account.dir / FILE
-    data = account.vault.read_json(path, None) if path.exists() else None
-    return isinstance(data, dict) and data.get("open_any") is True
+    return switches(account)["open_any"]
 
 
-def set_opens_any(account: Account, on: bool) -> None:
+def set_switch(account: Account, name: str, on: bool) -> None:
     """The person's own choice in Security: never a tool's or the model's."""
-    _save(account, _load(account), open_any=bool(on))
+    _save(account, _load(account), **{name: bool(on)})
+
+
+def messaged(account: Account, action: Action) -> list[str]:
+    message = action.what == "email" or (bool(action.site) and action.what != "post")
+    if action.kind != "send" or not message or not switches(account)["message_on_approval"]:
+        return []
+    return [dest for dest, _ in dests(action) if is_person(dest)]
 
 
 def is_person(dest: str) -> bool:

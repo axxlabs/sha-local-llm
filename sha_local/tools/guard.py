@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import urlsplit
 
+from ..accounts import Account
 from ..approvals import MAX_VALUE, Decision, Field
 from ..items import Image
 from ..messages import DECLINED
@@ -112,6 +113,14 @@ def remember(ctx: ToolContext, key: str) -> None:
         grants.save(ctx.account, ctx.task.topic, ctx.task.grants)
 
 
+def trust_people(account: Account, action: Action) -> None:
+    from .. import actions
+
+    for dest in trust.messaged(account, action):
+        if trust.level(account, dest) == trust.ASK:
+            actions.set_trust(account, dest, "message", via="approval")
+
+
 def blocked(why: str) -> ToolResult:
     """An action the policy blocks: the same words wherever it's blocked."""
     return ToolResult(f"Blocked by sha's safety policy: {why}.", error=True, why=f"Blocked: {why}")
@@ -142,6 +151,7 @@ async def ask(
     declined: str = "",
     allow: str = "",
     allow_for: str = "",
+    action: Action | None = None,
 ) -> tuple[Decision, ToolResult | None]:
     """Show a card. (decision, None) when approved; (decision, the result to return) when not. `why`: the gate's
     reason, for the card's (i) (policy.gate.explain); without it, the kind's own (approvals.KINDS). `allow`: the
@@ -151,6 +161,8 @@ async def ask(
     decision = await ctx.approvals.ask(ctx.account, kind, title, fields, image, why=why, always=bool(allow), **named)
     if decision.approved and decision.always and allow:
         remember(ctx, allow)
+    if decision.approved and action is not None and ctx.account is not None:
+        trust_people(ctx.account, action)
     return decision, (None if decision.approved else stopped(decision, then, declined))
 
 
@@ -208,7 +220,7 @@ async def send(
     if verdict.outcome == "run":
         return Decision(True, [f.value for f in fields], built=out.data), None
     shown = fields + ([Field(NOT_READ, ", ".join(out.unread), "info")] if out.unread else [])
-    decision, refused = await ask(ctx, kind, title, shown, image, then=then, allow=allow_key(action))
+    decision, refused = await ask(ctx, kind, title, shown, image, then=then, allow=allow_key(action), action=action)
     if refused:
         return decision, refused
     decision.values = [f.value for f in fields]
