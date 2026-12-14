@@ -8,7 +8,7 @@ send it to the background (a schedule: it wakes up on its own, inside the topic)
 topic's title, state and schedule live:
 
     {"next": N, "topics": {"<n>": {"n", "title", "first", "created", "last", "state", "seen", "news"?,
-                                    "open_card"?, "question"?, "schedule"?}}}
+                                    "open_card"?, "question"?, "schedule"?, "marked"?}}}
 
 `state`: "" (a plain topic), "waiting" (it waits on the person: a question or a card), "done" or "failed" (its
 schedule ended). Scheduled isn't a state: a topic with a `schedule` not paused wakes on its own, whatever its state,
@@ -161,6 +161,18 @@ def set_prompt(
     return update(account, n, lambda e: {**{k: v for k, v in e.items() if k != "used"}, "prompt": prompt})
 
 
+def mark(account, n: int, marked: bool) -> dict | None:
+    def fn(e: dict) -> dict:
+        e = {k: v for k, v in e.items() if k != "marked"}
+        return {**e, "marked": True} if marked else e
+
+    entry = update(account, n, fn, quiet=True)
+    if entry is not None:
+        for watcher in WATCHERS:
+            watcher(account, entry)
+    return entry
+
+
 def wait_on_person(account, n: int, question: str) -> dict | None:
     """Its last answer needs the person's reply: it shows under Needs input, with the question's first line."""
     first = next((x.strip() for x in question.strip().splitlines() if x.strip()), "")[:MAX_QUESTION]
@@ -212,6 +224,8 @@ def for_app(entry: dict) -> dict:
     }
     if entry.get("question"):
         out["question"] = entry["question"]
+    if entry.get("marked"):
+        out["marked"] = True
     if isinstance(entry.get("run"), dict):  # what runs in it now (SPEC §3.3 "Run state")
         out["run"] = entry["run"]
     if isinstance(entry.get("prompt"), dict):

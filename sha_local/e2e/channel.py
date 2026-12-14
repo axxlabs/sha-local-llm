@@ -928,6 +928,12 @@ class Channel:
             return
         await r.reply({"t": "error", "code": "bad_value"})
 
+    async def _topic_mark(self, r: Request) -> None:
+        n, marked = r.msg.get("topic"), r.msg.get("marked")
+        valid = isinstance(n, int) and not isinstance(n, bool) and n > 0 and isinstance(marked, bool)
+        if not (valid and actions.mark_topic(r.account, n, marked, via="topic")):
+            await r.reply({"t": "error", "code": "bad_value"})
+
     async def _browser(self, r: Request) -> None:
         """Settings → Your browser (SPEC §3.4, §7.4): what it remembers."""
         t, site = r.msg.get("t"), clean_text(r.msg.get("site"), 255) or ""
@@ -1245,6 +1251,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "topic_run": Channel._topic,
     "topic_edit": Channel._topic,
     "topic_delete": Channel._topic,
+    "topic_mark": Channel._topic_mark,
     "seen": Channel._seen,
     "browser_request": Channel._browser,
     "browser_forget": Channel._browser,

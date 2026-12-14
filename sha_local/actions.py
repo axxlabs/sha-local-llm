@@ -94,6 +94,13 @@ def edit_topic(account: Account, n: int, changes: dict, via: str) -> str:
     return ""
 
 
+def mark_topic(account: Account, n: int, marked: bool, via: str) -> bool:
+    if topic_list.mark(account, n, marked) is None:
+        return False
+    account.audit({"topic_marked" if marked else "topic_unmarked": n, "via": via})
+    return True
+
+
 def run_topic_now(account: Account, n: int, via: str) -> bool:
     if not background.run_now(account, n):
         return False
