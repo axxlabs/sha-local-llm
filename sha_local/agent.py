@@ -1095,7 +1095,7 @@ class Agent:
                 await self.out.act_state(account, line, ended, failed=result.error, why=why)
             elif did:
                 for said in did:
-                    await (self.out.note(account, said) if result.notice else self.out.act(account, said, under=under))
+                    await self.out.act(account, said, under=under)
             else:
                 await self.out.act(
                     account,

@@ -69,7 +69,6 @@ class ToolResult:
     # (SPEC §4.2.25-29). Empty: it only read.
     did: str = ""
     # Its `did` shows as a note line across the chat (SPEC §4.1 `note`), never folded with the action lines.
-    notice: bool = False
     # The address it opened, when it isn't the one the call gave (a link's ref, a bare address of a page shown
     # with its query): in the request's record and its line, so the person sees the real one.
     url: str = ""
