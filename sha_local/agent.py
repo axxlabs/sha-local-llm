@@ -990,7 +990,7 @@ class Agent:
         topic, spent = run.ctx.task.topic, self._spent(run.account)
         await run.record(model_record(llm.model, reply))
         if topic:
-            spent.setdefault(topic, live.Spent()).add(TASK.get() or "", live.agent_of(run.sub), llm.model, reply.usage)
+            spent.setdefault(topic, live.Spent()).add(llm.model, reply.usage)
         await self._bar(run, reply, msgs)
         return reply, msgs
 
@@ -1007,7 +1007,7 @@ class Agent:
         return self.spent[account.id]
 
     def usage(self, account: Account, topics: set[int]) -> list[dict]:
-        return [{"topic": n, **s.value()} for n, s in self._spent(account).items() if n in topics]
+        return [{"topic": n, "models": s.rows()} for n, s in self._spent(account).items() if n in topics]
 
     async def _bar(self, run: Run, reply: Reply | None = None, msgs: list[dict] | None = None) -> None:
         """The topic's context bar, live (SPEC §7.4.40-42, §6.5 `context`): after each model call of a run
@@ -1040,7 +1040,7 @@ class Agent:
             "steps": self.config.max_model_calls,
             "model": self.llm.of(run.ctx.task.side).model,
             "history": [list(p) for p in history],
-            **({"usage": spent.value()} if (spent := self._spent(run.account).get(topic)) else {}),
+            **({"usage": spent.rows()} if (spent := self._spent(run.account).get(topic)) else {}),
             **({"sub": {"n": run.sub["n"], "of": run.sub["of"]}} if run.sub and reply is not None else {}),
         }
         try:

@@ -42,14 +42,6 @@ def step_point(prompt_tokens: int, window: int, numbers: dict, sub_task: bool) -
     return [fill, round(100 * numbers["cached"] / read) if read > 0 else None, int(sub_task)]
 
 
-def agent_of(sub: dict | None) -> str:
-    if not sub:
-        return "assistant"
-    while isinstance(sub.get("sub"), dict):
-        sub = sub["sub"]
-    return str(sub.get("name") or "item")
-
-
 def recorded_usage(record: dict) -> dict:
     if isinstance(record.get("usage"), dict):
         return record["usage"]
@@ -60,34 +52,22 @@ def recorded_usage(record: dict) -> dict:
 
 class Spent:
     def __init__(self) -> None:
-        self.task = ""
-        self.request: dict[tuple[str, str], dict] = {}
-        self.all: dict[tuple[str, str], dict] = {}
+        self.models: dict[str, dict] = {}
 
-    def add(self, task: str, agent: str, model: str, usage: dict) -> None:
-        if task != self.task:
-            self.task, self.request = task, {}
-        for scope in (self.request, self.all):
-            sums = scope.setdefault((agent, model), {"in": 0, "cached": 0, "out": 0})
-            for k, v in sums.items():
-                sums[k] = v + usage[k] if v is not None and isinstance(usage.get(k), int) else None
+    def add(self, model: str, usage: dict) -> None:
+        sums = self.models.setdefault(model, {"in": 0, "cached": 0, "out": 0})
+        for k, v in sums.items():
+            sums[k] = v + usage[k] if v is not None and isinstance(usage.get(k), int) else None
 
-    def value(self) -> dict:
-        def rows(scope: dict) -> list[dict]:
-            return [
-                {"agent": a, "model": m, **{k: v for k, v in sums.items() if v is not None}}
-                for (a, m), sums in scope.items()
-            ]
-
-        return {"request": rows(self.request), "all": rows(self.all)}
+    def rows(self) -> list[dict]:
+        return [{"model": m, **{k: v for k, v in sums.items() if v is not None}} for m, sums in self.models.items()]
 
 
 def spent_of(records: list[dict]) -> dict[int, Spent]:
     out: dict[int, Spent] = {}
     for e in records:
         if e.get("kind") == "model" and isinstance(e.get("topic"), int) and e["topic"] > 0:
-            spent = out.setdefault(e["topic"], Spent())
-            spent.add(str(e.get("task", "")), agent_of(e.get("sub")), str(e.get("model", "")), recorded_usage(e))
+            out.setdefault(e["topic"], Spent()).add(str(e.get("model") or ""), recorded_usage(e))
     return out
 
 
