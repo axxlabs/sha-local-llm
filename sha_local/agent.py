@@ -190,7 +190,10 @@ ITEM = (
     "{chars} characters.]\n{instruction}\n\nItem: {item}"
 )
 MISSION = "[sha: a mission. Do only this. Reply with its result, under {chars} characters.]\n{mission}"
-CLOSING = "[sha: ended: {why}. Reply now: what was found or done, what is left.]"
+CLOSING = (
+    "[sha: ended: {why}. This was the mission:]\n{mission}\n"
+    "[sha: no tool calls now. Reply with what was found or done so far, shortened, and what is left.]"
+)
 SCREENSHOT = "browser_take_screenshot"
 NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: nothing is posted
 # A `for_each` whose items ended early, as its parent reads it
@@ -968,7 +971,7 @@ class Agent:
 
     # ---- the steps every run shares (SPEC §3.3, §4)
 
-    async def _model(self, run: Run, tool_choice: str = "auto") -> tuple[Reply, list[dict]]:
+    async def _model(self, run: Run) -> tuple[Reply, list[dict]]:
         """One model call of a run, and the request it was given; the reply goes to the run's log. A prompt over the
         budget isn't sent, and one the server refuses as too long corrects the counts: either way the run ends
         (`context.TooLong`). Never "model down"."""
@@ -983,7 +986,7 @@ class Agent:
             raise context.TooLong(f"{prompt.tokens()} tokens over {prompt.ceiling}")
         msgs = prompt.messages()
         try:
-            reply = await llm.chat(msgs, run.tools, who=run.account.address, tool_choice=tool_choice)
+            reply = await llm.chat(msgs, run.tools, who=run.account.address)
         except ContextOverflow as e:
             prompt.refused(e.prompt_tokens, e.window)
             self.scale = prompt.scale
@@ -1363,14 +1366,18 @@ class Agent:
             raise
 
     async def _close(self, run: Run, why: str) -> str:
-        context.close_calls(run.prompt.log)
-        run.prompt.add({"role": "user", "content": CLOSING.format(why=why)})
+        log = run.prompt.log
+        context.close_calls(log)
+        first = log.messages[run.prompt.start].get("content")
+        mission = first if isinstance(first, str) else ""
+        run.prompt.add({"role": "user", "content": CLOSING.format(why=why, mission=mission)})
         try:
-            reply, _ = await self._model(run, "none")
+            reply, _ = await self._model(run)
         except ModelUnavailable:
             raise
         except Exception:
             return ""
+        context.close_calls(log)
         return messages.split_replies(reply.content or "")[0].strip()
 
 
