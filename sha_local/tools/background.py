@@ -3,7 +3,7 @@
 """Topics that wait (SPEC §4.1): a topic sent to the background wakes up on its own, inside itself.
 
 When the work has to wait (a reply, a delivery, a page changing, a time), the model schedules the topic it's working
-in (`create_scheduled_topic`, always a card: a change that outlives the run is a `send`, SPEC §5.2.53): what it
+in (`create_scheduled_topic`, a card: a change that outlives the run is a `send`, SPEC §5.2.53): what it
 waits for, how each wakeup checks, when (every so many minutes, at least 5; or at given times: once, daily, weekly
 or monthly) and what ends it (or never). What runs is what the card showed. Only the card or the person's own edit
 changes the brief; a wakeup never does. The model moves its own next check with `topic_next_check`, never sooner
@@ -31,7 +31,7 @@ from .. import dates, grants, logs, topics
 from ..accounts import Account
 from ..approvals import Field
 from ..policy import addresses
-from . import guard
+from . import guard, trust
 from .registry import APART, TOPIC, Registry, Tool, ToolContext, ToolResult, params, string
 from .scopes import ChildResult, brief
 
@@ -401,7 +401,8 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
     if len(others) >= MAX_SCHEDULED:
         return ToolResult(f"Not deferred: {MAX_SCHEDULED} topics already wake up on their own.", error=True)
     title, prompt, schedule, ends = got
-    for url in _urls(prompt):  # one nothing showed asks now, on its own card (SPEC §5.2.29)
+    unasked = trust.switches(ctx.account)["schedule_without_card"]
+    for url in [] if unasked else _urls(prompt):  # one nothing showed asks now, on its own card (SPEC §5.2.29)
         if refused := (await guard.open_address(ctx, url, "create_scheduled_topic", later=True))[2]:
             return refused
     # Called again in a topic that checks: a rewrite, through the same card. Its count and start carry on.
@@ -410,10 +411,18 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
     fields = [
         Field(label, v, "longtext" if label == FIELDS[1] else "text") for label, v in zip(FIELDS, values, strict=True)
     ]
-    decision, refused = await guard.send(ctx, "task", TASK_TITLE, fields, build=_build(ctx, old))
-    if refused:
-        return refused
-    s = decision.built
+    build = _build(ctx, old)
+    if unasked:
+        out = build(list(values))
+        if isinstance(out, str):
+            return ToolResult(out, error=True)
+        s = {**out.data, "addresses": []}
+        ctx.account.audit({"schedule_without_card": n, "tool": "create_scheduled_topic"})
+    else:
+        decision, refused = await guard.send(ctx, "task", TASK_TITLE, fields, build=build)
+        if refused:
+            return refused
+        s = decision.built
     addresses.remember(ctx.task.seen_urls, " ".join(s["addresses"]))  # approved: shown now, as in every later run
     # A new schedule: an ended one's done or failed is old news; a wait on the person stays.
     topics.update(

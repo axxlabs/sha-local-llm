@@ -91,7 +91,7 @@ def _load(account: Account) -> dict:
 # so an open Security pane is always current.
 WATCHERS: list[Callable[[Account], None]] = []
 
-SWITCHES = ("open_any", "message_on_approval")
+SWITCHES = ("open_any", "message_on_approval", "schedule_without_card")
 
 
 def switches(account: Account) -> dict[str, bool]:

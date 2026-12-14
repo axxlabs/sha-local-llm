@@ -1254,6 +1254,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "security_link": Channel._security,
     "security_open_any": Channel._security,
     "security_message_on_approval": Channel._security,
+    "security_schedule_without_card": Channel._security,
     "connections_request": Channel._connections,
     "email_disconnect": Channel._connections,
     "connect_start": Channel._connect,
