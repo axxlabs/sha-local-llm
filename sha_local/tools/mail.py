@@ -123,12 +123,64 @@ def body_parts(payload: dict) -> tuple[str, list[tuple[str, str]], list[str]]:
 EMAIL_ID = re.compile(r"[0-9a-zA-Z]{6,64}")
 
 
-def mailbox_conn(account, value, scope: str | None = None) -> dict | ToolResult:
+async def send_as(ctx: ToolContext, conn: dict) -> list[dict] | None:
+    if not (google.granted(conn, READ) or google.granted(conn, MODIFY)):
+        return None
+    return (await gmail(ctx, "GET", "/settings/sendAs", conn)).get("sendAs", [])
+
+
+def usable(entry: dict) -> bool:
+    return bool(entry.get("isPrimary")) or entry.get("verificationStatus") == "accepted"
+
+
+def entry_for(entries: list[dict] | None, wanted: str) -> dict | None:
+    return next((e for e in entries or [] if e.get("sendAsEmail", "").lower() == wanted.lower()), None)
+
+
+def with_aliases(conn: dict, entries: list[dict] | None) -> str:
+    if entries is None:
+        return f"{conn['email']} (aliases unknown: no Gmail read permission)"
+    names = [e["sendAsEmail"] for e in entries if usable(e) and not e.get("isPrimary")]
+    return f"{conn['email']} (aliases: {', '.join(names)})" if names else conn["email"]
+
+
+async def mailbox_conn(ctx: ToolContext, value, scope: str | None = None) -> dict | ToolResult:
     wanted = str(value or "").strip()
-    connected = f"Connected: {', '.join(addresses(account, scope))}."
+    connected = f"Connected: {', '.join(addresses(ctx.account, scope))}."
     if not wanted:
         return ToolResult(f"Missing mailbox. {connected}", error=True)
-    return pick(account, wanted, scope) or ToolResult(f"No connected mailbox “{wanted}”. {connected}", error=True)
+    if conn := pick(ctx.account, wanted, scope):
+        return conn
+    owners = [c["email"] for c in connections(ctx.account, scope) if entry_for(await send_as(ctx, c), wanted)]
+    if owners:
+        return ToolResult(f"“{wanted}” is an alias of {' and '.join(owners)}, not a mailbox.", error=True)
+    return ToolResult(f"No connected mailbox “{wanted}”. {connected}", error=True)
+
+
+async def senders(ctx: ToolContext) -> list[tuple[dict, list[dict] | None]]:
+    return [(c, await send_as(ctx, c)) for c in connections(ctx.account, COMPOSE)]
+
+
+def connected_senders(found: list[tuple[dict, list[dict] | None]]) -> str:
+    return f"Connected: {', '.join(with_aliases(c, entries) for c, entries in found)}."
+
+
+async def sender_of(ctx: ToolContext, wanted: str) -> tuple[dict, Address | None] | ToolResult:
+    if conn := pick(ctx.account, wanted, COMPOSE):
+        return conn, None
+    found = await senders(ctx)
+    owners = [(c, entries, e) for c, entries in found if (e := entry_for(entries, wanted))]
+    if not owners:
+        return ToolResult(f"No connected mailbox or alias “{wanted}”. {connected_senders(found)}", error=True)
+    if len(owners) > 1:
+        both = " and ".join(c["email"] for c, _, _ in owners)
+        return ToolResult(f"“{wanted}” is an alias of {both}: not usable.", error=True)
+    conn, entries, alias = owners[0]
+    if not usable(alias):
+        return ToolResult(f"Alias “{wanted}” of {conn['email']} is not verified in Gmail.", error=True)
+    primary = next((e for e in entries if e.get("isPrimary")), {})
+    name = alias.get("displayName") or primary.get("displayName", "")
+    return conn, Address(name, addr_spec=alias["sendAsEmail"])
 
 
 def bad_id(value: str) -> ToolResult | None:
@@ -157,7 +209,7 @@ async def email_search(args: dict, ctx: ToolContext) -> ToolResult:
     if not conns:
         return ToolResult(unavailable(ctx.account, READ), error=True)
     if str(args.get("mailbox", "") or "").strip():
-        one = mailbox_conn(ctx.account, args["mailbox"], READ)
+        one = await mailbox_conn(ctx, args["mailbox"], READ)
         if isinstance(one, ToolResult):
             return one
         conns = [one]
@@ -210,7 +262,7 @@ async def email_search(args: dict, ctx: ToolContext) -> ToolResult:
 async def email_read(args: dict, ctx: ToolContext) -> ToolResult:
     if not connections(ctx.account, READ):
         return ToolResult(unavailable(ctx.account, READ), error=True)
-    conn = mailbox_conn(ctx.account, args.get("mailbox"), READ)
+    conn = await mailbox_conn(ctx, args.get("mailbox"), READ)
     if isinstance(conn, ToolResult):
         return conn
     mid = str(args.get("id", "") or "").strip()
@@ -298,8 +350,12 @@ def html_part(text: str, signature: str) -> str:
     return f"<html><body>\n{html}</body></html>\n"
 
 
-def build(to: Addresses, cc: Addresses, subject: str, text: str, signature: str, reply: dict | None) -> EmailMessage:
+def build(
+    to: Addresses, cc: Addresses, subject: str, text: str, signature: str, reply: dict | None, sender: Address | None
+) -> EmailMessage:
     m = EmailMessage()
+    if sender:
+        m["From"] = sender
     if to:
         m["To"] = to
     if cc:
@@ -321,14 +377,12 @@ def _compose(kind: str):
         sender = str(args.get("from", "") or "").strip()
         reply_id = str(args.get("reply_to", "") or "").strip()
         if reply_id and not sender:
-            return ToolResult(
-                f"reply_to needs “from”: the mailbox of that email. Connected: "
-                f"{', '.join(addresses(ctx.account, COMPOSE))}.",
-                error=True,
-            )
-        conn = pick(ctx.account, sender, COMPOSE) if sender else connections(ctx.account, COMPOSE)[0]
-        if conn is None:
-            return ToolResult(f"“from” must be one of: {', '.join(addresses(ctx.account, COMPOSE))}.", error=True)
+            listed = connected_senders(await senders(ctx))
+            return ToolResult(f"reply_to needs “from”: the mailbox of that email or its alias. {listed}", error=True)
+        chosen = await sender_of(ctx, sender) if sender else (connections(ctx.account, COMPOSE)[0], None)
+        if isinstance(chosen, ToolResult):
+            return chosen
+        conn, alias = chosen
         if reply_id:
             if bad := bad_id(reply_id):
                 return bad
@@ -355,7 +409,7 @@ def _compose(kind: str):
                 error=True,
             )
         several = len(connections(ctx.account, COMPOSE)) > 1
-        fields = [Field("From", conn["email"])] if several else []  # which of their addresses (SPEC §3.4)
+        fields = [Field("From", str(alias) if alias else conn["email"])] if several or alias else []
         text = str(args.get("body", "")).strip()
         body = messages.signed(text, ctx.account.label)
         fields += [
@@ -373,12 +427,13 @@ def _compose(kind: str):
             return refused
         found: recipients.Recipients = decision.built
         to_ok, cc_ok = recipients.render(found.of("To")), recipients.render(found.of("Cc"))
-        email = build(_people(found.of("To")), _people(found.of("Cc")), subject, text, body[len(text) :], reply)
+        email = build(_people(found.of("To")), _people(found.of("Cc")), subject, text, body[len(text) :], reply, alias)
         raw = base64.urlsafe_b64encode(email.as_bytes()).decode()
         message = {"raw": raw, **({"threadId": thread} if thread else {})}
         if kind == "email":
             await gmail(ctx, "POST", "/messages/send", conn, json=message)
-            done = f"sent to {to_ok or cc_ok}" + (f" from {conn['email']}" if several else "")
+            sent_from = alias.addr_spec if alias else conn["email"]
+            done = f"sent to {to_ok or cc_ok}" + (f" from {sent_from}" if several or alias else "")
         else:
             await gmail(ctx, "POST", "/drafts", conn, json={"message": message})
             done = "saved as a draft (not sent)"
@@ -447,7 +502,7 @@ async def email_change(args: dict, ctx: ToolContext) -> ToolResult:
     change = str(args.get("change", "") or "").strip().lower().replace(" ", "_").replace("-", "_")
     if change not in CHANGES:
         return ToolResult(f"change must be one of: {', '.join(CHANGES)}.", error=True)
-    conn = mailbox_conn(ctx.account, args.get("mailbox"), MODIFY)
+    conn = await mailbox_conn(ctx, args.get("mailbox"), MODIFY)
     if isinstance(conn, ToolResult):
         return conn
     mids = [i for i in re.split(r"[,\s]+", str(args.get("ids", "") or "")) if i]
@@ -539,8 +594,13 @@ EMAIL_ARGS = dict(
     subject=string("Subject line, always for a new email (for a reply, empty uses Re: and the original subject)"),
     body=string("The message text, Markdown"),
     cc=string("Optional Cc recipients"),
-    reply_to=string("Optional: id of the email this replies to, in the “from” mailbox"),
-    **{"from": string("Optional: connected address it is from; first one if not given; required with reply_to")},
+    reply_to=string("Optional: id of the email this replies to, in the mailbox of “from”"),
+    **{
+        "from": string(
+            "Optional: connected mailbox or one of its aliases it is from; first mailbox if not given; "
+            "required with reply_to"
+        )
+    },
 )
 
 
@@ -606,7 +666,7 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "email_send",
-            "Send an email from the user's own address.",
+            "Send an email from the user's own address or alias.",
             params(["to", "subject", "body"], **EMAIL_ARGS),
             email_send,
         ),

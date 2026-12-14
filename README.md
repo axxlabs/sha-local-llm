@@ -115,7 +115,8 @@ Setting it up takes about 15 minutes, once per household, on the computer:
    verified this app" (Advanced → Go to sha), they tick the boxes for what they chose, and may untick any:
    sha keeps what Google granted and says so when asked for something it wasn't. Connecting again with other
    services replaces that address's permissions. Connect again with another Google account to add a second one for the same person: sha searches
-   all of them, and the email card shows which address it sends from. `sha mail status` shows who's connected;
+   all of them, and the email card shows which address it sends from. It can also send from a Gmail "Send mail as"
+   address the account has verified. `sha mail status` shows who's connected;
    `sha mail disconnect <person> [--email <address>]` revokes one (or all).
 
 If sha later says email isn't connected for someone who had connected (after a password change, removing
