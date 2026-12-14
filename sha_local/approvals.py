@@ -104,7 +104,7 @@ KINDS = {
     "email_change": Kind(
         "✉️",
         ("Do it", "Don't"),
-        "This changes the listed emails: archive, labels, read, spam or trash. Check the list.",
+        "This changes the mailbox: the listed emails, a label or a draft. Check what it names.",
     ),
     "drive": Kind(
         "📄",

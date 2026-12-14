@@ -87,11 +87,12 @@ the configuration in `~/.config/sha/config.toml`.
 
 ## Email (Gmail)
 
-Each person can connect their own Gmail. sha then searches and reads it, and writes, replies and saves drafts;
+Each person can connect their own Gmail. sha then searches and reads it (whole conversations and attachments
+too), and writes, replies, forwards (with Bcc and attachments from email or Drive) and manages drafts;
 every email is shown to them in full and goes only when they approve. After a task has read mail,
 every web search and page address in that task is shown first too, so a message can't steer sha into sending
-their data somewhere. sha can also archive, label and mark emails, and find, read and organise files in Google Drive,
-each change shown first. Nothing deletes mail or files for good, shares a file, or changes mailbox settings. The
+their data somewhere. sha can also archive, label, mark and untrash emails, rename or delete labels, and find, read and organise files in Google Drive,
+each change shown first. Nothing deletes mail (other than a draft) or files for good, shares a file, or changes mailbox settings. The
 token is kept encrypted in that person's folder.
 
 Setting it up takes about 15 minutes, once per household, on the computer:
