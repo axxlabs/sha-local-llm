@@ -141,8 +141,11 @@ class Browser:
     async def clear(self, account: Account, via: str) -> None:
         """Clear browser: stop the running task, then the person's browser, and delete their whole profile: every
         site forgotten."""
-        await self.agent.stop(account, quiet=True)
-        if self.agent.browser is not None:
-            await self.agent.browser.forget(account.id)
+
+        async def forget_browser() -> None:
+            if self.agent.browser is not None:
+                await self.agent.browser.forget(account.id)
+
+        await self.agent.stop_run_while(account, forget_browser)
         account.audit({"browser_cleared": True, "via": via})
         log.info("browser cleared for an account: its profile deleted")

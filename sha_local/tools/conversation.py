@@ -58,6 +58,13 @@ def _entries(account, wanted: set[int]):
         for e in records
         if e.get("kind") == "item" and e.get("task") and isinstance((e.get("item") or {}).get("topic"), int)
     }
+    not_sent = {
+        e["item"].get("msg")
+        for e in records
+        if e.get("kind") == "item"
+        and (e.get("item") or {}).get("t") == "msg_state"
+        and e["item"].get("state") == "not_sent"
+    }
     for e in records:
         kind = e.get("kind")
         if kind == "item":
@@ -68,7 +75,7 @@ def _entries(account, wanted: set[int]):
         if n not in wanted or e.get("sub"):
             continue
         when = accounts.epoch(when) or 0.0
-        if kind == "item" and item.get("t") == "msg":
+        if kind == "item" and item.get("t") == "msg" and item.get("seq") not in not_sent:
             yield when, n, "user message" if item.get("role") == "me" else "sha message", str(item.get("text", ""))
         elif kind == "model" and e.get("side") != "notes":
             if e.get("reasoning"):

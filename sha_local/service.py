@@ -343,7 +343,7 @@ class Service:
                 return {"ok": False, "error": f"{email} isn't connected for {acct.label} (see `sha mail status`)"}
             return {"ok": True, "revoked": await google.disconnect(acct, email)}
         if cmd == "delete":
-            await self.agent.stop(acct, quiet=True)
+            await self.agent.clear(acct)
             self.agent.sessions.pop(acct.address, None)  # nothing of the person stays in memory
             for dev in list(acct.devices):
                 await self.channel.revoke(acct, dev)

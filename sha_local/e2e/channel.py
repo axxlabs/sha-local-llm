@@ -379,6 +379,9 @@ class Channel:
         """The topics waiting behind another topic's run, each with the one it's behind (SPEC §4.1)."""
         await self.to_devices(account, {"t": "waiting", "topics": waits})
 
+    async def unsent(self, account: Account, seq: int, topic: int) -> None:
+        await self.publish(account, {"t": "msg_state", "msg": seq, "state": "not_sent", "topic": topic})
+
     async def publish(self, account: Account, item: dict, notify: bool = False) -> dict:
         """Number the item, keep it in the transcript, send it to every device of the account."""
         if item.get("t") in titles.SHOWN and "topic" not in item and (topic := topics.TOPIC.get()):
@@ -573,9 +576,9 @@ class Channel:
         echo = {"t": "msg", "role": "me", "text": text, "cid": cid, "topic": topic}
         if image is not None:
             echo["image"] = image.to_dict()
-        await self.publish(r.account, echo)
+        echo = await self.publish(r.account, echo)
         if self.agent is not None:
-            await self.agent.inbound(r.account, text, image, topic)
+            await self.agent.inbound(r.account, text, image, topic, echo["seq"])
 
     async def _approval_reply(self, r: Request) -> None:
         decision = r.msg.get("decision")
@@ -609,11 +612,10 @@ class Channel:
         if self.agent is None:
             return
         topic = r.msg.get("topic")  # the topic Stop was pressed in
-        if isinstance(topic, int) and topic > 0:
-            if self.agent.runs_in(r.account, topic):
-                await self.agent.stop(r.account, topic=topic)
-            return
-        await self.agent.stop(r.account)
+        if not (isinstance(topic, int) and not isinstance(topic, bool) and topic > 0):
+            topic = self.agent.session(r.account).topic if self.agent.is_running(r.account) else 0
+        if topic:
+            await self.agent.stop_topic(r.account, topic)
 
     async def _sync(self, r: Request) -> None:
         after = r.msg.get("after")
@@ -684,7 +686,7 @@ class Channel:
 
     async def _history_clear(self, r: Request) -> None:
         if self.agent is not None:
-            await self.agent.stop(r.account, quiet=True)
+            await self.agent.clear(r.account)
         r.account.clear_history()
         self.live.forget(r.account)
         log.info("history cleared for an account")
@@ -907,8 +909,10 @@ class Channel:
             return
         if t == "topic_delete":
             # A run in that topic stops first; then it goes, and every device drops it (a `topic` item "deleted").
-            if self.agent is not None and self.agent.runs_in(r.account, n):
-                await self.agent.stop(r.account, quiet=True)
+            if self.agent is not None:
+                await self.agent.drop_waiting(r.account, n)
+                if self.agent.runs_in(r.account, n):
+                    await self.agent.stop(r.account, quiet=True)
             if actions.delete_topic(r.account, n, via="topic"):
                 self.live.forget(r.account, n)
                 await self.publish(r.account, {"t": "topic", "topic": n, "title": "", "state": "deleted", "last": 0})

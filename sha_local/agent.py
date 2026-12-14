@@ -88,6 +88,7 @@ class AgentOut(Protocol):
     async def step(self, account: Account, event: dict) -> None: ...  # one of its records, as it happens
     async def context(self, account: Account, value: dict) -> None: ...  # a model call, for the context bar (§7.4)
     async def waiting(self, account: Account, waits: list[dict]) -> None: ...  # topics waiting behind another
+    async def unsent(self, account: Account, seq: int, topic: int) -> None: ...
     async def card(self, account: Account, card: dict) -> None: ...
     async def state(self, account: Account, approval_id: str, state: str, topic: int = 0) -> None: ...
     async def text(self, account: Account, text: str) -> None: ...
@@ -106,30 +107,28 @@ class State:
         return self.kind != "idle" and not self.card
 
 
+@dataclass(frozen=True)
+class Waiting:
+    topic: int
+    text: str
+    image: Image | None = None
+    seq: int = 0
+
+
 @dataclass
 class Session:
-    """One person's live state on this computer (SPEC §3.3): the task running for them and what waits for it.
-
-    Kept together so it's reset together (seen: Stop dropped the waiting messages but not a waiting photo, which
-    then went with the next, unrelated request)."""
+    """One person's live state on this computer (SPEC §3.3): the task running for them and what waits for it."""
 
     task: asyncio.Future | None = None  # the request or wakeup running for them
     topic: int = 0  # the topic it works in (SPEC §4.1)
     wake: bool = False  # it's a wakeup: the topic woke up on its own
     posted: bool = False  # its check's report is posted: what runs is only its follow-up (SPEC §4.1)
-    queue: list[tuple[int, str]] = field(default_factory=list)  # their messages that came in while it ran: run next
-    photos: list[Image] = field(default_factory=list)  # their photos, for the next model call
+    queue: list[Waiting] = field(default_factory=list)  # their messages that came in while it ran: run next
     sent: int = 0  # messages sent to them, to know whether they've heard back in a task
     last_prompt: list[dict] | None = None  # the task's latest model request: its title is asked at the end
     last_tokens: int = 0  # that request's prompt tokens (SPEC §7.4.40-42)
     last_start: int = 0
     last_cache: dict = field(default_factory=dict)  # that request's tokens cached and read anew (SPEC §7.4.128)
-
-    def reset(self) -> None:
-        """Drop what's waiting (Stop, Clear history, the account deleted)."""
-        self.queue.clear()
-        self.photos.clear()
-        self.last_prompt = None
 
 
 STOP_WORDS = {"stop", "cancel", "stop it", "stop that"}
@@ -376,17 +375,19 @@ class Agent:
 
     # ---- inbound
 
-    async def inbound(self, account: Account, text: str, image: Image | None = None, topic: int = 0) -> None:
+    async def inbound(
+        self, account: Account, text: str, image: Image | None = None, topic: int = 0, seq: int = 0
+    ) -> None:
         """A message the person typed in `topic`, maybe with a photo (already shown on their devices by the
         channel, which chose the topic: the one open in their app, or a new one, SPEC §4.1.23-24)."""
         topic = topic or topics.new(account, first=account.seq)  # every message belongs to a topic (SPEC §4.1)
         token = topics.TOPIC.set(topic)  # what's said straight back (help, stopped) goes in that topic
         try:
-            await self._inbound(account, text, image, topic)
+            await self._inbound(account, text, image, topic, seq)
         finally:
             topics.TOPIC.reset(token)
 
-    async def _inbound(self, account: Account, text: str, image: Image | None, topic: int) -> None:
+    async def _inbound(self, account: Account, text: str, image: Image | None, topic: int, seq: int) -> None:
         text = text.strip()
         self._input()
         # A topic checking on its own goes on (2026-11-30: "a bg task shouldn't stop when a message comes"): the
@@ -395,23 +396,23 @@ class Agent:
         account.transcript({"kind": "user", "text": text, "image": bool(image)})
         if image is not None:
             # A photo is never a command: it goes to the running task, or starts one (SPEC §6.5).
-            self.session(account).photos.append(image)
-            text = text or PHOTO_ONLY
-            await self._start(account, text, topic)
+            await self._start(account, Waiting(topic, text or PHOTO_ONLY, image, seq))
             return
         command = text.lower().rstrip(".!")
 
         if command in STOP_WORDS:
-            await self.stop_topic(account, topic)
+            if not await self.stop_topic(account, topic):
+                await self.send(account, messages.NOTHING_TO_STOP)
             return
         if command == "help":
             await self.send(account, messages.HELP.format(source=self.config.source_url))
             return
         if not text:
             return
-        await self._start(account, text, topic)
+        await self._start(account, Waiting(topic, text, None, seq))
 
-    async def _start(self, account: Account, text: str, topic: int) -> None:
+    async def _start(self, account: Account, message: Waiting) -> None:
+        topic = message.topic
         if topic:
             topics.touch(account, topic)
             if not self.session(account).wake or self.session(account).topic != topic:
@@ -419,11 +420,26 @@ class Agent:
                 background.resume(account, topic)
         live = self.session(account)
         if live.task is not None:  # the run never reads it: it runs after it, in the order sent (SPEC §3.3.15-20)
-            live.queue.append((topic, text))
+            live.queue.append(message)
             await self._waiting_frame(account)
             return
-        live.topic, live.wake = topic, False
-        live.task = asyncio.create_task(self.run(account, text, topic))
+        self._begin(account, [message])
+
+    def _begin(self, account: Account, messages_of_topic: list[Waiting], job: Job | None = None) -> None:
+        live = self.session(account)
+        live.topic, live.wake = messages_of_topic[0].topic, job is not None
+        text = "\n\n".join(m.text for m in messages_of_topic)
+        photos = [m.image for m in messages_of_topic if m.image is not None]
+        live.task = asyncio.create_task(self.run(account, text, live.topic, job, photos))
+
+    async def _next(self, account: Account) -> None:
+        live = self.session(account)
+        if live.task is not None or not live.queue:
+            return
+        topic = live.queue[0].topic
+        self._begin(account, [m for m in live.queue if m.topic == topic])
+        live.queue = [m for m in live.queue if m.topic != topic]
+        await self._waiting_frame(account)
 
     async def approval_reply(
         self,
@@ -438,14 +454,41 @@ class Agent:
         self._input()
         await self.approvals.answer(account, approval_id, decision, values, note, always)
 
-    async def stop_topic(self, account: Account, topic: int) -> None:
-        """ "stop" typed in a topic stops that topic only: its run, or its message waiting to run."""
+    async def stop_topic(self, account: Account, topic: int) -> bool:
+        cancelled = await self.cancel_waiting(account, topic)
         if self.runs_in(account, topic):
             await self.stop(account)
-            return
+            return True
+        return cancelled
+
+    async def drop_waiting(self, account: Account, topic: int | None = None) -> list[Waiting]:
         live = self.session(account)
-        live.queue = [(n, t) for n, t in live.queue if n != topic]
-        await self.send(account, messages.NOTHING_TO_STOP)
+        dropped = [m for m in live.queue if topic is None or m.topic == topic]
+        if dropped:
+            live.queue = [m for m in live.queue if not (topic is None or m.topic == topic)]
+            await self._waiting_frame(account)
+        return dropped
+
+    async def cancel_waiting(self, account: Account, topic: int | None = None) -> bool:
+        dropped = await self.drop_waiting(account, topic)
+        for message in dropped:
+            if message.seq:
+                await self.out.unsent(account, message.seq, message.topic)
+        return bool(dropped)
+
+    async def clear(self, account: Account) -> None:
+        await self.drop_waiting(account)
+        await self.stop(account, quiet=True)
+
+    async def stop_run_while(self, account: Account, work: Callable[[], Awaitable[None]]) -> None:
+        live = self.session(account)
+        held, live.queue = live.queue, []
+        try:
+            await self.stop(account, quiet=True)
+            await work()
+        finally:
+            live.queue = held + live.queue
+            await self._next(account)
 
     async def halt_all(self, why: str) -> None:
         """Stop everything that runs, for everyone (wrong-version mode, SPEC §3.9): a person's request says `why`
@@ -454,6 +497,7 @@ class Agent:
             if not self.is_running(account):
                 continue
             try:
+                await self.cancel_waiting(account)
                 if self.session(account).wake:
                     await self.stop(account, quiet=True)
                 else:
@@ -461,34 +505,22 @@ class Agent:
             except Exception:
                 logs.failed(log, "stopping a task failed")
 
-    async def stop(self, account: Account, quiet: bool = False, topic: int = 0, said: str = "") -> None:
+    async def stop(self, account: Account, quiet: bool = False, said: str = "") -> None:
         """Cancel the running task. `quiet`: say nothing, and wait for it to wind down (Clear history, §3.8.10-15).
-        `said`: the words instead of "Stopped.".
-        `topic`: the one the app's Stop was pressed in. What's said goes in the stopped run's topic, else that one,
-        never outside a topic (seen 2026-11-29: Stop's "Stopped." made an "Untitled" topic)."""
+        `said`: the words instead of "Stopped.", in the stopped run's topic."""
         live = self.session(account)
-        task = live.task
-        where = topics.TOPIC.get() or (live.topic if task is not None else 0) or topic
+        task, where = live.task, live.topic
+        if task is None:
+            return
         # A scheduled run before its report was posted: its next planned time is said (SPEC §4.1.20)
-        scheduled = task is not None and live.wake and not live.posted
-        queued = bool(live.queue)
-        live.reset()  # what was waiting for the task goes too: nothing of it reaches a later one
-        if queued:
-            await self._waiting_frame(account)
-        if task is not None:
-            task.cancel()
-            if quiet or scheduled:  # wound down: a scheduled run has moved its next time by then
-                await asyncio.wait({task}, timeout=10)
-            if quiet:
-                return
+        scheduled = live.wake and not live.posted
+        task.cancel()
+        if quiet or scheduled:  # wound down: a scheduled run has moved its next time by then
+            await asyncio.wait({task}, timeout=10)
         if quiet or not where:
             return
         stopped = self.check_stopped(account, where) if scheduled else messages.STOPPED
-        token = topics.TOPIC.set(where)
-        try:
-            await self.send(account, said or (stopped if task is not None else messages.NOTHING_TO_STOP))
-        finally:
-            topics.TOPIC.reset(token)
+        await self.say_in(account, where, said or stopped)
 
     # ---- tasks
 
@@ -573,38 +605,22 @@ class Agent:
     async def start_wake(self, account: Account, n: int, text: str) -> None:
         """Topic n wakes up on its own, while the household is idle or on Run now (SPEC §4.1): it runs in the topic,
         fresh (its schedule alone, nothing of its log), as this account."""
-        live = self.session(account)
-        if live.task is not None:
+        if self.session(account).task is not None:
             return
-        live.topic, live.wake = n, True
         account.transcript({"kind": "wake", "topic": n})
-        live.task = asyncio.create_task(self.run(account, text, n, Job(n)))
+        self._begin(account, [Waiting(n, text)], Job(n))
 
-    async def run(self, account: Account, text: str, topic: int = 0, job: Job | None = None) -> None:
+    async def run(
+        self, account: Account, text: str, topic: int = 0, job: Job | None = None, photos: list[Image] | None = None
+    ) -> None:
+        token = topics.TOPIC.set(topic or None)
         try:
-            await self._run(account, text, topic, job)
+            await self._request(account, text, topic, "scheduled" if job else "request", photos or [])
         finally:
+            topics.TOPIC.reset(token)
             live = self.session(account)
-            live.task, live.topic, live.wake, live.posted = None, 0, False, False
-
-    async def _run(self, account: Account, text: str, topic: int, job: Job | None = None) -> None:
-        live = self.session(account)
-        while True:
-            token = topics.TOPIC.set(topic or None)
-            try:
-                await self._request(account, text, topic, "scheduled" if job else "request")
-            finally:
-                topics.TOPIC.reset(token)
-            job, live.wake, live.posted = None, False, False  # a follow-up is the person's own message
-            # The messages that came in meanwhile: the first one's topic runs next, with all its messages in one
-            # request, in the order sent; then the next topic.
-            if not live.queue:
-                break
-            topic = live.queue[0][0]
-            text = "\n\n".join(t for n, t in live.queue if n == topic)
-            live.queue = [(n, t) for n, t in live.queue if n != topic]
-            live.topic = topic
-            await self._waiting_frame(account)
+            live.task, live.topic, live.wake, live.posted, live.last_prompt = None, 0, False, False, None
+            await self._next(account)
 
     def waits(self, account: Account) -> list[dict]:
         """The topics whose message waits for another topic's run to end (SPEC §3.3.15-20): the app
@@ -612,7 +628,7 @@ class Agent:
         live = self.sessions.get(account.address)
         if live is None or live.task is None:
             return []
-        seen = dict.fromkeys(n for n, _ in live.queue if n != live.topic)
+        seen = dict.fromkeys(m.topic for m in live.queue if m.topic != live.topic)
         return [{"topic": n, "behind": live.topic} for n in seen]
 
     async def _waiting_frame(self, account: Account) -> None:
@@ -626,17 +642,17 @@ class Agent:
         return self.llm.queued(account.address)
 
     async def _request(
-        self, account: Account, text: str, topic: int, kind: str = "request"
+        self, account: Account, text: str, topic: int, kind: str, photos: list[Image]
     ) -> tuple[scopes.ChildResult, scopes.TaskState | None]:
         # The task's records in the transcript carry its id, so a message's details can be found (SPEC §3.8).
         token = TASK.set(secrets.token_hex(6))
         try:
-            return await self._request_body(account, text, topic, kind)
+            return await self._request_body(account, text, topic, kind, photos)
         finally:
             TASK.reset(token)
 
     async def _request_body(
-        self, account: Account, text: str, topic: int, kind: str = "request"
+        self, account: Account, text: str, topic: int, kind: str, photos: list[Image]
     ) -> tuple[scopes.ChildResult, scopes.TaskState | None]:
         """One request or scheduled run (`kind`), from its first model call to what's kept of it. Its result, the
         same shape for each (`scopes.ChildResult`), and its state. A scheduled run's `text` is its wakeup's brief."""
@@ -666,7 +682,7 @@ class Agent:
         try:
             try:
                 answer, text, why = await self.solve(
-                    account, text, kind, topic, record, check if wake else None, steps, runs, at
+                    account, text, kind, topic, record, check if wake else None, steps, runs, at, photos
                 )
             except asyncio.CancelledError:
                 self.run_mark(account, topic, None)
@@ -767,6 +783,7 @@ class Agent:
         steps: list[str] | None = None,
         out: list[Run] | None = None,
         at: float = 0,
+        photos: list[Image] | None = None,
     ) -> tuple[str, str, str]:
         """Returns the answer, everything the person said during the task, and why it didn't complete (its step
         limit; "" when it completed).
@@ -781,16 +798,8 @@ class Agent:
         quiet = kind == "scheduled"
         at = at or time.time()
 
-        first: dict = {"role": "user", "content": text}
-        photos_sent: list[Image] = []  # the task's photos, in order: a tool can save one (drive_create)
-
-        def take_photos(message: dict) -> None:
-            photos, self.session(account).photos = self.session(account).photos, []
-            if photos:
-                photos_sent.extend(photos)
-                message["content"] = with_images(message["content"], photos)
-
-        take_photos(first)
+        photos_sent = list(photos or [])  # the task's photos, in order: a tool can save one (drive_create)
+        first: dict = {"role": "user", "content": with_images(text, photos_sent) if photos_sent else text}
 
         steps_shown = False
 
