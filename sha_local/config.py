@@ -55,7 +55,6 @@ SETTINGS = (
     Setting(
         "agent", "max_model_calls_per_task", 40, "the step limit: stops a model stuck in a loop", "max_model_calls"
     ),
-    Setting("agent", "max_steps_per_agent", 5, "the step limit of an agent, an item and a delegate", "agent_steps"),
     Setting("agent", "history_sync_days", 30, "the most a device may cache or re-sync", "history_sync_days"),
     Setting("agent", "push_preview", False, "true: notifications show the first line of the reply", "push_preview"),
     Setting(
@@ -137,7 +136,6 @@ class Config:
     models_dir: Path = Path.home() / "sha-models"
     models_device: str = "gpu"  # "gpu" or "cpu" (SPEC §3.2)
     max_model_calls: int = _default("max_model_calls")
-    agent_steps: int = _default("agent_steps")
     source_url: str = "https://github.com/axxlabs/sha-local-llm"
     app_url: str = "https://app.sha.axxlabs.ai"  # where pairing links open the app (SPEC §6.4)
     device_url: str = ""  # the gateway's device endpoint, for the pairing link; derived from gateway_url if empty

@@ -790,6 +790,11 @@ class Channel:
                 await r.reply({"t": "error", "code": "bad_remote_context"})
                 return
             r.account.audit({"remote_context": backends.context_k, "via": "settings"})
+        elif r.msg.get("t") == "model_agent_steps":
+            if not backends.set_agent_steps(r.msg.get("steps")):
+                await r.reply({"t": "error", "code": "bad_agent_steps"})
+                return
+            r.account.audit({"agent_steps": backends.agent_steps, "via": "settings"})
         else:
             agent, model = clean_text(r.msg.get("agent"), 32) or "", clean_text(r.msg.get("model"), 100) or ""
             if not backends.choose(agent, model):
@@ -1237,6 +1242,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "model_agent": Channel._model_remote,
     "model_key": Channel._model_remote,
     "model_remote_context": Channel._model_remote,
+    "model_agent_steps": Channel._model_remote,
     "model_download_cancel": Channel._model_download,
     "trace_request": Channel._trace,
     "full_result_request": Channel._full_result,

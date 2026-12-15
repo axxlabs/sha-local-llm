@@ -25,6 +25,8 @@ KEYS_FILE = Path("keys") / "providers.json"
 KEY_CHARS = 200
 K = 1024
 CONTEXT_K = (32, 128)
+AGENT_STEPS = (1, 20)
+DEFAULT_AGENT_STEPS = 5
 MODEL_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 
 
@@ -156,6 +158,8 @@ class Backends:
         self.agents = {side: model for side, model in saved.items() if side in scopes.SIDES and self.valid(model)}
         context = saved.get("context")
         self.context_k = context if type(context) is int and self.context_fits(context) else CONTEXT_K[1]
+        steps = saved.get("steps")
+        self.agent_steps = steps if self.steps_fit(steps) else DEFAULT_AGENT_STEPS
         if saved and saved != self._saved():
             self._save()
         keys = (vault.read_json(self.keys_path, None) if self.keys_path.exists() else None) or {}
@@ -210,8 +214,20 @@ class Backends:
         self._save()
         return True
 
+    @staticmethod
+    def steps_fit(steps: object) -> bool:
+        return type(steps) is int and AGENT_STEPS[0] <= steps <= AGENT_STEPS[1]
+
+    def set_agent_steps(self, steps: object) -> bool:
+        if not self.steps_fit(steps):
+            return False
+        self.agent_steps = steps
+        self._save()
+        return True
+
     def _saved(self) -> dict:
-        return {**{s: m for s, m in self.agents.items() if m != LOCAL}, "context": self.context_k}
+        agents = {s: m for s, m in self.agents.items() if m != LOCAL}
+        return {**agents, "context": self.context_k, "steps": self.agent_steps}
 
     def _save(self) -> None:
         self.vault.write_json(self.choices_path, self._saved())
@@ -273,7 +289,8 @@ class Backends:
         ]
         agents = [{"id": s, "name": scopes.NAMES[s], "model": self.choice(s)} for s in scopes.SIDES]
         context = {"value": self.context_k, "min": CONTEXT_K[0], "max": self.context_max}
-        return {"providers": providers, "agents": agents, "context": context}
+        steps = {"value": self.agent_steps, "min": AGENT_STEPS[0], "max": AGENT_STEPS[1]}
+        return {"providers": providers, "agents": agents, "context": context, "steps": steps}
 
     def stats(self) -> list[dict]:
         out: dict[str, dict] = {}
