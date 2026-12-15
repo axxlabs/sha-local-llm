@@ -1218,18 +1218,30 @@ class Agent:
                 if parent.ctx.browser is not None:
                     parent.ctx.browser.release()
 
-        topic = parent.ctx.task.topic
+        topic, live = parent.ctx.task.topic, width
         self.run_lanes(account, topic, lanes=width - 1)
+
+        def ended(_) -> None:
+            nonlocal live
+            live -= 1
+            if live:
+                self.run_lanes(account, topic, lanes=-1)
+
         workers = [asyncio.create_task(work(k > 0)) for k in range(width)]
         for w in workers:
-            w.add_done_callback(lambda _: self.run_lanes(account, topic, lanes=-1))
+            w.add_done_callback(ended)
         try:
             await asyncio.gather(*workers)
         except BaseException as e:  # Stop, or the model down: the line says where it ended
             for w in workers:
                 w.cancel()
-            await asyncio.wait(workers)
-            cause = next((w.exception() for w in workers if not w.cancelled() and w.exception()), e)
+            while not all(w.done() for w in workers):
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.wait(workers)
+            if asyncio.current_task().cancelling():
+                cause = e if isinstance(e, asyncio.CancelledError) else asyncio.CancelledError()
+            else:
+                cause = next((w.exception() for w in workers if not w.cancelled() and w.exception()), e)
             parent.line = ""
             with contextlib.suppress(Exception):
                 await self.out.act_state(account, line, messages.each_stopped(len(results), of, word))
@@ -1241,7 +1253,6 @@ class Agent:
             cause.told = "\n\n".join(out)
             raise cause from None
         finally:
-            self.run_lanes(account, topic, lanes=1)
             self._sub(parent, None)
         out = [results[n] for n in range(1, started + 1)]
         if started < of:  # the tree's budget is spent: the rest don't start, the parent ends next

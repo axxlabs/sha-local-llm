@@ -50,10 +50,11 @@ class Pool:
         granted = asyncio.get_running_loop().create_future()
         self._queue[claim] = (next(self._arrival), granted)
         self._grant()
-        waited = not granted.done()
+        waited, said = not granted.done(), False
         try:
             if waited:
                 claim.waiting(self.name)
+                said = True
             await granted
         except BaseException:
             self._queue.pop(claim, None)
@@ -61,6 +62,8 @@ class Pool:
                 self.give(claim)
             else:
                 self._grant()
+            if said:
+                claim.waiting("")
             raise
         if waited:
             claim.waiting("")
