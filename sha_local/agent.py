@@ -194,6 +194,11 @@ CLOSING = (
     "[sha: no tool calls now. Reply with what was read or done so far, as the sources say it, shortened, "
     "and what is left. Nothing read or done: say so.]"
 )
+NO_STEPS_LEFT = (
+    "No steps left. Reply now with what was read or done so far, as the sources say it, shortened, and what is left. "
+    "Nothing read or done: say so. The mission:\n{mission}"
+)
+REFUSED_ROUNDS = 5
 SCREENSHOT = "browser_take_screenshot"
 NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: nothing is posted
 # A `for_each` whose items ended early, as its parent reads it
@@ -1073,8 +1078,9 @@ class Agent:
         account, ctx, prompt = run.account, run.ctx, run.prompt
         step: list[dict] = []
         told = ""
-        if run.parent and run.kind != WAKEUP and run.calls < self.llm.agent_steps:
-            told = STEP_LINE.format(n=run.calls + 1, aim=self.llm.agent_steps)
+        if run.parent and run.kind != WAKEUP:
+            left = run.calls < self.llm.agent_steps
+            told = STEP_LINE.format(n=run.calls + 1, aim=self.llm.agent_steps) if left else self._no_steps(run)
         for call in reply.tool_calls:
             before = len(ctx.task.record)
             try:
@@ -1347,7 +1353,7 @@ class Agent:
         why = messages.STEP_LIMIT
         try:
             try:
-                for step in range(steps):
+                for step in range(steps if wakeup else steps + REFUSED_ROUNDS):
                     last = wakeup and step == steps - 1
                     if last:
                         prompt.add({"role": "user", "content": background.LAST_REPORT})
@@ -1365,10 +1371,14 @@ class Agent:
                         continue
                     if not reply.tool_calls:
                         if text := messages.split_replies(reply.content or "")[0].strip():
-                            return done(scopes.OK, text)
-                        why = messages.NO_RESULT
+                            return done(scopes.OK, text) if step < steps else done(scopes.ERROR, text, why)
+                        why = messages.NO_RESULT if step < steps else why
                         break
-                    await self._tools(run, reply)
+                    if step < steps:
+                        await self._tools(run, reply)
+                    else:
+                        for call in reply.tool_calls:
+                            prompt.add({"role": "tool", "tool_call_id": call.id, "content": self._no_steps(run)})
                     if task.report:  # the wakeup's outcome: it ends here
                         return done(scopes.OK, task.report["message"], report=task.report)
             except (asyncio.CancelledError, ModelUnavailable):
@@ -1381,12 +1391,18 @@ class Agent:
             e.told = done(scopes.ERROR, reason=why_ended(e, sub=True)).told
             raise
 
+    @staticmethod
+    def _mission(run: Run) -> str:
+        first = run.prompt.log.messages[run.prompt.start].get("content")
+        return first if isinstance(first, str) else ""
+
+    def _no_steps(self, run: Run) -> str:
+        return NO_STEPS_LEFT.format(mission=self._mission(run))
+
     async def _close(self, run: Run, why: str) -> str:
         log = run.prompt.log
         context.close_calls(log)
-        first = log.messages[run.prompt.start].get("content")
-        mission = first if isinstance(first, str) else ""
-        run.prompt.add({"role": "user", "content": CLOSING.format(why=why, mission=mission)})
+        run.prompt.add({"role": "user", "content": CLOSING.format(why=why, mission=self._mission(run))})
         try:
             reply, _ = await self._model(run)
         except ModelUnavailable:
