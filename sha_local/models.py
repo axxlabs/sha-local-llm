@@ -273,7 +273,10 @@ MODEL_LOGS = Path("/model-logs")
 OFFLOADED = re.compile(r"offloaded (\d+)/(\d+) layers to GPU")
 FIT_LINE = re.compile(r"common_params_fit_impl: +- (\S+) \(.*?\): +(\d+) layers(?: \((\d+) overflowing\))?")
 LAZY = re.compile(r"tensor \S+ \(size = (\d+) MiB\) lazy read enabled")
-BUFFER = re.compile(r"(load_tensors|llama_kv_cache|llama_memory_recurrent): +(\S+) \w+ buffer size = +([\d.]+) MiB")
+BUFFER = re.compile(
+    r"(load_tensors|llama_kv_cache|llama_memory_recurrent|sched_reserve): +(\S+) \w+ buffer size = +([\d.]+) MiB"
+)
+BUFFERS = {"load_tensors": "weights_mem", "sched_reserve": "compute_mem"}
 ON_CARD = re.compile(r"[A-Za-z]+\d+")
 SLOT_CONTEXT = re.compile(r"n_slots = \d+, n_ctx_slot = (\d+)")
 
@@ -321,7 +324,7 @@ def from_log(log: str, model: str) -> dict:
         out["ngram"] = lazy
     sizes: dict[str, dict[str, float]] = {}
     for stage, buffer, mib in BUFFER.findall(load):
-        part = sizes.setdefault("weights_mem" if stage == "load_tensors" else "context_mem", {"card": 0, "ram": 0})
+        part = sizes.setdefault(BUFFERS.get(stage, "context_mem"), {"card": 0, "ram": 0})
         part["card" if ON_CARD.fullmatch(buffer) else "ram"] += float(mib)
     if "weights_mem" in sizes:
         sizes["weights_mem"]["ram"] -= lazy
