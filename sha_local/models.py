@@ -272,7 +272,7 @@ HELD = ("loaded", "loading", "sleeping")  # states in which a preset's process h
 IDLE_POLL = 5
 MODEL_LOGS = Path("/model-logs")
 OFFLOADED = re.compile(r"offloaded (\d+)/(\d+) layers to GPU")
-FIT_LINE = re.compile(r"common_params_fit_impl: +- (\S+) \(.*?\): +(\d+ layers(?: \(\d+ overflowing\))?)")
+FIT_LINE = re.compile(r"common_params_fit_impl: +- (\S+) \(.*?\): +(\d+) layers(?: \((\d+) overflowing\))?")
 LAZY = re.compile(r"tensor \S+ \(size = (\d+) MiB\) lazy read enabled")
 BUFFER = re.compile(r"(load_tensors|llama_kv_cache|llama_memory_recurrent): +(\S+) \w+ buffer size = +([\d.]+) MiB")
 ON_CARD = re.compile(r"[A-Za-z]+\d+")
@@ -312,10 +312,10 @@ def from_log(log: str, model: str) -> dict:
         return {}
     out: dict = {}
     offloaded = list(OFFLOADED.finditer(load))
-    fit = list({device: " ".join(line.split()) for device, line in FIT_LINE.findall(log)}.values())
+    fit = list({device: f"{over or 0} of {total}" for device, total, over in FIT_LINE.findall(log)}.values())
     if offloaded:
         out["layers"] = {"card": int(offloaded[-1][1]), "total": int(offloaded[-1][2])}
-        fit = fit or [offloaded[-1][0]]
+        fit = fit or [f"{int(offloaded[-1][2]) - int(offloaded[-1][1])} of {offloaded[-1][2]}"]
     if fit:
         out["fit"] = fit
     lazy = sum(int(mib) for mib in LAZY.findall(load))
