@@ -5,10 +5,17 @@
 // sha opens has no opener and stays. Never throws: an error here would break the page it runs for.
 const LOAD_MS = 5000; // how long a new page has to get an address of its own
 
+const folded = new Set();
+
 exports.default = async ({ page }) => {
   try {
     const first = await page.opener();
     if (!first || first === page) return;
+    const cdp = await page.context().newCDPSession(page);
+    const { targetInfo } = await cdp.send("Target.getTargetInfo");
+    await cdp.detach();
+    if (folded.has(targetInfo.targetId)) return;
+    folded.add(targetInfo.targetId);
     if (page.url() === "about:blank") {
       await page.waitForURL((u) => u.href !== "about:blank", { waitUntil: "commit", timeout: LOAD_MS }).catch(() => {});
     }

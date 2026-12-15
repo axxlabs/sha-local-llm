@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import dataclasses
 import logging
 from collections.abc import Awaitable, Callable
@@ -19,7 +20,7 @@ from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.shared.exceptions import McpError
 
-from ..pool import Claim, Pool
+from ..pool import EXTRA, Claim, Pool
 from .browser_page import code_result
 from .scopes import Page
 
@@ -43,10 +44,19 @@ LEAVE_WHATSAPP = (
 )
 
 
+TAB_FIELDS = ("last_snapshot", "page_url", "ref_lines", "banners_tried", "whole_page")
+
+
 def blank(page: Page) -> None:
     empty = Page()
     for f in dataclasses.fields(Page):
         setattr(page, f.name, getattr(empty, f.name))
+
+
+def settle(page: Page, kept: Page | None = None) -> None:
+    source = kept or Page()
+    for name in TAB_FIELDS:
+        setattr(page, name, copy.copy(getattr(source, name)))
 
 
 class BrowserLost(RuntimeError):
@@ -66,7 +76,9 @@ def gone(e: BaseException) -> bool:
 
 
 def closed(result: mt.CallToolResult) -> bool:
-    return bool(result.isError) and any(isinstance(c, mt.TextContent) and TAB_CLOSED in c.text for c in result.content)
+    text = next((c.text for c in result.content if isinstance(c, mt.TextContent)), "")
+    lines = [line for line in text.splitlines() if line.strip() and not line.startswith("### ")]
+    return bool(result.isError) and bool(lines) and TAB_CLOSED in lines[0]
 
 
 class BrowserSession:
@@ -128,7 +140,7 @@ class BrowserSession:
                         if not self._current.done():
                             self._current.set_exception(e)
                     else:
-                        if closed(result):
+                        if closed(result) and await self._tab_gone(s):
                             return True
                         if not self._current.done():
                             self._current.set_result(result)
@@ -141,6 +153,13 @@ class BrowserSession:
                 return True
             log.warning("browser not reachable (%s); retrying in 3 s", type(e).__name__)
             return False
+
+    async def _tab_gone(self, s: ClientSession) -> bool:
+        try:
+            probe = await s.call_tool("browser_run_code_unsafe", {"code": TAB_ID}, timedelta(seconds=30))
+            return code_result(probe) != self.target
+        except Exception:
+            return True
 
     def _end(self) -> None:
         """The connection is over: nothing waits on it, and a lost one tells its pool."""
@@ -181,6 +200,8 @@ class BrowserPool:
         self.tabs: Callable[[], int] = lambda: 1
         self._sessions: dict[str, dict[int, BrowserSession]] = {}
         self._pages: dict[str, dict[int, Page]] = {}
+        self._kept: dict[str, dict[int, tuple[int, Page]]] = {}
+        self._topic_tabs: dict[str, dict[int, int]] = {}
         self._leases: dict[str, Pool] = {}
         self._whatsapp: dict[str, Pool] = {}
         self._opening: dict[str, asyncio.Lock] = {}
@@ -221,11 +242,20 @@ class BrowserPool:
             s = self._session(self._address(account_id))
             s.on_lost = lambda: self._lost(account_id, s)
             s.start()
+            made = False
             try:
                 if not first:
-                    await s.call("browser_tabs", {"action": "new"})
-                s.target = code_result(await s.call("browser_run_code_unsafe", {"code": ONLY_TAB if first else TAB_ID}))
+                    if (await s.call("browser_tabs", {"action": "new"})).isError:
+                        raise RuntimeError("the browser didn't open a tab")
+                    made = True
+                target = code_result(await s.call("browser_run_code_unsafe", {"code": ONLY_TAB if first else TAB_ID}))
+                if target in self.targets(account_id).values():
+                    raise RuntimeError("the new connection is on another tab")
+                s.target = target
             except BaseException:
+                if made and not s.target:
+                    with contextlib.suppress(Exception):
+                        await s.call("browser_tabs", {"action": "close"}, timeout=10)
                 await s.stop()
                 raise
             self._sessions.setdefault(account_id, {})[n] = s
@@ -235,6 +265,23 @@ class BrowserPool:
     def targets(self, account_id: str) -> dict[int, str]:
         return {n: s.target for n, s in sorted(self._sessions.get(account_id, {}).items())}
 
+    async def live(self, account_id: str, n: int) -> str:
+        s = await self.tab(account_id, n)
+        try:
+            probe = await s.call("browser_run_code_unsafe", {"code": TAB_ID}, timeout=30)
+            if code_result(probe) == s.target:
+                return s.target
+        except Exception:
+            log.warning("browser tab %d didn't answer for an account", n)
+        self._lost(account_id, s)
+        self._stop(s)
+        return (await self.tab(account_id, n)).target
+
+    def _stop(self, s: BrowserSession) -> None:
+        task = asyncio.create_task(s.stop())
+        self._stopping.add(task)
+        task.add_done_callback(self._stopping.discard)
+
     def _lost(self, account_id: str, s: BrowserSession) -> None:
         """A connection died with its browser (SPEC §3.4.108-110): every tab's connection goes, and what was known of
         each page goes with it, in place, so a run that holds a tab sees it; the next call connects afresh."""
@@ -242,14 +289,44 @@ class BrowserPool:
             return
         for other in self._sessions.pop(account_id).values():
             if other is not s:
-                task = asyncio.create_task(other.stop())
-                self._stopping.add(task)
-                task.add_done_callback(self._stopping.discard)
+                self._stop(other)
         self._forget_pages(account_id)
 
     def _forget_pages(self, account_id: str) -> None:
         for page in self._pages.get(account_id, {}).values():
             blank(page)
+        self._kept.pop(account_id, None)
+
+    def forget_tab(self, account_id: str, n: int) -> None:
+        if (page := self.page(account_id, n)) is not None:
+            settle(page)
+        self._kept.get(account_id, {}).pop(n, None)
+
+    def taken(self, account_id: str, claim: Claim, page: Page) -> None:
+        n, primary = claim.unit, claim.rank != EXTRA
+        kept = self._kept.get(account_id, {}).pop(n, None)
+        if kept is None or not primary or kept[0] != claim.topic:
+            settle(page)
+        elif kept[1] is not page:
+            settle(page, kept[1])
+        self.bind(account_id, n, page)
+        if primary:
+            self._topic_tabs.setdefault(account_id, {})[claim.topic] = n
+
+    def given(self, account_id: str, claim: Claim, page: Page) -> None:
+        n = claim.unit
+        self.unbind(account_id, n, page)
+        if n is not None and claim.rank != EXTRA:
+            self._kept.setdefault(account_id, {})[n] = (claim.topic, page)
+        self.lease(account_id).give(claim)
+
+    def topic_tab(self, account_id: str, topic: int) -> int | None:
+        return self._topic_tabs.get(account_id, {}).get(topic)
+
+    def left_whatsapp(self, account_id: str, n: int) -> None:
+        kept = self._kept.get(account_id, {})
+        for other in [k for k in kept if k != n]:
+            del kept[other]
 
     def page(self, account_id: str, n: int) -> Page | None:
         return self._pages.get(account_id, {}).get(n)
@@ -313,20 +390,30 @@ class AccountBrowser:
     async def hold(self, whatsapp: bool = False) -> None:
         if self.claim is None:
             return
-        if self.claim.unit is None:
-            await self._pool.lease(self._account_id).take(self.claim)
-            blank(self.page)
-            self._pool.bind(self._account_id, self.claim.unit, self.page)
+        chats, fresh = self._pool.whatsapp(self._account_id), False
         if whatsapp and self._chat.unit is None:
-            await self._pool.whatsapp(self._account_id).take(self._chat)
-            code_result(await self.call("browser_run_code_unsafe", {"code": LEAVE_WHATSAPP}))
+            if self.claim.unit is not None and chats.in_use:
+                self._pool.given(self._account_id, self.claim, self.page)
+            await chats.take(self._chat)
+            fresh = True
+        if self.claim.unit is None:
+            if self.claim.rank != EXTRA and self.claim.last is None:
+                self.claim.last = self._pool.topic_tab(self._account_id, self.claim.topic)
+            await self._pool.lease(self._account_id).take(self.claim)
+            self._pool.taken(self._account_id, self.claim, self.page)
+        if fresh:
+            try:
+                code_result(await self.call("browser_run_code_unsafe", {"code": LEAVE_WHATSAPP}))
+            except BaseException:
+                chats.give(self._chat)
+                raise
+            self._pool.left_whatsapp(self._account_id, self.claim.unit)
 
     def release(self) -> None:
         if self.claim is None:
             return
-        self._pool.unbind(self._account_id, self.claim.unit, self.page)
         self._pool.whatsapp(self._account_id).give(self._chat)
-        self._pool.lease(self._account_id).give(self.claim)
+        self._pool.given(self._account_id, self.claim, self.page)
 
     async def call(self, name: str, args: dict, timeout: float = 90) -> mt.CallToolResult:
         await self.hold()

@@ -21,7 +21,8 @@
 //   GET  /screen/next?id=..&frame=N&state=M    → 200/204/410  waits up to 25 s for a frame newer than N or a
 //        state newer than M: header X-State (base64 JSON {m, url, back, forward, dialog, tabs, pages, target}), X-Frame (n), X-Size
 //        ("w,h", page CSS px), body the JPEG or empty. 204: nothing new; 410: no stream (start again).
-//   POST /screen/input {"id": ..., "ev": [...]} → {}           does the person's events, in order (400: a bad event)
+//   POST /screen/input {"id": ..., "target": T, "ev": [...]} → {} does the person's events on target T, in order (400: a
+//                                                             bad event; 409: T isn't in view); a switch stops them
 //   POST /screen/stop  {"id": ...}             → {}           stops streaming
 // Only the agent is served: a request a web page sent (it has an Origin header, or another Host) is refused.
 import { execFileSync, spawn } from "node:child_process";
@@ -132,6 +133,7 @@ const MAX_SIDE = 1280; // px
 const MAX_JPEG = 1_000_000; // bytes: a larger image is dropped
 const ACK_MS = 150; // at most one image each 150 ms, none while the page doesn't change
 const WAIT_MS = 25_000; // a /screen/next with nothing new
+const ATTACH_MS = 2000;
 const PRESS_MS = 500; // a second press within 500 ms and 4 px is a double click
 const KEYS = {
   Enter: [13, "\r"], Backspace: [8], Tab: [9], Escape: [27], Delete: [46], ArrowUp: [38], ArrowDown: [40],
@@ -215,22 +217,23 @@ class Screen {
   async attach(want) {
     const left = this.session;
     this.want = want;
-    this.target = this.session = this.frame = null;
+    this.target = this.session = this.frame = this.press = null;
+    this.down = 0;
     if (left) await this.send("Target.detachFromTarget", { sessionId: left }, null).catch(() => {});
     const { targetInfos } = await this.send("Target.getTargets", {}, null);
     const pages = targetInfos.filter((t) => t.type === "page");
     this.pages = new Map(pages.map((t) => [t.targetId, t.url]));
-    this.set({ tabs: this.pages.size, pages: [...this.pages], target: "" });
     const page = pages.find((t) => t.targetId === want);
-    if (!page) return this.set({ url: "", back: false, forward: false, dialog: null });
-    this.target = page.targetId;
-    this.set({ target: page.targetId });
+    const target = page ? page.targetId : "";
+    this.set({ tabs: this.pages.size, pages: [...this.pages], target, url: "", back: false, forward: false, dialog: null });
+    if (!page) return;
+    this.target = target;
     const { sessionId } = await this.send("Target.attachToTarget", { targetId: page.targetId, flatten: true }, null);
     this.session = sessionId;
-    await this.send("Page.enable");
     const size = { maxWidth: MAX_SIDE, maxHeight: MAX_SIDE, everyNthFrame: 1 };
-    await this.send("Page.startScreencast", { format: "jpeg", quality: QUALITY, ...size });
-    await this.history();
+    const enabled = this.send("Page.enable").then(() => this.history()).catch(() => {});
+    const cast = this.send("Page.startScreencast", { format: "jpeg", quality: QUALITY, ...size }).catch(() => {});
+    await Promise.race([Promise.all([enabled, cast]), sleep(ATTACH_MS)]);
   }
 
   count(id, url) {
@@ -307,17 +310,22 @@ class Screen {
     })[e[0]]?.());
   }
 
-  async act(ev) {
+  async act(ev, target) {
+    const session = this.session;
+    if (this.target !== target || !session) return;
+    const live = () => this.session === session;
+    const send = (method, params) => (live() ? this.send(method, params, session) : Promise.resolve());
     for (const e of ev) {
       if (typeof e[1] === "number") await sleep(Math.min(e[1], 50)); // a drag keeps its shape
-      await this.event(e).catch(() => {}); // an event the page didn't take (no dialog to answer): the next one goes
+      if (!live()) return;
+      await this.event(e, send, live).catch(() => {}); // an event the page didn't take (no dialog to answer): the next one goes
     }
   }
 
-  event(e) {
+  event(e, send, live) {
     const [kind, , x, y] = e;
-    const mouse = (type, more) => this.send("Input.dispatchMouseEvent", { type, x, y, ...more });
-    const key = (type, more) => this.send("Input.dispatchKeyEvent", { type, ...more });
+    const mouse = (type, more) => send("Input.dispatchMouseEvent", { type, x, y, ...more });
+    const key = (type, more) => send("Input.dispatchKeyEvent", { type, ...more });
     if (kind === "m") return mouse("mouseMoved", this.down ? { button: "left", buttons: 1 } : {});
     if (kind === "d") {
       const now = Date.now();
@@ -333,10 +341,10 @@ class Screen {
     }
     if (kind === "w") return mouse("mouseWheel", { deltaX: e[4], deltaY: e[5] });
     if (kind === "k") return this.key(e[2], e[3], key);
-    if (kind === "t") return this.type(e[2], key);
-    if (kind === "b" || kind === "f") return this.go(kind === "b" ? -1 : 1);
-    if (kind === "n") return this.send("Page.navigate", { url: e[1], transitionType: "typed" });
-    if (kind === "j") return this.send("Page.handleJavaScriptDialog", { accept: e[1], promptText: e[2] ?? "" });
+    if (kind === "t") return this.type(e[2], key, send, live);
+    if (kind === "b" || kind === "f") return this.go(kind === "b" ? -1 : 1, send);
+    if (kind === "n") return send("Page.navigate", { url: e[1], transitionType: "typed" });
+    if (kind === "j") return send("Page.handleJavaScriptDialog", { accept: e[1], promptText: e[2] ?? "" });
   }
 
   async key(name, modifiers, key) {
@@ -349,18 +357,19 @@ class Screen {
   }
 
   // Typed text: a key press per character, as a person's; a long text (a paste) at once.
-  async type(text, key) {
-    if (text.length > 32) return this.send("Input.insertText", { text });
+  async type(text, key, send, live) {
+    if (text.length > 32) return send("Input.insertText", { text });
     for (const ch of text) {
+      if (!live()) return;
       await key("keyDown", { key: ch, text: ch });
       await key("keyUp", { key: ch });
     }
   }
 
-  async go(by) {
-    const { currentIndex, entries } = await this.send("Page.getNavigationHistory");
+  async go(by, send) {
+    const { currentIndex, entries } = (await send("Page.getNavigationHistory")) ?? { entries: [] };
     const to = entries[currentIndex + by];
-    if (to) await this.send("Page.navigateToHistoryEntry", { entryId: to.id });
+    if (to) await send("Page.navigateToHistoryEntry", { entryId: to.id });
   }
 }
 
@@ -422,11 +431,12 @@ async function screenNext(q, res) {
   res.end(image?.jpeg);
 }
 
-async function screenInput(id, ev) {
+async function screenInput(id, ev, target) {
   const screen = screens.get(id);
   if (!screen) throw Object.assign(new Error("no stream"), { code: 410 });
   if (!screen.valid(ev)) throw Object.assign(new Error("bad event"), { code: 400 });
-  const done = screen.input.then(() => screen.act(ev));
+  if (target !== screen.target) throw Object.assign(new Error("not in view"), { code: 409 });
+  const done = screen.input.then(() => screen.act(ev, target));
   screen.input = done;
   await done;
 }
@@ -465,7 +475,7 @@ const server = http.createServer(async (req, res) => {
     if (path === "/stop") return reply(200, (await stop(id), {}));
     if (path === "/forget") return reply(200, (await forget(id), {}));
     if (path === "/screen/start") return reply(200, (await screenStart(id, body.target), {}));
-    if (path === "/screen/input") return reply(200, (await screenInput(id, body.ev), {}));
+    if (path === "/screen/input") return reply(200, (await screenInput(id, body.ev, body.target), {}));
     if (path === "/screen/stop") return reply(200, (screens.get(id)?.end(), {}));
     return reply(404, { error: "unknown" });
   } catch (e) {

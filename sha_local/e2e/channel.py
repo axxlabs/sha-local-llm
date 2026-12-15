@@ -605,9 +605,13 @@ class Channel:
             await self.screens.view(r.account, r.device, on, tab)
 
     async def _browser_input(self, r: Request) -> None:
-        """The panel drew image `ack`, and the person's input `ev` (SPEC §5.8)."""
+        """The panel drew image `ack`, and the person's input `ev` for tab `tab` (SPEC §5.8)."""
         self.screens.ack(r.account, r.device, r.msg.get("ack"))
-        self.screens.input(r.account, r.device, r.msg.get("ev"))
+        tab = r.msg.get("tab")
+        if tab is not None and (isinstance(tab, bool) or not isinstance(tab, int)):
+            await r.reply({"t": "error", "code": "bad_tab"})
+        elif "ev" in r.msg:
+            self.screens.input(r.account, r.device, r.msg.get("ev"), tab)
 
     async def _stop(self, r: Request) -> None:
         """Stop, in the message box or the strip: the run of that topic only, never another's (SPEC §3.3)."""

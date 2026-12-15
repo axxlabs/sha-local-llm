@@ -249,7 +249,6 @@ def register(reg: Registry) -> None:
             fetch_url,
         ),
         WEB,
-        browser=True,
     )
     reg.add(
         Tool(

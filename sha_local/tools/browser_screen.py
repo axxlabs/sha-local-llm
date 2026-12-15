@@ -56,6 +56,7 @@ class Screen:
     events: asyncio.Queue = field(default_factory=asyncio.Queue)  # the person's input batches, in order
     input_at: float = 0.0  # when the person last gave input
     tab: int = 0
+    posted: str = ""
     handovers: set[str] = field(default_factory=set)
 
 
@@ -96,15 +97,18 @@ class Screens:
             viewer.acked = max(viewer.acked, min(n, viewer.sent))
             screen.changed.set()
 
-    def input(self, account: Account, device: Device, ev: object) -> None:
-        """The person's pointer, keys and typed addresses (`browser_input` `ev`): for the page only while their input
-        is on (SPEC §5.8). Checked whole by the streamer; an address the model couldn't open is dropped here."""
+    def input(self, account: Account, device: Device, ev: object, tab: int | None = None) -> None:
+        """The person's pointer, keys and typed addresses (`browser_input` `ev`) for tab `tab`: for the page only
+        while their input is on (SPEC §5.8), and only while that tab is in view. Checked whole by the streamer; an
+        address the model couldn't open is dropped here."""
         screen = self._screens.get(account.id)
         if screen is None or device.dev not in screen.viewers or not isinstance(ev, list):
             return
+        if tab is None and len(self.pool.targets(account.id)) < 2:
+            tab = screen.tab
         ev = [e for e in ev if not (isinstance(e, list) and e[:1] == ["n"]) or _opens(e)]
-        if ev and self._control(screen):
-            screen.events.put_nowait(ev)
+        if ev and tab == screen.tab and self._control(screen):
+            screen.events.put_nowait((tab, ev))
 
     def drop(self, dev: str) -> None:
         """The device went offline or was removed."""
@@ -162,17 +166,14 @@ class Screens:
     async def _stream(self, screen: Screen, http: httpx.AsyncClient) -> None:
         """Images and states until the stream ends (the browser closed or restarted)."""
         aid = screen.account.id
-        if not self.pool.targets(aid):
-            await self.pool.tab(aid, 0)
-        if screen.tab not in self.pool.targets(aid):
-            screen.tab = self._viewed[aid] = self._pick(screen)
-        r = await http.post("/screen/start", json={"id": aid, "target": self.pool.targets(aid)[screen.tab]})
-        r.raise_for_status()
+        await self._attach(screen, http)
         log.info("screen started for an account (%d viewers)", len(screen.viewers))
         for viewer in screen.viewers.values():  # a new stream numbers its images afresh (the browser restarted)
             viewer.sent = viewer.acked = 0
         frame = state = 0
         while True:
+            if screen.posted != self.pool.targets(aid).get(screen.tab):
+                await self._attach(screen, http)
             r = await http.get("/screen/next", params={"id": aid, "frame": frame, "state": state})
             if r.status_code == 410:
                 return
@@ -181,20 +182,26 @@ class Screens:
             r.raise_for_status()
             page = json.loads(base64.b64decode(r.headers["X-State"]))
             state, frame = int(page["m"]), int(r.headers["X-Frame"])
-            if page.get("target") != self.pool.targets(aid).get(screen.tab):
+            if not page.get("target"):
+                await self.pool.live(aid, screen.tab)
+                screen.posted = ""
+            if page.get("target") != screen.posted:
                 continue
             if page.get("url") != screen.page.get("url"):
-                shown = await self._shown(screen, str(page.get("url") or ""))
+                url = str(page.get("url") or "")
+                shown = await self._shown(screen, url)
                 screen.status = "live" if shown else "blocked"
                 if not shown:
                     screen.frame = None
+                if not shown and url.lower().startswith(("http://", "https://")):
+                    self.pool.forget_tab(aid, screen.tab)
                     with contextlib.suppress(Exception):
                         await (await self.pool.tab(aid, screen.tab)).call("browser_navigate", {"url": "about:blank"})
             screen.page = page
             if r.content and screen.status == "live":
                 w, h = (int(v) for v in r.headers["X-Size"].split(","))
                 jpeg = base64.b64encode(r.content).decode()
-                screen.frame = {"t": "browser_frame", "n": frame, "w": w, "h": h, "jpeg": jpeg}
+                screen.frame = {"t": "browser_frame", "n": frame, "w": w, "h": h, "jpeg": jpeg, "tab": screen.tab}
             await self._tell(screen)
             screen.changed.set()
 
@@ -204,16 +211,16 @@ class Screens:
         labelled from a page the person changed."""
         aid = screen.account.id
         while True:
-            ev = await screen.events.get()
-            if not self._control(screen):
+            tab, ev = await screen.events.get()
+            if tab != screen.tab or not self._control(screen):
                 continue
             screen.input_at = time.monotonic()
             try:
-                (await http.post("/screen/input", json={"id": aid, "ev": ev})).raise_for_status()
+                body = {"id": aid, "target": screen.posted, "ev": ev}
+                (await http.post("/screen/input", json=body)).raise_for_status()
             except Exception:
                 logs.failed(log, "the person's input didn't reach the browser")
-            if (page := self.pool.page(aid, screen.tab)) is not None:
-                page.ref_lines, page.last_snapshot, page.page_url = {}, "", ""
+            self.pool.forget_tab(aid, tab)
 
     async def _shown(self, screen: Screen, url: str) -> bool:
         """A page the panel may show: none, an error page, or a public web address, as its name resolves now (SPEC
@@ -276,16 +283,27 @@ class Screens:
         return min(tabs, default=0)
 
     async def _switch(self, screen: Screen, n: int) -> None:
-        aid = screen.account.id
-        screen.tab = self._viewed[aid] = n
+        screen.tab = self._viewed[screen.account.id] = n
         screen.frame, screen.page = None, {}
-        if (target := self.pool.targets(aid).get(n)) is None:
-            return
+        while not screen.events.empty():
+            screen.events.get_nowait()
         try:
             async with httpx.AsyncClient(base_url=self.pool.url, timeout=40) as http:
-                (await http.post("/screen/start", json={"id": aid, "target": target})).raise_for_status()
+                await self._attach(screen, http)
         except Exception:
             logs.failed(log, "the browser view didn't switch tabs for an account")
+
+    async def _attach(self, screen: Screen, http: httpx.AsyncClient) -> None:
+        aid = screen.account.id
+        if screen.tab not in self.pool.targets(aid):
+            screen.tab = self._viewed[aid] = self._pick(screen)
+        target = self.pool.targets(aid).get(screen.tab) or (await self.pool.tab(aid, screen.tab)).target
+        r = await http.post("/screen/start", json={"id": aid, "target": target})
+        if r.status_code == 409:
+            target = await self.pool.live(aid, screen.tab)
+            r = await http.post("/screen/start", json={"id": aid, "target": target})
+        r.raise_for_status()
+        screen.posted = target
 
     def _control(self, screen: Screen) -> bool:
         """The person's input goes to the tab in view: a hand-over of the run that holds it is open, or the account

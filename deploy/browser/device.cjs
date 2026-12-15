@@ -45,9 +45,14 @@ const withIdentity = (headers, id) => {
   return Object.entries(headers).map(([name, value]) => ({ name, value: set[name.toLowerCase()] ?? value }));
 };
 
+const applied = new Set();
+
 exports.default = async ({ page }) => {
   try {
     const cdp = await page.context().newCDPSession(page);
+    const { targetInfo } = await cdp.send("Target.getTargetInfo");
+    if (applied.has(targetInfo.targetId)) return await cdp.detach();
+    applied.add(targetInfo.targetId);
     const { userAgent, product } = await cdp.send("Browser.getVersion");
     const all = identities(userAgent, product.split("/")[1].split(".")[0]);
     const { frameTree } = await cdp.send("Page.getFrameTree");

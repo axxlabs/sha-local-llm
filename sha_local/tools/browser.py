@@ -339,14 +339,14 @@ async def browser_hand_to_the_user(args: dict, ctx: ToolContext) -> ToolResult:
     return page
 
 
+READ_MORE = Tool(
+    "browser_read_more",
+    "Read the next part of a long page: the page says when it has more parts. Read on before you say "
+    "something isn't on the page.",
+    params(["part"], part={"type": "integer", "description": "The part to read, e.g. 2"}),
+    browser_read_more,
+)
 HARNESS_TOOLS = (
-    Tool(
-        "browser_read_more",
-        "Read the next part of a long page: the page says when it has more parts. Read on before you say "
-        "something isn't on the page.",
-        params(["part"], part={"type": "integer", "description": "The part to read, e.g. 2"}),
-        browser_read_more,
-    ),
     Tool(
         "browser_hand_to_the_user",
         "Hand the browser to the user: sign-ins, human checks, or when stuck. Returns the page after.",
@@ -374,6 +374,7 @@ async def register(reg: Registry, pool: BrowserPool, wait: float = 60) -> int:
     if count:
         from . import whatsapp  # it uses this module's pieces
 
+        reg.add(READ_MORE, WEB)
         for tool in HARNESS_TOOLS:
             reg.add(tool, WEB, browser=True)
         for side, tool in whatsapp.TOOLS.items():
