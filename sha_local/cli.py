@@ -581,7 +581,7 @@ def option_presets(text: str) -> str:
             continue
         for chosen in models.variants():
             preset = models.preset_id(name.group(1), chosen)
-            settings = [x for key, value in chosen.items() for x in models.OPTIONS[key][value][1]]
+            settings = models.preset_settings(chosen)
             if preset == name.group(1):
                 out += [f"[{preset}]", *settings, *own]
             else:

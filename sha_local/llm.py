@@ -228,9 +228,11 @@ class LLM:
                 r = await self.client.get(f"{self.url}/models", timeout=10)
                 for m in r.json().get("data", []):
                     if isinstance(m, dict) and m.get("id") == self.served:
-                        found = re.search(r"^ctx-size = (\d+)$", (m.get("status") or {}).get("preset", ""), re.M)
+                        preset = (m.get("status") or {}).get("preset", "")
+                        found = re.search(r"^ctx-size = (\d+)$", preset, re.M)
+                        slots = re.search(r"^parallel = (\d+)$", preset, re.M)
                         if found:
-                            self.contexts[self.served] = int(found.group(1))
+                            self.contexts[self.served] = int(found.group(1)) // int(slots.group(1) if slots else 1)
             except (httpx.HTTPError, ValueError, AttributeError):
                 pass
         return min(cap, self.contexts.get(self.served, cap), self.windows.get(self.served, cap))

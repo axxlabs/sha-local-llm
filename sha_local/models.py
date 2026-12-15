@@ -164,12 +164,20 @@ def household_cache(data_dir: Path, most: int | None) -> int | None:
 
 
 CONTEXTS = {"64k": 65536, "128k": 131072}
+SLOTS = ("1", "2", "3", "4")
 VISION_RAM = "mmproj-offload = off"
 OPTIONS = {
-    "context": {c: ("" if c == "64k" else f"-{c}", [f"c = {n}", "parallel = 1"]) for c, n in CONTEXTS.items()},
-    "vision": {"card": ("", []), "ram": ("-vision-ram", [VISION_RAM])},
+    "context": {c: "" if c == "64k" else f"-{c}" for c in CONTEXTS},
+    "vision": {"card": "", "ram": "-vision-ram"},
+    "slots": {s: "" if s == "1" else f"-{s}-slots" for s in SLOTS},
 }
 DEFAULTS = {key: next(iter(values)) for key, values in OPTIONS.items()}
+
+
+def preset_settings(chosen: dict[str, str]) -> list[str]:
+    slots = int(chosen["slots"])
+    vision = [VISION_RAM] if chosen["vision"] == "ram" else []
+    return [f"c = {CONTEXTS[chosen['context']] * slots}", f"parallel = {slots}", *vision]
 
 
 def variants() -> list[dict[str, str]]:
@@ -177,7 +185,7 @@ def variants() -> list[dict[str, str]]:
 
 
 def preset_id(model: str, chosen: dict[str, str]) -> str:
-    return model + "".join(OPTIONS[key][chosen.get(key, DEFAULTS[key])][0] for key in OPTIONS)
+    return model + "".join(OPTIONS[key][chosen.get(key, DEFAULTS[key])] for key in OPTIONS)
 
 
 def projector_size(model: str) -> int:
@@ -266,6 +274,9 @@ IDLE_POLL = 5
 MODEL_LOGS = Path("/model-logs")
 OFFLOADED = re.compile(r"offloaded (\d+)/(\d+) layers to GPU")
 EXPERTS_IN_RAM = ("filling dense-only layers", "tensor overrides to CPU")
+BUFFER = re.compile(r"(load_tensors|llama_kv_cache|llama_memory_recurrent): +(\S+) \w+ buffer size = +([\d.]+) MiB")
+ON_CARD = re.compile(r"[A-Za-z]+\d+")
+SLOT_CONTEXT = re.compile(r"n_slots = \d+, n_ctx_slot = (\d+)")
 
 
 def _model_name(listed: dict) -> str:
@@ -323,28 +334,38 @@ def load_info(listed: dict, models_dir: Path | None, device: str) -> dict:
     return out
 
 
-def layers(log: str, model: str) -> dict | None:
+def from_log(log: str, model: str) -> dict:
     _, loaded, load = log.rpartition(f"tensors from {model} (")
-    found = OFFLOADED.findall(load) if loaded else []
-    if not found or any(s in log for s in EXPERTS_IN_RAM):
-        return None
-    return {"card": int(found[-1][0]), "total": int(found[-1][1])}
+    if not loaded:
+        return {}
+    out: dict = {}
+    found = OFFLOADED.findall(load)
+    if found and not any(s in log for s in EXPERTS_IN_RAM):
+        out["layers"] = {"card": int(found[-1][0]), "total": int(found[-1][1])}
+    sizes: dict[str, dict[str, float]] = {}
+    for stage, buffer, mib in BUFFER.findall(load):
+        part = sizes.setdefault("weights_mem" if stage == "load_tensors" else "context_mem", {"card": 0, "ram": 0})
+        part["card" if ON_CARD.fullmatch(buffer) else "ram"] += float(mib)
+    out |= {key: {place: round(mib) for place, mib in part.items()} for key, part in sizes.items()}
+    if slot := SLOT_CONTEXT.search(load):
+        out["slot_ctx"] = int(slot[1])
+    return out
 
 
-def read_layers(url: str, listed: dict) -> dict | None:
+def read_log(url: str, listed: dict) -> dict:
     args = listed["status"].get("args") or []
     log_file, model = _arg(args, "--log-file"), _arg(args, "--model")
     if not log_file or not model:
-        return None
+        return {}
     try:
         log = (MODEL_LOGS / str(urlsplit(url).hostname) / Path(log_file).name).read_text(errors="replace")
     except OSError:
-        return None
-    return layers(log, model)
+        return {}
+    return from_log(log, model)
 
 
 def saved_choice(vault: Vault, data_dir: Path) -> dict:
-    """The household's saved choice (model.json): {"model", "context", "vision"}; {} when there is none."""
+    """The household's saved choice (model.json): {"model", "context", "vision", "slots"}; {} when there is none."""
     path = data_dir / FILE
     saved = vault.read_json(path, None) if path.exists() else None
     return saved if isinstance(saved, dict) else {}
@@ -687,8 +708,8 @@ class ModelChoice:
         if not found:
             return None
         out = load_info(found, self.models_dir, self.device)
-        if alone_at and _state(found) in ("loaded", "sleeping") and (split := read_layers(alone_at, found)):
-            out["layers"] = split
+        if alone_at and _state(found) in ("loaded", "sleeping"):
+            out |= read_log(alone_at, found)
         return out
 
     async def _clear(self, keep: str | None) -> None:
