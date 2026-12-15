@@ -25,7 +25,7 @@ KEYS_FILE = Path("keys") / "providers.json"
 KEY_CHARS = 200
 K = 1024
 CONTEXT_K = (32, 128)
-AGENT_STEPS = (1, 20)
+AGENT_STEPS = (5, 20)
 DEFAULT_AGENT_STEPS = 5
 MODEL_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 
