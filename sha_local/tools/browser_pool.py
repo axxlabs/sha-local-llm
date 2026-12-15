@@ -9,7 +9,10 @@ import asyncio
 import contextlib
 import copy
 import dataclasses
+import json
 import logging
+import re
+import secrets
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from urllib.parse import urlsplit
@@ -38,6 +41,17 @@ ONLY_TAB = (
     "async (page) => { for (const other of page.context().pages()) if (other !== page) await other.close(); "
     "return await (" + TAB_ID + ")(page); }"
 )
+NEW_WINDOW = (
+    "async (page) => { const cdp = await page.context().newCDPSession(page); "
+    "const { bounds } = await cdp.send('Browser.getWindowForTarget'); "
+    "const { targetId } = await cdp.send('Target.createTarget', { url: %s, newWindow: true, left: bounds.left, "
+    "top: bounds.top, width: bounds.width, height: bounds.height }); await cdp.detach(); return targetId; }"
+)
+CLOSE_WINDOW = (
+    "async (page) => { const cdp = await page.context().newCDPSession(page); "
+    "await cdp.send('Target.closeTarget', { targetId: %s }); await cdp.detach(); return ''; }"
+)
+LISTED = re.compile(r"^- (\d+): .*\((about:blank#sha-[0-9a-f]+)\)$", re.M)
 WHATSAPP_TAB = len(SLOTS)
 
 
@@ -54,6 +68,10 @@ def settle(page: Page, kept: Page | None = None) -> None:
     source = kept or Page()
     for name in TAB_FIELDS:
         setattr(page, name, copy.copy(getattr(source, name)))
+
+
+def text_of(result: mt.CallToolResult) -> str:
+    return "\n".join(c.text for c in result.content if isinstance(c, mt.TextContent))
 
 
 class BrowserLost(RuntimeError):
@@ -240,28 +258,37 @@ class BrowserPool:
             first = not self._sessions.get(account_id)
             if first:
                 await asyncio.gather(*self._stopping.get(account_id, ()), return_exceptions=True)
+            creator = None if first else next(iter(self._sessions[account_id].values()))
             s = self._session(self._address(account_id))
             s.on_lost = lambda: self._lost(account_id, s)
             s.start()
-            made, target = False, None
             try:
-                if not first:
-                    if (await s.call("browser_tabs", {"action": "new"})).isError:
-                        raise RuntimeError("the browser didn't open a tab")
-                    made = True
-                target = code_result(await s.call("browser_run_code_unsafe", {"code": ONLY_TAB if first else TAB_ID}))
-                if target in self.targets(account_id).values():
-                    raise RuntimeError("the new connection is on another tab")
-                s.target = target
+                if creator is None:
+                    s.target = code_result(await s.call("browser_run_code_unsafe", {"code": ONLY_TAB}))
+                else:
+                    s.target = await self._window(creator, s)
             except BaseException:
-                if made and target is None:
-                    with contextlib.suppress(Exception):
-                        await s.call("browser_tabs", {"action": "close"}, timeout=10)
                 await s.stop()
                 raise
             self._sessions.setdefault(account_id, {})[n] = s
             log.info("browser tab %d connected for an account (%d open)", n, len(self._sessions[account_id]))
             return s
+
+    async def _window(self, creator: BrowserSession, s: BrowserSession) -> str:
+        mark = "about:blank#sha-" + secrets.token_hex(8)
+        made = code_result(await creator.call("browser_run_code_unsafe", {"code": NEW_WINDOW % json.dumps(mark)}))
+        try:
+            listed = text_of(await s.call("browser_tabs", {"action": "list"}))
+            index = next((int(n) for n, page in LISTED.findall(listed) if page == mark), None)
+            if index is None or (await s.call("browser_tabs", {"action": "select", "index": index})).isError:
+                raise RuntimeError("the new window isn't in the browser's list")
+            if code_result(await s.call("browser_run_code_unsafe", {"code": TAB_ID})) != made:
+                raise RuntimeError("the new connection is on another page")
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await creator.call("browser_run_code_unsafe", {"code": CLOSE_WINDOW % json.dumps(made)}, timeout=10)
+            raise
+        return made
 
     def targets(self, account_id: str) -> dict[int, str]:
         return {n: s.target for n, s in sorted(self._sessions.get(account_id, {}).items())}
