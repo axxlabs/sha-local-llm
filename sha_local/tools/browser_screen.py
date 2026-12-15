@@ -260,13 +260,9 @@ class Screens:
         agent = self.channel.agent
         if agent is None:
             return {}
-        lease, cards = self.pool.lease(screen.account.id), {}
-        for n in self.pool.targets(screen.account.id):
-            holder = lease.holder(n)
-            card = agent.approvals.pending_in(screen.account.address, holder.topic) if holder is not None else None
-            if card is not None and card.kind == "handover":
-                cards[n] = card.id
-        return cards
+        tabs = self.pool.targets(screen.account.id)
+        held = agent.approvals.pending(screen.account.address)
+        return {p.tab.unit: p.id for p in held if p.kind == "handover" and p.tab.unit in tabs}
 
     def _handover(self, screen: Screen) -> str:
         return self._handovers(screen).get(screen.tab, "")

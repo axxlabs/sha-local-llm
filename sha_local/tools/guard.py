@@ -152,13 +152,16 @@ async def ask(
     allow: str = "",
     allow_for: str = "",
     action: Action | None = None,
+    tab: object = None,
 ) -> tuple[Decision, ToolResult | None]:
     """Show a card. (decision, None) when approved; (decision, the result to return) when not. `why`: the gate's
     reason, for the card's (i) (policy.gate.explain); without it, the kind's own (approvals.KINDS). `allow`: the
     action's `allow_key`, for the card's "Always allow for this task" tick (none on a hand-over);
     `allow_for`: what it covers, named on the tick (a site)."""
     named = {"always_for": allow_for} if allow_for else {}
-    decision = await ctx.approvals.ask(ctx.account, kind, title, fields, image, why=why, always=bool(allow), **named)
+    decision = await ctx.approvals.ask(
+        ctx.account, kind, title, fields, image, why=why, always=bool(allow), tab=tab, **named
+    )
     if decision.approved and decision.always and allow:
         remember(ctx, allow)
     if decision.approved and action is not None and ctx.account is not None:
@@ -273,7 +276,8 @@ THIS_ADDRESS = "this address"
 
 
 async def hand_over(ctx: ToolContext, host: str) -> ToolResult | None:
-    _, refused = await ask(ctx, "handover", f"sha needs you in the browser: {host}", [Field("Site", host, "info")])
+    title, fields = f"sha needs you in the browser: {host}", [Field("Site", host, "info")]
+    _, refused = await ask(ctx, "handover", title, fields, tab=ctx.browser.claim)
     return refused
 
 

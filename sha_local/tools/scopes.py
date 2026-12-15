@@ -6,16 +6,16 @@ A run is one model loop: a person's request, a topic's scheduled run, or a sub-t
 scheduled run, an item of a list, an agent: web, private reader or private writer).
 Its tools read and write one object, `TaskState` (`ctx.task`), which is four owned parts:
 
-- `Page`: what the harness knows of the page in the tree's tab. The tree's, bound to the tab it holds.
+- `Page`: what the harness knows of the page in a tab. A tree's, or an extra sub-task's, bound to the tab it holds.
 - `Grants`: what a topic may do without asking. The topic's, kept on disk (`grants.py`).
 - `Tree`: what a request or scheduled run and everything under it share.
 - `Own`: one model loop's own.
 
 `TABLE` says, for every field and every kind of run, what the run gets: the owner's or the parent's own object
-(`SHARED`), a value set when it starts and never changed (`COPIED`), or an empty one (`FRESH`). `spawn` builds a
-run's state from the table and nothing else, so a new field has to say what children get (every field has a
-row). Share by default: one fact, one object. Copy only what never changes. Fresh only for a loop's
-working memory.
+(`SHARED`), a value set when it starts and never changed (`COPIED`), an empty one (`FRESH`), or an empty one whose
+additions also go to the parent's (`NESTED`). `spawn` builds a run's state from the table and nothing else, so a
+new field has to say what children get (every field has a row). Share by default: one fact, one object. Copy only
+what never changes. Fresh only for a loop's working memory.
 
 A child starts from a `brief` and ends with a `ChildResult`: text from outside the harness is neutralised on the
 way in and on the way back, here, once (SPEC §9.3).
@@ -33,8 +33,8 @@ from ..policy import addresses
 
 @dataclass
 class Page:
-    """The page in a tree's tab, as the harness last read it. One per tree, bound to its tab while it holds one, so a
-    card or a click is always labelled from the page that's open there."""
+    """The page in a tab, as the harness last read it. One per tree or extra sub-task, bound to its tab while it holds
+    one, so a card or a click is always labelled from the page that's open there."""
 
     last_snapshot: str = ""  # the latest page snapshot, to label approvals from the page itself
     page_url: str = ""  # the current page's address, from the browser
@@ -103,9 +103,6 @@ class Tree:
     """What a request or a scheduled run shares with everything under it."""
 
     root: str = "request"  # the run at its top: request | scheduled
-    # What it changed, one line per action that worked, set by the registry from each result's `did`: kept with
-    # the request's answer, so a later request knows, even when this one stopped before saying so (SPEC §4).
-    record: list[str] = field(default_factory=list)
     photos: list[Image] = field(default_factory=list)  # photos the person sent in it, in order ("photo 1")
     budget: Budget = field(default_factory=Budget)
     browsed: bool = False  # it read the browser's page: only then is the page's site this run's (skills.py)
@@ -128,10 +125,25 @@ class Own:
     # one, and `report` refuses.
     report: dict | None = None
     skills: set[str] = field(default_factory=set)  # skills read or added in this run (sha_local/skills.py)
+    # What it and its sub-tasks changed, one line per action that worked, set by the registry from each result's
+    # `did`: the top run's is kept with the request's answer, so a later request knows, even when this one stopped
+    # before saying so (SPEC §4).
+    record: list[str] = field(default_factory=list)
+
+
+class Lines(list):
+    def __init__(self, above: list | None = None) -> None:
+        super().__init__()
+        self.above = above
+
+    def append(self, line: str) -> None:
+        super().append(line)
+        if self.above is not None:
+            self.above.append(line)
 
 
 SCOPES: dict[str, type] = {"page": Page, "grants": Grants, "tree": Tree, "own": Own}
-SHARED, COPIED, FRESH = "shared", "copied", "fresh"
+SHARED, COPIED, FRESH, NESTED = "shared", "copied", "fresh", "nested"
 TOPIC, WEB, PRIVATE_READ, PRIVATE_WRITE = "topic", "web", "private_read", "private_write"
 SIDES = (TOPIC, WEB, PRIVATE_READ, PRIVATE_WRITE)
 AGENTS = (WEB, PRIVATE_READ, PRIVATE_WRITE)
@@ -172,7 +184,6 @@ TABLE: dict[str, dict[str, str]] = {
     "opened_hosts": _ALL,
     # Tree
     "root": _TREE,
-    "record": _TREE,
     "budget": _TREE,
     "photos": _TREE,
     "browsed": _TREE,
@@ -183,6 +194,7 @@ TABLE: dict[str, dict[str, str]] = {
     "item": _OWN,
     "report": _OWN,  # only the wakeup itself ends the check
     "skills": _OWN,  # a loop's own reading (the person's call for items)
+    "record": _row(FRESH, FRESH, NESTED),
 }
 
 OWNER: dict[str, str] = {f.name: scope for scope, cls in SCOPES.items() for f in dataclasses.fields(cls)}
@@ -238,13 +250,22 @@ def spawn(
             continue
         new = cls()
         for name, cell in cells.items():
-            if cell != FRESH:
+            if cell == NESTED:
+                setattr(new, name, Lines(getattr(held, name)))
+            elif cell != FRESH:
                 setattr(new, name, getattr(held, name))
         object.__setattr__(state, scope, new)
     for name, value in {**given, "kind": kind}.items():
         assert TABLE[name][kind] == FRESH or parent is None, f"{name} is the parent's: a {kind} can't be given it"
         setattr(state, name, value)
     return state
+
+
+def on_page(state: TaskState, page: Page) -> TaskState:
+    moved = TaskState.__new__(TaskState)
+    for scope in SCOPES:
+        object.__setattr__(moved, scope, page if scope == "page" else object.__getattribute__(state, scope))
+    return moved
 
 
 # ---- a child's way in and out

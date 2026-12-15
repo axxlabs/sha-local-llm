@@ -8,10 +8,11 @@ them: text goes from one to another only in a mission the topic wrote.
 A request that reads ten orders in its own context holds ten orders' pages, and runs out of window or of steps
 before the last. Here each item is a sub-task: the same system prompt and tools (less those it can't use), then
 the instruction and that one item, none of the topic's log and none of the other items' pages. The agent runs them
-one after another (`ToolContext.each`, agent.py), each with its own step limit, under the parent's rules (the
-same approvals, addresses shown, "always allow" and record), and gives back each item's result whole, asked to
-be short (`ITEM_CHARS`). The tool only checks the call. An item has the side of the run that called `for_each`; an
-agent's tool given a list of missions runs each as an item on its own side, briefed as that one mission alone.
+(`ToolContext.each`, agent.py), on the web side as many at a time as the user has tabs, each with its own step
+limit, under the parent's rules (the same approvals, addresses shown, "always allow" and record), and gives back
+each item's result whole, asked to be short (`ITEM_CHARS`). The tool only checks the call. An item has the side of
+the run that called `for_each`; an agent's tool given a list of missions runs each as an item on its own side,
+briefed as that one mission alone.
 
 An agent is the same run without the list (`agent._child` runs both): one mission, a longer result asked for
 (`AGENT_CHARS`). `delegate` is an agent on the caller's own side. Sub-tasks nest to any depth: a sub-task has the
@@ -40,7 +41,7 @@ from .registry import (
 )
 
 NAME = "for_each"
-MAX_ITEMS = 20  # a call's items, one after another
+MAX_ITEMS = 20  # a call's items
 ITEM_CHARS = 1_500  # of one item's result: twenty fit in less than two pages
 AGENT_TOOLS = {WEB: "web", PRIVATE_READ: "private_read", PRIVATE_WRITE: "private_write"}
 AGENT_CHARS = 4_000  # of its result: about a thousand tokens
@@ -122,8 +123,8 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             NAME,
-            "Do the same work on each item, one at a time, each in a fresh context that sees only the instruction "
-            f"and its item. Returns one short result per item. At most {MAX_ITEMS} items.",
+            "Do the same work on each item, each in a fresh context that sees only the instruction and its item. "
+            f"Returns one short result per item. At most {MAX_ITEMS} items.",
             params(
                 ["items", "instruction"],
                 items={

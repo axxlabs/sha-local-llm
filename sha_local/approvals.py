@@ -57,6 +57,7 @@ class Pending:
     always: bool = False  # it offers "Always allow for this topic" (an action's card)
     always_for: str = ""  # what the tick covers, named on it: a site ("Always allow for this topic for x.com")
     topic: int = 0
+    tab: object = None
 
 
 class Out(Protocol):
@@ -187,11 +188,12 @@ class Approvals:
         why: str = "",
         always: bool = False,
         always_for: str = "",
+        tab: object = None,
     ) -> Decision:
         p = Pending(
             secrets.token_hex(4), account, kind, title, fields, image, asyncio.get_running_loop().create_future()
         )
-        p.why, p.always, p.topic = why, always, topic
+        p.why, p.always, p.topic, p.tab = why, always, topic, tab
         p.always_for = always_for if p.always else ""
         cards.open_card(account, p.id, topic, kind, title)
         self._pending[p.id] = p

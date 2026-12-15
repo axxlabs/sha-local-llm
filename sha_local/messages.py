@@ -217,9 +217,17 @@ CALL_WORDS = {
 }
 
 
-def each_start(of: int, word: str) -> str:
+def each_start(of: int, word: str, width: int) -> str:
     """A `for_each` line, or a list of missions' (`word`), as its items start: all an app from before shows of it."""
-    return f"Working through {of} {word}s, one at a time"
+    return f"Working through {of} {word}s, " + ("one at a time" if width == 1 else f"{width} at a time")
+
+
+def each_one(n: int, of: int, word: str, item: str) -> str:
+    return f"{word.capitalize()} {n} of {of}: {_brief(item)}"
+
+
+def each_done(of: int, width: int) -> str:
+    return f"Worked through {of} items, {width} at a time"
 
 
 def each_progress(n: int, of: int, word: str) -> str:

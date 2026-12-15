@@ -43,6 +43,12 @@ LEAVE_WHATSAPP = (
 )
 
 
+def blank(page: Page) -> None:
+    empty = Page()
+    for f in dataclasses.fields(Page):
+        setattr(page, f.name, getattr(empty, f.name))
+
+
 class BrowserLost(RuntimeError):
     """The connection's browser is gone (replaced or stopped): the call ends with it and is never sent again."""
 
@@ -242,10 +248,8 @@ class BrowserPool:
         self._forget_pages(account_id)
 
     def _forget_pages(self, account_id: str) -> None:
-        blank = Page()
         for page in self._pages.get(account_id, {}).values():
-            for f in dataclasses.fields(Page):
-                setattr(page, f.name, getattr(blank, f.name))
+            blank(page)
 
     def page(self, account_id: str, n: int) -> Page | None:
         return self._pages.get(account_id, {}).get(n)
@@ -298,30 +302,31 @@ class AccountBrowser:
     def __init__(self, pool: BrowserPool, account_id: str, claim: Claim | None = None) -> None:
         self._pool = pool
         self._account_id = account_id
-        self._claim = claim
+        self.claim = claim
         self._chat = None if claim is None else dataclasses.replace(claim)
         self.page = Page()
 
     @property
     def tab(self) -> int:
-        return self._claim.unit if self._claim is not None and self._claim.unit is not None else 0
+        return self.claim.unit if self.claim is not None and self.claim.unit is not None else 0
 
     async def hold(self, whatsapp: bool = False) -> None:
-        if self._claim is None:
+        if self.claim is None:
             return
-        if self._claim.unit is None:
-            await self._pool.lease(self._account_id).take(self._claim)
-            self._pool.bind(self._account_id, self._claim.unit, self.page)
+        if self.claim.unit is None:
+            await self._pool.lease(self._account_id).take(self.claim)
+            blank(self.page)
+            self._pool.bind(self._account_id, self.claim.unit, self.page)
         if whatsapp and self._chat.unit is None:
             await self._pool.whatsapp(self._account_id).take(self._chat)
             code_result(await self.call("browser_run_code_unsafe", {"code": LEAVE_WHATSAPP}))
 
     def release(self) -> None:
-        if self._claim is None:
+        if self.claim is None:
             return
-        self._pool.unbind(self._account_id, self._claim.unit, self.page)
+        self._pool.unbind(self._account_id, self.claim.unit, self.page)
         self._pool.whatsapp(self._account_id).give(self._chat)
-        self._pool.lease(self._account_id).give(self._claim)
+        self._pool.lease(self._account_id).give(self.claim)
 
     async def call(self, name: str, args: dict, timeout: float = 90) -> mt.CallToolResult:
         await self.hold()
