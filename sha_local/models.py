@@ -279,7 +279,6 @@ BUFFER = re.compile(
 )
 BUFFERS = {"load_tensors": "weights_mem", "sched_reserve": "compute_mem"}
 ON_CARD = re.compile(r"[A-Za-z]+\d+")
-SLOT_CONTEXT = re.compile(r"n_slots = \d+, n_ctx_slot = (\d+)")
 
 
 def _model_name(listed: dict) -> str:
@@ -318,8 +317,7 @@ def from_log(log: str, model: str) -> dict:
     over = {device: int(m or 0) for device, _, m in FIT_LINE.findall(log)}
     if offloaded:
         card, total = int(offloaded[-1][1]), int(offloaded[-1][2])
-        out["layers"] = {"card": card, "total": total}
-        out["fit"] = [f"{total - card + sum(over.values())} of {total}"]
+        out["layers"] = {"ram": total - card + sum(over.values()), "total": total}
     lazy = sum(int(mib) for mib in LAZY.findall(load))
     if lazy:
         out["ngram"] = lazy
@@ -330,8 +328,6 @@ def from_log(log: str, model: str) -> dict:
     if "weights_mem" in sizes:
         sizes["weights_mem"]["ram"] -= lazy
     out |= {key: {place: round(mib) for place, mib in part.items()} for key, part in sizes.items()}
-    if slot := SLOT_CONTEXT.search(load):
-        out["slot_ctx"] = int(slot[1])
     return out
 
 
