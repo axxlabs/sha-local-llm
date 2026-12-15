@@ -311,12 +311,11 @@ def from_log(log: str, model: str) -> dict:
         return {}
     out: dict = {}
     offloaded = list(OFFLOADED.finditer(load))
-    fit = list({device: f"{over or 0} of {total}" for device, total, over in FIT_LINE.findall(log)}.values())
+    over = {device: int(m or 0) for device, _, m in FIT_LINE.findall(log)}
     if offloaded:
-        out["layers"] = {"card": int(offloaded[-1][1]), "total": int(offloaded[-1][2])}
-        fit = fit or [f"{int(offloaded[-1][2]) - int(offloaded[-1][1])} of {offloaded[-1][2]}"]
-    if fit:
-        out["fit"] = fit
+        card, total = int(offloaded[-1][1]), int(offloaded[-1][2])
+        out["layers"] = {"card": card, "total": total}
+        out["fit"] = [f"{total - card + sum(over.values())} of {total}"]
     lazy = sum(int(mib) for mib in LAZY.findall(load))
     if lazy:
         out["ngram"] = lazy
