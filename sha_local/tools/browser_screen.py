@@ -13,6 +13,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import httpx
@@ -20,7 +21,7 @@ import httpx
 from .. import logs
 from ..accounts import Account, Device
 from ..policy.urls import check_url, resolves_privately
-from .browser_pool import BrowserPool
+from .browser_pool import WHATSAPP_TAB, BrowserPool
 
 log = logging.getLogger("sha.screen")
 
@@ -34,147 +35,202 @@ RETRY = 3  # s before a stream that ended starts again
 @dataclass
 class Viewer:
     device: Device
+    tab: int = 0
     sent: int = 0  # the last image sent
     acked: int = 0  # the last image it drew
     at: float = 0.0  # when the last image went
+    told: dict = field(default_factory=dict)
 
 
 @dataclass
-class Screen:
-    """One account's stream, while a device of theirs shows the panel."""
+class Stream:
+    """One tab's stream, while a device of the account views that tab."""
 
     account: Account
+    tab: int
     viewers: dict[str, Viewer] = field(default_factory=dict)  # by device
+    target: str = ""
     status: str = "starting"  # starting | live | off | blocked
-    page: dict = field(default_factory=dict)  # the streamer's state: url, back, forward, dialog, tabs
+    page: dict = field(default_factory=dict)  # the streamer's state: url, back, forward, dialog, tabs, pages
     frame: dict | None = None  # the newest image, as its `browser_frame`
-    sent: dict = field(default_factory=dict)  # the `browser_state` last sent
     private: dict[str, bool] = field(default_factory=dict)  # by host: it resolves to a private address
     changed: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
-    runs: set = field(default_factory=set)
     events: asyncio.Queue = field(default_factory=asyncio.Queue)  # the person's input batches, in order
     input_at: float = 0.0  # when the person last gave input
-    tab: int = 0
-    posted: str = ""
-    handovers: set[str] = field(default_factory=set)
 
 
 class Screens:
     def __init__(self, pool: BrowserPool, channel) -> None:
         self.pool = pool
         self.channel = channel  # e2e.channel.Channel: its devices, and its agent's runs
-        self._screens: dict[str, Screen] = {}  # by account id
-        self._viewed: dict[str, int] = {}
+        self._streams: dict[tuple[str, int], Stream] = {}
+        self._views: dict[str, dict[str, Viewer]] = {}
+        self._viewed: dict[tuple[str, str], int] = {}
+        self._seen: dict[str, set[str]] = {}
+        self._runs: dict[str, set] = {}
 
     # ---- what the devices say
 
     async def view(self, account: Account, device: Device, on: bool, tab: int | None = None) -> None:
-        """The panel opened (`on`) or closed on a device (`browser_view`), on tab `tab` or the one the computer
-        picks."""
-        screen = self._screens.get(account.id)
+        """The panel opened (`on`) or closed on a device (`browser_view`): the device views tab `tab`, or the one the
+        computer picks for it."""
         if not on:
-            if screen is not None:
-                self._leave(screen, device.dev)
+            self._leave(account.id, device.dev)
             return
-        if screen is None:
-            screen = self._screens[account.id] = Screen(account)
-        screen.viewers[device.dev] = Viewer(device)
-        wanted = tab if tab in self.pool.targets(account.id) else self._pick(screen)
-        if screen.task is None or screen.task.done():
-            screen.tab = self._viewed[account.id] = wanted
-            screen.task = asyncio.create_task(self._run(screen))
-        elif wanted != screen.tab:
-            await self._switch(screen, wanted)
-        await self.channel._send(account, device, self._state(screen))
-        screen.changed.set()
+        self._seen.setdefault(account.id, set(self._handovers(SimpleNamespace(account=account)).values()))
+        viewer = self._views.setdefault(account.id, {}).setdefault(device.dev, Viewer(device, tab=-1))
+        n = tab if tab in self.pool.targets(account.id) else self._pick(account, device.dev)
+        await self._watch(account, viewer, n)
 
     def ack(self, account: Account, device: Device, n: object) -> None:
         """The device drew image `n`: it may get the next."""
-        screen = self._screens.get(account.id)
-        viewer = screen.viewers.get(device.dev) if screen is not None else None
-        if viewer is not None and isinstance(n, int) and not isinstance(n, bool):
+        viewer = self._views.get(account.id, {}).get(device.dev)
+        stream = self._streams.get((account.id, viewer.tab)) if viewer is not None else None
+        if stream is not None and isinstance(n, int) and not isinstance(n, bool):
             viewer.acked = max(viewer.acked, min(n, viewer.sent))
-            screen.changed.set()
+            stream.changed.set()
 
     def input(self, account: Account, device: Device, ev: object, tab: int | None = None) -> None:
-        """The person's pointer, keys and typed addresses (`browser_input` `ev`) for tab `tab`: for the page only
-        while their input is on (SPEC §5.8), and only while that tab is in view. Checked whole by the streamer; an
-        address the model couldn't open is dropped here."""
-        screen = self._screens.get(account.id)
-        if screen is None or device.dev not in screen.viewers or not isinstance(ev, list):
+        """The person's pointer, keys and typed addresses (`browser_input` `ev`), for the tab this device views: for
+        the page only while input is on for that tab (SPEC §5.8). Checked whole by the streamer; an address the
+        model couldn't open is dropped here."""
+        viewer = self._views.get(account.id, {}).get(device.dev)
+        if viewer is None or not isinstance(ev, list) or (tab is not None and tab != viewer.tab):
             return
-        if tab is None and len(self.pool.targets(account.id)) < 2:
-            tab = screen.tab
+        stream = self._streams.get((account.id, viewer.tab))
         ev = [e for e in ev if not (isinstance(e, list) and e[:1] == ["n"]) or _opens(e)]
-        if ev and tab == screen.tab and self._control(screen):
-            screen.events.put_nowait((tab, ev))
+        if stream is not None and ev and self._control(stream):
+            stream.events.put_nowait(ev)
 
     def drop(self, dev: str) -> None:
         """The device went offline or was removed."""
-        for screen in list(self._screens.values()):
-            self._leave(screen, dev)
+        for aid in list(self._views):
+            self._leave(aid, dev)
 
     def drop_all(self) -> None:
-        for screen in list(self._screens.values()):
-            for dev in list(screen.viewers):
-                self._leave(screen, dev)
+        for aid, views in list(self._views.items()):
+            for dev in list(views):
+                self._leave(aid, dev)
 
     def changed(self, account: Account) -> None:
-        """A run of the account started or ended (topics.WATCHERS): the panels hear whether input is on."""
-        if (screen := self._screens.get(account.id)) is not None:
-            task = asyncio.create_task(self._tell(screen))
+        """A run or a card of the account changed (topics.WATCHERS, cards): a hand-over that opened brings the
+        devices that view no hand-over to its tab, and the panels hear whether input is on."""
+        if self._views.get(account.id):
+            task = asyncio.create_task(self._refresh(account))
             self.channel._tasks.add(task)
             task.add_done_callback(self.channel._tasks.discard)
 
+    # ---- the views
+
+    async def _watch(self, account: Account, viewer: Viewer, n: int) -> None:
+        aid, dev = account.id, viewer.device.dev
+        if viewer.tab != n and (old := self._streams.get((aid, viewer.tab))) is not None:
+            old.viewers.pop(dev, None)
+            if not old.viewers:
+                self._end(old)
+        viewer.tab, viewer.sent, viewer.acked, viewer.at, viewer.told = n, 0, 0, 0.0, {}
+        self._viewed[(aid, dev)] = n
+        stream = self._streams.get((aid, n))
+        if stream is None:
+            stream = self._streams[(aid, n)] = Stream(account, n)
+            stream.task = asyncio.create_task(self._run(stream))
+        stream.viewers[dev] = viewer
+        await self._tell(stream)
+        stream.changed.set()
+
+    def _leave(self, aid: str, dev: str) -> None:
+        viewer = self._views.get(aid, {}).pop(dev, None)
+        stream = self._streams.get((aid, viewer.tab)) if viewer is not None else None
+        if stream is not None:
+            stream.viewers.pop(dev, None)
+            if not stream.viewers:
+                self._end(stream)
+
+    def _end(self, stream: Stream) -> None:
+        if self._streams.get((stream.account.id, stream.tab)) is stream:
+            del self._streams[(stream.account.id, stream.tab)]
+        if stream.task is not None:
+            stream.task.cancel()
+
+    def _pick(self, account: Account, dev: str) -> int:
+        tabs = self.pool.targets(account.id)
+        if cards := self._handovers(SimpleNamespace(account=account)):
+            return min(cards)
+        if (last := self._viewed.get((account.id, dev))) in tabs:
+            return last
+        return min(tabs, default=0)
+
+    async def _refresh(self, account: Account) -> None:
+        cards = self._handovers(SimpleNamespace(account=account))
+        opened = sorted(n for n, card in cards.items() if card not in self._seen.get(account.id, set()))
+        self._seen[account.id] = set(cards.values())
+        for viewer in list(self._views.get(account.id, {}).values()):
+            if opened and viewer.tab not in cards:
+                await self._watch(account, viewer, opened[0])
+        for stream in [s for (aid, _), s in list(self._streams.items()) if aid == account.id]:
+            await self._tell(stream)
+
     # ---- the stream
 
-    def _leave(self, screen: Screen, dev: str) -> None:
-        screen.viewers.pop(dev, None)
-        if screen.viewers:
-            return
-        if self._screens.get(screen.account.id) is screen:
-            del self._screens[screen.account.id]
-        if screen.task is not None:
-            screen.task.cancel()
-
-    async def _run(self, screen: Screen) -> None:
-        aid = screen.account.id
+    async def _run(self, stream: Stream) -> None:
+        aid = stream.account.id
         async with httpx.AsyncClient(base_url=self.pool.url, timeout=40) as http:
-            push = asyncio.create_task(self._push(screen))
-            inputs = asyncio.create_task(self._inputs(screen, http))
+            push = asyncio.create_task(self._push(stream))
+            inputs = asyncio.create_task(self._inputs(stream, http))
             try:
-                while screen.viewers:
+                while stream.viewers:
                     try:
-                        await self._stream(screen, http)
-                        screen.status = "starting"
+                        await self._stream(stream, http)
+                        stream.status = "starting"
+                    except asyncio.CancelledError:
+                        raise
                     except Exception:
                         logs.failed(log, "the browser view isn't available for an account")
-                        screen.status = "off"
-                    screen.frame, screen.page = None, {}
-                    await self._tell(screen)
+                        stream.status = "off"
+                    stream.frame, stream.page = None, {}
+                    await self._tell(stream)
                     await asyncio.sleep(RETRY)
             finally:
                 push.cancel()
                 inputs.cancel()
-                screen.frame = None
-                if aid not in self._screens:  # not opened again meanwhile
+                stream.frame = None
+                if (aid, stream.tab) not in self._streams and stream.target:
                     with contextlib.suppress(Exception):
-                        await http.post("/screen/stop", json={"id": aid})
-                log.info("screen stopped for an account")
+                        await http.post("/screen/stop", json={"id": aid, "target": stream.target})
+                log.info("screen of a tab stopped for an account")
 
-    async def _stream(self, screen: Screen, http: httpx.AsyncClient) -> None:
-        """Images and states until the stream ends (the browser closed or restarted)."""
-        aid = screen.account.id
-        await self._attach(screen, http)
-        log.info("screen started for an account (%d viewers)", len(screen.viewers))
-        for viewer in screen.viewers.values():  # a new stream numbers its images afresh (the browser restarted)
+    async def _attach(self, stream: Stream, http: httpx.AsyncClient) -> bool:
+        aid = stream.account.id
+        targets = self.pool.targets(aid)
+        if stream.tab not in targets and targets:
+            for viewer in list(stream.viewers.values()):
+                await self._watch(stream.account, viewer, self._pick(stream.account, viewer.device.dev))
+            return False
+        target = targets.get(stream.tab) or (await self.pool.tab(aid, stream.tab)).target
+        r = await http.post("/screen/start", json={"id": aid, "target": target})
+        if r.status_code == 409:
+            target = await self.pool.live(aid, stream.tab)
+            r = await http.post("/screen/start", json={"id": aid, "target": target})
+        r.raise_for_status()
+        stream.target = target
+        return True
+
+    async def _stream(self, stream: Stream, http: httpx.AsyncClient) -> None:
+        """Images and states of one tab until the stream ends (the browser closed or restarted)."""
+        aid = stream.account.id
+        if not await self._attach(stream, http):
+            return
+        log.info("screen of a tab started for an account (%d viewers)", len(stream.viewers))
+        for viewer in stream.viewers.values():  # a new stream numbers its images afresh (the browser restarted)
             viewer.sent = viewer.acked = 0
         frame = state = 0
         while True:
-            if screen.posted != self.pool.targets(aid).get(screen.tab):
-                await self._attach(screen, http)
-            r = await http.get("/screen/next", params={"id": aid, "frame": frame, "state": state})
+            moved = stream.target != self.pool.targets(aid).get(stream.tab)
+            if moved and not await self._attach(stream, http):
+                return
+            params = {"id": aid, "target": stream.target, "frame": frame, "state": state}
+            r = await http.get("/screen/next", params=params)
             if r.status_code == 410:
                 return
             if r.status_code == 204:
@@ -182,47 +238,43 @@ class Screens:
             r.raise_for_status()
             page = json.loads(base64.b64decode(r.headers["X-State"]))
             state, frame = int(page["m"]), int(r.headers["X-Frame"])
-            if not page.get("target"):
-                await self.pool.live(aid, screen.tab)
-                screen.posted = ""
-            if page.get("target") != screen.posted:
-                continue
-            if page.get("url") != screen.page.get("url"):
+            if page.get("url") != stream.page.get("url"):
                 url = str(page.get("url") or "")
-                shown = await self._shown(screen, url)
-                screen.status = "live" if shown else "blocked"
+                shown = await self._shown(stream, url)
+                stream.status = "live" if shown else "blocked"
                 if not shown:
-                    screen.frame = None
+                    stream.frame = None
                 if not shown and url.lower().startswith(("http://", "https://")):
-                    self.pool.forget_tab(aid, screen.tab)
+                    self.pool.forget_tab(aid, stream.tab)
                     with contextlib.suppress(Exception):
-                        await (await self.pool.tab(aid, screen.tab)).call("browser_navigate", {"url": "about:blank"})
-            screen.page = page
-            if r.content and screen.status == "live":
+                        await (await self.pool.tab(aid, stream.tab)).call("browser_navigate", {"url": "about:blank"})
+            stream.page = page
+            if r.content and stream.status == "live":
                 w, h = (int(v) for v in r.headers["X-Size"].split(","))
                 jpeg = base64.b64encode(r.content).decode()
-                screen.frame = {"t": "browser_frame", "n": frame, "w": w, "h": h, "jpeg": jpeg, "tab": screen.tab}
-            await self._tell(screen)
-            screen.changed.set()
+                stream.frame = {"t": "browser_frame", "n": frame, "w": w, "h": h, "jpeg": jpeg, "tab": stream.tab}
+            await self._tell(stream)
+            stream.changed.set()
 
-    async def _inputs(self, screen: Screen, http: httpx.AsyncClient) -> None:
+    async def _inputs(self, stream: Stream, http: httpx.AsyncClient) -> None:
         """Each batch to the streamer, in order, while input is still on; never through a tool, a result or the
         transcript. Then the harness forgets the page (SPEC §5.8): the model reads it again, and no click is
         labelled from a page the person changed."""
-        aid = screen.account.id
+        aid = stream.account.id
         while True:
-            tab, ev = await screen.events.get()
-            if tab != screen.tab or not self._control(screen):
+            ev = await stream.events.get()
+            if not self._control(stream):
                 continue
-            screen.input_at = time.monotonic()
+            stream.input_at = time.monotonic()
             try:
-                body = {"id": aid, "target": screen.posted, "ev": ev}
+                body = {"id": aid, "target": stream.target, "ev": ev}
                 (await http.post("/screen/input", json=body)).raise_for_status()
             except Exception:
                 logs.failed(log, "the person's input didn't reach the browser")
-            self.pool.forget_tab(aid, tab)
+                continue
+            self.pool.forget_tab(aid, stream.tab)
 
-    async def _shown(self, screen: Screen, url: str) -> bool:
+    async def _shown(self, stream: Stream, url: str) -> bool:
         """A page the panel may show: none, an error page, or a public web address, as its name resolves now (SPEC
         §5.2.35-36). Each host is looked up once per stream."""
         if url in ("", "about:blank") or url.startswith("chrome-error://"):
@@ -230,139 +282,105 @@ class Screens:
         if check_url(url)[1] is not None:
             return False
         host = urlsplit(url).hostname or ""
-        if host not in screen.private:
-            screen.private[host] = await resolves_privately(host)
-        return not screen.private[host]
+        if host not in stream.private:
+            stream.private[host] = await resolves_privately(host)
+        return not stream.private[host]
 
-    async def _push(self, screen: Screen) -> None:
+    async def _push(self, stream: Stream) -> None:
         """To each viewer the newest image, once it drew the one before: at most one a second, or one each 150 ms
         while the person works the page. One that hasn't drawn its image for 30 s stops being a viewer."""
         while True:
-            screen.changed.clear()
+            stream.changed.clear()
             wake: float | None = None
-            for dev, viewer in list(screen.viewers.items()):
+            for dev, viewer in list(stream.viewers.items()):
                 now = time.monotonic()
                 if viewer.sent > viewer.acked:
                     if now - viewer.at > ACK_WAIT:
-                        self._leave(screen, dev)
+                        self._leave(stream.account.id, dev)
                         continue
                     due = viewer.at + ACK_WAIT
-                elif screen.frame is not None and screen.frame["n"] > viewer.sent:
-                    lively = self._handover(screen) or (now - screen.input_at < LIVELY and self._control(screen))
+                elif stream.frame is not None and stream.frame["n"] > viewer.sent:
+                    lively = self._handover(stream) or (now - stream.input_at < LIVELY and self._control(stream))
                     due = viewer.at + (FAST if lively else SLOW)
                     if due <= now:
-                        viewer.sent, viewer.at = screen.frame["n"], now
-                        await self.channel._send(screen.account, viewer.device, screen.frame)
+                        viewer.sent, viewer.at = stream.frame["n"], now
+                        await self.channel._send(stream.account, viewer.device, stream.frame)
                         continue
                 else:
                     continue
                 wake = due if wake is None else min(wake, due)
             timeout = None if wake is None else max(0.0, wake - time.monotonic())
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(screen.changed.wait(), timeout)
+                await asyncio.wait_for(stream.changed.wait(), timeout)
 
     # ---- the state
 
-    def _handovers(self, screen: Screen) -> dict[int, str]:
+    def _handovers(self, stream) -> dict[int, str]:
         agent = self.channel.agent
         if agent is None:
             return {}
-        tabs = self.pool.targets(screen.account.id)
-        held = agent.approvals.pending(screen.account.address)
+        tabs = self.pool.targets(stream.account.id)
+        held = agent.approvals.pending(stream.account.address)
         return {p.tab.unit: p.id for p in held if p.kind == "handover" and p.tab.unit in tabs}
 
-    def _handover(self, screen: Screen) -> str:
-        return self._handovers(screen).get(screen.tab, "")
+    def _handover(self, stream: Stream) -> str:
+        return self._handovers(stream).get(stream.tab, "")
 
-    def _pick(self, screen: Screen) -> int:
-        tabs = self.pool.targets(screen.account.id)
-        if cards := self._handovers(screen):
-            return min(cards)
-        if (last := self._viewed.get(screen.account.id)) in tabs:
-            return last
-        return min(tabs, default=0)
-
-    async def _switch(self, screen: Screen, n: int) -> None:
-        screen.tab = self._viewed[screen.account.id] = n
-        screen.frame, screen.page = None, {}
-        while not screen.events.empty():
-            screen.events.get_nowait()
-        try:
-            async with httpx.AsyncClient(base_url=self.pool.url, timeout=40) as http:
-                await self._attach(screen, http)
-        except Exception:
-            logs.failed(log, "the browser view didn't switch tabs for an account")
-
-    async def _attach(self, screen: Screen, http: httpx.AsyncClient) -> None:
-        aid = screen.account.id
-        if screen.tab not in self.pool.targets(aid):
-            screen.tab = self._viewed[aid] = self._pick(screen)
-        target = self.pool.targets(aid).get(screen.tab) or (await self.pool.tab(aid, screen.tab)).target
-        r = await http.post("/screen/start", json={"id": aid, "target": target})
-        if r.status_code == 409:
-            target = await self.pool.live(aid, screen.tab)
-            r = await http.post("/screen/start", json={"id": aid, "target": target})
-        r.raise_for_status()
-        screen.posted = target
-
-    def _control(self, screen: Screen) -> bool:
-        """The person's input goes to the tab in view: a hand-over of the run that holds it is open, or the account
-        has no run (SPEC §5.8). The panels hear again when each run ends."""
-        if self._handover(screen):
+    def _control(self, stream: Stream) -> bool:
+        """The person's input goes to a tab: a hand-over of the run that holds it is open, or the account has no run
+        (SPEC §5.8). The panels hear again when each run ends."""
+        if self._handover(stream):
             return True
         agent = self.channel.agent
         if agent is None:
             return False
-        runs = set(agent.tasks(screen.account))
-        for run in runs - screen.runs:
-            run.add_done_callback(lambda _: self.changed(screen.account))
-        screen.runs = runs
+        runs, known = set(agent.tasks(stream.account)), self._runs.setdefault(stream.account.id, set())
+        for run in runs - known:
+            run.add_done_callback(lambda _: self.changed(stream.account))
+        self._runs[stream.account.id] = runs
         return not runs
 
-    def _state(self, screen: Screen) -> dict:
-        url = str(screen.page.get("url") or "") if screen.status == "live" else ""
+    def _state(self, stream: Stream) -> dict:
+        url = str(stream.page.get("url") or "") if stream.status == "live" else ""
         state = {
             "t": "browser_state",
-            "status": screen.status,
+            "status": stream.status,
             "site": (urlsplit(url).hostname or "") if url.startswith(("http://", "https://")) else "",
             "url": url[:4096] if url.startswith(("http://", "https://")) else "",
             "secure": url.startswith("https://"),
-            "back": screen.page.get("back") is True,
-            "forward": screen.page.get("forward") is True,
-            "control": self._control(screen),
-            "handover": self._handover(screen),
-            "tabs": screen.page.get("tabs") if isinstance(screen.page.get("tabs"), int) else 0,
+            "back": stream.page.get("back") is True,
+            "forward": stream.page.get("forward") is True,
+            "control": self._control(stream),
+            "handover": self._handover(stream),
+            "tabs": stream.page.get("tabs") if isinstance(stream.page.get("tabs"), int) else 0,
         }
-        if targets := self.pool.targets(screen.account.id):
-            lease, urls = self.pool.lease(screen.account.id), dict(screen.page.get("pages") or [])
-            state["tab"], state["list"] = screen.tab, []
+        if targets := self.pool.targets(stream.account.id):
+            aid, urls = stream.account.id, dict(stream.page.get("pages") or [])
+            state["tab"], state["list"] = stream.tab, []
             for n, target in targets.items():
-                entry = {"tab": n, "site": self._site(screen, str(urls.get(target) or ""))}
-                if (holder := lease.holder(n)) is not None:
+                entry = {"tab": n, "site": self._site(stream, str(urls.get(target) or ""))}
+                lease = self.pool.whatsapp(aid) if n == WHATSAPP_TAB else self.pool.lease(aid)
+                if (holder := lease.holder(0 if n == WHATSAPP_TAB else n)) is not None:
                     entry["topic"] = holder.topic
+                if n == WHATSAPP_TAB:
+                    entry["whatsapp"] = True
                 state["list"].append(entry)
-        if screen.status == "live" and isinstance(dialog := screen.page.get("dialog"), dict):
+        if stream.status == "live" and isinstance(dialog := stream.page.get("dialog"), dict):
             state["dialog"] = {"kind": dialog.get("kind"), "text": str(dialog.get("text") or "")[:500]}
         return state
 
-    def _site(self, screen: Screen, url: str) -> str:
+    def _site(self, stream: Stream, url: str) -> str:
         host = urlsplit(url).hostname or ""
         shown = url.startswith(("http://", "https://")) and check_url(url)[1] is None
-        return host if shown and not screen.private.get(host) else ""
+        return host if shown and not stream.private.get(host) else ""
 
-    async def _tell(self, screen: Screen) -> None:
-        """Every viewer gets the state when it changed; a hand-over that opened brings its tab into view."""
-        cards = self._handovers(screen)
-        opened = [n for n, card in cards.items() if card not in screen.handovers]
-        screen.handovers = set(cards.values())
-        if opened and screen.tab not in opened:
-            await self._switch(screen, min(opened))
-        state = self._state(screen)
-        if state == screen.sent:
-            return
-        screen.sent = state
-        for viewer in list(screen.viewers.values()):
-            await self.channel._send(screen.account, viewer.device, state)
+    async def _tell(self, stream: Stream) -> None:
+        """Each device that views the tab gets the state when it changed."""
+        state = self._state(stream)
+        for viewer in list(stream.viewers.values()):
+            if state != viewer.told:
+                viewer.told = state
+                await self.channel._send(stream.account, viewer.device, state)
 
 
 def _opens(e: list) -> bool:

@@ -48,11 +48,13 @@ const withIdentity = (headers, id) => {
 const applied = new Set();
 
 exports.default = async ({ page }) => {
+  let target = null;
   try {
     const cdp = await page.context().newCDPSession(page);
     const { targetInfo } = await cdp.send("Target.getTargetInfo");
     if (applied.has(targetInfo.targetId)) return await cdp.detach();
-    applied.add(targetInfo.targetId);
+    target = targetInfo.targetId;
+    applied.add(target);
     const { userAgent, product } = await cdp.send("Browser.getVersion");
     const all = identities(userAgent, product.split("/")[1].split(".")[0]);
     const { frameTree } = await cdp.send("Page.getFrameTree");
@@ -95,5 +97,7 @@ exports.default = async ({ page }) => {
     await cdp.send("Network.setBypassServiceWorker", { bypass: true });
     await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] });
     await become(wanted(page.url()));
-  } catch {}
+  } catch {
+    applied.delete(target);
+  }
 };

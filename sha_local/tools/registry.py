@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .. import logs
@@ -212,9 +212,13 @@ class Registry:
         except (json.JSONDecodeError, ValueError) as e:
             return ToolResult(f"The arguments for {name} weren't valid JSON ({e}).", error=True)
         try:
-            if name in self._browser and ctx.browser is not None:
-                await ctx.browser.hold(name in self._whatsapp)
-            result = await tool.handler(args, ctx)
+            if name in self._whatsapp and ctx.browser is not None:
+                async with ctx.browser.whatsapp() as phone:
+                    result = await tool.handler(args, replace(ctx, browser=phone))
+            else:
+                if name in self._browser and ctx.browser is not None:
+                    await ctx.browser.hold()
+                result = await tool.handler(args, ctx)
         except ModelUnavailable:  # the model went down inside a sub-task: the request's end, not a tool's
             raise
         except Exception as e:  # a failing tool must not end the task; the model can adjust

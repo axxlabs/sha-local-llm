@@ -16,14 +16,14 @@
 // The screen (SPEC §3.4 "Browser view"): what the Browser panel shows, and the person's input, over each Chromium's
 // own debugging port (inside this container only), never through Playwright MCP, which would serialise it with
 // the model's calls and wait at least 0.5 s after each.
-//   POST /screen/start {"id": ..., "target": T} → {}          streams the page of target T, starting or switching
-//                                                             (409: no browser)
-//   GET  /screen/next?id=..&frame=N&state=M    → 200/204/410  waits up to 25 s for a frame newer than N or a
+//   POST /screen/start {"id": ..., "target": T} → {}          streams the page of target T; one stream per target
+//                                                             (409: no browser or no such page)
+//   GET  /screen/next?id=..&target=T&frame=N&state=M → 200/204/410  waits up to 25 s for a frame newer than N or a
 //        state newer than M: header X-State (base64 JSON {m, url, back, forward, dialog, tabs, pages, target}), X-Frame (n), X-Size
 //        ("w,h", page CSS px), body the JPEG or empty. 204: nothing new; 410: no stream (start again).
 //   POST /screen/input {"id": ..., "target": T, "ev": [...]} → {} does the person's events on target T, in order (400: a
-//                                                             bad event; 409: T isn't in view); a switch stops them
-//   POST /screen/stop  {"id": ...}             → {}           stops streaming
+//                                                             bad event; 410: no stream of T)
+//   POST /screen/stop  {"id": ..., "target": T} → {}          stops streaming T
 // Only the agent is served: a request a web page sent (it has an Origin header, or another Host) is refused.
 import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -99,7 +99,7 @@ async function start(id) {
     throw new Error("the browser didn't start in 30 s");
   })();
   child.on("exit", () => {
-    screens.get(id)?.end();
+    endScreens(id);
     if (browsers.get(id) === entry) browsers.delete(id);
     freePorts.push(port);
   });
@@ -108,7 +108,7 @@ async function start(id) {
 }
 
 async function stop(id) {
-  screens.get(id)?.end();
+  endScreens(id);
   const known = browsers.get(id);
   if (!known) return;
   browsers.delete(id);
@@ -139,24 +139,25 @@ const KEYS = {
   Enter: [13, "\r"], Backspace: [8], Tab: [9], Escape: [27], Delete: [46], ArrowUp: [38], ArrowDown: [40],
   ArrowLeft: [37], ArrowRight: [39], Home: [36], End: [35], PageUp: [33], PageDown: [34], Space: [32, " "],
 }; // the keys the panel sends by name; and A, C, X, Z, Y with Ctrl or Meta
-const screens = new Map(); // id → Screen
+const screens = new Map(); // "id/target" → Screen
+const endScreens = (id) => [...screens.values()].filter((s) => s.id === id).forEach((s) => s.end());
 let counter = 0; // frame and state numbers, rising across this supervisor's streams
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 
 class Screen {
-  constructor(id, ws, want) {
+  constructor(id, ws, target) {
     this.id = id;
+    this.key = `${id}/${target}`;
     this.ws = ws;
     this.calls = new Map();
     this.seq = 0;
-    this.want = want;
+    this.want = target;
     this.target = null; // the page's target id
     this.session = null; // the CDP session on it
     this.frame = null; // the newest image: { n, jpeg, w, h }
     this.pages = new Map(); // the browser's open pages (tabs): target id → address
-    this.following = Promise.resolve();
     this.state = { m: ++counter, url: "", back: false, forward: false, dialog: null, tabs: 0, pages: [], target: "" };
     this.waiters = new Set();
     this.owed = 0; // images not acknowledged yet
@@ -191,9 +192,8 @@ class Screen {
       this.count(p.targetInfo.targetId, p.targetInfo.url);
     }
     if (method === "Target.targetDestroyed") this.count(p.targetId, null);
-    if (method === "Target.targetDestroyed" && p.targetId === this.target) return this.follow();
-    if (method === "Target.detachedFromTarget" && p.sessionId === this.session) return this.follow();
-    if (method === "Target.targetCreated" && !this.target && p.targetInfo.targetId === this.want) return this.follow();
+    if (method === "Target.targetDestroyed" && p.targetId === this.target) return this.end();
+    if (method === "Target.detachedFromTarget" && p.sessionId === this.session) return this.end();
     if (session !== this.session) return;
     if (method === "Page.screencastFrame") return this.image(p);
     if (method === "Page.frameNavigated" && !p.frame.parentId) {
@@ -209,25 +209,14 @@ class Screen {
     if (method === "Page.javascriptDialogClosed") return this.set({ dialog: null });
   }
 
-  follow(want = this.want) {
-    this.following = this.following.catch(() => {}).then(() => this.attach(want));
-    return this.following;
-  }
-
-  async attach(want) {
-    const left = this.session;
-    this.want = want;
-    this.target = this.session = this.frame = this.press = null;
-    this.down = 0;
-    if (left) await this.send("Target.detachFromTarget", { sessionId: left }, null).catch(() => {});
+  async attach() {
     const { targetInfos } = await this.send("Target.getTargets", {}, null);
     const pages = targetInfos.filter((t) => t.type === "page");
     this.pages = new Map(pages.map((t) => [t.targetId, t.url]));
-    const page = pages.find((t) => t.targetId === want);
-    const target = page ? page.targetId : "";
-    this.set({ tabs: this.pages.size, pages: [...this.pages], target, url: "", back: false, forward: false, dialog: null });
-    if (!page) return;
-    this.target = target;
+    const page = pages.find((t) => t.targetId === this.want);
+    if (!page) throw Object.assign(new Error("no such page"), { code: 409 });
+    this.target = page.targetId;
+    this.set({ tabs: this.pages.size, pages: [...this.pages], target: this.target });
     const { sessionId } = await this.send("Target.attachToTarget", { targetId: page.targetId, flatten: true }, null);
     this.session = sessionId;
     const size = { maxWidth: MAX_SIDE, maxHeight: MAX_SIDE, everyNthFrame: 1 };
@@ -283,7 +272,7 @@ class Screen {
   }
 
   end() {
-    if (screens.get(this.id) === this) screens.delete(this.id);
+    if (screens.get(this.key) === this) screens.delete(this.key);
     if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) this.ws.close();
     for (const c of this.calls.values()) c.bad(new Error("the browser is gone"));
     this.calls.clear();
@@ -310,9 +299,9 @@ class Screen {
     })[e[0]]?.());
   }
 
-  async act(ev, target) {
+  async act(ev) {
     const session = this.session;
-    if (this.target !== target || !session) return;
+    if (!session) return;
     const live = () => this.session === session;
     const send = (method, params) => (live() ? this.send(method, params, session) : Promise.resolve());
     for (const e of ev) {
@@ -375,7 +364,8 @@ class Screen {
 
 async function screenStart(id, target) {
   if (typeof target !== "string" || !TARGET.test(target)) throw Object.assign(new Error("bad target"), { code: 400 });
-  if (screens.has(id)) return screens.get(id).follow(target);
+  const key = `${id}/${target}`;
+  if (screens.has(key)) return;
   if (!browsers.has(id) || id === "probe") throw Object.assign(new Error("no browser"), { code: 409 });
   let ws;
   try {
@@ -388,15 +378,12 @@ async function screenStart(id, target) {
   } catch {
     throw Object.assign(new Error("no browser"), { code: 409 }); // Chromium starts at the browser's first tool call
   }
-  if (screens.has(id)) {
-    ws.close();
-    return screens.get(id).follow(target);
-  }
+  if (screens.has(key)) return ws.close();
   const screen = new Screen(id, ws, target);
-  screens.set(id, screen);
+  screens.set(key, screen);
   try {
-    await screen.follow();
-    await screen.send("Target.setDiscoverTargets", { discover: true }, null); // a page that opens later is followed
+    await screen.attach();
+    await screen.send("Target.setDiscoverTargets", { discover: true }, null); // a page that opens later is counted
   } catch (e) {
     screen.end();
     throw e;
@@ -404,7 +391,7 @@ async function screenStart(id, target) {
 }
 
 async function screenNext(q, res) {
-  const screen = screens.get(q.get("id"));
+  const screen = screens.get(`${q.get("id")}/${q.get("target")}`);
   const [frame, state] = [Number(q.get("frame")) || 0, Number(q.get("state")) || 0];
   const fresh = () => (screen.frame?.n ?? 0) > frame || screen.state.m > state;
   if (screen && !fresh()) {
@@ -419,7 +406,7 @@ async function screenNext(q, res) {
       res.on("close", finish);
     });
   }
-  if (!screen || screens.get(screen.id) !== screen) return res.writeHead(410).end();
+  if (!screen || screens.get(screen.key) !== screen) return res.writeHead(410).end();
   if (!fresh()) return res.writeHead(204).end();
   const image = (screen.frame?.n ?? 0) > frame ? screen.frame : null;
   res.writeHead(200, {
@@ -432,11 +419,10 @@ async function screenNext(q, res) {
 }
 
 async function screenInput(id, ev, target) {
-  const screen = screens.get(id);
+  const screen = screens.get(`${id}/${target}`);
   if (!screen) throw Object.assign(new Error("no stream"), { code: 410 });
   if (!screen.valid(ev)) throw Object.assign(new Error("bad event"), { code: 400 });
-  if (target !== screen.target) throw Object.assign(new Error("not in view"), { code: 409 });
-  const done = screen.input.then(() => screen.act(ev, target));
+  const done = screen.input.then(() => screen.act(ev));
   screen.input = done;
   await done;
 }
@@ -476,7 +462,7 @@ const server = http.createServer(async (req, res) => {
     if (path === "/forget") return reply(200, (await forget(id), {}));
     if (path === "/screen/start") return reply(200, (await screenStart(id, body.target), {}));
     if (path === "/screen/input") return reply(200, (await screenInput(id, body.ev, body.target), {}));
-    if (path === "/screen/stop") return reply(200, (screens.get(id)?.end(), {}));
+    if (path === "/screen/stop") return reply(200, (screens.get(`${id}/${body.target}`)?.end(), {}));
     return reply(404, { error: "unknown" });
   } catch (e) {
     return reply(e.code ?? 500, { error: String(e?.message ?? e) });

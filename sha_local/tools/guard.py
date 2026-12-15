@@ -277,7 +277,7 @@ THIS_ADDRESS = "this address"
 
 async def hand_over(ctx: ToolContext, host: str) -> ToolResult | None:
     title, fields = f"sha needs you in the browser: {host}", [Field("Site", host, "info")]
-    _, refused = await ask(ctx, "handover", title, fields, tab=ctx.browser.claim)
+    _, refused = await ask(ctx, "handover", title, fields, tab=ctx.browser)
     return refused
 
 
