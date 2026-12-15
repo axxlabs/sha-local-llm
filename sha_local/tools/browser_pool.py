@@ -9,7 +9,6 @@ import asyncio
 import contextlib
 import copy
 import dataclasses
-import json
 import logging
 import re
 import secrets
@@ -41,18 +40,9 @@ ONLY_TAB = (
     "async (page) => { for (const other of page.context().pages()) if (other !== page) await other.close(); "
     "return await (" + TAB_ID + ")(page); }"
 )
-NEW_WINDOW = (
-    "async (page) => { const cdp = await page.context().newCDPSession(page); "
-    "const { bounds } = await cdp.send('Browser.getWindowForTarget'); "
-    "const { targetId } = await cdp.send('Target.createTarget', { url: %s, newWindow: true, left: bounds.left, "
-    "top: bounds.top, width: bounds.width, height: bounds.height }); await cdp.detach(); return targetId; }"
-)
-CLOSE_WINDOW = (
-    "async (page) => { const cdp = await page.context().newCDPSession(page); "
-    "await cdp.send('Target.closeTarget', { targetId: %s }); await cdp.detach(); return ''; }"
-)
 LISTED = re.compile(r"^- (\d+): .*\((about:blank#sha-[0-9a-f]+)\)$", re.M)
 WHATSAPP_TAB = len(SLOTS)
+LIST_TRIES = 15
 
 
 TAB_FIELDS = ("last_snapshot", "page_url", "ref_lines", "banners_tried", "whole_page")
@@ -110,6 +100,7 @@ class BrowserSession:
         self._closing = False
         self._current: asyncio.Future | None = None
         self.target = ""
+        self.stalls = 0
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._run())
@@ -145,9 +136,13 @@ class BrowserSession:
                 self.ready.set()
                 while (item := await self.queue.get()) is not None:
                     fn, self._current = item
+                    if self._current.done():
+                        self._current = None
+                        continue
                     try:
                         result = await fn(s)
                     except Exception as e:
+                        self.stalls = 0
                         if gone(e):
                             # `_end` fails the call, never sent again: it names the old page's elements, which
                             # a new browser doesn't have
@@ -155,6 +150,7 @@ class BrowserSession:
                         if not self._current.done():
                             self._current.set_exception(e)
                     else:
+                        self.stalls = 0
                         if closed(result) and await self._tab_gone(s):
                             return True
                         if not self._current.done():
@@ -224,9 +220,9 @@ class BrowserPool:
         self._opening: dict[str, asyncio.Lock] = {}
         self._stopping: dict[str, set[asyncio.Task]] = {}
 
-    async def _post(self, path: str, account_id: str) -> dict:
+    async def _post(self, path: str, account_id: str, **more) -> dict:
         async with httpx.AsyncClient(timeout=60) as http:
-            r = await http.post(f"{self.url}{path}", json={"id": account_id})
+            r = await http.post(f"{self.url}{path}", json={"id": account_id, **more})
         r.raise_for_status()
         return r.json()
 
@@ -255,18 +251,17 @@ class BrowserPool:
         async with self._opening.setdefault(account_id, asyncio.Lock()):
             if (s := self._sessions.get(account_id, {}).get(n)) is not None:
                 return s
-            first = not self._sessions.get(account_id)
-            if first:
+            sessions = self._sessions.get(account_id)
+            if not sessions:
                 await asyncio.gather(*self._stopping.get(account_id, ()), return_exceptions=True)
-            creator = None if first else next(iter(self._sessions[account_id].values()))
             s = self._session(self._address(account_id))
             s.on_lost = lambda: self._lost(account_id, s)
             s.start()
             try:
-                if creator is None:
+                if not sessions:
                     s.target = code_result(await s.call("browser_run_code_unsafe", {"code": ONLY_TAB}))
                 else:
-                    s.target = await self._window(creator, s)
+                    s.target = await self._window(account_id, s, sessions)
             except BaseException:
                 await s.stop()
                 raise
@@ -274,19 +269,25 @@ class BrowserPool:
             log.info("browser tab %d connected for an account (%d open)", n, len(self._sessions[account_id]))
             return s
 
-    async def _window(self, creator: BrowserSession, s: BrowserSession) -> str:
-        mark = "about:blank#sha-" + secrets.token_hex(8)
-        made = code_result(await creator.call("browser_run_code_unsafe", {"code": NEW_WINDOW % json.dumps(mark)}))
+    async def _window(self, account_id: str, s: BrowserSession, sessions: dict) -> str:
+        mark, made = "about:blank#sha-" + secrets.token_hex(8), None
         try:
-            listed = text_of(await s.call("browser_tabs", {"action": "list"}))
-            index = next((int(n) for n, page in LISTED.findall(listed) if page == mark), None)
+            made = (await self._supervise("/window", account_id, url=mark))["target"]
+            for _ in range(LIST_TRIES):
+                listed = text_of(await s.call("browser_tabs", {"action": "list"}))
+                if (index := next((int(n) for n, page in LISTED.findall(listed) if page == mark), None)) is not None:
+                    break
+                await asyncio.sleep(0.2)
             if index is None or (await s.call("browser_tabs", {"action": "select", "index": index})).isError:
                 raise RuntimeError("the new window isn't in the browser's list")
             if code_result(await s.call("browser_run_code_unsafe", {"code": TAB_ID})) != made:
                 raise RuntimeError("the new connection is on another page")
+            if self._sessions.get(account_id) is not sessions:
+                raise BrowserLost()
         except BaseException:
-            with contextlib.suppress(Exception):
-                await creator.call("browser_run_code_unsafe", {"code": CLOSE_WINDOW % json.dumps(made)}, timeout=10)
+            if made is not None:
+                with contextlib.suppress(Exception):
+                    await self._supervise("/window/close", account_id, target=made)
             raise
         return made
 
@@ -295,13 +296,18 @@ class BrowserPool:
 
     async def live(self, account_id: str, n: int) -> str:
         s = await self.tab(account_id, n)
+        probe = None
         try:
             probe = await s.call("browser_run_code_unsafe", {"code": TAB_ID}, timeout=30)
         except BrowserLost:
             return (await self.tab(account_id, n)).target
+        except TimeoutError:
+            s.stalls += 1
+            if s.stalls < 2:
+                return s.target
         except Exception:
             return s.target
-        if probe.isError or code_result(probe) == s.target:
+        if probe is not None and (probe.isError or code_result(probe) == s.target):
             return s.target
         log.warning("browser tab %d shows another page for an account", n)
         self._lost(account_id, s)
@@ -310,8 +316,11 @@ class BrowserPool:
 
     def _stop(self, account_id: str, s: BrowserSession, close_tab: bool = False) -> None:
         async def stop() -> None:
-            if close_tab:
-                with contextlib.suppress(Exception):
+            with contextlib.suppress(Exception):
+                own = (
+                    close_tab and code_result(await s.call("browser_run_code_unsafe", {"code": TAB_ID}, 10)) == s.target
+                )
+                if own:
                     await s.call("browser_tabs", {"action": "close"}, timeout=10)
             await s.stop()
 

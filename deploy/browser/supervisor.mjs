@@ -23,7 +23,10 @@
 //        ("w,h", page CSS px), body the JPEG or empty. 204: nothing new; 410: no stream (start again).
 //   POST /screen/input {"id": ..., "target": T, "ev": [...]} → {} does the person's events on target T, in order (400: a
 //                                                             bad event; 410: no stream of T)
-//   POST /screen/stop  {"id": ..., "target": T} → {}          stops streaming T
+//   POST /screen/stop  {"id": ..., "target": T, "by": B} → {} B no longer streams T; T stops when no one does
+//   POST /window       {"id": ..., "url": "about:blank#sha-…"} → {"target": T}  opens a window of the first window's
+//                                                             size and place on that address
+//   POST /window/close {"id": ..., "target": T} → {}          closes the page T
 // Only the agent is served: a request a web page sent (it has an Origin header, or another Host) is refused.
 import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -134,6 +137,8 @@ const MAX_JPEG = 1_000_000; // bytes: a larger image is dropped
 const ACK_MS = 150; // at most one image each 150 ms, none while the page doesn't change
 const WAIT_MS = 25_000; // a /screen/next with nothing new
 const ATTACH_MS = 2000;
+const IDLE_MS = 60_000;
+const MARK = /^about:blank#sha-[0-9a-f]{16}$/;
 const PRESS_MS = 500; // a second press within 500 ms and 4 px is a double click
 const KEYS = {
   Enter: [13, "\r"], Backspace: [8], Tab: [9], Escape: [27], Delete: [46], ArrowUp: [38], ArrowDown: [40],
@@ -160,6 +165,8 @@ class Screen {
     this.pages = new Map(); // the browser's open pages (tabs): target id → address
     this.state = { m: ++counter, url: "", back: false, forward: false, dialog: null, tabs: 0, pages: [], target: "" };
     this.waiters = new Set();
+    this.owners = new Set();
+    this.polled = Date.now();
     this.owed = 0; // images not acknowledged yet
     this.acking = false;
     this.acked = 0; // when the last acknowledgement went
@@ -216,7 +223,7 @@ class Screen {
     const page = pages.find((t) => t.targetId === this.want);
     if (!page) throw Object.assign(new Error("no such page"), { code: 409 });
     this.target = page.targetId;
-    this.set({ tabs: this.pages.size, pages: [...this.pages], target: this.target });
+    this.set({ tabs: this.pages.size, pages: [...this.pages], target: this.target, url: page.url });
     const { sessionId } = await this.send("Target.attachToTarget", { targetId: page.targetId, flatten: true }, null);
     this.session = sessionId;
     const size = { maxWidth: MAX_SIDE, maxHeight: MAX_SIDE, everyNthFrame: 1 };
@@ -362,10 +369,10 @@ class Screen {
   }
 }
 
-async function screenStart(id, target) {
+async function screenStart(id, target, by) {
   if (typeof target !== "string" || !TARGET.test(target)) throw Object.assign(new Error("bad target"), { code: 400 });
   const key = `${id}/${target}`;
-  if (screens.has(key)) return;
+  if (screens.has(key)) return screens.get(key).owners.add(by);
   if (!browsers.has(id) || id === "probe") throw Object.assign(new Error("no browser"), { code: 409 });
   let ws;
   try {
@@ -378,8 +385,12 @@ async function screenStart(id, target) {
   } catch {
     throw Object.assign(new Error("no browser"), { code: 409 }); // Chromium starts at the browser's first tool call
   }
-  if (screens.has(key)) return ws.close();
+  if (screens.has(key)) {
+    ws.close();
+    return screens.get(key).owners.add(by);
+  }
   const screen = new Screen(id, ws, target);
+  screen.owners.add(by);
   screens.set(key, screen);
   try {
     await screen.attach();
@@ -390,8 +401,70 @@ async function screenStart(id, target) {
   }
 }
 
+function screenStop(id, target, by) {
+  const screen = screens.get(`${id}/${target}`);
+  screen?.owners.delete(by);
+  if (screen && !screen.owners.size) screen.end();
+}
+
+setInterval(() => {
+  for (const screen of screens.values()) if (!screen.waiters.size && Date.now() - screen.polled > IDLE_MS) screen.end();
+}, IDLE_MS / 4).unref();
+
+async function browserCall(id, work) {
+  if (!browsers.has(id) || id === "probe") throw Object.assign(new Error("no browser"), { code: 409 });
+  let ws;
+  try {
+    const [port, path] = (await readFile(`${PROFILES}/${id}/DevToolsActivePort`, "utf8")).trim().split("\n");
+    ws = new WebSocket(`ws://127.0.0.1:${Number(port)}${path}`);
+    await new Promise((ok, bad) => {
+      ws.onopen = ok;
+      ws.onerror = () => bad(new Error("no browser"));
+    });
+  } catch {
+    throw Object.assign(new Error("no browser"), { code: 409 });
+  }
+  const calls = new Map();
+  let seq = 0;
+  ws.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    const call = calls.get(msg.id);
+    if (!call) return;
+    calls.delete(msg.id);
+    msg.error ? call.bad(new Error(msg.error.message)) : call.ok(msg.result);
+  };
+  const send = (method, params = {}) =>
+    new Promise((ok, bad) => {
+      calls.set(++seq, { ok, bad });
+      ws.send(JSON.stringify({ id: seq, method, params }));
+    });
+  try {
+    return await work(send);
+  } finally {
+    ws.close();
+  }
+}
+
+function newWindow(id, url) {
+  if (typeof url !== "string" || !MARK.test(url)) throw Object.assign(new Error("bad url"), { code: 400 });
+  return browserCall(id, async (send) => {
+    const first = (await send("Target.getTargets")).targetInfos.find((t) => t.type === "page");
+    if (!first) throw Object.assign(new Error("no window"), { code: 409 });
+    const { bounds } = await send("Browser.getWindowForTarget", { targetId: first.targetId });
+    const { left, top, width, height } = bounds;
+    const { targetId } = await send("Target.createTarget", { url, newWindow: true, left, top, width, height });
+    return { target: targetId };
+  });
+}
+
+function closeWindow(id, target) {
+  if (typeof target !== "string" || !TARGET.test(target)) throw Object.assign(new Error("bad target"), { code: 400 });
+  return browserCall(id, (send) => send("Target.closeTarget", { targetId: target }));
+}
+
 async function screenNext(q, res) {
   const screen = screens.get(`${q.get("id")}/${q.get("target")}`);
+  if (screen) screen.polled = Date.now();
   const [frame, state] = [Number(q.get("frame")) || 0, Number(q.get("state")) || 0];
   const fresh = () => (screen.frame?.n ?? 0) > frame || screen.state.m > state;
   if (screen && !fresh()) {
@@ -460,9 +533,11 @@ const server = http.createServer(async (req, res) => {
     if (path === "/start") return reply(200, { port: await start(id) });
     if (path === "/stop") return reply(200, (await stop(id), {}));
     if (path === "/forget") return reply(200, (await forget(id), {}));
-    if (path === "/screen/start") return reply(200, (await screenStart(id, body.target), {}));
+    if (path === "/screen/start") return reply(200, (await screenStart(id, body.target, body.by), {}));
+    if (path === "/window") return reply(200, await newWindow(id, body.url));
+    if (path === "/window/close") return reply(200, (await closeWindow(id, body.target), {}));
     if (path === "/screen/input") return reply(200, (await screenInput(id, body.ev, body.target), {}));
-    if (path === "/screen/stop") return reply(200, (screens.get(`${id}/${body.target}`)?.end(), {}));
+    if (path === "/screen/stop") return reply(200, (screenStop(id, body.target, body.by), {}));
     return reply(404, { error: "unknown" });
   } catch (e) {
     return reply(e.code ?? 500, { error: String(e?.message ?? e) });

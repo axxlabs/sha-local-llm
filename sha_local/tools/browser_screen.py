@@ -11,6 +11,7 @@ import base64
 import contextlib
 import json
 import logging
+import secrets
 import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -53,7 +54,7 @@ class Stream:
     status: str = "starting"  # starting | live | off | blocked
     page: dict = field(default_factory=dict)  # the streamer's state: url, back, forward, dialog, tabs, pages
     frame: dict | None = None  # the newest image, as its `browser_frame`
-    private: dict[str, bool] = field(default_factory=dict)  # by host: it resolves to a private address
+    token: str = field(default_factory=lambda: secrets.token_hex(8))
     changed: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
     events: asyncio.Queue = field(default_factory=asyncio.Queue)  # the person's input batches, in order
@@ -69,6 +70,7 @@ class Screens:
         self._viewed: dict[tuple[str, str], int] = {}
         self._seen: dict[str, set[str]] = {}
         self._runs: dict[str, set] = {}
+        self._private: dict[str, dict[str, bool]] = {}
 
     # ---- what the devices say
 
@@ -78,7 +80,8 @@ class Screens:
         if not on:
             self._leave(account.id, device.dev)
             return
-        self._seen.setdefault(account.id, set(self._handovers(SimpleNamespace(account=account)).values()))
+        if not self._views.get(account.id):
+            self._seen[account.id] = set(self._handovers(SimpleNamespace(account=account)).values())
         viewer = self._views.setdefault(account.id, {}).setdefault(device.dev, Viewer(device, tab=-1))
         n = tab if tab in self.pool.targets(account.id) else self._pick(account, device.dev)
         await self._watch(account, viewer, n)
@@ -96,7 +99,7 @@ class Screens:
         the page only while input is on for that tab (SPEC §5.8). Checked whole by the streamer; an address the
         model couldn't open is dropped here."""
         viewer = self._views.get(account.id, {}).get(device.dev)
-        if viewer is None or not isinstance(ev, list) or (tab is not None and tab != viewer.tab):
+        if viewer is None or not isinstance(ev, list) or (tab is not None and tab != viewer.tab) or not viewer.sent:
             return
         stream = self._streams.get((account.id, viewer.tab))
         ev = [e for e in ev if not (isinstance(e, list) and e[:1] == ["n"]) or _opens(e)]
@@ -125,16 +128,25 @@ class Screens:
 
     async def _watch(self, account: Account, viewer: Viewer, n: int) -> None:
         aid, dev = account.id, viewer.device.dev
-        if viewer.tab != n and (old := self._streams.get((aid, viewer.tab))) is not None:
+        if self._views.get(aid, {}).get(dev) is not viewer:
+            return
+        moved = viewer.tab != n
+        if moved and (old := self._streams.get((aid, viewer.tab))) is not None:
             old.viewers.pop(dev, None)
             if not old.viewers:
                 self._end(old)
-        viewer.tab, viewer.sent, viewer.acked, viewer.at, viewer.told = n, 0, 0, 0.0, {}
+        if moved:
+            viewer.tab, viewer.sent, viewer.acked, viewer.at = n, 0, 0, 0.0
+            await self._send(account, viewer, {**self._state(Stream(account, n)), "status": "starting"})
+        viewer.told = {}
         self._viewed[(aid, dev)] = n
         stream = self._streams.get((aid, n))
         if stream is None:
             stream = self._streams[(aid, n)] = Stream(account, n)
+        if stream.task is None or stream.task.done():
             stream.task = asyncio.create_task(self._run(stream))
+        if self._views.get(aid, {}).get(dev) is not viewer or viewer.tab != n:
+            return
         stream.viewers[dev] = viewer
         await self._tell(stream)
         stream.changed.set()
@@ -190,28 +202,30 @@ class Screens:
                         stream.status = "off"
                     stream.frame, stream.page = None, {}
                     await self._tell(stream)
-                    await asyncio.sleep(RETRY)
+                    targets = self.pool.targets(aid)
+                    if not targets or stream.tab in targets:
+                        await asyncio.sleep(RETRY)
             finally:
                 push.cancel()
                 inputs.cancel()
                 stream.frame = None
-                if (aid, stream.tab) not in self._streams and stream.target:
+                if stream.target:
                     with contextlib.suppress(Exception):
-                        await http.post("/screen/stop", json={"id": aid, "target": stream.target})
+                        await http.post("/screen/stop", json={"id": aid, "target": stream.target, "by": stream.token})
                 log.info("screen of a tab stopped for an account")
 
     async def _attach(self, stream: Stream, http: httpx.AsyncClient) -> bool:
         aid = stream.account.id
         targets = self.pool.targets(aid)
-        if stream.tab not in targets and targets:
+        if stream.tab not in targets and (targets or stream.tab >= self.pool.tabs()):
             for viewer in list(stream.viewers.values()):
                 await self._watch(stream.account, viewer, self._pick(stream.account, viewer.device.dev))
             return False
         target = targets.get(stream.tab) or (await self.pool.tab(aid, stream.tab)).target
-        r = await http.post("/screen/start", json={"id": aid, "target": target})
+        r = await http.post("/screen/start", json={"id": aid, "target": target, "by": stream.token})
         if r.status_code == 409:
             target = await self.pool.live(aid, stream.tab)
-            r = await http.post("/screen/start", json={"id": aid, "target": target})
+            r = await http.post("/screen/start", json={"id": aid, "target": target, "by": stream.token})
         r.raise_for_status()
         stream.target = target
         return True
@@ -281,10 +295,10 @@ class Screens:
             return True
         if check_url(url)[1] is not None:
             return False
-        host = urlsplit(url).hostname or ""
-        if host not in stream.private:
-            stream.private[host] = await resolves_privately(host)
-        return not stream.private[host]
+        host, private = urlsplit(url).hostname or "", self._private.setdefault(stream.account.id, {})
+        if host not in private:
+            private[host] = await resolves_privately(host)
+        return not private[host]
 
     async def _push(self, stream: Stream) -> None:
         """To each viewer the newest image, once it drew the one before: at most one a second, or one each 150 ms
@@ -304,7 +318,7 @@ class Screens:
                     due = viewer.at + (FAST if lively else SLOW)
                     if due <= now:
                         viewer.sent, viewer.at = stream.frame["n"], now
-                        await self.channel._send(stream.account, viewer.device, stream.frame)
+                        await self._send(stream.account, viewer, stream.frame)
                         continue
                 else:
                     continue
@@ -372,7 +386,7 @@ class Screens:
     def _site(self, stream: Stream, url: str) -> str:
         host = urlsplit(url).hostname or ""
         shown = url.startswith(("http://", "https://")) and check_url(url)[1] is None
-        return host if shown and not stream.private.get(host) else ""
+        return host if shown and not self._private.get(stream.account.id, {}).get(host) else ""
 
     async def _tell(self, stream: Stream) -> None:
         """Each device that views the tab gets the state when it changed."""
@@ -380,7 +394,13 @@ class Screens:
         for viewer in list(stream.viewers.values()):
             if state != viewer.told:
                 viewer.told = state
-                await self.channel._send(stream.account, viewer.device, state)
+                await self._send(stream.account, viewer, state)
+
+    async def _send(self, account: Account, viewer: Viewer, message: dict) -> None:
+        try:
+            await self.channel._send(account, viewer.device, message)
+        except Exception:
+            logs.failed(log, "a browser view message didn't reach a device")
 
 
 def _opens(e: list) -> bool:
