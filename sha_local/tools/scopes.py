@@ -6,7 +6,7 @@ A run is one model loop: a person's request, a topic's scheduled run, or a sub-t
 scheduled run, an item of a list, an agent: web, private reader or private writer).
 Its tools read and write one object, `TaskState` (`ctx.task`), which is four owned parts:
 
-- `Page`: what the harness knows of the page the browser shows. The browser's: one per account.
+- `Page`: what the harness knows of the page in the tree's tab. The tree's, bound to the tab it holds.
 - `Grants`: what a topic may do without asking. The topic's, kept on disk (`grants.py`).
 - `Tree`: what a request or scheduled run and everything under it share.
 - `Own`: one model loop's own.
@@ -33,8 +33,8 @@ from ..policy import addresses
 
 @dataclass
 class Page:
-    """The page the browser shows, as the harness last read it. One per account, kept with its browser session:
-    whoever drives the browser writes it, so a card or a click is always labelled from the page that's open."""
+    """The page in a tree's tab, as the harness last read it. One per tree, bound to its tab while it holds one, so a
+    card or a click is always labelled from the page that's open there."""
 
     last_snapshot: str = ""  # the latest page snapshot, to label approvals from the page itself
     page_url: str = ""  # the current page's address, from the browser
@@ -154,7 +154,7 @@ _TREE = _row(FRESH, FRESH, SHARED)  # one per request or scheduled run; its sub-
 _OWN = _row(FRESH, FRESH, FRESH)
 
 # Field → what each kind of run gets. A request and a scheduled run have no parent: SHARED is the owner's object
-# (the browser's page, the topic's grants).
+# (the tree's page, the topic's grants).
 TABLE: dict[str, dict[str, str]] = {
     # Page
     "last_snapshot": _ALL,

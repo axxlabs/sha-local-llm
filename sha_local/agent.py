@@ -5,7 +5,7 @@
 A run (a request, a topic's scheduled run, a sub-task: a scheduled run's wakeup, one item of a list, an agent)
 is a `Run`: its prompt, the head and a log that only grows at its end
 (`context.Prompt`, SPEC §4), its tools' state, and where its records go. Every run is started in one place
-(`_spawn`), its state built from one table (tools/scopes.py: what's the browser's, the topic's, the tree's and the
+(`_spawn`), its state built from one table (tools/scopes.py: what's the page's, the topic's, the tree's and the
 run's own), and gives back one shape of result (`scopes.ChildResult`). The loops share two steps: `_model` (read
 what comes from above: the person's message, the tree's budget; call the model, take a refused prompt as a
 reason to end, never as the model being down) and `_tools` (run a reply's tool calls, add their results to the
@@ -877,7 +877,7 @@ class Agent:
     ) -> Run:
         """Start a run (SPEC §3.3.21-25): the one place a run's state, its tools' context and
         the run itself are made. Its state comes from the table (`scopes.spawn`): a request or a scheduled run gets
-        the owners' objects (the browser's page, the topic's grants); a sub-task what the table says of the run it's
+        the owners' objects (the tree's page, the topic's grants); a sub-task what the table says of the run it's
         under (`parent`). `given`: what it starts with."""
         if parent is None:
             topic = given.get("topic", 0)
@@ -906,7 +906,7 @@ class Agent:
         if parent is not None:
             state = scopes.spawn(kind, parent.ctx.task, **given)
         else:
-            page = getattr(browser, "page", None)  # the browser's own (SPEC §3.3): the same in every run
+            page = getattr(browser, "page", None)
             # The topic's own, kept from run to run (grants.py): a scheduled run has what the topic was shown and
             # allowed
             held = grants.load(account, topic)

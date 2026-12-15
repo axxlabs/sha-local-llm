@@ -3,7 +3,7 @@
 """The browser: Playwright MCP behind the policy (SPEC §3.4, §5.2).
 
 One browser per person, each with its own profile folder in the encrypted mount (SPEC §3.4.64-68),
-started by sha-browser's supervisor; one MCP connection to each, one tab: cookies, storage and logins never cross
+started by sha-browser's supervisor; one MCP connection to each of its tabs: cookies, storage and logins never cross
 between people. The browser keeps everything itself, so nothing is exported or put back. A task only ever reaches
 its own account's browser, through `ctx.browser`; the model can't name another. A connection opens on the
 account's first browser call and keeps its page between tasks; Clear browser and `sha delete` delete the profile.
@@ -76,6 +76,7 @@ async def run_approved(session, name: str, args: dict, ctx: ToolContext) -> Tool
 TARGET = f"The element's ref: {human.REF_FORM}"
 TARGET_KEYS = {"target", "startTarget", "endTarget"}
 ELEMENT_KEYS = {"element", "startElement", "endElement"}
+NEW_TAB_KEYS = {"button", "modifiers"}
 NOT_A_REF = "{param}: the element's ref, " + human.REF_FORM + "."
 NOT_ON_PAGE = "{param}: {ref} isn't on the page now. Take a snapshot and use a ref from it."
 
@@ -88,9 +89,9 @@ def owned(schema):
         out["properties"] = {
             key: {**owned(value), "description": TARGET} if key in TARGET_KEYS else owned(value)
             for key, value in props.items()
-            if key not in ELEMENT_KEYS
+            if key not in ELEMENT_KEYS | NEW_TAB_KEYS
         }
-        out["required"] = [key for key in schema.get("required", []) if key not in ELEMENT_KEYS]
+        out["required"] = [key for key in schema.get("required", []) if key not in ELEMENT_KEYS | NEW_TAB_KEYS]
     if isinstance(schema.get("items"), dict):
         out["items"] = owned(schema["items"])
     return out
@@ -376,6 +377,6 @@ async def register(reg: Registry, pool: BrowserPool, wait: float = 60) -> int:
         for tool in HARNESS_TOOLS:
             reg.add(tool, WEB, browser=True)
         for side, tool in whatsapp.TOOLS.items():
-            reg.add(tool, side, whatsapp.SOURCE, browser=True)
+            reg.add(tool, side, whatsapp.SOURCE, browser=True, whatsapp=True)
     log.info("browser: %d tools, one context per account", count)
     return count

@@ -598,8 +598,11 @@ class Channel:
 
     async def _browser_view(self, r: Request) -> None:
         """The Browser panel opened (`on`) or closed on this device (SPEC §5.8): the account's own browser only."""
-        if isinstance(on := r.msg.get("on"), bool):
-            await self.screens.view(r.account, r.device, on)
+        tab = r.msg.get("tab")
+        if tab is not None and (isinstance(tab, bool) or not isinstance(tab, int)):
+            await r.reply({"t": "error", "code": "bad_tab"})
+        elif isinstance(on := r.msg.get("on"), bool):
+            await self.screens.view(r.account, r.device, on, tab)
 
     async def _browser_input(self, r: Request) -> None:
         """The panel drew image `ack`, and the person's input `ev` (SPEC §5.8)."""

@@ -12,8 +12,8 @@
   }
 })();
 
-// One tab per person: a link or form aimed at a new tab or window opens in this one, and so does window.open with an
-// address. Anything else that opens a page, one-tab.cjs moves into the first tab.
+// A link or form aimed at a new tab or window opens in this one, and so does window.open with an
+// address. Anything else that opens a page, one-tab.cjs moves into its opener's tab.
 (() => {
   if (window !== window.top) return;
   const frame = (name) => [...document.getElementsByName(name)].some((el) => /^i?frame$/i.test(el.tagName));

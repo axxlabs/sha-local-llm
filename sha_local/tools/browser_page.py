@@ -25,6 +25,9 @@ from .registry import Outside, ToolContext, ToolResult
 log = logging.getLogger("sha.browser")
 
 
+OPEN_TABS = re.compile(r"^### Open tabs\n(?:(?!### ).*(?:\n|$))*", re.M)
+
+
 def to_result(r: mt.CallToolResult) -> ToolResult:
     texts, images = [], []
     for c in r.content:
@@ -32,7 +35,7 @@ def to_result(r: mt.CallToolResult) -> ToolResult:
             texts.append(c.text)
         elif isinstance(c, mt.ImageContent) and c.mimeType in IMAGE_TYPES:
             images.append(Image(mime=c.mimeType, b64=c.data))
-    text = "\n".join(texts)
+    text = OPEN_TABS.sub("", "\n".join(texts))
     return ToolResult(text, images, kind="page", error=bool(r.isError), full=text)
 
 

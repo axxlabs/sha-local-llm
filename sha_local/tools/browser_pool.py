@@ -20,12 +20,27 @@ from mcp.client.streamable_http import streamablehttp_client
 from mcp.shared.exceptions import McpError
 
 from ..pool import Claim, Pool
+from .browser_page import code_result
 from .scopes import Page
 
 log = logging.getLogger("sha.browser")
 
 
 LOST = "The browser restarted; no page is open."
+TAB_CLOSED = "Target page, context or browser has been closed"
+TAB_ID = (
+    "async (page) => { const cdp = await page.context().newCDPSession(page); "
+    "const { targetInfo } = await cdp.send('Target.getTargetInfo'); await cdp.detach(); return targetInfo.targetId; }"
+)
+ONLY_TAB = (
+    "async (page) => { for (const other of page.context().pages()) if (other !== page) await other.close(); "
+    "return await (" + TAB_ID + ")(page); }"
+)
+LEAVE_WHATSAPP = (
+    "async (page) => { for (const other of page.context().pages()) "
+    "if (other !== page && /(^|\\.)whatsapp\\.com$/.test(new URL(other.url()).hostname)) "
+    "await other.goto('about:blank').catch(() => {}); return ''; }"
+)
 
 
 class BrowserLost(RuntimeError):
@@ -44,6 +59,10 @@ def gone(e: BaseException) -> bool:
     )
 
 
+def closed(result: mt.CallToolResult) -> bool:
+    return bool(result.isError) and any(isinstance(c, mt.TextContent) and TAB_CLOSED in c.text for c in result.content)
+
+
 class BrowserSession:
     """One MCP connection, owned by a background task so its page survives between calls. It lasts as long as the
     connection (SPEC §3.4.107-110): when its browser goes, it ends, fails what waits on it and calls `on_lost`."""
@@ -57,6 +76,7 @@ class BrowserSession:
         self._task: asyncio.Task | None = None
         self._closing = False
         self._current: asyncio.Future | None = None
+        self.target = ""
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._run())
@@ -102,6 +122,8 @@ class BrowserSession:
                         if not self._current.done():
                             self._current.set_exception(e)
                     else:
+                        if closed(result):
+                            return True
                         if not self._current.done():
                             self._current.set_result(result)
                     self._current = None
@@ -142,19 +164,21 @@ class BrowserSession:
 
 class BrowserPool:
     """One browser per person, each with a real profile of its own (SPEC §3.4.64-69), started by the
-    browser container's supervisor; one MCP connection to each. The profile is the browser's own folder, in the
-    encrypted mount: nothing is exported or put back, so a site keeps everything it stores (seen: WhatsApp Web's
+    browser container's supervisor; one MCP connection to each of its tabs. The profile is the browser's own folder, in
+    the encrypted mount: nothing is exported or put back, so a site keeps everything it stores (seen: WhatsApp Web's
     keys lost by an exported copy, and its link with them)."""
 
     def __init__(self, url: str, session=BrowserSession, supervise=None) -> None:
         self.url = url.rstrip("/")  # the supervisor
         self._session = session
         self._supervise = supervise or self._post
-        self._sessions: dict[str, BrowserSession] = {}
-        # What the harness last read of each person's open page (SPEC §3.3.21-25): kept with the
-        # connection, so every run that drives the browser labels clicks and cards from the page that's open
-        self._pages: dict[str, Page] = {}
+        self.tabs: Callable[[], int] = lambda: 1
+        self._sessions: dict[str, dict[int, BrowserSession]] = {}
+        self._pages: dict[str, dict[int, Page]] = {}
         self._leases: dict[str, Pool] = {}
+        self._whatsapp: dict[str, Pool] = {}
+        self._opening: dict[str, asyncio.Lock] = {}
+        self._stopping: set[asyncio.Task] = set()
 
     async def _post(self, path: str, account_id: str) -> dict:
         async with httpx.AsyncClient(timeout=60) as http:
@@ -181,44 +205,78 @@ class BrowserPool:
             with contextlib.suppress(Exception):
                 await self._supervise("/stop", "probe")
 
-    def session(self, account_id: str) -> BrowserSession:
-        s = self._sessions.get(account_id)
-        if s is None:
-            s = self._sessions[account_id] = self._session(self._address(account_id))
+    async def tab(self, account_id: str, n: int) -> BrowserSession:
+        if (s := self._sessions.get(account_id, {}).get(n)) is not None:
+            return s
+        async with self._opening.setdefault(account_id, asyncio.Lock()):
+            if (s := self._sessions.get(account_id, {}).get(n)) is not None:
+                return s
+            first = not self._sessions.get(account_id)
+            s = self._session(self._address(account_id))
             s.on_lost = lambda: self._lost(account_id, s)
             s.start()
-            log.info("browser connected for an account (%d open)", len(self._sessions))
-        return s
+            try:
+                if not first:
+                    await s.call("browser_tabs", {"action": "new"})
+                s.target = code_result(await s.call("browser_run_code_unsafe", {"code": ONLY_TAB if first else TAB_ID}))
+            except BaseException:
+                await s.stop()
+                raise
+            self._sessions.setdefault(account_id, {})[n] = s
+            log.info("browser tab %d connected for an account (%d open)", n, len(self._sessions[account_id]))
+            return s
+
+    def targets(self, account_id: str) -> dict[int, str]:
+        return {n: s.target for n, s in sorted(self._sessions.get(account_id, {}).items())}
 
     def _lost(self, account_id: str, s: BrowserSession) -> None:
-        """A connection died with its browser (SPEC §3.4.108-110): it goes, and what was known of its page goes with
-        it, in place, so a run that holds the page sees it; the next call connects to the browser afresh."""
-        if self._sessions.get(account_id) is s:
-            del self._sessions[account_id]
-        if (page := self._pages.get(account_id)) is not None:
-            blank = Page()
+        """A connection died with its browser (SPEC §3.4.108-110): every tab's connection goes, and what was known of
+        each page goes with it, in place, so a run that holds a tab sees it; the next call connects afresh."""
+        if s not in self._sessions.get(account_id, {}).values():
+            return
+        for other in self._sessions.pop(account_id).values():
+            if other is not s:
+                task = asyncio.create_task(other.stop())
+                self._stopping.add(task)
+                task.add_done_callback(self._stopping.discard)
+        self._forget_pages(account_id)
+
+    def _forget_pages(self, account_id: str) -> None:
+        blank = Page()
+        for page in self._pages.get(account_id, {}).values():
             for f in dataclasses.fields(Page):
                 setattr(page, f.name, getattr(blank, f.name))
 
-    def page(self, account_id: str) -> Page:
-        return self._pages.setdefault(account_id, Page())
+    def page(self, account_id: str, n: int) -> Page | None:
+        return self._pages.get(account_id, {}).get(n)
+
+    def bind(self, account_id: str, n: int, page: Page) -> None:
+        self._pages.setdefault(account_id, {})[n] = page
+
+    def unbind(self, account_id: str, n: int | None, page: Page) -> None:
+        if self.page(account_id, n) is page:
+            del self._pages[account_id][n]
 
     def lease(self, account_id: str) -> Pool:
-        return self._leases.setdefault(account_id, Pool("browser"))
+        return self._leases.setdefault(account_id, Pool("browser", lambda: self.tabs()))
+
+    def whatsapp(self, account_id: str) -> Pool:
+        return self._whatsapp.setdefault(account_id, Pool("browser"))
 
     def for_account(self, account_id: str, claim: Claim | None = None) -> AccountBrowser:
         return AccountBrowser(self, account_id, claim)
 
-    def is_open(self, account_id: str) -> bool:
-        return account_id in self._sessions
+    def is_open(self, account_id: str, n: int) -> bool:
+        return n in self._sessions.get(account_id, {})
 
     async def close(self, account_id: str, browser_too: bool = False) -> None:
-        """Close the connection; `browser_too`: the person's browser as well (its profile stays on disk)."""
-        s = self._sessions.pop(account_id, None)
-        self._pages.pop(account_id, None)  # nothing is known of a page nothing is connected to
-        if s is not None:
+        """Close every tab's connection; `browser_too`: the person's browser as well (its profile stays on disk)."""
+        sessions = self._sessions.pop(account_id, {})
+        self._forget_pages(account_id)
+        for s in sessions.values():
             await s.stop()
-            log.info("browser disconnected for an account (%d open)", len(self._sessions))
+        if sessions:
+            log.info("browser disconnected for an account (%d accounts open)", len(self._sessions))
         if browser_too:
             with contextlib.suppress(Exception):
                 await self._supervise("/stop", account_id)
@@ -234,28 +292,40 @@ class BrowserPool:
 
 
 class AccountBrowser:
-    """An account's way into the browser, as tools see it (`ctx.browser`): opens its context on first use."""
+    """An account's way into the browser, as tools see it (`ctx.browser`): a tree's own tab, taken at its first
+    browser call."""
 
     def __init__(self, pool: BrowserPool, account_id: str, claim: Claim | None = None) -> None:
         self._pool = pool
         self._account_id = account_id
         self._claim = claim
-
-    async def hold(self) -> None:
-        if self._claim is not None:
-            await self._pool.lease(self._account_id).take(self._claim)
-
-    def release(self) -> None:
-        if self._claim is not None:
-            self._pool.lease(self._account_id).give(self._claim)
-
-    async def call(self, name: str, args: dict, timeout: float = 90) -> mt.CallToolResult:
-        return await self._pool.session(self._account_id).call(name, args, timeout)
-
-    def is_open(self) -> bool:
-        return self._pool.is_open(self._account_id)
+        self._chat = None if claim is None else dataclasses.replace(claim)
+        self.page = Page()
 
     @property
-    def page(self) -> Page:
-        """What's known of the page it shows: the one object every run of this account reads and writes."""
-        return self._pool.page(self._account_id)
+    def tab(self) -> int:
+        return self._claim.unit if self._claim is not None and self._claim.unit is not None else 0
+
+    async def hold(self, whatsapp: bool = False) -> None:
+        if self._claim is None:
+            return
+        if self._claim.unit is None:
+            await self._pool.lease(self._account_id).take(self._claim)
+            self._pool.bind(self._account_id, self._claim.unit, self.page)
+        if whatsapp and self._chat.unit is None:
+            await self._pool.whatsapp(self._account_id).take(self._chat)
+            code_result(await self.call("browser_run_code_unsafe", {"code": LEAVE_WHATSAPP}))
+
+    def release(self) -> None:
+        if self._claim is None:
+            return
+        self._pool.unbind(self._account_id, self._claim.unit, self.page)
+        self._pool.whatsapp(self._account_id).give(self._chat)
+        self._pool.lease(self._account_id).give(self._claim)
+
+    async def call(self, name: str, args: dict, timeout: float = 90) -> mt.CallToolResult:
+        await self.hold()
+        return await (await self._pool.tab(self._account_id, self.tab)).call(name, args, timeout)
+
+    def is_open(self) -> bool:
+        return self._pool.is_open(self._account_id, self.tab)
