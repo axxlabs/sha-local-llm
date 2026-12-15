@@ -148,56 +148,81 @@ def opened_code(chat: str, wait_ms: int = OPEN_WAIT_MS) -> str:
     )
 
 
-# A chat row as data (SPEC §3.4.112-120): its elements' roles, labels and text, nothing read into it here. The
-# reading is `read_row`'s. What a screen reader is not given (aria-hidden: WhatsApp's hidden copy of the time, the
-# bubble's tail) and what isn't shown are left out; spans with nothing of their own are merged into their parent.
-# `side`: where the row's text sits in the chat, right for the person's own (WhatsApp's ids and classes for this
-# changed under us). A row WhatsApp hasn't drawn (it draws only rows near the screen) has an id and no text.
-_ROW_DATA = (
-    "const KEEP = ['role', 'aria-label', 'data-testid', 'data-pre-plain-text', 'data-icon', 'alt']; "
-    "const BLOCK = /^(div|p|li|ul|ol|table|tbody|thead|tr|td|th|blockquote|h[1-6]|br|img|video|audio)$/; "
-    "const tree = (el) => { if (el.nodeType === 3) return el.textContent.replace(/\\s+/g, ' '); "
-    "if (el.nodeType !== 1 || el.namespaceURI === 'http://www.w3.org/2000/svg' || "
-    "el.getAttribute('aria-hidden') === 'true') return null; "
-    "const st = getComputedStyle(el); if (st.display === 'none' || st.visibility === 'hidden') return null; "
-    "const t = el.tagName.toLowerCase(); const a = {}; "
-    "for (const k of KEEP) { const v = el.getAttribute(k); if (v) a[k] = v; } "
-    "if (t === 'img') a.src = (el.getAttribute('src') || '').split(':')[0]; "
-    "const c = []; for (const k of el.childNodes) { const n = tree(k); if (!n) continue; "
-    "if (n.flat) c.push(...n.c); else c.push(n); } "
-    "if (!Object.keys(a).length && !BLOCK.test(t)) return { flat: true, c }; "
-    "const n = { t }; if (Object.keys(a).length) n.a = a; if (c.length) n.c = c; return n; }; "
-    "const main = document.querySelector('#main'); const mr = main ? main.getBoundingClientRect() : null; "
-    "const side = (r) => { let l = Infinity, rt = -Infinity; "
-    "const w = document.createTreeWalker(r, NodeFilter.SHOW_TEXT); let x; "
-    "while ((x = w.nextNode())) { if (!x.textContent.trim()) continue; const g = document.createRange(); "
-    "g.selectNodeContents(x); const b = g.getBoundingClientRect(); if (!b.width) continue; "
-    "l = Math.min(l, b.left); rt = Math.max(rt, b.right); } "
-    "if (!mr || rt < l) return ''; return mr.right - rt < l - mr.left ? 'right' : 'left'; }; "
+MEDIA = [
+    ['[data-testid="call-log-system-message"]', "call", True],
+    ['[data-testid="sticker-container"]', "sticker", False],
+    ['[data-testid="image-thumb-gif"]', "GIF", False],
+    ['[data-testid="media-album"]', "album", False],
+    ['[data-testid="image-thumb"]', "photo", False],
+    ['[data-testid="video-content"]', "video", True],
+    ['[data-testid="ptt_audio_body"], [data-testid="ptt-message-waveform"]', "voice note", False],
+    ['[data-testid="document-thumb-details"]', "file", True],
+    ['[data-testid="vcard-msg"]', "contact", True],
+]
+MARKED = {"ic-block": "deleted", "wds-ic-view-once": "view once"}
+_ITEMS = (
+    chats.SHOWN_TEXT + 'const OFF = \'[data-testid="quoted-message"], [data-testid="link-preview-container"]\'; '
+    "const META = '[data-testid=\"msg-meta\"]'; const TEXT = '[data-testid~=\"selectable-text\"]'; "
+    "const all = (r, s) => Array.from(r.querySelectorAll(s)).filter((e) => !e.closest(OFF)); "
+    "const one = (r, s) => all(r, s)[0] || null; "
+    "const icons = (e) => Array.from(e.querySelectorAll('svg title'), (t) => t.textContent); "
+    f"const MEDIA = {json.dumps(MEDIA)}; "
+    f"const MARKED = {json.dumps(MARKED)}; "
+    "const row = (r) => { const d = r.querySelector('[data-id]'); const id = d ? d.getAttribute('data-id') : ''; "
+    "const drawn = !!(r.innerText || '').trim() || !!r.querySelector('img'); "
+    "const key = id || 'div:' + (r.innerText || '').trim().slice(0, 40); const meta = one(r, META); "
+    "if (!meta) return { key, id, drawn, row: drawn ? 'line' : 'undrawn', text: drawn ? shown(r) : '' }; "
+    "const words = Array.from(meta.querySelectorAll('span'), (e) => (e.childElementCount ? '' : shown(e).trim()))"
+    ".filter(Boolean); "
+    'const tail = all(r, \'[data-icon="tail-out"], [data-icon="tail-in"]\')[0]; '
+    "const pre = one(r, '[data-pre-plain-text]'); const author = one(r, '[data-testid=\"author\"]'); "
+    "const label = all(r, '[aria-label]').map((e) => e.getAttribute('aria-label').trim()).find((l) "
+    "=> l.endsWith(':')); "
+    "const texts = all(r, TEXT).filter((e) => !e.parentElement.closest(TEXT)); "
+    "const media = MEDIA.find(([s]) => one(r, s)); const q = r.querySelector('[data-testid=\"quoted-message\"]'); "
+    'const qa = q && q.querySelector(\'[data-testid="author"], [role=""] > span\'); '
+    "const qt = q && q.querySelector(TEXT); "
+    "return { key, id, drawn, row: 'message', tail: tail ? tail.getAttribute('data-icon') : '', "
+    "tick: icons(meta).length > 0, "
+    "pre: pre ? pre.getAttribute('data-pre-plain-text') : '', author: author ? shown(author) : '', label: label || '', "
+    "time: words.length ? words[words.length - 1] : '', marks: words.slice(0, -1), text: "
+    "texts.map((e) => shown(e)).join(' '), "
+    "media: media ? media[1] : all(r, 'svg title').map((t) => MARKED[t.textContent]).find(Boolean) || '', "
+    "detail: media && media[2] ? shown(one(r, media[0]), META, ' ') : '', forwarded: !!one(r, "
+    "'[data-testid=\"forwarded-header\"]'), "
+    "cut: !!one(r, '[data-testid$=\"read-more-button\"]'), "
+    "quote: q ? { author: qa ? shown(qa) : '', text: qt ? shown(qt) : '' } : null }; }; "
+)
+
+
+_LIST = (
+    "const list = () => { const rows = document.querySelectorAll('#main [role=\"row\"]'); "
+    "let e = rows.length ? rows[rows.length - 1] : null; "
+    "while (e && !/auto|scroll/.test(getComputedStyle(e).overflowY)) e = e.parentElement; return e; }; "
 )
 
 
 def read_code(count: int, screens: int = READ_SCREENS) -> str:
-    """The open chat's rows as data, scrolling up a screen at a time for older ones until `count` messages + 1 are
-    drawn. A row read once keeps what it showed when WhatsApp later stops drawing it."""
+    """The open chat's rows and day labels in page order, scrolling up a screen at a time for older ones until
+    `count` messages + 1 are drawn. A row read once keeps what it showed when WhatsApp later stops drawing it."""
     return (
         "async (page) => { "
         "if (!(await page.locator('#main').count())) return JSON.stringify({ error: 'no chat open' }); "
         + _MOVE
         + "const grab = () => page.evaluate(() => { "
-        + _ROW_DATA
-        + "return Array.from(document.querySelectorAll('#main [role=\"row\"]')).map((r) => { "
-        "const d = r.querySelector('[data-id]'); const id = d ? d.getAttribute('data-id') : ''; "
-        "const t = tree(r); "
-        "const data = { id, side: side(r), tree: t && !t.flat ? t : { t: 'div', c: t ? t.c : [] } }; "
-        "data.key = id || 'div:' + (r.innerText || '').trim().slice(0, 40); "
-        "data.drawn = !!(r.innerText || '').trim() || !!r.querySelector('img, video, audio'); "
-        "return data; }); }); "
-        # The list scrolls in the element around the rows: the mouse goes there (the first row may be far above it)
-        "const scroller = () => page.evaluate(() => { const rows = document.querySelectorAll('#main [role=\"row\"]'); "
-        "let e = rows.length ? rows[rows.length - 1] : null; "
-        "while (e && !(e.scrollHeight > e.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(e).overflowY))) "
-        "e = e.parentElement; if (!e) return null; const b = e.getBoundingClientRect(); "
+        + _ITEMS
+        + _LIST
+        + "const e = list(); if (!e) return []; const out = []; "
+        "const w = document.createTreeWalker(e, NodeFilter.SHOW_ELEMENT, { acceptNode: (n) => "
+        "n.getAttribute('role') === 'row' ? NodeFilter.FILTER_ACCEPT : n.closest('[role=\"row\"], "
+        'button, [role="button"]\') '
+        "? NodeFilter.FILTER_REJECT : n.tagName === 'SPAN' && !n.childElementCount && n.textContent.trim() "
+        "? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP }); "
+        "for (let n = w.nextNode(); n; n = w.nextNode()) out.push(n.getAttribute('role') === 'row' ? row(n) "
+        ": { key: 'day:' + n.textContent.trim(), day: shown(n), drawn: true }); return out; }); "
+        "const scroller = () => page.evaluate(() => { "
+        + _LIST
+        + "const e = list(); if (!e) return null; const b = e.getBoundingClientRect(); "
         "return { x: b.x + b.width / 2, y: b.y + b.height / 2, top: e.scrollTop }; }); "
         "const seen = new Map(); let order = []; "
         "const take = (g) => { const now = g.map((r) => r.key); "
@@ -259,9 +284,12 @@ def chats_code(count: int, rng: random.Random | None = None) -> str:
         'const system = q(\'[data-testid="cell-frame-secondary"] [data-testid^="subtype-"]\'); '
         "return { i: Number(i.getAttribute('data-chatlist-index')), name: n ? n.getAttribute('title') : '', "
         "time: t ? shown(t) : '', unread: u ? shown(u) : '', pinned: !!q('[aria-label=\"Pinned chat\"]'), "
-        "muted: !!q('[data-testid=\"mute-notifications-refreshed\"]'), own: !!q('[data-testid=\"you-label\"]'), "
+        "muted: !!q('[data-testid=\"mute-notifications-refreshed\"]'), yourself: !!q('[data-testid=\"you-label\"]'), "
         "system: !line && !!system, "
-        "line: line ? shown(line) : system ? shown(system) : '', "
+        "mine: !!line && Array.from(line.querySelectorAll('svg title')).some((x) => "
+        "!x.closest('[data-testid=\"chat-msg-symbol\"]')), "
+        "line: line ? shown(line) : system ? shown(system) : '', last: line && line.lastElementChild "
+        "? shown(line.lastElementChild) : '', "
         "icons: line ? Array.from(line.querySelectorAll('svg title'), (x) => x.textContent) : [] }; }); "
         "return { total: Number(g.getAttribute('aria-rowcount')), archived: a ? shown(a) : '', rows }; }, "
         f"{json.dumps([CHAT_LIST, CHAT_ROW, ARCHIVED_UNREAD])}); "
@@ -282,11 +310,12 @@ def chat_line(row: dict) -> str:
         f"{unread} unread" if (unread := str(row.get("unread") or "").strip()) else "",
         "pinned" if row.get("pinned") else "",
         "muted" if row.get("muted") else "",
-        "the user's own chat" if row.get("own") else "",
+        "the user's own chat" if row.get("yourself") else "",
     ]
-    line = " ".join(str(row.get("line") or "").split())
+    line = _line(row.get("last")) if row.get("mine") else _line(row.get("line"))
     kind = next((KINDS[i] for i in row.get("icons") or [] if i in KINDS), "")
     body = f"— {line} —" if row.get("system") else " ".join(p for p in (f"[{kind}]" if kind else "", line) if p)
+    body = f"The user: {body}" if row.get("mine") else body
     return ", ".join([f"“{chats.clean(row.get('name'))}”", *(m for m in marks if m)]) + f": {body}"
 
 
@@ -390,148 +419,66 @@ async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str
 
 
 META = re.compile(r"^\[(?P<when>[^\]]+)\]\s*(?P<who>.*?):\s*$")
-TIME = re.compile(r"\d{1,2}:\d{2}(?:\s?[AaPp]\.?[Mm]\.?)?")
-BLOCKS = frozenset(["div", "p", "li", "ul", "ol", "table", "tbody", "thead", "tr", "blockquote", "h1", "h2", "h3"])
 
 
-def _walk(node, path: tuple = ()):
-    """(path, node) for the node and everything in it, in page order; text is a str."""
-    yield path, node
-    if isinstance(node, dict):
-        for i, child in enumerate(node.get("c") or []):
-            yield from _walk(child, (*path, i))
-
-
-def _attr(node, name: str) -> str:
-    return str((node.get("a") or {}).get(name) or "") if isinstance(node, dict) else ""
-
-
-def _within(path: tuple, parts) -> bool:
-    return any(p is not None and path[: len(p)] == p for p in parts)
-
-
-def _text(node, leave=(), controls: bool = True) -> str:
-    """The text a node shows, on one line: lists as "• ", table cells with " | ". `leave`: paths not taken;
-    `controls`: buttons left out too (the message's menu, "Read more", the time and ticks of the person's own)."""
-    out: list[str] = []
-
-    def walk(n, path):
-        if _within(path, leave):
-            return
-        if isinstance(n, str):
-            out.append(n)
-            return
-        if not isinstance(n, dict) or (controls and _attr(n, "role") == "button"):
-            return
-        tag = n.get("t")
-        if tag == "img":
-            out.append("" if _attr(n, "src") == "blob" else _attr(n, "alt"))  # an emoji is an image with its text
-            return
-        if tag in ("br", *BLOCKS):
-            out.append("\n")
-        out.append("• " if tag == "li" else " | " if tag in ("td", "th") else "")
-        for i, child in enumerate(n.get("c") or []):
-            walk(child, (*path, i))
-        if tag in BLOCKS:
-            out.append("\n")
-
-    walk(node, ())
-    return " ".join(" ".join(line.split()) for line in "".join(out).split("\n") if line.strip())
-
-
-def _media(tree, leave) -> str:
-    for path, n in _walk(tree):
-        if not isinstance(n, dict) or _within(path, leave):
-            continue
-        icon = _attr(n, "data-icon")
-        if n.get("t") == "img" and _attr(n, "src") == "blob":
-            return "photo"
-        if n.get("t") == "video":
-            return "video"
-        if n.get("t") == "audio" or "audio" in icon or "ptt" in icon:
-            return "voice note"
-        if "document" in icon:
-            return "file"
-    return ""
-
-
-def read_row(row: dict) -> dict:
-    """One chat row read as what it is: a message (who, when, its own text, what it replies to, media), a line of the
-    chat's own (a day, a notice), or a message WhatsApp hasn't drawn. Each part comes from the part of the row that
-    is that thing: the quoted message from its block, the sender from the label a screen reader is given, the time
-    from the last time shown outside the text, the text from what is left (SPEC §3.4.112-120)."""
-    tree = row.get("tree") if isinstance(row.get("tree"), dict) else {}
-    if not row.get("id"):
-        text = _text(tree)
-        return {"kind": "line", "text": text} if text else {"kind": "none"}
-    quote = next((p for p, n in _walk(tree) if _attr(n, "data-testid") == "quoted-message"), None)
-    media = _media(tree, [quote])
-    times = [p for p, n in _walk(tree) if isinstance(n, str) and not _within(p, [quote]) and TIME.fullmatch(n.strip())]
-    if not row.get("drawn") or not (_text(tree) or media):
-        return {"kind": "undrawn"}
-    when, who = _leaf(tree, times[-1]).strip() if times else "", ""
-    for path, n in _walk(tree):
-        if not isinstance(n, dict) or _within(path, [quote]):
-            continue
-        if not who and (label := _attr(n, "aria-label")).rstrip().endswith(":"):
-            who = label.rstrip()[:-1].strip()  # the sender, as a screen reader hears it ("Meta AI:")
-        if (meta := META.match(_attr(n, "data-pre-plain-text"))) is not None:
-            when, who = meta["when"].strip(), who or meta["who"]  # WhatsApp's own "[time, date] sender: "
-            break
-    replied = None
-    if quote is not None:
-        q = _leaf(tree, quote)
-        author = next((p for p, n in _walk(q) if _attr(n, "data-testid") == "author"), None)
-        replied = (_text(_leaf(q, author)) if author is not None else "", _text(q, [author], controls=False))
-    return {
-        "kind": "message",
-        "mine": row.get("side") == "right",
-        "who": who,
-        "when": when,
-        "text": _text(tree, [quote, times[-1] if times else None]),
-        "media": media,
-        "replied": replied,
-    }
-
-
-def _leaf(tree, path: tuple):
-    for i in path:
-        tree = tree["c"][i]
-    return tree
+def _line(text) -> str:
+    return " ".join(str(text or "").split())
 
 
 def read_rows(rows: list) -> list[dict]:
-    """The rows read, oldest first. A message with no sender label is the one before's sender's (WhatsApp labels
-    the first of a run of messages)."""
+    """The rows and day labels read, oldest first, each as what the page marks it. A message with no sender of its
+    own has its run's: from the message with a tail to the next tail, day, line or undrawn row."""
     out: list[dict] = []
-    for row in rows:
-        m = read_row(row) if isinstance(row, dict) else {"kind": "none"}
-        if m["kind"] == "none":
-            continue
-        last = out[-1] if out else None
-        if m["kind"] == "message" and not m["mine"] and not m["who"] and last and last["kind"] == "message":
-            m["who"] = "" if last["mine"] else last["who"]
-        out.append(m)
+    day, run = "", None
+    for r in rows:
+        if "day" in r:
+            day, run = _line(r["day"]), None
+            out.append({"kind": "line", "text": day})
+        elif r.get("row") != "message":
+            run = None
+            if r.get("row") == "undrawn" or _line(r.get("text")):
+                out.append(
+                    {"kind": "undrawn"} if r.get("row") == "undrawn" else {"kind": "line", "text": _line(r["text"])}
+                )
+        else:
+            meta = META.match(str(r.get("pre") or ""))
+            who = chats.clean(meta["who"] if meta else r.get("author") or str(r.get("label") or "").rstrip(":"))
+            if r.get("tail"):
+                run = {"mine": r["tail"] == "tail-out", "who": who}
+            mine = bool(r.get("tick")) or bool(run and run["mine"])
+            quote = r.get("quote") if isinstance(r.get("quote"), dict) else None
+            out.append(
+                {
+                    "kind": "message",
+                    "mine": mine,
+                    "who": "The user" if mine else who or (run["who"] if run else ""),
+                    "when": meta["when"].strip() if meta else f"{_line(r.get('time'))}, {day or 'day not shown'}",
+                    "text": _line(r.get("text")),
+                    "media": " ".join(p for p in (str(r.get("media") or ""), _line(r.get("detail"))) if p),
+                    "marks": ["forwarded"] * bool(r.get("forwarded"))
+                    + [_line(m) for m in r.get("marks") or []]
+                    + ["text cut by WhatsApp"] * bool(r.get("cut")),
+                    "replied": (_line(quote.get("author")), _line(quote.get("text"))) if quote else None,
+                }
+            )
     return out
 
 
 def message_line(m: dict) -> str:
-    """One message for the model: when, who (the person's own as "The user"), its text, what it replies to; media
-    by kind, never opened. A message whose text couldn't be read says so."""
+    """One message for the model: when, who, kind of media (never opened), its text, its marks, what it replies to."""
     if m["kind"] == "line":
-        return f"— {chats.clean(m['text'])} —"
-    who = "The user" if m["mine"] else (chats.clean(m["who"]) or "them")
-    media = f"[{m['media']}]" if m["media"] else ""
-    body = " ".join(p for p in (media, m["text"]) if p) or "[text not read]"
+        return f"— {m['text']} —"
+    body = " ".join(p for p in (f"[{m['media']}]" if m["media"] else "", m["text"]) if p) or "[unknown kind]"
+    body += "".join(f" ({mark})" for mark in m["marks"])
     if m["replied"]:
         author, quoted = m["replied"]
-        author = "The user" if author.strip().casefold() == "you" else chats.clean(author)
+        author = "The user" if author.casefold() == "you" else chats.clean(author)
         body += f" (reply to {author}: “{quoted}”)" if author else f" (reply to “{quoted}”)"
-    return f"[{m['when']}] {who}: {body}"
+    return f"[{m['when']}] {m['who'] or 'sender not shown'}: {body}"
 
 
 def _undrawn(n: int) -> str:
-    return f"— {n} message{'s' if n > 1 else ''} not drawn by WhatsApp, not read —"
+    return f"— {n} row{'s' if n > 1 else ''} not drawn by WhatsApp, not read —"
 
 
 async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
@@ -670,8 +617,8 @@ TOOLS = [
         Tool(
             "whatsapp_read",
             "Read a WhatsApp chat of the user's (WhatsApp Web in their browser): opens the chat by its exact name and "
-            "gives its latest messages, oldest first, with date, time and sender (the user's own as The user), and the "
-            "message a reply quotes. Media aren't opened.",
+            "gives its latest messages, oldest first, with day lines, time, sender (the user's own as The user), "
+            "kind of media and the message a reply quotes. Media aren't opened.",
             params(
                 ["chat"],
                 chat=string("The chat's exact name as WhatsApp shows it, a person's or a group's"),

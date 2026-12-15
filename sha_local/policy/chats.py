@@ -19,11 +19,13 @@ import unicodedata
 
 WHATSAPP_TITLE = '#main header [data-testid="conversation-info-header-chat-title"]'
 SHOWN_TEXT = (
-    "const shown = (el) => { let s = ''; "
+    "const shown = (el, skip, sep = '') => { let s = ''; "
     "const w = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, { acceptNode: (n) => "
-    "n.namespaceURI === 'http://www.w3.org/2000/svg' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT }); "
+    "n.namespaceURI === 'http://www.w3.org/2000/svg' || (skip && n.nodeType === 1 && n.matches(skip)) "
+    "? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT }); "
     "for (let n = w.nextNode(); n; n = w.nextNode()) "
-    "s += n.nodeType === 3 ? n.textContent : n.tagName === 'IMG' ? n.getAttribute('alt') || '' : ''; return s; }; "
+    "s += n.nodeType === 3 ? n.textContent + sep : n.tagName === 'IMG' ? n.getAttribute('alt') || '' "
+    ": n.tagName === 'DIV' || n.tagName === 'BR' ? ' ' : ''; return s; }; "
 )
 WHATSAPP = (
     "async (page) => JSON.stringify({ chat: await page.evaluate((title) => { "
