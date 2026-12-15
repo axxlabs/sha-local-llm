@@ -235,6 +235,7 @@ def register(reg: Registry) -> None:
             web_search,
         ),
         WEB,
+        browser=True,
     )
     reg.add(
         Tool(
@@ -248,6 +249,7 @@ def register(reg: Registry) -> None:
             fetch_url,
         ),
         WEB,
+        browser=True,
     )
     reg.add(
         Tool(

@@ -93,6 +93,10 @@ class Budget:
         self.left -= 1
         self.spent += 1
 
+    def give(self) -> None:
+        self.left += 1
+        self.spent -= 1
+
 
 @dataclass
 class Tree:

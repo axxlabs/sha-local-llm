@@ -173,13 +173,16 @@ class Registry:
         self._tools: dict[str, Tool] = {}
         self._sides: dict[str, tuple[str, ...]] = {}
         self._sources: dict[str, str] = {}
+        self._browser: set[str] = set()
 
-    def add(self, tool: Tool, sides: str | tuple[str, ...], source: str = "") -> None:
+    def add(self, tool: Tool, sides: str | tuple[str, ...], source: str = "", browser: bool = False) -> None:
         sides = (sides,) if isinstance(sides, str) else sides
         assert set(sides) <= set(SIDES), sides
         self._tools[tool.name] = tool
         self._sides[tool.name] = sides
         self._sources[tool.name] = source
+        if browser:
+            self._browser.add(tool.name)
 
     def specs(self, side: str, without: Iterable[str] = (), extra: Iterable[str] = ()) -> list[dict]:
         """A run's tool list (SPEC §4.2): its side's tools in name order, less `without`, then `extra` (tools kept
@@ -203,6 +206,8 @@ class Registry:
                 raise ValueError("arguments must be an object")
         except (json.JSONDecodeError, ValueError) as e:
             return ToolResult(f"The arguments for {name} weren't valid JSON ({e}).", error=True)
+        if name in self._browser and ctx.browser is not None:
+            await ctx.browser.hold()
         try:
             result = await tool.handler(args, ctx)
         except ModelUnavailable:  # the model went down inside a sub-task: the request's end, not a tool's

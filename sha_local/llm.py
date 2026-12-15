@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import logging
 import re
@@ -14,6 +13,8 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 import httpx
+
+from .pool import Claim, Pool
 
 log = logging.getLogger("sha.llm")
 
@@ -167,7 +168,7 @@ class Model(Protocol):
         messages: list[dict],
         tools=None,
         max_tokens: int = REPLY_TOKENS,
-        who: str | None = None,
+        seat: Claim | None = None,
         tool_choice: str = "auto",
         thinking: bool = True,
     ) -> Reply: ...
@@ -175,7 +176,7 @@ class Model(Protocol):
 
 
 class LLM:
-    """One model call at a time: there is one GPU (SPEC §3.3)."""
+    """The local model servers: one call for each seat at a time (SPEC §3.3)."""
 
     images = True
 
@@ -186,11 +187,7 @@ class LLM:
         self.model = model  # the household's model (its prompt file, its records)
         self.preset: str | None = None
         self.client = httpx.AsyncClient(timeout=timeout)
-        self.lock = asyncio.Lock()
-        # Who's using the model and who's waiting for it: one request at a time on the GPU (SPEC §3.3).
-        self.holder: str | None = None
-        self.waiting: dict[str, int] = {}
-        self.turn_owner: str | None = None  # whose task holds the model now (SPEC §3.3)
+        self.seats = Pool("model")
         self.contexts: dict[str, int] = {}  # model → its context size, from its preset (SPEC §3.2)
         self.windows: dict[str, int] = {}  # model → what one request may hold, as the server itself says
 
@@ -237,59 +234,12 @@ class LLM:
                 pass
         return min(cap, self.contexts.get(self.served, cap), self.windows.get(self.served, cap))
 
-    async def _acquire(self, who: str) -> None:
-        if who:
-            self.waiting[who] = self.waiting.get(who, 0) + 1
-        try:
-            await self.lock.acquire()
-        finally:
-            if who:
-                self.waiting[who] -= 1
-                if not self.waiting[who]:
-                    del self.waiting[who]
-        self.holder = who
-
-    def _release(self) -> None:
-        self.holder = None
-        self.lock.release()
-
-    @contextlib.asynccontextmanager
-    async def turn(self, who: str):
-        """The model is this person's for their whole task, not one step at a time (SPEC §3.3): with the hybrid
-        model only the last-used slot keeps its cache, so tasks taking turns step by step re-read their whole
-        prompt at every step (seen: 0 cached, 7-25 s per step, with two people at once). Another person's task
-        waits until this one ends, or until it waits for a card (`paused`)."""
-        await self._acquire(who)
-        self.turn_owner = who
-        try:
-            yield
-        finally:
-            if self.turn_owner == who:  # not while paused and cancelled before getting it back
-                self.turn_owner = None
-                self._release()
-
-    @contextlib.asynccontextmanager
-    async def paused(self, who: str):
-        """While the task waits for the person (a card), the model is free for others; then it's theirs again."""
-        if self.turn_owner != who:
-            yield
-            return
-        self.turn_owner = None
-        self._release()
-        yield  # stopped meanwhile (CancelledError): it never takes the model back, so it waits for no one
-        await self._acquire(who)
-        self.turn_owner = who
-
-    def queued(self, who: str) -> bool:
-        """`who` is waiting for the model while someone else's request runs: their turn hasn't come yet."""
-        return self.waiting.get(who, 0) > 0 and self.holder is not None and self.holder != who
-
     async def chat(
         self,
         messages: list[dict],
         tools: list[dict] | None = None,
         max_tokens: int = REPLY_TOKENS,
-        who: str | None = None,
+        seat: Claim | None = None,
         tool_choice: str = "auto",
         thinking: bool = True,
     ) -> Reply:
@@ -304,16 +254,18 @@ class LLM:
             # (Qwen3.8's reasoning-effort line): seen, every title call read its whole prompt again (0% cached).
             body["reasoning_budget_tokens"] = 0
         await self._window()
-        mine = bool(who) and self.turn_owner == who  # their task holds the model: no waiting between its steps
-        if not mine:
-            await self._acquire(who or "")
+        once = seat is None
+        seat = seat or Claim()
         try:
+            unit = await self.seats.take(seat)
+            if self.seats.size() > 1:
+                body["id_slot"] = unit
             start = time.monotonic()
             data = await self._post(body)
             ms = int((time.monotonic() - start) * 1000)
         finally:
-            if not mine:
-                self._release()
+            if once:
+                self.seats.give(seat)
         return reply_of(data, ms)
 
     async def _failed(self) -> bool:

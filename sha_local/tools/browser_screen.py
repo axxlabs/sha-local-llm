@@ -53,7 +53,7 @@ class Screen:
     private: dict[str, bool] = field(default_factory=dict)  # by host: it resolves to a private address
     changed: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
-    run: asyncio.Task | None = None  # the account's run, watched for its end
+    runs: set = field(default_factory=set)
     events: asyncio.Queue = field(default_factory=asyncio.Queue)  # the person's input batches, in order
     input_at: float = 0.0  # when the person last gave input
 
@@ -246,24 +246,26 @@ class Screens:
     # ---- the state
 
     def _handover(self, screen: Screen) -> str:
-        """The account's open hand-over card, or ""."""
         agent = self.channel.agent
-        card = agent.approvals.pending_for(screen.account.address) if agent is not None else None
+        holder = self.pool.lease(screen.account.id).holder()
+        if agent is None or holder is None:
+            return ""
+        card = agent.approvals.pending_in(screen.account.address, holder.topic)
         return card.id if card is not None and card.kind == "handover" else ""
 
     def _control(self, screen: Screen) -> bool:
-        """The person's input goes to the page: a hand-over is open, or the account has no run (SPEC §5.8). The
-        panels hear again when the run ends."""
-        if self._handover(screen):  # its run waits on the card meanwhile
+        """The person's input goes to the page: a hand-over of the run that holds the browser is open, or the
+        account has no run (SPEC §5.8). The panels hear again when each run ends."""
+        if self._handover(screen):
             return True
         agent = self.channel.agent
-        if agent is None or agent.is_running(screen.account):
-            run = agent.session(screen.account).task if agent is not None else None
-            if run is not None and run is not screen.run:
-                screen.run = run
-                run.add_done_callback(lambda _: self.changed(screen.account))
+        if agent is None:
             return False
-        return True
+        runs = set(agent.tasks(screen.account))
+        for run in runs - screen.runs:
+            run.add_done_callback(lambda _: self.changed(screen.account))
+        screen.runs = runs
+        return not runs
 
     def _state(self, screen: Screen) -> dict:
         url = str(screen.page.get("url") or "") if screen.status == "live" else ""

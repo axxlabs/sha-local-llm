@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from . import actions, cards, context, dates, grants, live, logs, messages, skills, titles, topics
+from . import actions, cards, context, dates, grants, live, logs, messages, pool, skills, titles, topics
 from .accounts import TASK, Account, Accounts
 from .approvals import Approvals
 from .config import Config
@@ -87,24 +87,11 @@ class AgentOut(Protocol):
     async def note(self, account: Account, text: str) -> None: ...  # the harness telling the person (SPEC §4.1)
     async def step(self, account: Account, event: dict) -> None: ...  # one of its records, as it happens
     async def context(self, account: Account, value: dict) -> None: ...  # a model call, for the context bar (§7.4)
-    async def waiting(self, account: Account, waits: list[dict], queued: list[int]) -> None: ...
+    async def waiting(self, account: Account, queued: list[int]) -> None: ...
     async def unsent(self, account: Account, seq: int, topic: int) -> None: ...
     async def card(self, account: Account, card: dict) -> None: ...
     async def state(self, account: Account, approval_id: str, state: str, topic: int = 0) -> None: ...
     async def text(self, account: Account, text: str) -> None: ...
-
-
-@dataclass(frozen=True)
-class State:
-    """What runs for one person (SPEC §3.3): nothing, their request, or a topic's wakeup ("check"); and whether it
-    waits on a card for them (then the model is free for others)."""
-
-    kind: str  # idle | request | check
-    card: bool = False  # waiting on a card
-
-    @property
-    def model_busy(self) -> bool:
-        return self.kind != "idle" and not self.card
 
 
 @dataclass(frozen=True)
@@ -116,19 +103,26 @@ class Waiting:
 
 
 @dataclass
-class Session:
-    """One person's live state on this computer (SPEC §3.3): the task running for them and what waits for it."""
+class Running:
+    task: asyncio.Future
+    wake: bool = False
+    posted: bool = False
+    sent: int = 0
+    waits: str = ""
 
-    task: asyncio.Future | None = None  # the request or wakeup running for them
-    topic: int = 0  # the topic it works in (SPEC §4.1)
-    wake: bool = False  # it's a wakeup: the topic woke up on its own
-    posted: bool = False  # its check's report is posted: what runs is only its follow-up (SPEC §4.1)
-    queue: list[Waiting] = field(default_factory=list)  # their messages that came in while it ran: run next
-    sent: int = 0  # messages sent to them, to know whether they've heard back in a task
-    last_prompt: list[dict] | None = None  # the task's latest model request: its title is asked at the end
-    last_tokens: int = 0  # that request's prompt tokens (SPEC §7.4.40-42)
-    last_start: int = 0
-    last_cache: dict = field(default_factory=dict)  # that request's tokens cached and read anew (SPEC §7.4.128)
+
+@dataclass
+class Session:
+    runs: dict[int, Running] = field(default_factory=dict)
+    queue: list[Waiting] = field(default_factory=list)
+
+
+@dataclass
+class LastCall:
+    prompt: list[dict]
+    tokens: int
+    start: int
+    cache: dict
 
 
 STOP_WORDS = {"stop", "cancel", "stop it", "stop that"}
@@ -251,6 +245,8 @@ class Run:
     # lines go under it
     line_end: str = ""  # what that line says at the end, when its sub-tasks stopped early
     wakeup: bool = False  # a wakeup, or a sub-task under one
+    seat: pool.Claim = field(default_factory=pool.Claim)
+    last: LastCall | None = None
 
     @property
     def names(self) -> set[str]:
@@ -275,29 +271,29 @@ class _Counted:
 
     async def card(self, account: Account, card: dict) -> None:
         self.agent.last_activity = time.monotonic()
-        self.agent.session(account).sent += 1
+        self.agent.heard(account)
         await self.agent.out.card(account, card)
-        self.agent.run_waits(account, "card")  # waiting for the person now, not working (SPEC §3.3)
+        self.agent.run_waits(account, topics.TOPIC.get() or 0, "card")
 
     async def state(self, account: Account, approval_id: str, state: str, topic: int = 0) -> None:
         await self.agent.out.state(account, approval_id, state, topic)
-        self.agent.run_waits(account, "")  # answered: working again
 
     async def text(self, account: Account, text: str) -> None:
-        self.agent.session(account).sent += 1
+        self.agent.heard(account)
         await self.agent.out.text(account, text)
 
 
 class _Pausing:
-    """The approvals, for a task: while a card waits for the person, the model is free for others (SPEC §3.3)."""
-
-    def __init__(self, approvals: Approvals, llm, who: str) -> None:
-        self._approvals, self._llm, self._who = approvals, llm, who
-        self.answered = 0  # cards the person answered in this tree (a check's message then shows, SPEC §4.1)
+    def __init__(self, approvals: Approvals, seats: pool.Pool, seat: pool.Claim) -> None:
+        self._approvals, self._seats, self._seat = approvals, seats, seat
+        self.answered = 0
 
     async def ask(self, *args, **kw):
-        async with self._llm.paused(self._who):
+        self._seats.give(self._seat)
+        try:
             decision = await self._approvals.ask(*args, **kw)
+        finally:
+            self._seat.waiting("")
         self.answered += 1
         return decision
 
@@ -324,33 +320,30 @@ class Agent:
         self.spent: dict[str, dict[int, live.Spent]] = {}
         self.scale = 1.0  # real prompt tokens per estimated one, from the server's latest count (context.Prompt)
         self.browser_actions = actions.Browser(self)  # Settings → Your browser, and the chat commands for it
-
-    def _turn(self, account: Account):
-        """The model for this person's whole task (llm.turn)."""
-        return self.llm.turn(account.address)
+        self._following: set[asyncio.Task] = set()
 
     def session(self, account: Account) -> Session:
         return self.sessions[account.address]
 
-    def state(self, address: str) -> State:
-        """One person's state, the one source for every "is it busy?" question (SPEC §3.3)."""
-        live = self.sessions.get(address)
-        if live is None or live.task is None:
-            return State("idle")
-        return State("check" if live.wake else "request", self.approvals.pending_for(address) is not None)
+    def runs(self) -> list[tuple[str, int, Running]]:
+        return [(a, n, r) for a, s in list(self.sessions.items()) for n, r in list(s.runs.items())]
 
-    @property
-    def running(self) -> dict[str, asyncio.Future]:
-        """The people's requests running now, by account address (a background check isn't one)."""
-        return {a: s.task for a, s in self.sessions.items() if s.task is not None and self.state(a).kind == "request"}
+    def running(self, wake: bool) -> list[tuple[str, int]]:
+        return [(a, n) for a, n, r in self.runs() if r.wake == wake]
+
+    def tasks(self, account: Account) -> list[asyncio.Future]:
+        live = self.sessions.get(account.address)
+        return [r.task for r in live.runs.values()] if live else []
 
     def busy(self) -> bool:
-        """The model is at work for someone (a request or a check), not waiting on a card: one waiting for the
-        person, maybe for days, leaves the model free."""
-        return any(self.state(a).model_busy for a in self.sessions)
+        return any(r.waits not in ("card", "browser") for _, _, r in self.runs())
 
     def working(self) -> bool:
-        return any(self.state(a).kind != "idle" for a in list(self.sessions))
+        return bool(self.runs())
+
+    def heard(self, account: Account) -> None:
+        if run := self.session(account).runs.get(topics.TOPIC.get() or 0):
+            run.sent += 1
 
     def idle(self, now: float | None = None) -> bool:
         """Nobody typed or answered a card for background.IDLE_AFTER seconds (SPEC §3.4.86-90)."""
@@ -373,7 +366,7 @@ class Agent:
         """`run`: the request it ends (SPEC §7.4). Quick replies the model listed go with it as
         buttons, out of its text (SPEC §7.4.30-33)."""
         self.last_activity = time.monotonic()
-        self.session(account).sent += 1
+        self.heard(account)
         text, replies = messages.split_replies(text)
         account.transcript(
             {"kind": "out", "text": text, "image": bool(image), **({"replies": replies} if replies else {})}
@@ -398,7 +391,7 @@ class Agent:
         text = text.strip()
         self._input()
         # A topic checking on its own goes on (2026-11-30: "a bg task shouldn't stop when a message comes"): the
-        # message waits for it, as for any run in another topic, and runs right after (`_start`). Only Stop or
+        # message waits for it, as for any run in its topic, and runs right after (`_start`). Only Stop or
         # "stop" in its topic stops it.
         account.transcript({"kind": "user", "text": text, "image": bool(image)})
         if image is not None:
@@ -420,33 +413,42 @@ class Agent:
 
     async def _start(self, account: Account, message: Waiting) -> None:
         topic = message.topic
+        live = self.session(account)
         if topic:
             topics.touch(account, topic)
-            if not self.session(account).wake or self.session(account).topic != topic:
+            if not (topic in live.runs and live.runs[topic].wake):
                 topics.answered(account, topic)  # it no longer waits on them
                 background.resume(account, topic)
-        live = self.session(account)
-        if live.task is not None:  # the run never reads it: it runs after it, in the order sent (SPEC §3.3.15-20)
+        if topic in live.runs:  # the run never reads it: it runs after it, in the order sent (SPEC §3.3.15-20)
             live.queue.append(message)
             await self._waiting_frame(account)
             return
         self._begin(account, [message])
 
     def _begin(self, account: Account, messages_of_topic: list[Waiting], job: Job | None = None) -> None:
-        live = self.session(account)
-        live.topic, live.wake = messages_of_topic[0].topic, job is not None
+        topic = messages_of_topic[0].topic
         text = "\n\n".join(m.text for m in messages_of_topic)
         photos = [m.image for m in messages_of_topic if m.image is not None]
-        live.task = asyncio.create_task(self.run(account, text, live.topic, job, photos))
+        task = asyncio.create_task(self.run(account, text, topic, job, photos))
+        self.session(account).runs[topic] = Running(task, wake=job is not None)
+        task.add_done_callback(lambda done: self._ended(account, topic, done))
+
+    def _ended(self, account: Account, topic: int, task: asyncio.Future) -> None:
+        live = self.session(account)
+        if (mine := live.runs.get(topic)) is not None and mine.task is task:
+            del live.runs[topic]
+        following = asyncio.get_running_loop().create_task(self._next(account))
+        self._following.add(following)
+        following.add_done_callback(self._following.discard)
 
     async def _next(self, account: Account) -> None:
         live = self.session(account)
-        if live.task is not None or not live.queue:
-            return
-        topic = live.queue[0].topic
-        self._begin(account, [m for m in live.queue if m.topic == topic])
-        live.queue = [m for m in live.queue if m.topic != topic]
-        await self._waiting_frame(account)
+        free = [n for n in dict.fromkeys(m.topic for m in live.queue) if n not in live.runs]
+        for topic in free:
+            self._begin(account, [m for m in live.queue if m.topic == topic])
+            live.queue = [m for m in live.queue if m.topic != topic]
+        if free:
+            await self._waiting_frame(account)
 
     async def approval_reply(
         self,
@@ -464,7 +466,7 @@ class Agent:
     async def stop_topic(self, account: Account, topic: int) -> bool:
         cancelled = await self.cancel_waiting(account, topic)
         if self.runs_in(account, topic):
-            await self.stop(account)
+            await self.stop(account, topic)
             return True
         return cancelled
 
@@ -491,13 +493,13 @@ class Agent:
 
     async def clear(self, account: Account) -> None:
         await self.drop_waiting(account)
-        await self.stop(account, quiet=True)
+        await self.stop_all(account)
 
     async def stop_run_while(self, account: Account, work: Callable[[], Awaitable[None]]) -> None:
         live = self.session(account)
         held, live.queue = live.queue, []
         try:
-            await self.stop(account, quiet=True)
+            await self.stop_all(account)
             await work()
         finally:
             live.queue = held + live.queue
@@ -512,39 +514,38 @@ class Agent:
                 continue
             try:
                 await self.cancel_waiting(account)
-                if self.session(account).wake:
-                    await self.stop(account, quiet=True)
-                else:
-                    await self.stop(account, said=why)
+                for topic, run in list(self.session(account).runs.items()):
+                    await self.stop(account, topic, quiet=run.wake, said=why)
             except Exception:
                 logs.failed(log, "stopping a task failed")
 
-    async def stop(self, account: Account, quiet: bool = False, said: str = "") -> None:
-        """Cancel the running task. `quiet`: say nothing, and wait for it to wind down (Clear history, §3.8.10-15).
+    async def stop(self, account: Account, topic: int, quiet: bool = False, said: str = "") -> None:
+        """Cancel the topic's run. `quiet`: say nothing, and wait for it to wind down (Clear history, §3.8.10-15).
         `said`: the words instead of "Stopped.", in the stopped run's topic."""
-        live = self.session(account)
-        task, where = live.task, live.topic
-        if task is None:
+        run = self.session(account).runs.get(topic)
+        if run is None:
             return
         # A scheduled run before its report was posted: its next planned time is said (SPEC §4.1.20)
-        scheduled = live.wake and not live.posted
-        task.cancel()
+        scheduled = run.wake and not run.posted
+        run.task.cancel()
         if quiet or scheduled:  # wound down: a scheduled run has moved its next time by then
-            await asyncio.wait({task}, timeout=10)
-        if quiet or not where:
+            await asyncio.wait({run.task}, timeout=10)
+        if quiet or not topic:
             return
-        stopped = self.check_stopped(account, where) if scheduled else messages.STOPPED
-        await self.say_in(account, where, said or stopped)
+        stopped = self.check_stopped(account, topic) if scheduled else messages.STOPPED
+        await self.say_in(account, topic, said or stopped)
+
+    async def stop_all(self, account: Account) -> None:
+        await asyncio.gather(*(self.stop(account, n, quiet=True) for n in list(self.session(account).runs)))
 
     # ---- tasks
 
     def is_running(self, account: Account) -> bool:
-        """A request or a check runs for this person (waiting on a card or not)."""
-        return self.state(account.address).kind != "idle"
+        return bool(self.tasks(account))
 
     def runs_in(self, account: Account, topic: int) -> bool:
-        """A request or wakeup runs for this person in that topic."""
-        return self.is_running(account) and self.session(account).topic == topic
+        live = self.sessions.get(account.address)
+        return live is not None and topic in live.runs
 
     # ---- the run of a topic, on the topic (SPEC §3.3 "Run state"): the one source of what the app shows
 
@@ -569,11 +570,10 @@ class Agent:
         if topic:
             topics.update(account, topic, fn)
 
-    def run_waits(self, account: Account, waits: str) -> None:
-        """What the running run of this person waits for: "" (nothing: it works), "card" or "model"."""
-        live = self.session(account)
-        if live.task is not None:
-            self.run_change(account, live.topic, waits=waits)
+    def run_waits(self, account: Account, topic: int, waits: str) -> None:
+        if run := self.session(account).runs.get(topic):
+            run.waits = waits
+            self.run_change(account, topic, waits=waits)
 
     def check_stopped(self, account: Account, topic: int, restarted: bool = False) -> str:
         """What a topic says when its scheduled run stopped before it ended: with its next planned time, which
@@ -619,7 +619,7 @@ class Agent:
     async def start_wake(self, account: Account, n: int, text: str) -> None:
         """Topic n wakes up on its own, while the household is idle or on Run now (SPEC §4.1): it runs in the topic,
         fresh (its schedule alone, nothing of its log), as this account."""
-        if self.session(account).task is not None:
+        if self.runs_in(account, n):
             return
         account.transcript({"kind": "wake", "topic": n})
         self._begin(account, [Waiting(n, text)], Job(n))
@@ -632,18 +632,6 @@ class Agent:
             await self._request(account, text, topic, "scheduled" if job else "request", photos or [])
         finally:
             topics.TOPIC.reset(token)
-            live = self.session(account)
-            live.task, live.topic, live.wake, live.posted, live.last_prompt = None, 0, False, False, None
-            await self._next(account)
-
-    def waits(self, account: Account) -> list[dict]:
-        """The topics whose message waits for another topic's run to end (SPEC §3.3.15-20): the app
-        says so in each, with the topic it's behind (waiting on the person's answer there, or still working)."""
-        live = self.sessions.get(account.address)
-        if live is None or live.task is None:
-            return []
-        seen = dict.fromkeys(m.topic for m in live.queue if m.topic != live.topic)
-        return [{"topic": n, "behind": live.topic} for n in seen]
 
     def waiting_seqs(self, account: Account) -> list[int]:
         live = self.sessions.get(account.address)
@@ -651,13 +639,9 @@ class Agent:
 
     async def _waiting_frame(self, account: Account) -> None:
         try:
-            await self.out.waiting(account, self.waits(account), self.waiting_seqs(account))
+            await self.out.waiting(account, self.waiting_seqs(account))
         except Exception:
             log.warning("couldn't send a waiting message")
-
-    def queued(self, account: Account) -> bool:
-        """Its task waits for the model while another person's runs (SPEC §3.3): the app says so."""
-        return self.llm.queued(account.address)
 
     async def _request(
         self, account: Account, text: str, topic: int, kind: str, photos: list[Image]
@@ -675,7 +659,6 @@ class Agent:
         """One request or scheduled run (`kind`), from its first model call to what's kept of it. Its result, the
         same shape for each (`scopes.ChildResult`), and its state. A scheduled run's `text` is its wakeup's brief."""
         at = time.time()  # the message's time: its date line's, in this run and as its turn is kept (SPEC §4.2.44-46)
-        sent_before = self.session(account).sent
         wake = quiet = kind == "scheduled"  # quiet: no "working…"; its ✓ lines and cards still show
         record: list[str] = []  # what it changed (SPEC §4.2.25)
         steps: list[str] = []
@@ -684,19 +667,6 @@ class Agent:
         # The topic's run, from now to its end (SPEC §3.3 "Run state"): what the app shows, Stop included
         by = "schedule" if wake else "user"
         self.run_mark(account, topic, {"task": TASK.get() or "", "by": by, "since": int(time.time()), "waits": ""})
-        # The model is this person's for the whole task, its title and summary included: its cache stays theirs
-        # (SPEC §3.3.15-20). Waiting for the turn shows as "finishing someone else's request".
-        turn = self._turn(account)
-        try:
-            entering = asyncio.ensure_future(turn.__aenter__())
-            await asyncio.sleep(0)
-            if not entering.done() and self.queued(account):
-                self.run_change(account, topic, waits="model")
-            await entering
-            self.run_change(account, topic, waits="")
-        except BaseException:
-            self.run_mark(account, topic, None)
-            raise
         try:
             try:
                 answer, text, why = await self.solve(
@@ -722,7 +692,8 @@ class Agent:
             if not answer.strip() and not wake:
                 # After an approved card there may be nothing to add; if they've heard nothing at all, say something
                 # (its ✓ lines are something).
-                answer = "" if self.session(account).sent > sent_before or record else "…"
+                heard = (live := self.session(account).runs.get(topic)) is not None and live.sent > 0
+                answer = "" if heard or record else "…"
             self.run_mark(account, topic, None)  # ended: before the answer, so no refresh can land after it
             done = scopes.result(how, answer, why, record)
             if wake:
@@ -730,33 +701,34 @@ class Agent:
                     done = scopes.result(scopes.ERROR, "", why or messages.NO_REPORT, record)
                     log = runs[0].prompt.log if runs else context.log_of(account, topic)
                     await self._post_check(account, topic, done, check, record, log)
-                return await self._followed(account, topic, answer, text, check, record, why), state
+                root = runs[0] if runs else None
+                return await self._followed(account, topic, answer, text, check, record, why, root), state
             if answer or record:
                 run = "" if quiet else TASK.get() or ""
                 await self.send(account, answer, run=run)
             answer = messages.split_replies(answer)[0]  # the buttons aren't part of what was said
             account.transcript({"kind": "answer", "text": answer, **({"why": why} if why else {})})
-            session = self.session(account)
-            if topic and session.last_tokens and session.last_prompt:
-                parts = context.prompt_parts(
-                    session.last_prompt, session.last_start, self.tool_list(), session.last_tokens
-                )
+            last = runs[0].last if runs else None
+            if topic and last and last.tokens:
+                parts = context.prompt_parts(last.prompt, last.start, self.tool_list(), last.tokens)
                 window = await self.llm.of(scopes.TOPIC).context_tokens(self.config.context_tokens)
-                topics.set_prompt(account, topic, parts, window, session.last_cache, self._history(account, topic))
+                topics.set_prompt(account, topic, parts, window, last.cache, self._history(account, topic))
             # The task's last request, still in the prompt cache: the topic's title is asked at its end, so it
             # costs only its own words (SPEC §3.2.36-38, §5.4, §7.4).
-            prompt, self.session(account).last_prompt = self.session(account).last_prompt, None
-            if answer and topic:
-                await self._topic(account, topic, answer, prompt, text, waits=not why)
+            if answer and topic and last:
+                await self._topic(account, topic, answer, last.prompt, runs[0].seat, text, waits=not why)
             return done, state
         finally:
+            if runs:
+                self.llm.local.seats.give(runs[0].seat)
+                if runs[0].ctx.browser is not None:
+                    runs[0].ctx.browser.release()
             self.run_mark(account, topic, None)  # whatever ended it
             if steps:  # its record's numbers, kept for a device that wasn't there live (SPEC §7.4.37)
                 with contextlib.suppress(Exception):
                     await self.out.steps(account, counts=(steps.count("model"), steps.count("tool")))
             if topic and runs:  # what the topic was shown, opened and allowed, for its next run (stopped or not)
                 grants.save(account, topic, runs[0].ctx.task.grants)
-            await turn.__aexit__(None, None, None)
 
     async def _topic(
         self,
@@ -764,6 +736,7 @@ class Agent:
         topic: int,
         answer: str,
         prompt: list[dict] | None,
+        seat: pool.Claim,
         asked: str = "",
         waits: bool = True,
     ) -> None:
@@ -778,7 +751,7 @@ class Agent:
         request = after_task(prompt, answer, titles.ask(asked))
         try:
             reply = await self.llm.of(scopes.TOPIC).chat(
-                request, self.tool_list(), max_tokens=500, who=account.address, thinking=False
+                request, self.tool_list(), max_tokens=500, seat=seat, thinking=False
             )
         except (ModelUnavailable, ContextOverflow):
             return
@@ -878,11 +851,8 @@ class Agent:
                 names = [str((t.get("function") or {}).get("name", "")) for t in tools if isinstance(t, dict)]
                 await record(context.prompt_record(prompt.messages(), prompt.first, names))
             reply, msgs = await self._model(run)
-            self.session(account).last_tokens = reply.prompt_tokens
-            self.session(account).last_prompt = msgs  # the title is asked at its end (SPEC §4.1, §7.4)
-            self.session(account).last_start = prompt.first
-            numbers = call_numbers(reply)  # `live` is the session here
-            self.session(account).last_cache = {k: numbers[k] for k in ("cached", "new")}
+            numbers = call_numbers(reply)
+            run.last = LastCall(msgs, reply.prompt_tokens, prompt.first, {k: numbers[k] for k in ("cached", "new")})
             if not reply.tool_calls:  # it completes (SPEC §3.3.3); a message that came meanwhile starts its own
                 return reply.content or "", text, ""
             # Words with a tool call are said to the person, and the work goes on: talking no longer means ending the
@@ -910,16 +880,29 @@ class Agent:
         the owners' objects (the browser's page, the topic's grants); a sub-task what the table says of the run it's
         under (`parent`). `given`: what it starts with."""
         if parent is None:
-            # The browser is reached only through this account's own context (SPEC §3.4).
-            browser = self.browser.for_account(account.id) if self.browser else None
-            approvals = _Pausing(self.approvals, self.llm, account.address)  # a card frees the model meanwhile
             topic = given.get("topic", 0)
+            rank = pool.SCHEDULED if kind == "scheduled" else pool.REQUEST
+            seats = self.llm.local.seats
+
+            def waits(what: str) -> None:
+                self.run_waits(account, topic, what)
+
+            def browser_waits(what: str) -> None:
+                if what:
+                    seats.give(seat)
+                waits(what)
+
+            seat = pool.Claim(account.address, rank, topic, waits)
+            lease = pool.Claim(account.address, rank, topic, browser_waits)
+            # The browser is reached only through this account's own context (SPEC §3.4).
+            browser = self.browser.for_account(account.id, lease) if self.browser else None
+            approvals = _Pausing(self.approvals, seats, seat)
 
             async def send(message: str, image: Image | None = None) -> None:
                 await self.send(account, message, image)
 
         else:
-            browser, approvals, send = parent.ctx.browser, parent.ctx.approvals, parent.ctx.send
+            browser, approvals, send, seat = parent.ctx.browser, parent.ctx.approvals, parent.ctx.send, parent.seat
         if parent is not None:
             state = scopes.spawn(kind, parent.ctx.task, **given)
         else:
@@ -933,7 +916,7 @@ class Agent:
         ctx = ToolContext(account, approvals, self.config, state, browser, send)
         wakeup = kind == WAKEUP or (parent is not None and parent.wakeup)
         tools = self.tool_list(state.side, wakeup, kind == WAKEUP)
-        run = Run(account, ctx, prompt, tools, write, parent=parent, sub=sub, wakeup=wakeup)
+        run = Run(account, ctx, prompt, tools, write, parent=parent, sub=sub, wakeup=wakeup, seat=seat)
 
         async def items(given: list[str], instruction: str, side: str) -> ToolResult:
             """Each item a sub-task on `side`, one after another, then one result for all."""
@@ -997,19 +980,23 @@ class Agent:
         if not prompt.fits():
             raise context.TooLong(f"{prompt.tokens()} tokens over {prompt.ceiling}")
         msgs = prompt.messages()
+        tree.budget.take()
         try:
-            reply = await llm.chat(msgs, run.tools, who=run.account.address)
+            reply = await llm.chat(msgs, run.tools, seat=run.seat)
         except ContextOverflow as e:
+            tree.budget.give()
             prompt.refused(e.prompt_tokens, e.window)
             self.scale = prompt.scale
             raise context.TooLong(str(e)) from e
+        except BaseException:
+            tree.budget.give()
+            raise
         prompt.counted(reply.prompt_tokens, len(msgs))
         prompt.add(context.said(reply.message()))
         self.scale = prompt.scale
         kind = f"{run.kind} {'step' if run.called else 'first'}"
         run.called = True
         run.calls += 1
-        tree.budget.take()
         self.cache.add(kind, reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
         topic, spent = run.ctx.task.topic, self._spent(run.account)
         await run.record(model_record(llm.model, reply))
@@ -1250,7 +1237,8 @@ class Agent:
             "recovered": messages.CHECK_WORKS,
             "error": messages.check_failed(done.reason, goes_on),
         }.get(show, "")
-        self.session(account).posted = True
+        if run := self.session(account).runs.get(topic):
+            run.posted = True
         self.run_change(account, topic, posted=True)
         skip = not (done.ok and how)
         check.update(posted=True, skip=skip, shown=report if show == "report" else "", record_at=len(record))
@@ -1272,6 +1260,7 @@ class Agent:
         check: dict,
         record: list[str],
         why: str,
+        root: Run | None,
     ) -> scopes.ChildResult:
         """A scheduled run's end (SPEC §4.1). Its report is posted already; its own words show as a second message,
         unless it replied NONE. A wakeup that didn't finish was said by its check
@@ -1284,14 +1273,13 @@ class Agent:
         account.transcript({"kind": "answer", "text": said, "job": "wake", **({} if said else {"quiet": True}), **kept})
         if said:
             await self.send(account, answer)
-        session = self.session(account)
-        prompt, session.last_prompt = session.last_prompt, None
+        last = root.last if root else None
         told = said or check.get("shown", "")  # sha's own words about a check name no topic
-        if told and topic and prompt and not check.get("skip"):
-            parts = context.prompt_parts(prompt, session.last_start, self.tool_list(), session.last_tokens)
+        if told and topic and last and not check.get("skip"):
+            parts = context.prompt_parts(last.prompt, last.start, self.tool_list(), last.tokens)
             window = await self.llm.of(scopes.TOPIC).context_tokens(self.config.context_tokens)
-            topics.set_prompt(account, topic, parts, window, session.last_cache, self._history(account, topic))
-            await self._topic(account, topic, told, prompt, asked, waits=False)
+            topics.set_prompt(account, topic, parts, window, last.cache, self._history(account, topic))
+            await self._topic(account, topic, told, last.prompt, root.seat, asked, waits=False)
         return scopes.result(scopes.ERROR if why else scopes.OK, said, why, record)
 
     async def _item(self, parent: Run, sub: dict, item: str, instruction: str, side: str) -> scopes.ChildResult:

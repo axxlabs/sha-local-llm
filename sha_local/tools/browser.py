@@ -368,14 +368,14 @@ async def register(reg: Registry, pool: BrowserPool, wait: float = 60) -> int:
         if not offered(t.name):
             continue
         schema = owned(t.inputSchema)
-        reg.add(Tool(t.name, t.description or "", schema, make_handler(t.name, schema)), WEB)
+        reg.add(Tool(t.name, t.description or "", schema, make_handler(t.name, schema)), WEB, browser=True)
         count += 1
     if count:
         from . import whatsapp  # it uses this module's pieces
 
         for tool in HARNESS_TOOLS:
-            reg.add(tool, WEB)
+            reg.add(tool, WEB, browser=True)
         for side, tool in whatsapp.TOOLS.items():
-            reg.add(tool, side, whatsapp.SOURCE)
+            reg.add(tool, side, whatsapp.SOURCE, browser=True)
     log.info("browser: %d tools, one context per account", count)
     return count

@@ -56,6 +56,7 @@ class Pending:
     why: str = ""  # why this card is shown (the (i)); "" → the kind's own reason (KINDS)
     always: bool = False  # it offers "Always allow for this topic" (an action's card)
     always_for: str = ""  # what the tick covers, named on it: a site ("Always allow for this topic for x.com")
+    topic: int = 0
 
 
 class Out(Protocol):
@@ -161,14 +162,24 @@ def card(p: Pending) -> dict:
 class Approvals:
     def __init__(self, out: Out) -> None:
         self.out = out
-        self._pending: dict[str, Pending] = {}  # by account id
+        self._pending: dict[str, Pending] = {}
+        self._turns: dict[tuple[str, int], asyncio.Lock] = {}
 
-    def pending_for(self, address: str) -> Pending | None:
-        return self._pending.get(address)
+    def pending(self, address: str) -> list[Pending]:
+        return [p for p in self._pending.values() if p.account.address == address]
 
-    async def ask(
+    def pending_in(self, address: str, topic: int) -> Pending | None:
+        return next((p for p in self.pending(address) if p.topic == topic), None)
+
+    async def ask(self, account: Account, *args, **kw) -> Decision:
+        topic = topics.TOPIC.get() or 0
+        async with self._turns.setdefault((account.address, topic), asyncio.Lock()):
+            return await self._ask(account, topic, *args, **kw)
+
+    async def _ask(
         self,
         account: Account,
+        topic: int,
         kind: str,
         title: str,
         fields: list[Field],
@@ -180,11 +191,10 @@ class Approvals:
         p = Pending(
             secrets.token_hex(4), account, kind, title, fields, image, asyncio.get_running_loop().create_future()
         )
-        p.why, p.always = why, always
+        p.why, p.always, p.topic = why, always, topic
         p.always_for = always_for if p.always else ""
-        topic = topics.TOPIC.get() or 0
         cards.open_card(account, p.id, topic, kind, title)
-        self._pending[account.address] = p
+        self._pending[p.id] = p
         account.audit({"approval": p.id, "kind": kind, "title": title, "asked": [f.value for f in fields]})
         state = "stopped"
         try:
@@ -196,8 +206,7 @@ class Approvals:
             account.audit({"approval": p.id, "decision": "stopped"})
             raise
         finally:
-            if self._pending.get(account.address) is p:
-                del self._pending[account.address]
+            self._pending.pop(p.id, None)
             closed = cards.close(account, p.id, state)  # a tap closed it already: its state stands
             await asyncio.shield(self.out.state(account, p.id, closed["state"] if closed else state, topic))
         decision.card = p.id
@@ -224,8 +233,8 @@ class Approvals:
         """A tap on a card: approve or decline. Changed values come from an older app's edit: cards have two answers
         and carry no input, so the card is declined. A tap on a card that isn't open gets its state again, in its
         own topic (SPEC §5.3)."""
-        p = self._pending.get(account.address)
-        if p is None or approval_id != p.id:
+        p = self._pending.get(approval_id)
+        if p is None or p.account.address != account.address:
             await self._stale(account, approval_id)
             return
         shown = [f.value for f in p.fields]
@@ -259,7 +268,7 @@ class Approvals:
         stopped and its state published in its topic. Returns how many."""
         n = 0
         for c in cards.open_cards(account):
-            if (p := self._pending.get(account.address)) is not None and p.id == c["id"]:
+            if c["id"] in self._pending:
                 continue
             closed = cards.close(account, c["id"], "stopped")
             if closed is not None:

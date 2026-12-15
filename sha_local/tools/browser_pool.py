@@ -19,6 +19,7 @@ from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.shared.exceptions import McpError
 
+from ..pool import Claim, Pool
 from .scopes import Page
 
 log = logging.getLogger("sha.browser")
@@ -153,6 +154,7 @@ class BrowserPool:
         # What the harness last read of each person's open page (SPEC §3.3.21-25): kept with the
         # connection, so every run that drives the browser labels clicks and cards from the page that's open
         self._pages: dict[str, Page] = {}
+        self._leases: dict[str, Pool] = {}
 
     async def _post(self, path: str, account_id: str) -> dict:
         async with httpx.AsyncClient(timeout=60) as http:
@@ -201,8 +203,11 @@ class BrowserPool:
     def page(self, account_id: str) -> Page:
         return self._pages.setdefault(account_id, Page())
 
-    def for_account(self, account_id: str) -> AccountBrowser:
-        return AccountBrowser(self, account_id)
+    def lease(self, account_id: str) -> Pool:
+        return self._leases.setdefault(account_id, Pool("browser"))
+
+    def for_account(self, account_id: str, claim: Claim | None = None) -> AccountBrowser:
+        return AccountBrowser(self, account_id, claim)
 
     def is_open(self, account_id: str) -> bool:
         return account_id in self._sessions
@@ -231,9 +236,18 @@ class BrowserPool:
 class AccountBrowser:
     """An account's way into the browser, as tools see it (`ctx.browser`): opens its context on first use."""
 
-    def __init__(self, pool: BrowserPool, account_id: str) -> None:
+    def __init__(self, pool: BrowserPool, account_id: str, claim: Claim | None = None) -> None:
         self._pool = pool
         self._account_id = account_id
+        self._claim = claim
+
+    async def hold(self) -> None:
+        if self._claim is not None:
+            await self._pool.lease(self._account_id).take(self._claim)
+
+    def release(self) -> None:
+        if self._claim is not None:
+            self._pool.lease(self._account_id).give(self._claim)
 
     async def call(self, name: str, args: dict, timeout: float = 90) -> mt.CallToolResult:
         return await self._pool.session(self._account_id).call(name, args, timeout)

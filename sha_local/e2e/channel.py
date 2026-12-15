@@ -375,9 +375,8 @@ class Channel:
         await self.publish(account, item)
         self.screens.changed(account)
 
-    async def waiting(self, account: Account, waits: list[dict], queued: list[int]) -> None:
-        """The topics waiting behind another topic's run, each with the one it's behind (SPEC §4.1)."""
-        await self.to_devices(account, {"t": "waiting", "topics": waits, "queued": queued})
+    async def waiting(self, account: Account, queued: list[int]) -> None:
+        await self.to_devices(account, {"t": "waiting", "topics": [], "queued": queued})
 
     async def unsent(self, account: Account, seq: int, topic: int) -> None:
         await self.publish(account, {"t": "msg_state", "msg": seq, "state": "not_sent", "topic": topic})
@@ -612,10 +611,11 @@ class Channel:
         if self.agent is None:
             return
         topic = r.msg.get("topic")  # the topic Stop was pressed in
-        if not (isinstance(topic, int) and not isinstance(topic, bool) and topic > 0):
-            topic = self.agent.session(r.account).topic if self.agent.is_running(r.account) else 0
-        if topic:
+        if isinstance(topic, int) and not isinstance(topic, bool) and topic > 0:
             await self.agent.stop_topic(r.account, topic)
+            return
+        for n in list(self.agent.session(r.account).runs):
+            await self.agent.stop_topic(r.account, n)
 
     async def _sync(self, r: Request) -> None:
         after = r.msg.get("after")
@@ -634,7 +634,6 @@ class Channel:
         # Every topic's title and state, whatever the device keeps: a topic scheduled long ago still shows its strip
         # and its state icon (SPEC §4.1).
         known = [topics.for_app(e) for e in topics.all_topics(r.account)]
-        waits = self.agent.waits(r.account) if self.agent is not None else []
         await r.reply(
             {
                 "t": "sync",
@@ -642,7 +641,7 @@ class Channel:
                 "last": r.account.seq,
                 "start": start,
                 "topics": known,
-                "waiting": waits,
+                "waiting": [],
                 "queued": self.agent.waiting_seqs(r.account) if self.agent is not None else [],
                 # Each topic's latest model call: the context bar of a task running now (SPEC §7.4)
                 "context": self.live.of(r.account, {t["topic"] for t in known}),
@@ -917,8 +916,7 @@ class Channel:
             # A run in that topic stops first; then it goes, and every device drops it (a `topic` item "deleted").
             if self.agent is not None:
                 await self.agent.drop_waiting(r.account, n)
-                if self.agent.runs_in(r.account, n):
-                    await self.agent.stop(r.account, quiet=True)
+                await self.agent.stop(r.account, n, quiet=True)
             if actions.delete_topic(r.account, n, via="topic"):
                 self.live.forget(r.account, n)
                 await self.publish(r.account, {"t": "topic", "topic": n, "title": "", "state": "deleted", "last": 0})

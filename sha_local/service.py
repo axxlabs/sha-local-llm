@@ -185,24 +185,16 @@ class Service:
             await self.browser.stop()
 
     async def announce_restart(self) -> None:
-        """Tell the people whose task is cut short (one running, or waiting on a card) that the agent is stopping,
-        so it isn't a mystery (SPEC §3.3). Nobody else: an idle restart says nothing (seen: everyone told, with
-        nothing running)."""
-        running = self.agent.running
+        """Tell the topics whose run is cut short (running, or waiting on a card) that the agent is stopping, so it
+        isn't a mystery (SPEC §3.3). Nobody else: an idle restart says nothing (seen: everyone told, with nothing
+        running)."""
         for account in self.accounts.all():
-            live = self.agent.session(account)
-            if live.task is not None and live.wake:  # a scheduled run: in its topic, with its next time (§4.1.20)
+            for topic, run in list(self.agent.session(account).runs.items()):
+                said = self.agent.check_stopped(account, topic, True) if run.wake else messages.RESTARTING
                 try:
-                    await self.agent.say_in(account, live.topic, self.agent.check_stopped(account, live.topic, True))
+                    await self.agent.say_in(account, topic, said)
                 except Exception:
-                    log.warning("couldn't tell a topic its check stopped")
-                continue
-            if account.address not in running:
-                continue
-            try:
-                await self.agent.send(account, messages.RESTARTING)
-            except Exception:
-                log.warning("couldn't tell an account that sha is restarting")
+                    log.warning("couldn't tell a topic that sha is restarting")
 
     # ---- admin socket: one JSON request per connection, one JSON reply
 
@@ -232,10 +224,10 @@ class Service:
                 "devices": sum(len(a.devices) for a in self.accounts.all()),
                 "online": len(self.channel.online),
                 "tools": len(self.registry.names()),
-                "running": len(self.agent.running),
-                "checks": sum(1 for a in self.agent.sessions if self.agent.state(a).kind == "check"),
+                "running": len(self.agent.running(False)),
+                "checks": len(self.agent.running(True)),
                 # For `sha install --when-idle`: cards waiting for someone, and how long nothing has happened.
-                "cards": sum(1 for a in self.accounts.all() if self.agent.approvals.pending_for(a.address)),
+                "cards": sum(len(self.agent.approvals.pending(a.address)) for a in self.accounts.all()),
                 "idle": int(time.monotonic() - self.agent.last_activity),
                 "uptime": int(time.time() - self.started),
                 "cache": self.agent.cache.summary(),

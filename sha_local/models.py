@@ -406,8 +406,12 @@ class ModelChoice:
             key: saved[key] if saved.get(key) in values else DEFAULTS[key] for key, values in OPTIONS.items()
         }
         self.llm.preset = None
+        self.llm.seats.size = self.slots
         # Hot-staging: a saved local preset, tried by start() if the model server lists it.
         self._saved_local = chosen if RELEASE_NUMBER is None and chosen and chosen not in MODELS else None
+
+    def slots(self) -> int:
+        return int(self.options["slots"]) if self.llm.preset == preset_id(self.llm.model, self.options) else 1
 
     @property
     def models(self) -> dict[str, Model]:
@@ -527,7 +531,7 @@ class ModelChoice:
         previous, before = self.llm.model, self.llm.served
         preset = await self._preset(model, self.options)
         try:
-            async with self.llm.lock:  # no request swaps the model meanwhile
+            async with self.llm.seats.exclusive():
                 try:
                     failed = await self.load(preset)
                 except asyncio.CancelledError:
@@ -573,7 +577,7 @@ class ModelChoice:
                 if self.busy() or self._trial is not None:
                     await asyncio.sleep(IDLE_POLL)
                     continue
-                async with self.llm.lock:
+                async with self.llm.seats.exclusive():
                     if self.busy():
                         continue
                     want, before = {**self.options, **self.want}, self.llm.served
@@ -618,7 +622,7 @@ class ModelChoice:
                 if self.busy() or self._trial is not None:
                     await asyncio.sleep(IDLE_POLL)
                     continue
-                async with self.llm.lock:
+                async with self.llm.seats.exclusive():
                     if self.busy():
                         continue
                     mib = self.cache_want
@@ -762,7 +766,7 @@ class ModelChoice:
         if self.needed():
             await self.start()
             return
-        async with self.llm.lock:
+        async with self.llm.seats.exclusive():
             await self._clear(None)
 
     async def start(self) -> None:
@@ -774,7 +778,7 @@ class ModelChoice:
             self.llm.model = self._saved_local
         chosen = self.llm.model
         self.llm.preset = preset = await self._preset(chosen, self.options)
-        async with self.llm.lock:
+        async with self.llm.seats.exclusive():
             failed = await self.load(preset)
             if not failed:
                 return

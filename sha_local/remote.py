@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import re
 import time
@@ -14,6 +13,7 @@ import httpx
 
 from .llm import LLM, REPLY_TOKENS, ModelUnavailable, Reply, overflow, reply_of
 from .messages import remote_failed
+from .pool import Claim
 from .tools import scopes
 from .vault import Vault
 
@@ -105,7 +105,7 @@ class Remote:
         messages: list[dict],
         tools: list[dict] | None = None,
         max_tokens: int = REPLY_TOKENS,
-        who: str | None = None,
+        seat: Claim | None = None,
         tool_choice: str = "auto",
         thinking: bool = True,
     ) -> Reply:
@@ -264,15 +264,6 @@ class Backends:
                 and isinstance(m.get("tasks"), list)
                 and "tool_calling" in m["tasks"]
             }
-
-    def turn(self, who: str):
-        return self.local.turn(who) if self.uses_local else contextlib.nullcontext()
-
-    def paused(self, who: str):
-        return self.local.paused(who)
-
-    def queued(self, who: str) -> bool:
-        return self.local.queued(who)
 
     def listing(self) -> dict:
         providers = [

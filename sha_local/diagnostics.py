@@ -123,6 +123,9 @@ class Reader:
             out["gpu"] = gpu
         if local and self.model is not None and (model := await self.model()):
             out["model"] = model
+            if self.backends is not None:
+                seats = self.backends.local.seats
+                model["in_use"] = {"used": seats.in_use, "total": seats.size()}
         if self.backends is not None and (remote := self.backends.stats()):
             out["remote"] = remote
         if self.busy():
