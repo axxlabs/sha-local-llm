@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from pathlib import Path
 
 WHATSAPP_TITLE = '#main header [data-testid="conversation-info-header-chat-title"]'
 SHOWN_TEXT = (
@@ -27,26 +28,32 @@ SHOWN_TEXT = (
     "s += n.nodeType === 3 ? n.textContent + sep : n.tagName === 'IMG' ? n.getAttribute('alt') || '' "
     ": n.tagName === 'DIV' || n.tagName === 'BR' ? ' ' : ''; return s; }; "
 )
+LOCALES = (
+    "Array.from(new Set(Array.from(document.querySelectorAll('script[src*=\"/l/\"]'), "
+    "(s) => (s.src.match(/\\/l\\/([A-Za-z]+_[A-Za-z]+)-/) || [])[1]).filter(Boolean)))"
+)
 WHATSAPP = (
-    "async (page) => JSON.stringify({ chat: await page.evaluate((title) => { "
+    "async (page) => JSON.stringify(await page.evaluate((title) => { "
     + SHOWN_TEXT
-    + f"const t = document.querySelector(title); return t ? shown(t) : ''; }}, {json.dumps(WHATSAPP_TITLE)}) }})"
+    + "const t = document.querySelector(title); "
+    + f"return {{ chat: t ? shown(t) : '', locales: {LOCALES} }}; }}, {json.dumps(WHATSAPP_TITLE)}))"
 )
 UNSHOWN = r"[\x00-\x1f\x7f-\x9f\xad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]"
 NORM = (
     f"const unshown = new RegExp({json.dumps(UNSHOWN)}, 'g'); "
     "const norm = (t) => (t || '').replace(unshown, '').normalize('NFC').replace(/\\s+/g, ' ').trim().toLowerCase(); "
+    "const plain = (t) => (t || '').replace(unshown, '').replace(/\\s+/g, ' ').trim(); "
 )
 
 # Sites that are chats as a whole (their registrable domain), with the code that reads which chat is open.
 CHAT_SITES = {"whatsapp.com": WHATSAPP}
 MAX_NAME = 120
 
-# The message box's own label names its chat too (seen in real WhatsApp Web snapshots, 2026-11-27: "Type a message
-# to Haibo E", "Type a message to Meta AI"): a second reading from the page, to check the first.
-BOX_START = {"whatsapp.com": "Type a message to "}
-BOX_NAME = {site: re.compile(r"^\s*" + re.escape(start) + r"(.+?)\s*$", re.I) for site, start in BOX_START.items()}
-BOX_GROUP = {"whatsapp.com": "group "}
+# WhatsApp Web's own words for each of its languages, taken from its code by scripts/whatsapp-names.py
+LABELS = json.loads(Path(__file__).with_name("whatsapp_labels.json").read_text(encoding="utf-8"))
+UNKNOWN_LANGUAGE = (
+    "WhatsApp Web is in a language sha has no words for ({language}), so its chats can't be checked. Nothing was done."
+)
 
 
 def is_chat_site(site: str) -> bool:
@@ -83,9 +90,7 @@ def user_driven(kind: str, site: str, what: str = "") -> bool:
 
 def clean(name: object) -> str:
     """A chat's name as the page gave it, on one line, without control and direction marks, short."""
-    if not isinstance(name, str):
-        return ""
-    return " ".join(re.sub(UNSHOWN, "", name).split())[:MAX_NAME]
+    return plain(name)[:MAX_NAME]
 
 
 def norm(name: object) -> str:
@@ -93,24 +98,49 @@ def norm(name: object) -> str:
     return unicodedata.normalize("NFC", clean(name)).casefold()
 
 
-def named_by_box(site: str, labels: list[str]) -> str:
-    """The chat the message box's own label names, or ""."""
-    pattern = BOX_NAME.get(site)
-    for label in labels if pattern else []:
-        if m := pattern.match(label or ""):
-            return clean(m.group(1))
-    return ""
+def words(found: dict) -> dict | None:
+    """WhatsApp Web's words in the language its page loaded, or None for a language without words here."""
+    locales = found.get("locales") if isinstance(found, dict) else None
+    return LABELS.get(locales[0]) if isinstance(locales, list) and len(locales) == 1 else None
 
 
-def box_is(site: str, box: str, name: str) -> bool:
-    box, name = box.casefold(), name.casefold()
-    return box in (name, BOX_GROUP.get(site, "") + name)
+def language(found: dict) -> str:
+    locales = found.get("locales") if isinstance(found, dict) else None
+    return ", ".join(str(x) for x in locales) if isinstance(locales, list) and locales else "none found"
 
 
-def resolve(site: str, header: str, labels: list[str]) -> str:
+def plain(text: object) -> str:
+    return " ".join(re.sub(UNSHOWN, "", text).split()) if isinstance(text, str) else ""
+
+
+def template(text: str, field: str) -> str:
+    """A pattern for one of WhatsApp Web's sentences, the value of `field` its one group."""
+    before, after = plain(text).split("{" + field + "}")
+    return "^" + re.escape(before) + "(.+?)" + re.escape(after) + "$"
+
+
+def box_patterns(page_words: dict) -> list[str]:
+    return [template(page_words[k], "chatName") for k in ("group", "person")]
+
+
+def box_names(page_words: dict, label: str) -> list[str]:
+    """The names the message box's label gives the chat, as a group's and as a person's."""
+    found = (re.match(p, plain(label), re.I) for p in box_patterns(page_words))
+    return [clean(m.group(1)) for m in found if m]
+
+
+def box_is(names: list[str], name: str) -> bool:
+    return norm(name) in {norm(n) for n in names}
+
+
+def resolve(site: str, found: dict, box_labels: list[str]) -> str:
     """The chat a message goes to: the header's name (the site's reader), checked against the message box's label
-    when it names one; either alone if only one reads. "" when neither does, or they disagree: then nothing is typed."""
-    header, box = clean(header), named_by_box(site, labels)
-    if header and box and not box_is(site, box, header):
+    when it names one; either alone if only one reads. "" when neither does, they disagree, or the page's language
+    has no words here: then nothing is typed."""
+    found_words, header = words(found), named(found)
+    if found_words is None:
         return ""
-    return header or box
+    names = [n for label in box_labels for n in box_names(found_words, label)]
+    if header and names and not box_is(names, header):
+        return ""
+    return header or (names[0] if names else "")

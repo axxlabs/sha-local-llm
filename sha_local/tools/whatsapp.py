@@ -74,7 +74,8 @@ def _literal(value: str) -> str:
 LOAD = (
     "async (page) => { const until = Date.now() + 45000; "
     "while (Date.now() < until) { "
-    "if (await page.locator('#pane-side').count()) return JSON.stringify({ state: 'chats' }); "
+    "if (await page.locator('#pane-side').count()) "
+    f"return JSON.stringify({{ state: 'chats', locales: await page.evaluate(() => {chats.LOCALES}) }}); "
     "if (await page.locator('canvas[aria-label], [data-ref] canvas').count()) return JSON.stringify({ state: 'qr' }); "
     "await page.waitForTimeout(500); } "
     "return JSON.stringify({ state: 'loading' }); }"
@@ -91,7 +92,6 @@ _MOVE = (
 )
 
 
-BOX_RE = f"new RegExp({json.dumps(chats.BOX_NAME[SITE].pattern)}, 'i')"
 SEARCH_BOX = '#side input[type="text"]'
 RESULTS = '#pane-side [role="row"]:has([data-testid="cell-frame-container"])'
 RESULT_TITLE = '[data-testid="cell-frame-title"] span[title]'
@@ -127,13 +127,20 @@ def find_code(chat: str, rng: random.Random | None = None) -> str:
     )
 
 
-def opened_code(chat: str, wait_ms: int = OPEN_WAIT_MS) -> str:
+def _box_names(page_words: dict) -> str:
+    return (
+        f"const BOX = {json.dumps(chats.box_patterns(page_words))}; "
+        "const boxNames = (l) => BOX.map((p) => (plain(l).match(new RegExp(p, 'i')) || [])[1]).filter(Boolean); "
+    )
+
+
+def opened_code(chat: str, page_words: dict, wait_ms: int = OPEN_WAIT_MS) -> str:
     return (
         "async (page) => { "
         f"const want = JSON.parse({_literal(chat)}); "
         + chats.NORM
-        + f"const GROUP = {json.dumps(chats.BOX_GROUP[SITE])}; "
-        "const read = () => page.evaluate((title) => { "
+        + _box_names(page_words)
+        + "const read = () => page.evaluate((title) => { "
         + chats.SHOWN_TEXT
         + "const h = document.querySelector('#main header'); "
         "const t = document.querySelector(title); "
@@ -141,8 +148,7 @@ def opened_code(chat: str, wait_ms: int = OPEN_WAIT_MS) -> str:
         "const from = b ? ['aria-label', 'aria-placeholder', 'title'].find((a) => b.getAttribute(a)) || '' : ''; "
         "return { main: !!h, titled: !!t, header: t ? shown(t) : '', all: h ? shown(h) : '', input: !!b, from, "
         f"box: from ? b.getAttribute(from) : '' }}; }}, {json.dumps(chats.WHATSAPP_TITLE)}); "
-        f"const named = (n) => {{ const m = n.box.match({BOX_RE}); "
-        "return norm(n.header) === norm(want) || (m && [norm(want), GROUP + norm(want)].includes(norm(m[1]))); }; "
+        "const named = (n) => norm(n.header) === norm(want) || boxNames(n.box).some((x) => norm(x) === norm(want)); "
         f"const until = Date.now() + {int(wait_ms)}; let n = await read(); "
         f"while (!named(n) && Date.now() < until) {{ await page.waitForTimeout({OPEN_POLL_MS}); n = await read(); }} "
         "return JSON.stringify(n); }"
@@ -176,43 +182,52 @@ MARKED = {
 }
 TICKS = ["wds-ic-status-pending", "wds-ic-delivered", "wds-ic-read", "ic-schedule"]
 PIN = "ic-push-pin"
-YOU = "You"
 META_MARKS = {"ic-grade-filled": "starred", "ic-push-pin": "pinned", "ic-bookmark-filled": "kept"}
-_ITEMS = (
-    chats.SHOWN_TEXT + 'const OFF = \'[data-testid="quoted-message"], [data-testid="link-preview-container"]\'; '
-    "const META = '[data-testid=\"msg-meta\"]'; const TEXT = '[data-testid~=\"selectable-text\"]'; "
-    "const all = (r, s) => Array.from(r.querySelectorAll(s)).filter((e) => !e.closest(OFF)); "
-    "const one = (r, s) => all(r, s)[0] || null; "
-    "const icons = (e) => Array.from(e.querySelectorAll('svg title'), (t) => t.textContent); "
-    f"const MEDIA = {json.dumps(MEDIA)}; "
-    f"const MARKED = {json.dumps(MARKED)}; const TICKS = {json.dumps(TICKS)}; "
-    f"const META_MARKS = {json.dumps(META_MARKS)}; "
-    "const row = (r) => { const d = r.querySelector('[data-id]'); const id = d ? d.getAttribute('data-id') : ''; "
-    "const drawn = !!(r.innerText || '').trim() || !!r.querySelector('img'); "
-    "const key = id || 'div:' + (r.innerText || '').trim().slice(0, 40); const meta = one(r, META); "
-    "if (!meta) return { key, id, drawn, row: drawn ? 'line' : 'undrawn', text: drawn ? shown(r) : '' }; "
-    "const words = Array.from(meta.querySelectorAll('span'), (e) => (e.childElementCount ? '' : shown(e).trim()))"
-    ".filter(Boolean); "
-    'const tail = all(r, \'[data-icon="tail-out"], [data-icon="tail-in"]\')[0]; '
-    "const pre = one(r, '[data-pre-plain-text]'); const author = one(r, '[data-testid=\"author\"]'); "
-    "const label = all(r, '[aria-label]').map((e) => e.getAttribute('aria-label').trim()).find((l) "
-    "=> l.endsWith(':')); "
-    "const texts = all(r, TEXT).filter((e) => !e.parentElement.closest(TEXT)); "
-    "const media = MEDIA.find(([s]) => one(r, s)); const q = r.querySelector('[data-testid=\"quoted-message\"]'); "
-    'const qa = q && q.querySelector(\'[data-testid="author"], [role=""] > span\'); '
-    "const qt = q && q.querySelector(TEXT); "
-    "return { key, id, drawn, row: 'message', tail: tail ? tail.getAttribute('data-icon') : '', "
-    "tick: icons(meta).some((t) => TICKS.includes(t)), "
-    "pre: pre ? pre.getAttribute('data-pre-plain-text') : '', author: author ? shown(author) : '', label: label || '', "
-    "time: words.length ? words[words.length - 1] : '', marks: words.slice(0, -1)"
-    ".concat(icons(meta).map((t) => META_MARKS[t]).filter(Boolean)), text: "
-    "texts.map((e) => shown(e)).join(' '), "
-    "media: media ? media[1] : all(r, 'svg title').map((t) => MARKED[t.textContent]).find(Boolean) || '', "
-    "detail: media && media[2] ? shown(one(r, media[0]), META, ' ') : '', forwarded: !!one(r, "
-    "'[data-testid=\"forwarded-header\"]'), "
-    "cut: !!one(r, '[data-testid$=\"read-more-button\"]'), "
-    "quote: q ? { author: qa ? shown(qa) : '', text: qt ? shown(qt) : '' } : null }; }; "
-)
+
+
+def _items(page_words: dict) -> str:
+    return (
+        chats.SHOWN_TEXT
+        + chats.NORM
+        + f"const SENDER = new RegExp({json.dumps(chats.template(page_words['sender'], 'author'))}, 'i'); "
+        f"const OWN = plain({json.dumps(page_words['own_sender'])}); "
+        f"const YOU = norm({json.dumps(page_words['you'])}); "
+        'const OFF = \'[data-testid="quoted-message"], [data-testid="link-preview-container"]\'; '
+        "const META = '[data-testid=\"msg-meta\"]'; const TEXT = '[data-testid~=\"selectable-text\"]'; "
+        "const all = (r, s) => Array.from(r.querySelectorAll(s)).filter((e) => !e.closest(OFF)); "
+        "const one = (r, s) => all(r, s)[0] || null; "
+        "const icons = (e) => Array.from(e.querySelectorAll('svg title'), (t) => t.textContent); "
+        f"const MEDIA = {json.dumps(MEDIA)}; "
+        f"const MARKED = {json.dumps(MARKED)}; const TICKS = {json.dumps(TICKS)}; "
+        f"const META_MARKS = {json.dumps(META_MARKS)}; "
+        "const row = (r) => { const d = r.querySelector('[data-id]'); const id = d ? d.getAttribute('data-id') : ''; "
+        "const drawn = !!(r.innerText || '').trim() || !!r.querySelector('img'); "
+        "const key = id || 'div:' + (r.innerText || '').trim().slice(0, 40); const meta = one(r, META); "
+        "if (!meta) return { key, id, drawn, row: drawn ? 'line' : 'undrawn', text: drawn ? shown(r) : '' }; "
+        "const words = Array.from(meta.querySelectorAll('span'), (e) => (e.childElementCount ? '' : shown(e).trim()))"
+        ".filter(Boolean); "
+        'const tail = all(r, \'[data-icon="tail-out"], [data-icon="tail-in"]\')[0]; '
+        "const pre = one(r, '[data-pre-plain-text]'); const author = one(r, '[data-testid=\"author\"]'); "
+        "const label = all(r, '[aria-label]').map((e) => plain(e.getAttribute('aria-label')))"
+        ".map((l) => (l === OWN ? '' : (l.match(SENDER) || [])[1])).find(Boolean); "
+        "const texts = all(r, TEXT).filter((e) => !e.parentElement.closest(TEXT)); "
+        "const media = MEDIA.find(([s]) => one(r, s)); const q = r.querySelector('[data-testid=\"quoted-message\"]'); "
+        'const qa = q && q.querySelector(\'[data-testid="author"], [role=""] > span\'); '
+        "const qt = q && q.querySelector(TEXT); "
+        "return { key, id, drawn, row: 'message', tail: tail ? tail.getAttribute('data-icon') : '', "
+        "tick: icons(meta).some((t) => TICKS.includes(t)), "
+        "pre: pre ? pre.getAttribute('data-pre-plain-text') : '', author: author ? shown(author) : '', "
+        "label: label || '', "
+        "time: words.length ? words[words.length - 1] : '', marks: words.slice(0, -1)"
+        ".concat(icons(meta).map((t) => META_MARKS[t]).filter(Boolean)), text: "
+        "texts.map((e) => shown(e)).join(' '), "
+        "media: media ? media[1] : all(r, 'svg title').map((t) => MARKED[t.textContent]).find(Boolean) || '', "
+        "detail: media && media[2] ? shown(one(r, media[0]), META, ' ') : '', forwarded: !!one(r, "
+        "'[data-testid=\"forwarded-header\"]'), "
+        "cut: !!one(r, '[data-testid$=\"read-more-button\"]'), "
+        "quote: q ? { author: qa ? shown(qa) : '', text: qt ? shown(qt) : '', mine: !!qa && norm(shown(qa)) === YOU } "
+        ": null }; }; "
+    )
 
 
 _LIST = (
@@ -222,7 +237,7 @@ _LIST = (
 )
 
 
-def read_code(count: int, screens: int = READ_SCREENS) -> str:
+def read_code(count: int, page_words: dict, screens: int = READ_SCREENS) -> str:
     """The open chat's rows and day labels in page order, scrolling up a screen at a time for older ones until
     `count` messages + 1 are drawn. A row read once keeps what it showed when WhatsApp later stops drawing it."""
     return (
@@ -230,7 +245,7 @@ def read_code(count: int, screens: int = READ_SCREENS) -> str:
         "if (!(await page.locator('#main').count())) return JSON.stringify({ error: 'no chat open' }); "
         + _MOVE
         + "const grab = () => page.evaluate(() => { "
-        + _ITEMS
+        + _items(page_words)
         + _LIST
         + "const e = list(); if (!e) return []; const out = []; "
         "const w = document.createTreeWalker(e, NodeFilter.SHOW_ELEMENT, { acceptNode: (n) => "
@@ -260,7 +275,11 @@ def read_code(count: int, screens: int = READ_SCREENS) -> str:
     )
 
 
-CHAT_LIST = '#pane-side [role="grid"][aria-label="Chat list"][aria-rowcount]'
+def chat_list(page_words: dict) -> str:
+    label = json.dumps(page_words["chat_list"], ensure_ascii=False)
+    return f'#pane-side [role="grid"][aria-label={label}][aria-rowcount]'
+
+
 CHAT_ROW = '[role="row"]:has([data-chatlist-index])'
 ARCHIVED_UNREAD = '#pane-side [data-testid="chatlist-panel-archived-button"] [data-testid="icon-unread-count"]'
 LIST_SCREENS = 12
@@ -275,7 +294,7 @@ KINDS = {
 }
 
 
-def chats_code(count: int, rng: random.Random | None = None) -> str:
+def chats_code(count: int, page_words: dict, rng: random.Random | None = None) -> str:
     """The chat list's top `count` rows as data, by their place in the list, scrolling down for more; the list is
     left at its top. A search in the box is emptied first."""
     rng = rng or random.Random()
@@ -284,7 +303,7 @@ def chats_code(count: int, rng: random.Random | None = None) -> str:
         "if (!(await box.count())) return JSON.stringify({ error: 'no search box' }); "
         f"if (await box.inputValue()) {{ {{ const el = box; {human.move_to_element(rng)}}} "
         "await box.focus(); await box.fill(''); } "
-        f"const list = page.locator({json.dumps(CHAT_LIST)}); "
+        f"const list = page.locator({json.dumps(chat_list(page_words))}); "
         f"await list.waitFor({{ timeout: {SEARCH_WAIT_MS} }}).catch(() => {{}}); "
         "if (!(await list.count())) return JSON.stringify({ error: 'no chat list' }); "
         "const pane = () => page.evaluate(() => { const p = document.querySelector('#pane-side'); "
@@ -316,7 +335,7 @@ def chats_code(count: int, rng: random.Random | None = None) -> str:
         "? shown(line.lastElementChild) : '', "
         "icons: line ? Array.from(line.querySelectorAll('svg title'), (x) => x.textContent) : [] }; }); "
         "return { total: Number(g.getAttribute('aria-rowcount')), archived: a ? shown(a) : '', rows }; }, "
-        f"{json.dumps([CHAT_LIST, CHAT_ROW, ARCHIVED_UNREAD])}); "
+        f"{json.dumps([chat_list(page_words), CHAT_ROW, ARCHIVED_UNREAD])}); "
         "await top(); const seen = new Map(); let g = null; "
         "const take = async () => { g = await grab(); for (const r of g.rows) if (!seen.has(r.i)) seen.set(r.i, r); }; "
         "const read = () => { let n = 0; while (seen.has(n)) n++; return n; }; "
@@ -353,16 +372,15 @@ FOOTER = (
 )
 
 
-def send_code(chat: str, text: str) -> str:
+def send_code(chat: str, text: str, page_words: dict) -> str:
     """Paste the text into the open chat's message box and click Send (tools/chat_send.py); the box must be named
     for the chat when it has a name. Returns {clicked: true} or {error}."""
     check = (
         f"const chat = JSON.parse({_literal(chat)}); "
         "const label = (await box.getAttribute('aria-label')) || (await box.getAttribute('aria-placeholder')) || "
-        "(await box.getAttribute('title')) || ''; "
-        f"const m = label.match({BOX_RE}); "
-        f"if (m && ![norm(chat), {json.dumps(chats.BOX_GROUP[SITE])} + norm(chat)].includes(norm(m[1]))) "
-        "return JSON.stringify({ error: 'the message box is for ' + m[1] }); "
+        "(await box.getAttribute('title')) || ''; " + _box_names(page_words) + "const names = boxNames(label); "
+        "if (names.length && !names.some((x) => norm(x) === norm(chat))) "
+        "return JSON.stringify({ error: 'the message box is for ' + names[0] }); "
     )
     return chat_send.code(SITE, BOX, text, check)
 
@@ -371,29 +389,30 @@ async def _run(session, code: str):
     return code_result(await session.call("browser_run_code_unsafe", {"code": code}, timeout=TIMEOUT))
 
 
-async def opened(session, chat: str, wait_ms: int = OPEN_WAIT_MS) -> tuple[str, str, str]:
-    n = json.loads(await _run(session, opened_code(chat, wait_ms)))
+async def opened(session, chat: str, page_words: dict, wait_ms: int = OPEN_WAIT_MS) -> tuple[str, str, str]:
+    n = json.loads(await _run(session, opened_code(chat, page_words, wait_ms)))
     header = chats.clean(n.get("header"))
-    box = chats.named_by_box(SITE, [str(n.get("box") or "")])
+    names = chats.box_names(page_words, str(n.get("box") or ""))
+    box = names[0] if names else ""
     want = chats.norm(chat)
-    same = chats.box_is(SITE, chats.norm(box), chats.norm(header))
+    same = chats.box_is(names, header)
     facts = (
         f"header: in page {bool(n.get('main'))}, title element {bool(n.get('titled'))}, length {len(header)}; "
         f"box: in page {bool(n.get('input'))}, label from {n.get('from') or 'none'}, "
         f"label form matched {bool(box)}, length {len(box)}; header=box {same}, "
-        f"header=wanted {chats.norm(header) == want}, box=wanted {chats.box_is(SITE, chats.norm(box), want)}, "
+        f"header=wanted {chats.norm(header) == want}, box=wanted {chats.box_is(names, chat)}, "
         f"wanted in header text {want in chats.norm(str(n.get('all') or ''))}"
     )
     if not header and not box:
         return "unread", "", facts
     if header and box and not same:
         return "disagree", "", facts
-    named = chats.norm(header) == want if header else chats.box_is(SITE, chats.norm(box), want)
+    named = chats.norm(header) == want if header else chats.box_is(names, chat)
     return ("ok" if named else "other"), header or box, facts
 
 
-async def loaded(ctx: ToolContext, tool: str) -> object | ToolResult:
-    """WhatsApp Web open with its chat list: the session."""
+async def loaded(ctx: ToolContext, tool: str) -> tuple[object, dict] | ToolResult:
+    """WhatsApp Web open with its chat list: the session, and WhatsApp's words in the page's language."""
     session = ctx.browser  # this account's own context (SPEC §3.4)
     if session is None:
         return ToolResult("The browser isn't available right now.", error=True)
@@ -405,30 +424,35 @@ async def loaded(ctx: ToolContext, tool: str) -> object | ToolResult:
         guard.opened(ctx, HOME)
         if place(await page_url(session))[0] != SITE:
             return ToolResult(FAILED.format(what="the browser isn't on it"), error=True)
-    state = json.loads(await _run(session, LOAD)).get("state")
-    if state == "qr":
+    found = json.loads(await _run(session, LOAD))
+    if found.get("state") == "qr":
         if refused := await guard.hand_over(ctx, host_of(HOME)):
             return refused
-        state = json.loads(await _run(session, LOAD)).get("state")
-    if state == "qr":
+        found = json.loads(await _run(session, LOAD))
+    if found.get("state") == "qr":
         return ToolResult(NOT_LINKED, error=True)
-    if state != "chats":
+    if found.get("state") != "chats":
         return ToolResult(NOT_LOADED, error=True)
-    return session
+    page_words = chats.words(found)
+    if page_words is None:
+        return ToolResult(chats.UNKNOWN_LANGUAGE.format(language=chats.language(found)), error=True)
+    return session, page_words
 
 
-async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str] | ToolResult:
-    """WhatsApp Web open, the chat named found by search and clicked, its name checked: (session, the chat's name)."""
+async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str, dict] | ToolResult:
+    """WhatsApp Web open, the chat named found by search and clicked, its name checked: (session, the chat's name,
+    WhatsApp's words in the page's language)."""
     name = chats.clean(chat)
     if not name:
         return ToolResult("Give the chat's name as WhatsApp shows it.", error=True)
     try:
-        session = await loaded(ctx, tool)
-        if isinstance(session, ToolResult):
-            return session
-        outcome, now, _ = await opened(session, name, 0)
+        ready = await loaded(ctx, tool)
+        if isinstance(ready, ToolResult):
+            return ready
+        session, page_words = ready
+        outcome, now, _ = await opened(session, name, page_words, 0)
         if outcome == "ok":
-            return session, now
+            return session, now, page_words
         found = json.loads(await _run(session, find_code(name)))
         if found.get("error"):
             return ToolResult(FAILED.format(what=found["error"]), error=True)
@@ -438,7 +462,7 @@ async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str
                 return ToolResult(f"{found['hits']} chats are called “{name}”: ask the user which one.", error=True)
             seen = f"Search results: {titles}." if titles else "Search found no chats."
             return ToolResult(f"No chat called “{name}”. {seen}", error=True)
-        outcome, now, facts = await opened(session, name)
+        outcome, now, facts = await opened(session, name, page_words)
     except Exception as e:
         log.warning("whatsapp: %s", type(e).__name__)
         return ToolResult(FAILED.format(what="its page didn't answer"), error=True)
@@ -446,7 +470,7 @@ async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str
         log.warning("whatsapp open-check %s: %s", outcome, facts)
         seen = SEEN[outcome].format(shown=now)
         return ToolResult(NOT_CONFIRMED.format(title=chats.clean(found["title"]), seen=seen), error=True)
-    return session, now
+    return session, now, page_words
 
 
 META = re.compile(r"^\[(?P<when>[^\]]+)\]\s*(?P<who>.*?):\s*$")
@@ -454,6 +478,12 @@ META = re.compile(r"^\[(?P<when>[^\]]+)\]\s*(?P<who>.*?):\s*$")
 
 def _line(text) -> str:
     return " ".join(str(text or "").split())
+
+
+def _replied(quote: dict | None) -> tuple[str, str] | None:
+    if not quote:
+        return None
+    return ("The user" if quote.get("mine") else chats.clean(quote.get("author"))), _line(quote.get("text"))
 
 
 def read_rows(rows: list) -> list[dict]:
@@ -473,7 +503,7 @@ def read_rows(rows: list) -> list[dict]:
                 )
         else:
             meta = META.match(str(r.get("pre") or ""))
-            who = chats.clean(meta["who"] if meta else r.get("author") or str(r.get("label") or "").rstrip(":"))
+            who = chats.clean(meta["who"] if meta else r.get("author") or r.get("label"))
             if r.get("tail"):
                 run = {"mine": r["tail"] == "tail-out", "who": who}
             mine = bool(r.get("tick")) or bool(run and run["mine"])
@@ -489,7 +519,7 @@ def read_rows(rows: list) -> list[dict]:
                     "marks": ["forwarded"] * bool(r.get("forwarded"))
                     + [_line(m) for m in r.get("marks") or []]
                     + ["text cut by WhatsApp"] * bool(r.get("cut")),
-                    "replied": (_line(quote.get("author")), _line(quote.get("text"))) if quote else None,
+                    "replied": _replied(quote),
                 }
             )
     return out
@@ -503,7 +533,6 @@ def message_line(m: dict) -> str:
     body += "".join(f" ({mark})" for mark in m["marks"])
     if m["replied"]:
         author, quoted = m["replied"]
-        author = "The user" if author.casefold() == YOU.casefold() else chats.clean(author)
         body += f" (reply to {author}: “{quoted}”)" if author else f" (reply to “{quoted}”)"
     return f"[{m['when']}] {m['who'] or 'sender not shown'}: {body}"
 
@@ -519,9 +548,9 @@ async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
     opened = await open_chat(ctx, str(args.get("chat", "")), "whatsapp_read")
     if isinstance(opened, ToolResult):
         return opened
-    session, name = opened
+    session, name, page_words = opened
     try:
-        got = json.loads(await _run(session, read_code(count)))
+        got = json.loads(await _run(session, read_code(count, page_words)))
     except Exception as e:
         log.warning("whatsapp read: %s", type(e).__name__)
         return ToolResult(FAILED.format(what="the chat couldn't be read"), error=True)
@@ -569,7 +598,7 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
     opened = await open_chat(ctx, str(args.get("chat", "")), "whatsapp_send")
     if isinstance(opened, ToolResult):
         return opened
-    session, name = opened
+    session, name, page_words = opened
     try:
         footer = json.loads(await _run(session, FOOTER))
     except Exception as e:
@@ -595,9 +624,9 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
         again = await open_chat(ctx, name, "whatsapp_send")
         if isinstance(again, ToolResult):
             return again
-        session, name = again
+        session, name, page_words = again
     try:
-        sent = json.loads(await _run(session, send_code(name, signed)))
+        sent = json.loads(await _run(session, send_code(name, signed, page_words)))
     except Exception as e:
         log.warning("whatsapp send: %s", type(e).__name__)
         return ToolResult(FAILED.format(what="the message couldn't be typed") + " Check the chat first.", error=True)
@@ -616,10 +645,11 @@ async def whatsapp_chats(args: dict, ctx: ToolContext) -> ToolResult:
     if isinstance(count, ToolResult):
         return count
     try:
-        session = await loaded(ctx, "whatsapp_chats")
-        if isinstance(session, ToolResult):
-            return session
-        got = json.loads(await _run(session, chats_code(count)))
+        ready = await loaded(ctx, "whatsapp_chats")
+        if isinstance(ready, ToolResult):
+            return ready
+        session, page_words = ready
+        got = json.loads(await _run(session, chats_code(count, page_words)))
     except Exception as e:
         log.warning("whatsapp chats: %s", type(e).__name__)
         return ToolResult(FAILED.format(what="its chat list couldn't be read"), error=True)

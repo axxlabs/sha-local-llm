@@ -110,18 +110,19 @@ NO_CHAT = (
 )
 
 
-async def open_chat(session, site: str) -> str:
-    """The name of the chat open on a chat site, read by the site's own fixed code (policy/chats.py); "" if none or
-    unreadable."""
+async def open_chat(session, site: str) -> dict:
+    """What the site's own fixed code (policy/chats.py) reads of the chat open on a chat site: its name and the
+    page's language; {} if none or unreadable."""
     code = chats.reader(site)
     if not code:
-        return ""
+        return {}
     try:
         r = await session.call("browser_run_code_unsafe", {"code": code})
-        return chats.named(json.loads(code_result(r)))
+        found = json.loads(code_result(r))
+        return found if isinstance(found, dict) else {}
     except Exception:
         log.warning("couldn't read the open chat")
-        return ""
+        return {}
 
 
 def _label(ctx: ToolContext, ref: str) -> str:
@@ -186,7 +187,10 @@ def make_handler(name: str, schema: dict):
         if action.kind == "send" and action.what == "post":  # everyone: a destination of its own
             action = replace(action, chat=chats.PUBLIC)
         elif action.kind == "send":  # who it goes to, from the page (chats.py)
-            chat = chats.resolve(action.site, await open_chat(session, action.site), labels)
+            found = await open_chat(session, action.site)
+            chat = chats.resolve(action.site, found, labels)
+            if found and chats.words(found) is None:
+                return ToolResult(chats.UNKNOWN_LANGUAGE.format(language=chats.language(found)), error=True)
             if not chat and chats.is_chat_site(action.site):
                 return ToolResult(NO_CHAT.format(site=action.site), error=True)
             if chat:  # elsewhere, unread: the card names the site only, and nothing trusts it

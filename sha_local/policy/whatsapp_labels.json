@@ -1,0 +1,490 @@
+{
+ "af_ZA": {
+  "chat_list": "Kletslys",
+  "group": "Tik ’n boodskap aan groep {chatName}",
+  "own_sender": "Jy:",
+  "person": "Tik ’n boodskap aan {chatName}",
+  "sender": "{author}:",
+  "you": "Jy"
+ },
+ "ar_AR": {
+  "chat_list": "قائمة الدردشات",
+  "group": "اكتب رسالة إلى مجموعة {chatName}",
+  "own_sender": "أنت:",
+  "person": "اكتب رسالة إلى {chatName}",
+  "sender": "{author}:",
+  "you": "أنت"
+ },
+ "az_AZ": {
+  "chat_list": "Söhbət siyahısı",
+  "group": "{chatName} qrupuna mesaj yazın",
+  "own_sender": "Siz:",
+  "person": "{chatName} qrupuna mesaj yazın",
+  "sender": "{author}:",
+  "you": "Siz"
+ },
+ "bg_BG": {
+  "chat_list": "Списък с чатове",
+  "group": "Напишете съобщение в групата {chatName}",
+  "own_sender": "Вие:",
+  "person": "Напишете съобщение в {chatName}",
+  "sender": "{author}:",
+  "you": "Вие"
+ },
+ "bn_IN": {
+  "chat_list": "চ্যাটের তালিকা",
+  "group": "{chatName} গ্রুপ-কে মেসেজ টাইপ করুন",
+  "own_sender": "আপনি:",
+  "person": "{chatName}-কে মেসেজ টাইপ করুন",
+  "sender": "{author}:",
+  "you": "আপনি"
+ },
+ "ca_ES": {
+  "chat_list": "Llista de xats",
+  "group": "Escriu un missatge al grup {chatName}",
+  "own_sender": "Tu:",
+  "person": "Escriu un missatge a {chatName}",
+  "sender": "{author}:",
+  "you": "Tu"
+ },
+ "cs_CZ": {
+  "chat_list": "Seznam chatů",
+  "group": "Napište zprávu do skupinového chatu {chatName}",
+  "own_sender": "Vy:",
+  "person": "Napište zprávu do chatu {chatName}",
+  "sender": "{author}:",
+  "you": "Vy"
+ },
+ "da_DK": {
+  "chat_list": "Chatliste",
+  "group": "Indtast en besked til gruppen {chatName}",
+  "own_sender": "Dig:",
+  "person": "Indtast en besked til {chatName}",
+  "sender": "{author}:",
+  "you": "Dig"
+ },
+ "de_DE": {
+  "chat_list": "Chatliste",
+  "group": "Nachricht an die Gruppe {chatName} schreiben",
+  "own_sender": "Du:",
+  "person": "Nachricht an {chatName} schreiben",
+  "sender": "{author}:",
+  "you": "Du"
+ },
+ "el_GR": {
+  "chat_list": "Λίστα συνομιλιών",
+  "group": "Πληκτρολογήστε ένα μήνυμα στην ομάδα {chatName}",
+  "own_sender": "Εσείς:",
+  "person": "Πληκτρολογήστε ένα μήνυμα στη συνομιλία {chatName}",
+  "sender": "{author}:",
+  "you": "Εσείς"
+ },
+ "en_GB": {
+  "chat_list": "Chat list",
+  "group": "Type a message to group {chatName}",
+  "own_sender": "You:",
+  "person": "Type a message to {chatName}",
+  "sender": "{author}:",
+  "you": "You"
+ },
+ "en_US": {
+  "chat_list": "Chat list",
+  "group": "Type a message to group {chatName}",
+  "own_sender": "You:",
+  "person": "Type a message to {chatName}",
+  "sender": "{author}:",
+  "you": "You"
+ },
+ "es_LA": {
+  "chat_list": "Lista de chats",
+  "group": "Escribir un mensaje para el grupo {chatName}",
+  "own_sender": "Tú:",
+  "person": "Escribir un mensaje para {chatName}",
+  "sender": "{author}:",
+  "you": "Tú"
+ },
+ "et_EE": {
+  "chat_list": "Vestluste loend",
+  "group": "Sisesta sõnum grupile {chatName}",
+  "own_sender": "Sina:",
+  "person": "Sisesta sõnum vestlusele {chatName}",
+  "sender": "{author}:",
+  "you": "Sina"
+ },
+ "fa_IR": {
+  "chat_list": "فهرست گفتگو",
+  "group": "پیامی را در گروه {chatName} تایپ کنید",
+  "own_sender": "شما:",
+  "person": "پیامی را در {chatName} تایپ کنید",
+  "sender": "{author}:",
+  "you": "شما"
+ },
+ "fi_FI": {
+  "chat_list": "Keskustelulista",
+  "group": "Kirjoita viesti ryhmälle: {chatName}",
+  "own_sender": "Sinä:",
+  "person": "Kirjoita viesti seuraavalle: {chatName}",
+  "sender": "{author}:",
+  "you": "Sinä"
+ },
+ "fr_FR": {
+  "chat_list": "Liste des discussions",
+  "group": "Écrivez un message dans le groupe {chatName}",
+  "own_sender": "Vous :",
+  "person": "Écrivez un message à {chatName}",
+  "sender": "{author} :",
+  "you": "Vous"
+ },
+ "gu_IN": {
+  "chat_list": "ચેટ લિસ્ટ",
+  "group": "{chatName} ગ્રૂપમાં મેસેજ લખો",
+  "own_sender": "તમે:",
+  "person": "{chatName}માં મેસેજ લખો",
+  "sender": "{author}:",
+  "you": "તમે"
+ },
+ "he_IL": {
+  "chat_list": "רשימת צ'אטים",
+  "group": "כתיבת הודעה בקבוצה \"{chatName}\"",
+  "own_sender": "את/ה:",
+  "person": "כתיבת הודעה בצ'אט \"{chatName}\"",
+  "sender": "‏{author}:",
+  "you": "את/ה"
+ },
+ "hi_IN": {
+  "chat_list": "चैट लिस्ट",
+  "group": "{chatName} ग्रुप में मैसेज लिखें",
+  "own_sender": "आप:",
+  "person": "{chatName} के लिए कोई मैसेज लिखें",
+  "sender": "{author}:",
+  "you": "आप"
+ },
+ "hr_HR": {
+  "chat_list": "Popis razgovora",
+  "group": "Napišite poruku za grupu {chatName}",
+  "own_sender": "Vi:",
+  "person": "Napišite poruku za {chatName}",
+  "sender": "{author}:",
+  "you": "Vi"
+ },
+ "hu_HU": {
+  "chat_list": "Csevegések listája",
+  "group": "Üzenetet írhatsz a(z) {chatName} csoportnak",
+  "own_sender": "Te:",
+  "person": "Üzenetet írhatsz {chatName} számára",
+  "sender": "{author}:",
+  "you": "Te"
+ },
+ "id_ID": {
+  "chat_list": "Daftar chat",
+  "group": "Ketik pesan ke grup {chatName}",
+  "own_sender": "Anda:",
+  "person": "Ketik pesan ke {chatName}",
+  "sender": "{author}:",
+  "you": "Anda"
+ },
+ "it_IT": {
+  "chat_list": "Lista delle chat",
+  "group": "Digita un messaggio per il gruppo {chatName}",
+  "own_sender": "Tu:",
+  "person": "Digita un messaggio per {chatName}",
+  "sender": "{author}:",
+  "you": "Tu"
+ },
+ "ja_JP": {
+  "chat_list": "チャットリスト",
+  "group": "「{chatName}」のグループ向けにメッセージを入力",
+  "own_sender": "自分:",
+  "person": "{chatName}向けにメッセージを入力",
+  "sender": "{author}:",
+  "you": "自分"
+ },
+ "jv_ID": {
+  "chat_list": "Daftar chat",
+  "group": "Ketik pesan ke grup {chatName}",
+  "own_sender": "Anda:",
+  "person": "Ketik pesan ke {chatName}",
+  "sender": "{author}:",
+  "you": "Anda"
+ },
+ "kk_KZ": {
+  "chat_list": "Чаттар тізімі",
+  "group": "{chatName} тобына жіберілетін хатты теріңіз",
+  "own_sender": "Сіз:",
+  "person": "{chatName} чатына жіберілетін хатты теріңіз",
+  "sender": "{author}:",
+  "you": "Сіз"
+ },
+ "kn_IN": {
+  "chat_list": "ಚಾಟ್ ಲಿಸ್ಟ್",
+  "group": "{chatName} ಗ್ರೂಪ್‌ಗೆ ಮೆಸೇಜ್ ಟೈಪ್ ಮಾಡಿ",
+  "own_sender": "ನೀವು:",
+  "person": "{chatName} ಅವರಿಗೆ ಮೆಸೇಜ್ ಟೈಪ್ ಮಾಡಿ",
+  "sender": "{author}:",
+  "you": "ನೀವು"
+ },
+ "ko_KR": {
+  "chat_list": "대화 리스트",
+  "group": "그룹 {chatName}에 메시지를 입력하세요",
+  "own_sender": "회원님:",
+  "person": "{chatName}에 메시지를 입력하세요",
+  "sender": "{author}님:",
+  "you": "나"
+ },
+ "lt_LT": {
+  "chat_list": "Pokalbių sąrašas",
+  "group": "Įveskite žinutę grupei pokalbyje „{chatName}“",
+  "own_sender": "Jūs:",
+  "person": "Įveskite žinutę pokalbyje „{chatName}“",
+  "sender": "{author}:",
+  "you": "Jūs"
+ },
+ "lv_LV": {
+  "chat_list": "Sarakstes saraksts",
+  "group": "Rakstīt ziņojumu grupā {chatName}",
+  "own_sender": "Jūs:",
+  "person": "Rakstīt ziņojumu tērzēšanā {chatName}",
+  "sender": "{author}:",
+  "you": "Jūs"
+ },
+ "mk_MK": {
+  "chat_list": "Листа на разговори",
+  "group": "Напиши порака до групата {chatName}",
+  "own_sender": "Ти:",
+  "person": "Напиши порака до {chatName}",
+  "sender": "{author}:",
+  "you": "Ти"
+ },
+ "ml_IN": {
+  "chat_list": "ചാറ്റ് ലിസ്റ്റ്",
+  "group": "{chatName} ഗ്രൂപ്പിലേക്ക് ഒരു മെസേജ് ടൈപ്പ് ചെയ്യുക",
+  "own_sender": "നിങ്ങൾ:",
+  "person": "{chatName} ചാറ്റിലേക്ക് ഒരു മെസേജ് ടൈപ്പ് ചെയ്യുക",
+  "sender": "{author}:",
+  "you": "നിങ്ങൾ"
+ },
+ "mr_IN": {
+  "chat_list": "चॅट सूची",
+  "group": "{chatName} या ग्रुपमध्ये मेसेज टाइप करा",
+  "own_sender": "तुम्ही:",
+  "person": "{chatName} यांना मेसेज टाइप करा",
+  "sender": "{author}:",
+  "you": "तुम्ही"
+ },
+ "ms_MY": {
+  "chat_list": "Senarai sembang",
+  "group": "Taipkan mesej kepada kumpulan {chatName}",
+  "own_sender": "Anda:",
+  "person": "Taipkan mesej kepada {chatName}",
+  "sender": "{author}:",
+  "you": "Anda"
+ },
+ "nb_NO": {
+  "chat_list": "Samtaleliste",
+  "group": "Skriv en melding til gruppen {chatName}",
+  "own_sender": "Du:",
+  "person": "Skriv en melding til {chatName}",
+  "sender": "{author}:",
+  "you": "Deg"
+ },
+ "nl_NL": {
+  "chat_list": "Chatlijst",
+  "group": "Typ een chatbericht aan de groep {chatName}",
+  "own_sender": "Jij:",
+  "person": "Typ een chatbericht aan {chatName}",
+  "sender": "{author}:",
+  "you": "Jij"
+ },
+ "pa_IN": {
+  "chat_list": "ਚੈਟ ਸੂਚੀ",
+  "group": "{chatName} ਗਰੁੱਪ ਵਿੱਚ ਸੁਨੇਹਾ ਲਿਖੋ",
+  "own_sender": "ਤੁਸੀਂ:",
+  "person": "{chatName} ਨੂੰ ਸੁਨੇਹਾ ਲਿਖੋ",
+  "sender": "{author}:",
+  "you": "ਤੁਸੀਂ"
+ },
+ "pl_PL": {
+  "chat_list": "Lista czatów",
+  "group": "Wpisz wiadomość do grupy {chatName}",
+  "own_sender": "Ty:",
+  "person": "Wpisz wiadomość do czatu {chatName}",
+  "sender": "{author}:",
+  "you": "Ty"
+ },
+ "pt_BR": {
+  "chat_list": "Lista de conversas",
+  "group": "Digite uma mensagem para o grupo {chatName}",
+  "own_sender": "Você:",
+  "person": "Digite uma mensagem para {chatName}",
+  "sender": "{author}:",
+  "you": "Você"
+ },
+ "pt_PT": {
+  "chat_list": "Lista de conversas",
+  "group": "Escrever mensagem para o grupo {chatName}",
+  "own_sender": "Eu:",
+  "person": "Escrever mensagem para {chatName}",
+  "sender": "{author}:",
+  "you": "Eu"
+ },
+ "ro_RO": {
+  "chat_list": "Lista conversaţiilor",
+  "group": "Scrie un mesaj pentru grupul {chatName}",
+  "own_sender": "Tu:",
+  "person": "Scrie un mesaj pentru {chatName}",
+  "sender": "{author}:",
+  "you": "Tu"
+ },
+ "ru_RU": {
+  "chat_list": "Список чатов",
+  "group": "Введите сообщение для группы \"{chatName}\"",
+  "own_sender": "Вы:",
+  "person": "Введите сообщение в чат \"{chatName}\"",
+  "sender": "{author}:",
+  "you": "Вы"
+ },
+ "sk_SK": {
+  "chat_list": "Zoznam chatov",
+  "group": "Napíšte správu do skupiny {chatName}",
+  "own_sender": "Vy:",
+  "person": "Napíšte správu do chatu {chatName}",
+  "sender": "{author}:",
+  "you": "Vy"
+ },
+ "sl_SI": {
+  "chat_list": "Seznam klepetov",
+  "group": "Natipkajte sporočilo v skupinski klepet {chatName}",
+  "own_sender": "Vi:",
+  "person": "Natipkajte sporočilo v klepet {chatName}",
+  "sender": "{author}:",
+  "you": "Vi"
+ },
+ "sq_AL": {
+  "chat_list": "Lista e bisedës",
+  "group": "Shkruaj një mesazh për grupin {chatName}",
+  "own_sender": "Ti:",
+  "person": "Shkruaj një mesazh për {chatName}",
+  "sender": "{author}:",
+  "you": "Ti"
+ },
+ "sr_RS": {
+  "chat_list": "Листа ћаскања",
+  "group": "Откуцајте поруку у групи {chatName}",
+  "own_sender": "Ви:",
+  "person": "Откуцајте поруку у ћаскању {chatName}",
+  "sender": "{author}:",
+  "you": "Ви"
+ },
+ "sv_SE": {
+  "chat_list": "Chattlista",
+  "group": "Skriv ett meddelande till gruppen {chatName}",
+  "own_sender": "Du:",
+  "person": "Skriv ett meddelande till {chatName}",
+  "sender": "{author}:",
+  "you": "Du"
+ },
+ "sw_KE": {
+  "chat_list": "Orodha ya soga",
+  "group": "Andika ujumbe kwenye kikundi cha {chatName}",
+  "own_sender": "Wewe:",
+  "person": "Andika ujumbe kwa {chatName}",
+  "sender": "{author}:",
+  "you": "Wewe"
+ },
+ "ta_IN": {
+  "chat_list": "உரையாடல் பட்டியல்",
+  "group": "{chatName} குழுவுக்கு மெசேஜை டைப் செய்யும்",
+  "own_sender": "நீங்கள்:",
+  "person": "{chatName} என்பவருக்கு மெசேஜை டைப் செய்யும்",
+  "sender": "{author}:",
+  "you": "நீங்கள்"
+ },
+ "te_IN": {
+  "chat_list": "చాట్ లిస్ట్",
+  "group": "గ్రూప్ {chatName}కు మెసేజ్ టైప్ చేయండి",
+  "own_sender": "మీరు:",
+  "person": "{chatName}కు మెసేజ్ టైప్ చేయండి",
+  "sender": "{author}:",
+  "you": "మీరు"
+ },
+ "th_TH": {
+  "chat_list": "รายการแชท",
+  "group": "พิมพ์ข้อความถึงกลุ่ม {chatName}",
+  "own_sender": "คุณ:",
+  "person": "พิมพ์ข้อความถึง {chatName}",
+  "sender": "{author}:",
+  "you": "คุณ"
+ },
+ "tl_PH": {
+  "chat_list": "Listahan ng chat",
+  "group": "Mag-type ng message sa group na {chatName}",
+  "own_sender": "Ikaw:",
+  "person": "Mag-type ng message sa {chatName}",
+  "sender": "{author}:",
+  "you": "Ikaw"
+ },
+ "tr_TR": {
+  "chat_list": "Sohbet listesi",
+  "group": "{chatName} grup sohbetine bir mesaj yazın",
+  "own_sender": "Siz:",
+  "person": "{chatName} sohbetine bir mesaj yazın",
+  "sender": "{author}:",
+  "you": "Siz"
+ },
+ "uk_UA": {
+  "chat_list": "Список бесід",
+  "group": "Введіть повідомлення в групову бесіду {chatName}",
+  "own_sender": "Ви:",
+  "person": "Введіть повідомлення в бесіду {chatName}",
+  "sender": "{author}:",
+  "you": "Ви"
+ },
+ "ur_PK": {
+  "chat_list": "چیٹ کی فہرست",
+  "group": "گروپ ‏‏‏{chatName} کو ایک میسج ٹائپ کریں",
+  "own_sender": "آپ:",
+  "person": "‏‏‏{chatName} کو ایک میسج ٹائپ کریں",
+  "sender": "{author}:",
+  "you": "آپ"
+ },
+ "uz_UZ": {
+  "chat_list": "Chatlar roʻyxati",
+  "group": "{chatName} guruhiga xabar yozing",
+  "own_sender": "Siz:",
+  "person": "{chatName}ga xabar yozing",
+  "sender": "{author}:",
+  "you": "Siz"
+ },
+ "vi_VN": {
+  "chat_list": "Danh sách chat",
+  "group": "Nhập tin nhắn cho nhóm {chatName}",
+  "own_sender": "Bạn:",
+  "person": "Nhập tin nhắn cho {chatName}",
+  "sender": "{author}:",
+  "you": "Bạn"
+ },
+ "zh_CN": {
+  "chat_list": "聊天列表",
+  "group": "输入要向群组“{chatName}”发送的消息",
+  "own_sender": "你：",
+  "person": "输入要向“{chatName}”发送的消息",
+  "sender": "{author}：",
+  "you": "自己"
+ },
+ "zh_HK": {
+  "chat_list": "對話清單",
+  "group": "輸入要傳送去「{chatName}」群組嘅訊息",
+  "own_sender": "你：",
+  "person": "輸入要傳送去「{chatName}」嘅訊息",
+  "sender": "{author}：",
+  "you": "你"
+ },
+ "zh_TW": {
+  "chat_list": "對話清單",
+  "group": "輸入要傳送至「{chatName}」群組的訊息",
+  "own_sender": "你：",
+  "person": "輸入要傳送至「{chatName}」的訊息",
+  "sender": "{author}：",
+  "you": "你"
+ }
+}
