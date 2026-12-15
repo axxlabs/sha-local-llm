@@ -183,10 +183,9 @@ class CacheStats:
         }
 
 
-STEP_AIM = 5
 STEP_LINE = "Step {n} of {aim}."
 ITEM = (
-    f"[sha: one item of a list. Do only this. Aim to finish in {STEP_AIM} steps. Reply with its result, under "
+    "[sha: one item of a list. Do only this. Aim to finish in {steps} steps. Reply with its result, under "
     "{chars} characters.]\n{instruction}\n\nItem: {item}"
 )
 MISSION = "[sha: a mission. Do only this. Reply with its result, under {chars} characters.]\n{mission}"
@@ -605,7 +604,7 @@ class Agent:
         if not self.llm.uses_local:
             return
         tools = self.tool_list()
-        msgs = [*context.head(tools, scopes.TOPIC), {"role": "user", "content": "."}]
+        msgs = [*context.head(tools, scopes.TOPIC, self.config.agent_steps), {"role": "user", "content": "."}]
         try:
             await self.llm.local.chat(msgs, tools, max_tokens=1)
             log.info("model %s ready", self.llm.local.model)
@@ -834,7 +833,7 @@ class Agent:
         tools = self.tool_list()  # as `_spawn` gives it
         llm = self.llm.of(scopes.TOPIC)
         prompt = context.Prompt(
-            context.head(tools, scopes.TOPIC),
+            context.head(tools, scopes.TOPIC, self.config.agent_steps),
             context.log_of(account, topic),
             await llm.context_tokens(self.config.context_tokens),
             rules=account.rules,
@@ -844,7 +843,7 @@ class Agent:
         )
         given: dict = {"root": kind, "topic": topic, "record": kept if kept is not None else [], "photos": photos_sent}
         # One budget for everything under it, at every depth (SPEC §3.3.26-31): its own steps and one full for_each
-        given.update(budget=scopes.Budget(self.config.max_model_calls + each.MAX_ITEMS * (STEP_AIM + 1)))
+        given.update(budget=scopes.Budget(self.config.max_model_calls + each.MAX_ITEMS * (self.config.agent_steps + 1)))
         run = self._spawn(kind, account, prompt, record, **given)
         ctx = run.ctx
         if out is not None:
@@ -945,6 +944,7 @@ class Agent:
     def preview(self, account: Account) -> list[dict]:
         """The Prompt pane's tabs: one per side (`scopes.SIDES`), each its prompt (`context.preview`)
         with the tools of the side's first kind and the first message of each kind on it."""
+        steps = self.config.agent_steps
         topic = [
             ("A topic's first message", account.rules, "(the message)"),
             ("Or a wakeup's first message", account.wakeup_rules, "(the wakeup's brief)"),
@@ -954,14 +954,16 @@ class Agent:
             (
                 "Or an item's first message",
                 "",
-                scopes.brief(ITEM, chars=each.ITEM_CHARS, instruction="(the instruction)", item="(the item)"),
+                scopes.brief(
+                    ITEM, steps=steps, chars=each.ITEM_CHARS, instruction="(the instruction)", item="(the item)"
+                ),
             ),
         ]
         agents = []
         for side in scopes.SIDES:
             firsts = topic if side == scopes.TOPIC else agent
             tools = self.tool_list(side)
-            parts = context.preview(tools, side, firsts, self.config.timezone)
+            parts = context.preview(tools, side, steps, firsts, self.config.timezone)
             agents.append({"id": side, "name": scopes.NAMES[side], "parts": parts})
         return agents
 
@@ -1071,8 +1073,8 @@ class Agent:
         account, ctx, prompt = run.account, run.ctx, run.prompt
         step: list[dict] = []
         told = ""
-        if run.parent and run.kind != WAKEUP and run.calls < STEP_AIM:
-            told = STEP_LINE.format(n=run.calls + 1, aim=STEP_AIM)
+        if run.parent and run.kind != WAKEUP and run.calls < self.config.agent_steps:
+            told = STEP_LINE.format(n=run.calls + 1, aim=self.config.agent_steps)
         for call in reply.tool_calls:
             before = len(ctx.task.record)
             try:
@@ -1290,7 +1292,9 @@ class Agent:
         """One item of a list: a sub-task (`_child`) on `side` given the instruction and the item; with no
         instruction, the item is a whole mission, briefed as an agent's."""
         if instruction:
-            ask = scopes.brief(ITEM, chars=each.ITEM_CHARS, instruction=instruction, item=item)
+            ask = scopes.brief(
+                ITEM, steps=self.config.agent_steps, chars=each.ITEM_CHARS, instruction=instruction, item=item
+            )
         else:
             ask = scopes.brief(MISSION, chars=each.AGENT_CHARS, mission=item)
         mine = cards.ITEM.set(sub["n"])  # a card it raises says which item's it is (cards.py)
@@ -1303,7 +1307,7 @@ class Agent:
     async def _child(self, kind: str, side: str, parent: Run, sub: dict, ask: str, **given) -> scopes.ChildResult:
         """A sub-task, an item's, an agent's and a wakeup's alike: a run of its own whose prompt is the head with its
         own tools (cached when they're its parent's), then a log of its own that starts with `ask`; nothing of the
-        topic's log, nothing of any other sub-task. Its step limit: a request's for a wakeup; else `STEP_AIM`
+        topic's log, nothing of any other sub-task. Its step limit: a request's for a wakeup; else `agent_steps`
         steps. One that ends without its answer gets one closing call (`_close`) when the model can be asked, and
         gives back why, with what it wrote itself. Its tools run under the parent's rules and on the
         parent's page (`scopes.TABLE`: the same approvals, shown addresses, opened sites, "always allow", record
@@ -1312,7 +1316,7 @@ class Agent:
         its parent reads it (`told`)."""
         wakeup = kind == WAKEUP
         tools = self.tool_list(side, wakeup or parent.wakeup, wakeup)  # as `_spawn` gives it
-        head = context.head(tools, side)
+        head = context.head(tools, side, self.config.agent_steps)
         # A wakeup's brief opens with the person's Wakeups text; a sub-task's with neither text: its parent, which
         # wrote its brief, read Your Prompt (SPEC §3.5.19-38). Then its date line: when it started (SPEC §4.2.44).
         own = parent.account.wakeup_rules if kind == WAKEUP else ""
@@ -1339,7 +1343,7 @@ class Agent:
             return scopes.result(outcome, text, reason, task.record[before:], report)
 
         asked = False  # a wakeup ends with `report`, asked for once (SPEC §3.5.18)
-        steps = self.config.max_model_calls if wakeup else STEP_AIM
+        steps = self.config.max_model_calls if wakeup else self.config.agent_steps
         why = messages.STEP_LIMIT
         try:
             try:
