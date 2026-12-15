@@ -37,6 +37,7 @@ import http from "node:http";
 
 const PROFILES = "/profiles";
 const FIRST_PORT = 8931;
+const PORTS = 32;
 const ID = /^(?:[a-f0-9]{8,64}|probe)$/;
 const TARGET = /^[A-F0-9]{32}$/;
 const HOST = "sha-browser:8930"; // the only Host the agent sends
@@ -54,7 +55,7 @@ writeFileSync(CONFIG, JSON.stringify(config));
 
 // The browsers never open sha's own services: the search, the model, this supervisor, each other.
 const BLOCKED = ["http://sha-llm:8081", "http://sha-llm-upstream:8081", "http://sha-privatemode:8080", "http://sha-browser:8930"]
-  .concat(Array.from({ length: 32 }, (_, i) => `http://sha-browser:${FIRST_PORT + i}`))
+  .concat(Array.from({ length: PORTS }, (_, i) => `http://sha-browser:${FIRST_PORT + i}`))
   .join(";");
 
 function args(id, port) {
@@ -83,6 +84,7 @@ function listening(port) {
 async function start(id) {
   const known = browsers.get(id);
   if (known && known.child.exitCode === null) return known.ready;
+  if (!freePorts.length && nextPort >= FIRST_PORT + PORTS) throw new Error(`${PORTS} browsers run: no port for one more`);
   const port = freePorts.pop() ?? nextPort++;
   // A profile left locked by a browser that didn't exit cleanly (the container stopped): Chromium refuses it.
   if (id !== "probe") {
