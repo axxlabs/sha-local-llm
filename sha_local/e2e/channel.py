@@ -1234,7 +1234,6 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "history_clear": Channel._history_clear,
     "model_request": Channel._model,
     "model_set": Channel._model,
-    "model_context": Channel._model_option,
     "model_vision": Channel._model_option,
     "model_slots": Channel._model_option,
     "model_cache": Channel._model_cache,

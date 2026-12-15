@@ -78,7 +78,6 @@ class Service:
             config.models_dir,
             machine_facts(),
             config.models_device,
-            config.context_tokens,
         )
         self.channel = Channel(
             self.accounts,

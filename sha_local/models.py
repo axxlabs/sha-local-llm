@@ -163,11 +163,10 @@ def household_cache(data_dir: Path, most: int | None) -> int | None:
     return min(int(text), most) if most is not None and re.fullmatch(r"[0-9]{1,6}", text) else None
 
 
-CONTEXTS = {"64k": 65536, "128k": 131072}
+SLOT_TOKENS = 131072
 SLOTS = ("1", "2", "3", "4")
 VISION_RAM = "mmproj-offload = off"
 OPTIONS = {
-    "context": {c: "" if c == "64k" else f"-{c}" for c in CONTEXTS},
     "vision": {"card": "", "ram": "-vision-ram"},
     "slots": {s: "" if s == "1" else f"-{s}-slots" for s in SLOTS},
 }
@@ -177,7 +176,7 @@ DEFAULTS = {key: next(iter(values)) for key, values in OPTIONS.items()}
 def preset_settings(chosen: dict[str, str]) -> list[str]:
     slots = int(chosen["slots"])
     vision = [VISION_RAM] if chosen["vision"] == "ram" else []
-    return [f"c = {CONTEXTS[chosen['context']] * slots}", f"parallel = {slots}", *vision]
+    return [f"c = {SLOT_TOKENS * slots}", f"parallel = {slots}", *vision]
 
 
 def variants() -> list[dict[str, str]]:
@@ -273,7 +272,8 @@ HELD = ("loaded", "loading", "sleeping")  # states in which a preset's process h
 IDLE_POLL = 5
 MODEL_LOGS = Path("/model-logs")
 OFFLOADED = re.compile(r"offloaded (\d+)/(\d+) layers to GPU")
-EXPERTS_IN_RAM = ("filling dense-only layers", "tensor overrides to CPU")
+FIT_LINE = re.compile(r"common_params_fit_impl: +- (\S+) \(.*?\): +(\d+ layers.*)")
+LAZY = re.compile(r"tensor \S+ \(size = (\d+) MiB\) lazy read enabled")
 BUFFER = re.compile(r"(load_tensors|llama_kv_cache|llama_memory_recurrent): +(\S+) \w+ buffer size = +([\d.]+) MiB")
 ON_CARD = re.compile(r"[A-Za-z]+\d+")
 SLOT_CONTEXT = re.compile(r"n_slots = \d+, n_ctx_slot = (\d+)")
@@ -291,46 +291,18 @@ def _arg(args: list, name: str) -> str | None:
     return next((str(b) for a, b in itertools.pairwise(args) if a == name), None)
 
 
-def _file_mib(models_dir: Path | None, path: str | None) -> int | None:
-    """A model file's size in MiB, all its parts for a split one (`-00001-of-00002.gguf`); None when not here."""
-    if not path or models_dir is None:
-        return None
-    name = Path(path).name
-    split = re.fullmatch(r"(.+)-00001-of-(\d{5})\.gguf", name)
-    names = [f"{split[1]}-{i:05d}-of-{split[2]}.gguf" for i in range(1, int(split[2]) + 1)] if split else [name]
-    try:
-        return round(sum((models_dir / n).stat().st_size for n in names) / 1024**2)
-    except OSError:
-        return None
-
-
 def _state(listed: dict) -> str | None:
     status = listed.get("status")
     return status.get("value") if isinstance(status, dict) else None
 
 
-def load_info(listed: dict, models_dir: Path | None, device: str) -> dict:
-    """What the model server holds for one preset, for the tip of the computer's state (SPEC §7.4.129-135): from its
-    listing (`/models`: the state and the preset's arguments) and the sizes of its files. The split of the weights
-    between the card and RAM is `fit`'s, at load: `layers` adds it from the server's log. Sizes in MiB."""
+def load_info(listed: dict, device: str) -> dict:
     status = listed.get("status") if isinstance(listed.get("status"), dict) else {}
     args = status.get("args") if isinstance(status.get("args"), list) else []
-    model = _arg(args, "--model")
     out: dict = {"id": str(listed.get("id", ""))[:80], "state": str(status.get("value", ""))[:20], "device": device}
-    if model:
-        out["name"] = re.sub(r"-\d{5}-of-\d{5}$", "", Path(model).name.removesuffix(".gguf"))[:80]
-    ints = {"ctx": "--ctx-size", "slots": "--parallel", "cache_ram": "--cache-ram", "fit_target": "--fit-target"}
-    for key, name in ints.items():
-        value = _arg(args, name)
-        if value is not None and value.isdigit():
-            out[key] = int(value)
-    out["kv"] = [(_arg(args, k) or "f16")[:12] for k in ("--cache-type-k", "--cache-type-v")]  # llama.cpp's default
-    if (weights := _file_mib(models_dir, model)) is not None:
-        out["weights"] = weights
-    if (mmproj := _arg(args, "--mmproj")) is not None:
-        out["vision"] = _file_mib(models_dir, mmproj) or 0
-        if "--no-mmproj-offload" in args:
-            out["vision_ram"] = True
+    slots = _arg(args, "--parallel")
+    if slots is not None and slots.isdigit():
+        out["slots"] = int(slots)
     return out
 
 
@@ -339,13 +311,22 @@ def from_log(log: str, model: str) -> dict:
     if not loaded:
         return {}
     out: dict = {}
-    found = OFFLOADED.findall(load)
-    if found and not any(s in log for s in EXPERTS_IN_RAM):
-        out["layers"] = {"card": int(found[-1][0]), "total": int(found[-1][1])}
+    offloaded = list(OFFLOADED.finditer(load))
+    fit = list({device: " ".join(line.split()) for device, line in FIT_LINE.findall(log)}.values())
+    if offloaded:
+        out["layers"] = {"card": int(offloaded[-1][1]), "total": int(offloaded[-1][2])}
+        fit = fit or [offloaded[-1][0]]
+    if fit:
+        out["fit"] = fit
+    lazy = sum(int(mib) for mib in LAZY.findall(load))
+    if lazy:
+        out["ngram"] = lazy
     sizes: dict[str, dict[str, float]] = {}
     for stage, buffer, mib in BUFFER.findall(load):
         part = sizes.setdefault("weights_mem" if stage == "load_tensors" else "context_mem", {"card": 0, "ram": 0})
         part["card" if ON_CARD.fullmatch(buffer) else "ram"] += float(mib)
+    if "weights_mem" in sizes:
+        sizes["weights_mem"]["ram"] -= lazy
     out |= {key: {place: round(mib) for place, mib in part.items()} for key, part in sizes.items()}
     if slot := SLOT_CONTEXT.search(load):
         out["slot_ctx"] = int(slot[1])
@@ -365,7 +346,7 @@ def read_log(url: str, listed: dict) -> dict:
 
 
 def saved_choice(vault: Vault, data_dir: Path) -> dict:
-    """The household's saved choice (model.json): {"model", "context", "vision", "slots"}; {} when there is none."""
+    """The household's saved choice (model.json): {"model", "vision", "slots"}; {} when there is none."""
     path = data_dir / FILE
     saved = vault.read_json(path, None) if path.exists() else None
     return saved if isinstance(saved, dict) else {}
@@ -394,7 +375,6 @@ class ModelChoice:
         models_dir: Path | None = None,
         machine: tuple[int, int] | None = None,
         device: str = "gpu",
-        cap: int = CONTEXTS["128k"],
     ) -> None:
         self.vault = vault
         self.path = data_dir / FILE
@@ -403,7 +383,6 @@ class ModelChoice:
         self.models_dir = models_dir  # None: files aren't checked (no models folder here)
         self.machine = machine  # (VRAM MiB, RAM GiB), stamped in the unit by `sha install`; None: unknown
         self.device = device
-        self.cap = cap
         self.busy: Callable[[], bool] = lambda: False
         self.needed: Callable[[], bool] = lambda: True
         self.backends = None
@@ -505,9 +484,6 @@ class ModelChoice:
             if preset_id(self.current, {key: list(values)[1]}) not in listed:
                 continue
             out[key] = {"value": self.options[key]}
-            if key == "context":
-                tokens = await self.llm.context_tokens(self.cap)
-                out[key]["tokens"] = tokens if self.llm.served in listed else 0
             if key in self.want:
                 out[key]["want"] = self.want[key]
         if (live := self.live_cache()) is not None and (most := self.cache_max()) is not None:
@@ -707,7 +683,7 @@ class ModelChoice:
         found = found or household
         if not found:
             return None
-        out = load_info(found, self.models_dir, self.device)
+        out = load_info(found, self.device)
         if alone_at and _state(found) in ("loaded", "sleeping"):
             out |= read_log(alone_at, found)
         return out
