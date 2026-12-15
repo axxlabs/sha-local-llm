@@ -18,16 +18,7 @@ import re
 from ..policy import chats
 from . import human
 
-# Sites whose message boxes send this way: how to find the Send button. Fixed code. WhatsApp Web's button carries
-# a send icon (its label is in the person's language).
-SEND_BUTTON = {
-    "whatsapp.com": (
-        "page.locator('#main footer').locator('button:has([data-icon=\"send\"]), "
-        'button:has([data-icon="wds-ic-send-filled"]), [role="button"]:has([data-icon="send"]), '
-        '[role="button"]:has([data-icon="wds-ic-send-filled"]), button[aria-label="Send"], '
-        'button[aria-label="Enviar"]\').last()'
-    ),
-}
+SEND_BUTTON = {"whatsapp.com": "page.locator('#main footer [data-testid=\"compose-btn-send\"]').last()"}
 
 LINE_BREAKS = re.compile(r"\r\n|\r| | ")
 

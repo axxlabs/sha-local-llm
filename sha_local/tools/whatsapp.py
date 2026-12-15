@@ -91,6 +91,7 @@ _MOVE = (
 )
 
 
+BOX_RE = f"new RegExp({json.dumps(chats.BOX_NAME[SITE].pattern)}, 'i')"
 SEARCH_BOX = '#side input[type="text"]'
 RESULTS = '#pane-side [role="row"]:has([data-testid="cell-frame-container"])'
 RESULT_TITLE = '[data-testid="cell-frame-title"] span[title]'
@@ -140,7 +141,7 @@ def opened_code(chat: str, wait_ms: int = OPEN_WAIT_MS) -> str:
         "const from = b ? ['aria-label', 'aria-placeholder', 'title'].find((a) => b.getAttribute(a)) || '' : ''; "
         "return { main: !!h, titled: !!t, header: t ? shown(t) : '', all: h ? shown(h) : '', input: !!b, from, "
         f"box: from ? b.getAttribute(from) : '' }}; }}, {json.dumps(chats.WHATSAPP_TITLE)}); "
-        "const named = (n) => { const m = n.box.match(/^\\s*type a message to (.+?)\\s*$/i); "
+        f"const named = (n) => {{ const m = n.box.match({BOX_RE}); "
         "return norm(n.header) === norm(want) || (m && [norm(want), GROUP + norm(want)].includes(norm(m[1]))); }; "
         f"const until = Date.now() + {int(wait_ms)}; let n = await read(); "
         f"while (!named(n) && Date.now() < until) {{ await page.waitForTimeout({OPEN_POLL_MS}); n = await read(); }} "
@@ -150,16 +151,33 @@ def opened_code(chat: str, wait_ms: int = OPEN_WAIT_MS) -> str:
 
 MEDIA = [
     ['[data-testid="call-log-system-message"]', "call", True],
+    ['[data-testid="poll-bubble"], [data-testid="poll-snapshot-bubble"]', "poll", True],
+    ['[data-testid="location-msg"]', "location", True],
+    ['[data-testid="event-creation-msg"], [data-testid="sharable_event_invite_msg_bubble"]', "event", True],
+    ['[data-testid="upr_payment_bubble"]', "payment request", True],
+    ['[data-testid="invite-v4-open-invite"], [data-testid="groups-v4-invite-photo"]', "group invite", False],
+    ['[data-testid="status_mention_msg_bubble"]', "status mention", False],
+    ['[data-testid="music-message-bubble"]', "music", True],
+    ['[data-testid="view-sticker-pack"]', "sticker pack", False],
     ['[data-testid="sticker-container"]', "sticker", False],
     ['[data-testid="image-thumb-gif"]', "GIF", False],
     ['[data-testid="media-album"]', "album", False],
     ['[data-testid="image-thumb"]', "photo", False],
     ['[data-testid="video-content"]', "video", True],
-    ['[data-testid="ptt_audio_body"], [data-testid="ptt-message-waveform"]', "voice note", False],
+    ['[data-testid="ptt_audio_body"]', "voice note", True],
     ['[data-testid="document-thumb-details"]', "file", True],
     ['[data-testid="vcard-msg"]', "contact", True],
 ]
-MARKED = {"ic-block": "deleted", "wds-ic-view-once": "view once"}
+MARKED = {
+    "ic-block": "deleted",
+    "wds-ic-view-once": "view once",
+    "ic-schedule": "waiting for this message",
+    "wds-ic-unsupported-message": "not shown on WhatsApp Web",
+}
+TICKS = ["wds-ic-status-pending", "wds-ic-delivered", "wds-ic-read", "ic-schedule"]
+PIN = "ic-push-pin"
+YOU = "You"
+META_MARKS = {"ic-grade-filled": "starred", "ic-push-pin": "pinned", "ic-bookmark-filled": "kept"}
 _ITEMS = (
     chats.SHOWN_TEXT + 'const OFF = \'[data-testid="quoted-message"], [data-testid="link-preview-container"]\'; '
     "const META = '[data-testid=\"msg-meta\"]'; const TEXT = '[data-testid~=\"selectable-text\"]'; "
@@ -167,7 +185,8 @@ _ITEMS = (
     "const one = (r, s) => all(r, s)[0] || null; "
     "const icons = (e) => Array.from(e.querySelectorAll('svg title'), (t) => t.textContent); "
     f"const MEDIA = {json.dumps(MEDIA)}; "
-    f"const MARKED = {json.dumps(MARKED)}; "
+    f"const MARKED = {json.dumps(MARKED)}; const TICKS = {json.dumps(TICKS)}; "
+    f"const META_MARKS = {json.dumps(META_MARKS)}; "
     "const row = (r) => { const d = r.querySelector('[data-id]'); const id = d ? d.getAttribute('data-id') : ''; "
     "const drawn = !!(r.innerText || '').trim() || !!r.querySelector('img'); "
     "const key = id || 'div:' + (r.innerText || '').trim().slice(0, 40); const meta = one(r, META); "
@@ -183,9 +202,10 @@ _ITEMS = (
     'const qa = q && q.querySelector(\'[data-testid="author"], [role=""] > span\'); '
     "const qt = q && q.querySelector(TEXT); "
     "return { key, id, drawn, row: 'message', tail: tail ? tail.getAttribute('data-icon') : '', "
-    "tick: icons(meta).length > 0, "
+    "tick: icons(meta).some((t) => TICKS.includes(t)), "
     "pre: pre ? pre.getAttribute('data-pre-plain-text') : '', author: author ? shown(author) : '', label: label || '', "
-    "time: words.length ? words[words.length - 1] : '', marks: words.slice(0, -1), text: "
+    "time: words.length ? words[words.length - 1] : '', marks: words.slice(0, -1)"
+    ".concat(icons(meta).map((t) => META_MARKS[t]).filter(Boolean)), text: "
     "texts.map((e) => shown(e)).join(' '), "
     "media: media ? media[1] : all(r, 'svg title').map((t) => MARKED[t.textContent]).find(Boolean) || '', "
     "detail: media && media[2] ? shown(one(r, media[0]), META, ' ') : '', forwarded: !!one(r, "
@@ -276,18 +296,22 @@ def chats_code(count: int, rng: random.Random | None = None) -> str:
         "const top = async () => { while ((await pane()).top > 0 && (await wheel(false))); }; "
         "const grab = () => page.evaluate(([list, row, archived]) => { "
         + chats.SHOWN_TEXT
-        + "const g = document.querySelector(list); const a = document.querySelector(archived); "
+        + "const icons = (e) => Array.from(e.querySelectorAll('svg title'), (t) => t.textContent); "
+        f"const TICKS = {json.dumps(TICKS)}; "
+        "const g = document.querySelector(list); const a = document.querySelector(archived); "
         "const rows = Array.from(g.querySelectorAll(row), (r) => { const q = (s) => r.querySelector(s); "
         "const i = q('[data-chatlist-index]'); const n = q('[data-testid=\"cell-frame-title\"] span[title]'); "
         "const t = q('[data-testid=\"chat-list-timestamp\"]'); const u = q('[data-testid=\"icon-unread-count\"]'); "
         'const line = q(\'[data-testid="cell-frame-secondary"] [data-testid="last-msg-status"]\'); '
         'const system = q(\'[data-testid="cell-frame-secondary"] [data-testid^="subtype-"]\'); '
         "return { i: Number(i.getAttribute('data-chatlist-index')), name: n ? n.getAttribute('title') : '', "
-        "time: t ? shown(t) : '', unread: u ? shown(u) : '', pinned: !!q('[aria-label=\"Pinned chat\"]'), "
+        "time: t ? shown(t) : '', unread: u ? shown(u) : '', "
+        "pinned: Array.from(r.querySelectorAll('svg title')).some((x) => "
+        f"x.textContent === {json.dumps(PIN)} && "
+        "!x.closest('[data-testid=\"last-msg-status\"]')), "
         "muted: !!q('[data-testid=\"mute-notifications-refreshed\"]'), yourself: !!q('[data-testid=\"you-label\"]'), "
         "system: !line && !!system, "
-        "mine: !!line && Array.from(line.querySelectorAll('svg title')).some((x) => "
-        "!x.closest('[data-testid=\"chat-msg-symbol\"]')), "
+        "mine: !!line && icons(line).some((t) => TICKS.includes(t)), "
         "line: line ? shown(line) : system ? shown(system) : '', last: line && line.lastElementChild "
         "? shown(line.lastElementChild) : '', "
         "icons: line ? Array.from(line.querySelectorAll('svg title'), (x) => x.textContent) : [] }; }); "
@@ -320,6 +344,13 @@ def chat_line(row: dict) -> str:
 
 
 BOX = "page.locator('#main footer div[contenteditable=\"true\"]').last()"
+FOOTER = (
+    "async (page) => JSON.stringify(await page.evaluate(() => { "
+    + chats.SHOWN_TEXT
+    + "const f = document.querySelector('#main footer'); "
+    "return { box: !!(f && f.querySelector('div[contenteditable=\"true\"]')), "
+    "shown: f ? shown(f, null, ' ') : '' }; }))"
+)
 
 
 def send_code(chat: str, text: str) -> str:
@@ -329,7 +360,7 @@ def send_code(chat: str, text: str) -> str:
         f"const chat = JSON.parse({_literal(chat)}); "
         "const label = (await box.getAttribute('aria-label')) || (await box.getAttribute('aria-placeholder')) || "
         "(await box.getAttribute('title')) || ''; "
-        "const m = label.match(/^\\s*type a message to (.+?)\\s*$/i); "
+        f"const m = label.match({BOX_RE}); "
         f"if (m && ![norm(chat), {json.dumps(chats.BOX_GROUP[SITE])} + norm(chat)].includes(norm(m[1]))) "
         "return JSON.stringify({ error: 'the message box is for ' + m[1] }); "
     )
@@ -472,7 +503,7 @@ def message_line(m: dict) -> str:
     body += "".join(f" ({mark})" for mark in m["marks"])
     if m["replied"]:
         author, quoted = m["replied"]
-        author = "The user" if author.casefold() == "you" else chats.clean(author)
+        author = "The user" if author.casefold() == YOU.casefold() else chats.clean(author)
         body += f" (reply to {author}: “{quoted}”)" if author else f" (reply to “{quoted}”)"
     return f"[{m['when']}] {m['who'] or 'sender not shown'}: {body}"
 
@@ -539,6 +570,14 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
     if isinstance(opened, ToolResult):
         return opened
     session, name = opened
+    try:
+        footer = json.loads(await _run(session, FOOTER))
+    except Exception as e:
+        log.warning("whatsapp footer: %s", type(e).__name__)
+        return ToolResult(FAILED.format(what="its page didn't answer"), error=True)
+    if not footer.get("box"):
+        shown = _line(footer.get("shown")) or "no message box"
+        return ToolResult(f"Can't write in “{name}”: WhatsApp shows “{shown}”. Nothing was sent.", error=True)
     action = Action("send", SITE, chat=name)  # the chat the page named, never the model's words (SPEC §5.2)
     verdict = guard.check(ctx, action, "whatsapp_send")
     if verdict.outcome == "block":
