@@ -22,7 +22,7 @@ from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.shared.exceptions import McpError
 
-from ..models import SLOTS
+from ..models import MAX_SLOTS
 from ..pool import EXTRA, Claim, Pool
 from .browser_page import code_result
 from .scopes import Page
@@ -41,7 +41,7 @@ ONLY_TAB = (
     "return await (" + TAB_ID + ")(page); }"
 )
 LISTED = re.compile(r"^- (\d+): .*\((about:blank#sha-[0-9a-f]+)\)$", re.M)
-WHATSAPP_TAB = len(SLOTS)
+WHATSAPP_TAB = MAX_SLOTS
 LIST_TRIES = 15
 
 

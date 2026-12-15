@@ -164,7 +164,8 @@ def household_cache(data_dir: Path, most: int | None) -> int | None:
 
 
 SLOT_TOKENS = 131072
-SLOTS = ("1", "2", "3", "4")
+MAX_SLOTS = 10
+SLOTS = tuple(str(n) for n in range(1, MAX_SLOTS + 1))
 VISION_RAM = "mmproj-offload = off"
 OPTIONS = {
     "vision": {"card": "", "ram": "-vision-ram"},
@@ -491,6 +492,8 @@ class ModelChoice:
             out[key] = {"value": self.options[key]}
             if key in self.want:
                 out[key]["want"] = self.want[key]
+        if "slots" in out:
+            out["slots"]["max"] = MAX_SLOTS
         if (live := self.live_cache()) is not None and (most := self.cache_max()) is not None:
             out["cache"] = {"value": live, "max": most}
             if self.cache_want is not None:
