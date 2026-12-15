@@ -30,6 +30,7 @@ MAX_NAME = 120
 # The message box's own label names its chat too (seen in real WhatsApp Web snapshots, 2026-11-27: "Type a message
 # to Haibo E", "Type a message to Meta AI"): a second reading from the page, to check the first.
 BOX_NAME = {"whatsapp.com": re.compile(r"^\s*type a message to (.+?)\s*$", re.I)}
+BOX_GROUP = {"whatsapp.com": "group "}
 
 
 def is_chat_site(site: str) -> bool:
@@ -80,10 +81,15 @@ def named_by_box(site: str, labels: list[str]) -> str:
     return ""
 
 
+def box_is(site: str, box: str, name: str) -> bool:
+    box, name = box.casefold(), name.casefold()
+    return box in (name, BOX_GROUP.get(site, "") + name)
+
+
 def resolve(site: str, header: str, labels: list[str]) -> str:
     """The chat a message goes to: the header's name (the site's reader), checked against the message box's label
     when it names one; either alone if only one reads. "" when neither does, or they disagree: then nothing is typed."""
     header, box = clean(header), named_by_box(site, labels)
-    if header and box and header.casefold() != box.casefold():
+    if header and box and not box_is(site, box, header):
         return ""
     return header or box

@@ -124,6 +124,7 @@ def opened_code(chat: str, wait_ms: int = OPEN_WAIT_MS) -> str:
         "async (page) => { "
         f"const want = JSON.parse({_literal(chat)}); "
         "const norm = (t) => (t || '').normalize('NFC').replace(/\\s+/g, ' ').trim().toLowerCase(); "
+        f"const GROUP = {json.dumps(chats.BOX_GROUP[SITE])}; "
         "const read = () => page.evaluate((title) => { const h = document.querySelector('#main header'); "
         "const t = document.querySelector(title); "
         "const b = document.querySelector('#main footer div[contenteditable=\"true\"]'); "
@@ -131,7 +132,7 @@ def opened_code(chat: str, wait_ms: int = OPEN_WAIT_MS) -> str:
         "return { main: !!h, titled: !!t, header: t ? t.innerText : '', all: h ? h.innerText : '', input: !!b, from, "
         f"box: from ? b.getAttribute(from) : '' }}; }}, {json.dumps(chats.WHATSAPP_TITLE)}); "
         "const named = (n) => { const m = n.box.match(/^\\s*type a message to (.+?)\\s*$/i); "
-        "return norm(n.header) === norm(want) || (m && norm(m[1]) === norm(want)); }; "
+        "return norm(n.header) === norm(want) || (m && [norm(want), GROUP + norm(want)].includes(norm(m[1]))); }; "
         f"const until = Date.now() + {int(wait_ms)}; let n = await read(); "
         f"while (!named(n) && Date.now() < until) {{ await page.waitForTimeout({OPEN_POLL_MS}); n = await read(); }} "
         "return JSON.stringify(n); }"
@@ -216,7 +217,8 @@ def send_code(chat: str, text: str) -> str:
         "const label = (await box.getAttribute('aria-label')) || (await box.getAttribute('aria-placeholder')) || "
         "(await box.getAttribute('title')) || ''; "
         "const m = label.match(/^\\s*type a message to (.+?)\\s*$/i); "
-        "if (m && norm(m[1]) !== norm(chat)) return JSON.stringify({ error: 'the message box is for ' + m[1] }); "
+        f"if (m && ![norm(chat), {json.dumps(chats.BOX_GROUP[SITE])} + norm(chat)].includes(norm(m[1]))) "
+        "return JSON.stringify({ error: 'the message box is for ' + m[1] }); "
     )
     return chat_send.code(SITE, BOX, text, check)
 
@@ -230,19 +232,20 @@ async def opened(session, chat: str, wait_ms: int = OPEN_WAIT_MS) -> tuple[str, 
     header = chats.clean(n.get("header"))
     box = chats.named_by_box(SITE, [str(n.get("box") or "")])
     want = _norm(chat)
+    same = chats.box_is(SITE, _norm(box), _norm(header))
     facts = (
         f"header: in page {bool(n.get('main'))}, title element {bool(n.get('titled'))}, length {len(header)}; "
         f"box: in page {bool(n.get('input'))}, label from {n.get('from') or 'none'}, "
-        f"label form matched {bool(box)}, length {len(box)}; header=box {_norm(header) == _norm(box)}, "
-        f"header=wanted {_norm(header) == want}, box=wanted {_norm(box) == want}, "
+        f"label form matched {bool(box)}, length {len(box)}; header=box {same}, "
+        f"header=wanted {_norm(header) == want}, box=wanted {chats.box_is(SITE, _norm(box), want)}, "
         f"wanted in header text {want in _norm(str(n.get('all') or ''))}"
     )
     if not header and not box:
         return "unread", "", facts
-    if header and box and _norm(header) != _norm(box):
+    if header and box and not same:
         return "disagree", "", facts
-    shown = header or box
-    return ("ok" if _norm(shown) == want else "other"), shown, facts
+    named = _norm(header) == want if header else chats.box_is(SITE, _norm(box), want)
+    return ("ok" if named else "other"), header or box, facts
 
 
 async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str] | ToolResult:
