@@ -6,7 +6,7 @@ The model names a chat; this code opens WhatsApp Web if it isn't open, types the
 box, clicks the one chat or contact result titled exactly that name, empties the box, and waits for the chat's
 header title and message box to name it. Reading gives the latest messages; sending is a card like any message typed
 on a site, then the text pasted in one piece and the Send button clicked (tools/chat_send.py); nothing looks for the
-message after.
+message after. Listing reads the chat list's rows and opens no chat.
 
 The code runs through `browser_run_code_unsafe`, a tool the model can't call. Only validated values go into it:
 the chat's name and the text as JSON string literals, numbers made here. Its results echo the code, so they're
@@ -27,7 +27,18 @@ from ..policy.gate import Action, explain
 from ..policy.urls import host_of
 from . import chat_send, guard, human
 from .browser_page import code_result, page_url, place
-from .registry import PRIVATE_READ, PRIVATE_WRITE, Outside, Tool, ToolContext, ToolResult, bounded, params, string
+from .registry import (
+    PRIVATE_READ,
+    PRIVATE_WRITE,
+    Outside,
+    Tool,
+    ToolContext,
+    ToolResult,
+    bounded,
+    integer,
+    params,
+    string,
+)
 
 log = logging.getLogger("sha.whatsapp")
 
@@ -57,10 +68,6 @@ SEEN = {
 def _literal(value: str) -> str:
     """A value for the harness code: a JSON string inside a JSON string, parsed there, never code."""
     return json.dumps(json.dumps(value))
-
-
-def _norm(name: str) -> str:
-    return " ".join(chats.clean(name).split()).casefold()
 
 
 # The page's state: the chat list, a QR code (not linked), or still loading. Fixed code.
@@ -94,8 +101,8 @@ def find_code(chat: str, rng: random.Random | None = None) -> str:
     return (
         "async (page) => { "
         f"const want = JSON.parse({_literal(chat)}); "
-        "const norm = (t) => (t || '').normalize('NFC').replace(/\\s+/g, ' ').trim().toLowerCase(); "
-        f"const box = page.locator({json.dumps(SEARCH_BOX)}); "
+        + chats.NORM
+        + f"const box = page.locator({json.dumps(SEARCH_BOX)}); "
         "if (!(await box.count())) return JSON.stringify({ error: 'no search box' }); "
         "const look = () => page.evaluate(([res, sel]) => JSON.stringify(["
         "document.querySelectorAll('#pane-side h2').length, Array.from(document.querySelectorAll(res), (r) => { "
@@ -123,13 +130,15 @@ def opened_code(chat: str, wait_ms: int = OPEN_WAIT_MS) -> str:
     return (
         "async (page) => { "
         f"const want = JSON.parse({_literal(chat)}); "
-        "const norm = (t) => (t || '').normalize('NFC').replace(/\\s+/g, ' ').trim().toLowerCase(); "
-        f"const GROUP = {json.dumps(chats.BOX_GROUP[SITE])}; "
-        "const read = () => page.evaluate((title) => { const h = document.querySelector('#main header'); "
+        + chats.NORM
+        + f"const GROUP = {json.dumps(chats.BOX_GROUP[SITE])}; "
+        "const read = () => page.evaluate((title) => { "
+        + chats.SHOWN_TEXT
+        + "const h = document.querySelector('#main header'); "
         "const t = document.querySelector(title); "
         "const b = document.querySelector('#main footer div[contenteditable=\"true\"]'); "
         "const from = b ? ['aria-label', 'aria-placeholder', 'title'].find((a) => b.getAttribute(a)) || '' : ''; "
-        "return { main: !!h, titled: !!t, header: t ? t.innerText : '', all: h ? h.innerText : '', input: !!b, from, "
+        "return { main: !!h, titled: !!t, header: t ? shown(t) : '', all: h ? shown(h) : '', input: !!b, from, "
         f"box: from ? b.getAttribute(from) : '' }}; }}, {json.dumps(chats.WHATSAPP_TITLE)}); "
         "const named = (n) => { const m = n.box.match(/^\\s*type a message to (.+?)\\s*$/i); "
         "return norm(n.header) === norm(want) || (m && [norm(want), GROUP + norm(want)].includes(norm(m[1]))); }; "
@@ -206,6 +215,81 @@ def read_code(count: int, screens: int = READ_SCREENS) -> str:
     )
 
 
+CHAT_LIST = '#pane-side [role="grid"][aria-label="Chat list"][aria-rowcount]'
+CHAT_ROW = '[role="row"]:has([data-chatlist-index])'
+ARCHIVED_UNREAD = '#pane-side [data-testid="chatlist-panel-archived-button"] [data-testid="icon-unread-count"]'
+LIST_SCREENS = 12
+KINDS = {
+    "ic-image": "photo",
+    "ic-videocam": "video",
+    "ic-keyboard-voice-filled": "voice note",
+    "ic-description": "file",
+    "ic-gif-box": "GIF",
+    "wds-ic-sticker": "sticker",
+    "ic-person": "contact",
+}
+
+
+def chats_code(count: int, rng: random.Random | None = None) -> str:
+    """The chat list's top `count` rows as data, by their place in the list, scrolling down for more; the list is
+    left at its top. A search in the box is emptied first."""
+    rng = rng or random.Random()
+    return (
+        "async (page) => { " + _MOVE + f"const box = page.locator({json.dumps(SEARCH_BOX)}); "
+        "if (!(await box.count())) return JSON.stringify({ error: 'no search box' }); "
+        f"if (await box.inputValue()) {{ {{ const el = box; {human.move_to_element(rng)}}} "
+        "await box.focus(); await box.fill(''); } "
+        f"const list = page.locator({json.dumps(CHAT_LIST)}); "
+        f"await list.waitFor({{ timeout: {SEARCH_WAIT_MS} }}).catch(() => {{}}); "
+        "if (!(await list.count())) return JSON.stringify({ error: 'no chat list' }); "
+        "const pane = () => page.evaluate(() => { const p = document.querySelector('#pane-side'); "
+        "const b = p.getBoundingClientRect(); "
+        "return { x: b.x + b.width / 2, y: b.y + b.height / 2, top: p.scrollTop }; }); "
+        "const wheel = async (down) => { const s = await pane(); await move(s.x, s.y); "
+        "await page.mouse.wheel(0, (down ? 1 : -1) * (500 + Math.floor(Math.random() * 300))); "
+        "await page.waitForTimeout(700 + Math.floor(Math.random() * 600)); return (await pane()).top !== s.top; }; "
+        "const top = async () => { while ((await pane()).top > 0 && (await wheel(false))); }; "
+        "const grab = () => page.evaluate(([list, row, archived]) => { "
+        + chats.SHOWN_TEXT
+        + "const g = document.querySelector(list); const a = document.querySelector(archived); "
+        "const rows = Array.from(g.querySelectorAll(row), (r) => { const q = (s) => r.querySelector(s); "
+        "const i = q('[data-chatlist-index]'); const n = q('[data-testid=\"cell-frame-title\"] span[title]'); "
+        "const t = q('[data-testid=\"chat-list-timestamp\"]'); const u = q('[data-testid=\"icon-unread-count\"]'); "
+        'const line = q(\'[data-testid="cell-frame-secondary"] [data-testid="last-msg-status"]\'); '
+        'const system = q(\'[data-testid="cell-frame-secondary"] [data-testid^="subtype-"]\'); '
+        "return { i: Number(i.getAttribute('data-chatlist-index')), name: n ? n.getAttribute('title') : '', "
+        "time: t ? shown(t) : '', unread: u ? shown(u) : '', pinned: !!q('[aria-label=\"Pinned chat\"]'), "
+        "muted: !!q('[data-testid=\"mute-notifications-refreshed\"]'), own: !!q('[data-testid=\"you-label\"]'), "
+        "system: !line && !!system, "
+        "line: line ? shown(line) : system ? shown(system) : '', "
+        "icons: line ? Array.from(line.querySelectorAll('svg title'), (x) => x.textContent) : [] }; }); "
+        "return { total: Number(g.getAttribute('aria-rowcount')), archived: a ? shown(a) : '', rows }; }, "
+        f"{json.dumps([CHAT_LIST, CHAT_ROW, ARCHIVED_UNREAD])}); "
+        "await top(); const seen = new Map(); let g = null; "
+        "const take = async () => { g = await grab(); for (const r of g.rows) if (!seen.has(r.i)) seen.set(r.i, r); }; "
+        "const read = () => { let n = 0; while (seen.has(n)) n++; return n; }; "
+        f"await take(); for (let i = 0; i < {LIST_SCREENS} && read() < Math.min({int(count)}, g.total); i++) {{ "
+        "if (!(await wheel(true))) break; await take(); } "
+        "await top(); "
+        "return JSON.stringify({ total: g.total, archived: g.archived, rows: Array.from(seen.values()) }); }"
+    )
+
+
+def chat_line(row: dict) -> str:
+    """One chat for the model: its name, then what its row shows."""
+    marks = [
+        " ".join(str(row.get("time") or "").split()),
+        f"{unread} unread" if (unread := str(row.get("unread") or "").strip()) else "",
+        "pinned" if row.get("pinned") else "",
+        "muted" if row.get("muted") else "",
+        "the user's own chat" if row.get("own") else "",
+    ]
+    line = " ".join(str(row.get("line") or "").split())
+    kind = next((KINDS[i] for i in row.get("icons") or [] if i in KINDS), "")
+    body = f"— {line} —" if row.get("system") else " ".join(p for p in (f"[{kind}]" if kind else "", line) if p)
+    return ", ".join([f"“{chats.clean(row.get('name'))}”", *(m for m in marks if m)]) + f": {body}"
+
+
 BOX = "page.locator('#main footer div[contenteditable=\"true\"]').last()"
 
 
@@ -231,49 +315,57 @@ async def opened(session, chat: str, wait_ms: int = OPEN_WAIT_MS) -> tuple[str, 
     n = json.loads(await _run(session, opened_code(chat, wait_ms)))
     header = chats.clean(n.get("header"))
     box = chats.named_by_box(SITE, [str(n.get("box") or "")])
-    want = _norm(chat)
-    same = chats.box_is(SITE, _norm(box), _norm(header))
+    want = chats.norm(chat)
+    same = chats.box_is(SITE, chats.norm(box), chats.norm(header))
     facts = (
         f"header: in page {bool(n.get('main'))}, title element {bool(n.get('titled'))}, length {len(header)}; "
         f"box: in page {bool(n.get('input'))}, label from {n.get('from') or 'none'}, "
         f"label form matched {bool(box)}, length {len(box)}; header=box {same}, "
-        f"header=wanted {_norm(header) == want}, box=wanted {chats.box_is(SITE, _norm(box), want)}, "
-        f"wanted in header text {want in _norm(str(n.get('all') or ''))}"
+        f"header=wanted {chats.norm(header) == want}, box=wanted {chats.box_is(SITE, chats.norm(box), want)}, "
+        f"wanted in header text {want in chats.norm(str(n.get('all') or ''))}"
     )
     if not header and not box:
         return "unread", "", facts
     if header and box and not same:
         return "disagree", "", facts
-    named = _norm(header) == want if header else chats.box_is(SITE, _norm(box), want)
+    named = chats.norm(header) == want if header else chats.box_is(SITE, chats.norm(box), want)
     return ("ok" if named else "other"), header or box, facts
+
+
+async def loaded(ctx: ToolContext, tool: str) -> object | ToolResult:
+    """WhatsApp Web open with its chat list: the session."""
+    session = ctx.browser  # this account's own context (SPEC §3.4)
+    if session is None:
+        return ToolResult("The browser isn't available right now.", error=True)
+    if place(await page_url(session))[0] != SITE:  # the page's address (SPEC 5.2.50-52)
+        _, _, refused = await guard.open_address(ctx, HOME, tool)  # a home page (SPEC §5.2.24-32)
+        if refused:
+            return refused
+        await session.call("browser_navigate", {"url": HOME})
+        guard.opened(ctx, HOME)
+        if place(await page_url(session))[0] != SITE:
+            return ToolResult(FAILED.format(what="the browser isn't on it"), error=True)
+    state = json.loads(await _run(session, LOAD)).get("state")
+    if state == "qr":
+        if refused := await guard.hand_over(ctx, host_of(HOME)):
+            return refused
+        state = json.loads(await _run(session, LOAD)).get("state")
+    if state == "qr":
+        return ToolResult(NOT_LINKED, error=True)
+    if state != "chats":
+        return ToolResult(NOT_LOADED, error=True)
+    return session
 
 
 async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str] | ToolResult:
     """WhatsApp Web open, the chat named found by search and clicked, its name checked: (session, the chat's name)."""
-    session = ctx.browser  # this account's own context (SPEC §3.4)
-    if session is None:
-        return ToolResult("The browser isn't available right now.", error=True)
     name = chats.clean(chat)
     if not name:
         return ToolResult("Give the chat's name as WhatsApp shows it.", error=True)
     try:
-        if place(await page_url(session))[0] != SITE:  # the page's address (SPEC 5.2.50-52)
-            _, _, refused = await guard.open_address(ctx, HOME, tool)  # a home page (SPEC §5.2.24-32)
-            if refused:
-                return refused
-            await session.call("browser_navigate", {"url": HOME})
-            guard.opened(ctx, HOME)
-            if place(await page_url(session))[0] != SITE:
-                return ToolResult(FAILED.format(what="the browser isn't on it"), error=True)
-        state = json.loads(await _run(session, LOAD)).get("state")
-        if state == "qr":
-            if refused := await guard.hand_over(ctx, host_of(HOME)):
-                return refused
-            state = json.loads(await _run(session, LOAD)).get("state")
-        if state == "qr":
-            return ToolResult(NOT_LINKED, error=True)
-        if state != "chats":
-            return ToolResult(NOT_LOADED, error=True)
+        session = await loaded(ctx, tool)
+        if isinstance(session, ToolResult):
+            return session
         outcome, now, _ = await opened(session, name, 0)
         if outcome == "ok":
             return session, now
@@ -533,31 +625,76 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
     )
 
 
-TOOLS = {
-    PRIVATE_READ: Tool(
-        "whatsapp_read",
-        "Read a WhatsApp chat of the user's (WhatsApp Web in their browser): opens the chat by its exact name and "
-        "gives its latest messages, oldest first, with date, time and sender (the user's own as The user), and the "
-        "message a reply quotes. Media aren't opened.",
-        params(
-            ["chat"],
-            chat=string("The chat's exact name as WhatsApp shows it, a person's or a group's"),
-            count={
-                "type": "integer",
-                "description": f"Latest messages, 1-{MAX_COUNT}; {DEFAULT_COUNT} if not given",
-            },
+async def whatsapp_chats(args: dict, ctx: ToolContext) -> ToolResult:
+    count = bounded(args, "count", 1, MAX_COUNT, 0) or ToolResult(f"count: a whole number, 1-{MAX_COUNT}.", error=True)
+    if isinstance(count, ToolResult):
+        return count
+    try:
+        session = await loaded(ctx, "whatsapp_chats")
+        if isinstance(session, ToolResult):
+            return session
+        got = json.loads(await _run(session, chats_code(count)))
+    except Exception as e:
+        log.warning("whatsapp chats: %s", type(e).__name__)
+        return ToolResult(FAILED.format(what="its chat list couldn't be read"), error=True)
+    if got.get("error"):
+        return ToolResult(FAILED.format(what=got["error"]), error=True)
+    total = int(got.get("total") or 0)
+    rows = {r["i"]: r for r in got.get("rows") or [] if isinstance(r, dict) and isinstance(r.get("i"), int)}
+    shown = 0
+    while shown < min(count, total) and shown in rows:
+        shown += 1
+    lines = [chat_line(rows[i]) for i in range(shown)]
+    tail = [
+        f"The list has only {total} chats." if count > total else "",
+        "WhatsApp didn't draw the chats after these: not read." if shown < min(count, total) else "",
+        f"Archived: {str(got.get('archived') or '').strip()} unread" if str(got.get("archived") or "").strip() else "",
+    ]
+    head = f"WhatsApp chat list, top first: {shown} of its {total} chats."
+    return ToolResult("\n".join([head, *lines, *(t for t in tail if t)]), outside=[Outside(line) for line in lines])
+
+
+TOOLS = [
+    (
+        PRIVATE_READ,
+        Tool(
+            "whatsapp_chats",
+            "List the user's WhatsApp chats as WhatsApp Web's chat list shows them, top first: name, time, unread, "
+            "pinned, muted, last message. Opens no chat. Archived chats aren't listed.",
+            params(["count"], count=integer(f"Chats from the top, 1-{MAX_COUNT}")),
+            whatsapp_chats,
         ),
-        whatsapp_read,
     ),
-    PRIVATE_WRITE: Tool(
-        "whatsapp_send",
-        "Send a WhatsApp message to one chat of the user's, in their name: the user approves it on a card first. "
-        "Opens the chat by its exact name, types the message and sends it.",
-        params(
-            ["chat", "text"],
-            chat=string("The chat's exact name as WhatsApp shows it"),
-            text=string("The message, plain text; new lines are kept"),
+    (
+        PRIVATE_READ,
+        Tool(
+            "whatsapp_read",
+            "Read a WhatsApp chat of the user's (WhatsApp Web in their browser): opens the chat by its exact name and "
+            "gives its latest messages, oldest first, with date, time and sender (the user's own as The user), and the "
+            "message a reply quotes. Media aren't opened.",
+            params(
+                ["chat"],
+                chat=string("The chat's exact name as WhatsApp shows it, a person's or a group's"),
+                count={
+                    "type": "integer",
+                    "description": f"Latest messages, 1-{MAX_COUNT}; {DEFAULT_COUNT} if not given",
+                },
+            ),
+            whatsapp_read,
         ),
-        whatsapp_send,
     ),
-}
+    (
+        PRIVATE_WRITE,
+        Tool(
+            "whatsapp_send",
+            "Send a WhatsApp message to one chat of the user's, in their name: the user approves it on a card first. "
+            "Opens the chat by its exact name, types the message and sends it.",
+            params(
+                ["chat", "text"],
+                chat=string("The chat's exact name as WhatsApp shows it"),
+                text=string("The message, plain text; new lines are kept"),
+            ),
+            whatsapp_send,
+        ),
+    ),
+]

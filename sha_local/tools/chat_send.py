@@ -15,6 +15,7 @@ import json
 import random
 import re
 
+from ..policy import chats
 from . import human
 
 # Sites whose message boxes send this way: how to find the Send button. Fixed code. WhatsApp Web's button carries
@@ -64,9 +65,7 @@ def code(site: str, box: str, text: str, check: str = "", rng: random.Random | N
     literal = json.dumps(json.dumps(normalise(text)))
     return (
         "async (page) => { "
-        f"const text = JSON.parse({literal}); "
-        "const norm = (t) => (t || '').normalize('NFC').replace(/\\s+/g, ' ').trim().toLowerCase(); "
-        f"const box = {box}; "
+        f"const text = JSON.parse({literal}); " + chats.NORM + f"const box = {box}; "
         "if (!(await box.count())) return JSON.stringify({ error: 'no message box' }); "
         + check
         + _move("box", rng)

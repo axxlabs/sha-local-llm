@@ -176,6 +176,7 @@ CALL_WORDS = {
     "web_search": lambda a: f"Searched Google for “{a.get('query', '')}”",
     "fetch_url": lambda a: f"Read {_host(a.get('url', ''))}",
     "browser_navigate": lambda a: f"Opened {_host(a.get('url', ''))}",
+    "whatsapp_chats": lambda a: "Looked at your WhatsApp chat list",
     "whatsapp_read": lambda a: f"Read the WhatsApp chat “{a.get('chat', '')}”",
     "browser_navigate_back": lambda a: "Went back a page",
     "browser_snapshot": lambda a: "Read the page",

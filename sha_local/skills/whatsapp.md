@@ -9,6 +9,7 @@ tools: whatsapp_
 Only what was asked, at a person's pace.
 
 - whatsapp_read and whatsapp_send by the chat's exact name.
+- No exact name: whatsapp_chats first.
 - Not found or several: reply the listed names. Never open a listed name that isn't the wanted person.
 - "Tool failed": no new call; reply its error.
 - Read only as far back as needed; say what you skipped.

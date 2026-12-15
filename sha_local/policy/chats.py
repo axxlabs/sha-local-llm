@@ -15,12 +15,25 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 
 WHATSAPP_TITLE = '#main header [data-testid="conversation-info-header-chat-title"]'
+SHOWN_TEXT = (
+    "const shown = (el) => { let s = ''; "
+    "const w = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, { acceptNode: (n) => "
+    "n.namespaceURI === 'http://www.w3.org/2000/svg' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT }); "
+    "for (let n = w.nextNode(); n; n = w.nextNode()) "
+    "s += n.nodeType === 3 ? n.textContent : n.tagName === 'IMG' ? n.getAttribute('alt') || '' : ''; return s; }; "
+)
 WHATSAPP = (
-    "async (page) => { "
-    f"const t = page.locator({json.dumps(WHATSAPP_TITLE)}).first(); "
-    "return JSON.stringify({ chat: (await t.count()) ? await t.innerText({ timeout: 2000 }) : '' }); }"
+    "async (page) => JSON.stringify({ chat: await page.evaluate((title) => { "
+    + SHOWN_TEXT
+    + f"const t = document.querySelector(title); return t ? shown(t) : ''; }}, {json.dumps(WHATSAPP_TITLE)}) }})"
+)
+UNSHOWN = r"[\x00-\x1f\x7f-\x9f\xad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]"
+NORM = (
+    f"const unshown = new RegExp({json.dumps(UNSHOWN)}, 'g'); "
+    "const norm = (t) => (t || '').replace(unshown, '').normalize('NFC').replace(/\\s+/g, ' ').trim().toLowerCase(); "
 )
 
 # Sites that are chats as a whole (their registrable domain), with the code that reads which chat is open.
@@ -66,10 +79,15 @@ def user_driven(kind: str, site: str, what: str = "") -> bool:
 
 
 def clean(name: object) -> str:
-    """A chat's name as the page gave it, on one line, printable, short."""
+    """A chat's name as the page gave it, on one line, without control and direction marks, short."""
     if not isinstance(name, str):
         return ""
-    return " ".join("".join(ch for ch in name if ch.isprintable()).split())[:MAX_NAME]
+    return " ".join(re.sub(UNSHOWN, "", name).split())[:MAX_NAME]
+
+
+def norm(name: object) -> str:
+    """A name as compared, the page's `NORM` in Python."""
+    return unicodedata.normalize("NFC", clean(name)).casefold()
 
 
 def named_by_box(site: str, labels: list[str]) -> str:
