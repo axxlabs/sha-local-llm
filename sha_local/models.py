@@ -272,7 +272,7 @@ HELD = ("loaded", "loading", "sleeping")  # states in which a preset's process h
 IDLE_POLL = 5
 MODEL_LOGS = Path("/model-logs")
 OFFLOADED = re.compile(r"offloaded (\d+)/(\d+) layers to GPU")
-FIT_LINE = re.compile(r"common_params_fit_impl: +- (\S+) \(.*?\): +(\d+ layers.*)")
+FIT_LINE = re.compile(r"common_params_fit_impl: +- (\S+) \(.*?\): +(\d+ layers(?: \(\d+ overflowing\))?)")
 LAZY = re.compile(r"tensor \S+ \(size = (\d+) MiB\) lazy read enabled")
 BUFFER = re.compile(r"(load_tensors|llama_kv_cache|llama_memory_recurrent): +(\S+) \w+ buffer size = +([\d.]+) MiB")
 ON_CARD = re.compile(r"[A-Za-z]+\d+")
