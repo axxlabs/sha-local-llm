@@ -1038,6 +1038,7 @@ class Agent:
         if not topic:
             return
         history = self._history(run.account, topic)
+        model = self.llm.of(run.ctx.task.side).model
         if reply is not None and msgs is not None:
             numbers = live.call_numbers(reply)
             main.bar = {
@@ -1046,7 +1047,7 @@ class Agent:
                 "parts": context.prompt_parts(msgs, run.prompt.first, run.tools, reply.prompt_tokens),
                 **numbers,
             }
-            history.append(live.step_point(reply.prompt_tokens, run.prompt.window, numbers, run.parent is not None))
+            history.append(live.step_point(reply.prompt_tokens, run.prompt.window, numbers, model))
             del history[: -live.HISTORY]
         if not main.bar:
             return
@@ -1055,7 +1056,7 @@ class Agent:
             **main.bar,
             "step": main.calls,
             "steps": self.config.max_model_calls,
-            "model": self.llm.of(run.ctx.task.side).model,
+            "model": model,
             "history": [list(p) for p in history],
             **({"usage": spent.rows()} if (spent := self._spent(run.account).get(topic)) else {}),
             **({"sub": {"n": run.sub["n"], "of": run.sub["of"]}} if run.sub and reply is not None else {}),
