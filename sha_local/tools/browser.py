@@ -20,7 +20,7 @@ from dataclasses import replace
 from urllib.parse import urlsplit
 
 from ..policy import chats
-from ..policy.browser import TYPING, classify, form_for, is_message_box, offered, open_action, opens, signed
+from ..policy.browser import TYPING, classify, form_for, offered, open_action, opens, signed
 from ..policy.gate import explain
 from ..policy.urls import check_url, site_of
 from . import chat_send, guard, human
@@ -30,7 +30,6 @@ from .browser_page import (
     call_with_snapshot,
     code_result,
     element_label,
-    human_type,
     landed_privately,
     place,
     read_page,
@@ -43,40 +42,11 @@ from .registry import NOT_A_PARAMETER, WEB, Registry, Tool, ToolContext, ToolRes
 log = logging.getLogger("sha.browser")
 
 
-async def run_approved(session, name: str, args: dict, ctx: ToolContext) -> ToolResult:
-    """Run an approved action; typing goes at human pace where it can (SPEC §3.4)."""
-    typing = name == "browser_type" and not args.get("slowly") and isinstance(args.get("text"), str)
-    # In a message box Enter often sends: a new line in the text is Shift+Enter there (SPEC §3.4).
-    newline = "Shift+Enter" if any(is_message_box(label) for label in labels_of(name, args, ctx)) else "Enter"
-    if typing and await human_type(
-        session, str(args.get("target", "")), args["text"], bool(args.get("submit")), newline
-    ):
-        return await call_with_snapshot(session, "browser_snapshot", {}, ctx)
-    if name == "browser_fill_form" and isinstance(args.get("fields"), list):
-        # In the form's order: text fields typed one key at a time, the others (checkboxes, lists) filled by the
-        # MCP in between, so a choice that reveals a later field still comes first.
-        pending: list = []
-        for f in args["fields"]:
-            text_field = isinstance(f, dict) and f.get("type") == "textbox" and isinstance(f.get("value"), str)
-            if text_field and human.is_ref(f.get("target")):
-                if pending:
-                    filled = await call_with_snapshot(session, name, {**args, "fields": pending}, ctx)
-                    if filled.error:
-                        return filled
-                    pending = []
-                if await human_type(session, f["target"], f["value"], False):
-                    continue
-            pending.append(f)
-        if pending:
-            return await call_with_snapshot(session, name, {**args, "fields": pending}, ctx)
-        return await call_with_snapshot(session, "browser_snapshot", {}, ctx)
-    return await call_with_snapshot(session, name, args, ctx)
-
-
 TARGET = f"The element's ref: {human.REF_FORM}"
 TARGET_KEYS = {"target", "startTarget", "endTarget"}
 ELEMENT_KEYS = {"element", "startElement", "endElement"}
 NEW_TAB_KEYS = {"button", "modifiers"}
+DROPPED_KEYS = ELEMENT_KEYS | NEW_TAB_KEYS | {"slowly"}
 NOT_A_REF = "{param}: the element's ref, " + human.REF_FORM + "."
 NOT_ON_PAGE = "{param}: {ref} isn't on the page now. Take a snapshot and use a ref from it."
 
@@ -89,9 +59,9 @@ def owned(schema):
         out["properties"] = {
             key: {**owned(value), "description": TARGET} if key in TARGET_KEYS else owned(value)
             for key, value in props.items()
-            if key not in ELEMENT_KEYS | NEW_TAB_KEYS
+            if key not in DROPPED_KEYS
         }
-        out["required"] = [key for key in schema.get("required", []) if key not in ELEMENT_KEYS | NEW_TAB_KEYS]
+        out["required"] = [key for key in schema.get("required", []) if key not in DROPPED_KEYS]
     if isinstance(schema.get("items"), dict):
         out["items"] = owned(schema["items"])
     return out
@@ -224,7 +194,7 @@ def make_handler(name: str, schema: dict):
         if chat_message(action) and name != "browser_type":  # one way in for a chat message: no keys (SPEC §3.4)
             return ToolResult(f"On {action.site}, put a message in with browser_type.", error=True)
         if action.kind == "send" and action.what != "post":  # signed in code, with or without its card (SPEC §3.4)
-            args = signed(name, args, labels, ctx.account.label, chat_message(action))
+            args = signed(name, args, labels, ctx.account.label)
         verdict = guard.check(ctx, action, name)  # SPEC §5.2: the one place that decides
         if verdict.outcome == "block":
             return guard.blocked(verdict.why)
@@ -259,7 +229,7 @@ async def ran(session, name: str, args: dict, action, ctx: ToolContext) -> ToolR
     if name == "browser_type" and chat_message(action):
         return await send_chat(session, args, action, ctx)
     what = entered(name, args, ctx)  # before the page changes: its labels are this page's
-    result = await run_approved(session, name, args, ctx)
+    result = await call_with_snapshot(session, name, args, ctx)
     if action.kind == "open":
         if not result.error:
             guard.opened(ctx, str(args.get("url", "")))
@@ -276,13 +246,12 @@ NO_PASTE = "Not typed: the browser didn't run the paste. Check the chat before t
 
 def chat_message(action) -> bool:
     """A message to a chat the page named, on a site whose Send button the harness knows: pasted in one piece and
-    sent by that button (tools/chat_send.py), never typed key by key."""
+    sent by that button (tools/chat_send.py)."""
     return action.kind == "send" and action.what != "post" and bool(action.chat) and chat_send.handles(action.site)
 
 
 async def send_chat(session, args: dict, action, ctx: ToolContext) -> ToolResult:
-    """Paste the approved message into its box and click Send; `slowly` and `submit` don't apply. Nothing falls
-    back to the browser's own typing: there each new line is Enter, which sends on a chat."""
+    """Paste the approved message into its box and click Send; `submit` doesn't apply."""
     text = chat_send.normalise(str(args.get("text", "")))
     try:
         code = chat_send.code(action.site, chat_send.ref_box(str(args.get("target", ""))), text)

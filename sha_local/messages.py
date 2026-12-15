@@ -95,13 +95,9 @@ SIGNATURES = {
     "email": "Written by sha\n- {name}'s Private AI Assistant",
     # A message on a site: plain (WhatsApp's italics showed as underscores elsewhere)
     "chat": "(Written by sha, {name}'s Private AI Assistant)",
-    "typed": "(Written by sha, {name}'s Private AI Assistant)",
     "event": "Created by sha (A Private AI Assistant)",  # read by guests too: no one's name
 }
-# "chat": a message pasted whole and sent by the site's Send button (tools/chat_send.py), so the signature goes on
-# its own line. "typed": a message box typed key by key, where a new line is Enter and sends the text early
-# (2026-12-04), so the signature follows a space.
-SEPARATORS = {"email": "\n\n", "chat": "\n", "typed": " ", "event": "\n\n"}
+SEPARATORS = {"email": "\n\n", "chat": "\n", "event": "\n\n"}
 # Not \b at the start: an older chat signature opens with "(_Written", and "_" is a word character.
 ALREADY_SIGNED = re.compile(r"(?<![a-z])(?:written|created) by sha\b", re.I)
 

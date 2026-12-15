@@ -355,10 +355,3 @@ async def run_code(session, code: str) -> bool:
     except Exception:
         log.warning("harness browser code failed")
         return False
-
-
-async def human_type(session, ref: str, text: str, submit: bool, newline: str = "Enter") -> bool:
-    """Type into a field one key at a time (SPEC §3.4). False if it couldn't: the caller falls back."""
-    if not human.is_ref(ref):
-        return False
-    return await run_code(session, human.type_code(ref, text, submit, newline=newline))

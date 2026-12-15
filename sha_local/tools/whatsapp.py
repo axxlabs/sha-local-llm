@@ -102,9 +102,8 @@ def find_code(chat: str, rng: random.Random | None = None) -> str:
         "const s = r.querySelector(sel); return s ? s.getAttribute('title') : ''; })]), "
         f"{json.dumps([RESULTS, RESULT_TITLE])}); "
         f"try {{ {{ const el = box; {human.move_to_element(rng)}}} "
-        "await box.focus(); await box.fill(''); const before = await look(); "
-        + human.keys_code(chat)
-        + "let last = before, since = Date.now(), settled = false; "
+        "await box.focus(); await box.fill(''); const before = await look(); await box.fill(want); "
+        "let last = before, since = Date.now(), settled = false; "
         f"for (const until = Date.now() + {SEARCH_WAIT_MS}; Date.now() < until && !settled; ) {{ "
         "await page.waitForTimeout(100); const now = await look(); "
         "if (now !== last) { last = now; since = Date.now(); } "

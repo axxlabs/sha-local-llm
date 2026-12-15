@@ -253,15 +253,14 @@ class Form:
     fields: list[Field]
 
 
-def signed(name: str, args: dict, labels: list[str], signer: str, pasted: bool) -> dict:
+def signed(name: str, args: dict, labels: list[str], signer: str) -> dict:
     """A message's text, signed in `signer`'s name in code (SPEC §3.4): browser_type's text, or each message box a
-    form fills. `pasted`: a chat message, pasted in one piece (tools/browser.py's chat_message)."""
-    medium = "chat" if pasted else "typed"
+    form fills."""
     if name == "browser_type":
-        return {**args, "text": messages.signed(str(args.get("text", "")), signer, medium=medium)}
+        return {**args, "text": messages.signed(str(args.get("text", "")), signer, medium="chat")}
     if name == "browser_fill_form":
         fields = [
-            {**f, "value": messages.signed(str(f.get("value", "")), signer, medium=medium)}
+            {**f, "value": messages.signed(str(f.get("value", "")), signer, medium="chat")}
             if is_message_box(label)
             else f
             for f, label in zip(_fill_fields(args), labels, strict=False)

@@ -2,10 +2,9 @@
 # Copyright (C) 2026 Axxlabs Limited
 """Human pace in the browser (SPEC §3.4.77-81).
 
-Before a click the mouse moves to the element in steps, with a bend and short pauses; approved typing goes one
-key at a time with uneven delays. This is fixed harness code run
-through `browser_run_code_unsafe` (a tool the model can't call, SPEC §5.2). Only validated values go into it: an
-element reference that looks like one, numbers made here, and text as a JSON string literal.
+Before a click the mouse moves to the element in steps, with a bend and short pauses. This is fixed harness code
+run through `browser_run_code_unsafe` (a tool the model can't call, SPEC §5.2). Only validated values go into it: an
+element reference that looks like one and numbers made here.
 """
 
 from __future__ import annotations
@@ -52,32 +51,6 @@ def move_code(ref: str, rng: random.Random | None = None) -> str:
     """Move the mouse onto the element, as a person would before clicking it (the click itself is the MCP's)."""
     rng = rng or random.Random()
     return f"async (page) => {{ const el = page.locator({_locator(ref)}); {move_to_element(rng)}return 'ok'; }}"
-
-
-NEWLINES = ("Enter", "Shift+Enter")  # what a new line in the text is typed as (Shift+Enter: messaging sites)
-
-
-def type_code(ref: str, text: str, submit: bool, rng: random.Random | None = None, newline: str = "Enter") -> str:
-    """Click into the field and type `text` one key at a time with uneven delays; Enter after if `submit`."""
-    rng = rng or random.Random()
-    enter = (
-        f"await page.waitForTimeout({rng.randint(150, 400)}); await page.keyboard.press('Enter'); " if submit else ""
-    )
-    return (
-        f"async (page) => {{ const el = page.locator({_locator(ref)}); {move_to_element(rng)}"
-        "await el.click({ timeout: 5000 }); await el.fill(''); "
-        f"{keys_code(text, newline)}{enter}return 'ok'; }}"
-    )
-
-
-def keys_code(text: str, newline: str = "Enter") -> str:
-    if newline not in NEWLINES:
-        raise ValueError("newline")
-    return (
-        f"for (const ch of JSON.parse({json.dumps(json.dumps(text))})) {{ "
-        f"if (ch === '\\n') await page.keyboard.press('{newline}'); else await page.keyboard.type(ch); "
-        "await page.waitForTimeout(40 + Math.floor(Math.random() * 110)); } "
-    )
 
 
 def ran(r: mt.CallToolResult) -> bool:
