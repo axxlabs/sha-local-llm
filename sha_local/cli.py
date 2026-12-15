@@ -312,11 +312,11 @@ def exposure_warnings(data: Path) -> list[tuple[str, str]]:
     for line in read_host("/proc/swaps").splitlines()[1:]:
         name = line.split()[0].replace("\\040", " ") if line.split() else ""
         if name and not name.startswith("/dev/zram") and not disk_encrypted(Path(name)):
-            out.append((f"swap {name} isn't encrypted", "memory swapped out stays on disk; use zram or encrypted swap"))
+            out.append((f"swap {name} isn't encrypted", "RAM swapped out stays on disk; use zram or encrypted swap"))
     sleep = read_host("/sys/power/disk").strip()
     resume = re.search(r"(^|\s)resume=", read_host("/proc/cmdline"))
     if (sleep and sleep != "[disabled]") or resume:
-        out.append(("hibernation is possible", "it writes memory to disk; disable it, or encrypt swap"))
+        out.append(("hibernation is possible", "it writes RAM to disk; disable it, or encrypt swap"))
     pattern = read_host("/proc/sys/kernel/core_pattern").strip()
     where = None
     if pattern.startswith("|"):
@@ -328,7 +328,7 @@ def exposure_warnings(data: Path) -> list[tuple[str, str]]:
         out.append(
             (
                 f"core dumps are kept unencrypted in {where}",
-                "a crash writes memory there; Storage=none in coredump.conf",
+                "a crash writes RAM there; Storage=none in coredump.conf",
             )
         )
     if not disk_encrypted(data):
@@ -1350,7 +1350,7 @@ def preflight_checks(models: Path, model: str | None = None, device: str = "gpu"
         (
             f"{need.disk} GB free for the models in {where}, found {free} GB",
             free >= need.disk,
-            "free some space, or --models",
+            "free some disk space, or --models",
             True,
         )
     )
