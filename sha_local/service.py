@@ -230,6 +230,7 @@ class Service:
                 # For `sha install --when-idle`: cards waiting for someone, and how long nothing has happened.
                 "cards": sum(len(self.agent.approvals.pending(a.address)) for a in self.accounts.all()),
                 "idle": int(time.monotonic() - self.agent.last_activity),
+                "model_change": self.models.changing(),
                 "uptime": int(time.time() - self.started),
                 "cache": self.agent.cache.summary(),
             }

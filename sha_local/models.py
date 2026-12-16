@@ -377,7 +377,6 @@ class ModelChoice:
         self.vault = vault
         self.path = data_dir / FILE
         self.llm = llm
-        self.default = default
         self.models_dir = models_dir  # None: files aren't checked (no models folder here)
         self.machine = machine  # (VRAM MiB, RAM GiB), stamped in the unit by `sha install`; None: unknown
         self.device = device
@@ -398,15 +397,14 @@ class ModelChoice:
         # Hot-staging only: presets the model server lists that no release names (`models.local.ini`), {id: name}.
         self.local: dict[str, str] = {}
         saved = saved_choice(vault, data_dir)
-        chosen = saved_model(saved)
+        self.saved = saved_model(saved)
         self.llm.model = household_model(saved, default)
         self.options = {
-            key: saved[key] if saved.get(key) in values else DEFAULTS[key] for key, values in OPTIONS.items()
+            key: str(saved.get(key)) if str(saved.get(key)) in values else DEFAULTS[key]
+            for key, values in OPTIONS.items()
         }
-        self.llm.preset = None
+        self.llm.preset = preset_id(self.llm.model, self.options)
         self.llm.seats.size = self.slots
-        # Hot-staging: a saved local preset, tried by start() if the model server lists it.
-        self._saved_local = chosen if RELEASE_NUMBER is None and chosen and chosen not in MODELS else None
 
     def slots(self) -> int:
         return int(self.options["slots"]) if self.llm.preset == preset_id(self.llm.model, self.options) else 1
@@ -529,7 +527,7 @@ class ModelChoice:
 
     async def _try(self, model: str) -> str:
         previous, before = self.llm.model, self.llm.served
-        preset = await self._preset(model, self.options)
+        preset = self._preset(model, self.options)
         try:
             async with self.llm.seats.exclusive():
                 try:
@@ -548,15 +546,15 @@ class ModelChoice:
         except asyncio.CancelledError:  # still waiting for a task to end
             return "cancelled"
 
-    async def _preset(self, model: str, options: dict[str, str]) -> str:
-        preset = preset_id(model, options)
-        return preset if preset in await self.available() else model
+    def _preset(self, model: str, options: dict[str, str]) -> str:
+        return model if model in self.local else preset_id(model, options)
 
-    def _use(self, model: str, preset: str | None = None, save: bool = True) -> None:
-        preset = preset or model
-        self.llm.model, self.llm.preset = model, preset
-        if save:
-            self.vault.write_json(self.path, {"model": model, **self.options})
+    def changing(self) -> bool:
+        return any(task is not None for task in (self._trial, self._changing, self._caching))
+
+    def _use(self, model: str, preset: str) -> None:
+        self.llm.model, self.llm.preset, self.saved = model, preset, model
+        self.vault.write_json(self.path, {"model": model, **self.options})
         log.info("model set to %s (%s)", model, preset)
 
     def choose(self, key: str, value: str) -> bool:
@@ -769,25 +767,31 @@ class ModelChoice:
         async with self.llm.seats.exclusive():
             await self._clear(None)
 
+    async def _servers_up(self) -> None:
+        deadline = time.monotonic() + RESTART_TIMEOUT
+        while time.monotonic() < deadline:
+            listed = await self.available()
+            if {self.llm.preset, self.saved} & listed or all(self.listed_by.get(url) for url in self.llm.urls):
+                return
+            await asyncio.sleep(LOAD_POLL)
+        log.warning("the model servers listed nothing in %d s", RESTART_TIMEOUT)
+
     async def start(self) -> None:
-        """At start, the household's model is loaded at its context: a model server loads nothing on its own. A
-        choice saved by an older sha (one that couldn't load here was saved all the same) is tried once; if it
-        doesn't load, the household is back on the default with the default options and the choice is forgotten,
-        so no loop."""
-        if self._saved_local and self._saved_local in await self.available() and self._saved_local in self.local:
-            self.llm.model = self._saved_local
+        """At start, the household's saved model, vision and slots are loaded once the model servers list their
+        presets: a model server loads nothing on its own. A choice that doesn't load is kept and told, and no other
+        model is loaded in its place; one this release doesn't have is told, and the default runs."""
+        await self._servers_up()
+        if self.saved in self.local:
+            self.llm.model = self.saved
         chosen = self.llm.model
-        self.llm.preset = preset = await self._preset(chosen, self.options)
+        self.llm.preset = preset = self._preset(chosen, self.options)
         async with self.llm.seats.exclusive():
             failed = await self.load(preset)
-            if not failed:
-                return
-            if preset == self.default:
-                log.warning("model %s didn't load (%s)", preset, failed)
-                return
-            await self._back(preset, self.default)
-            self.options = dict(DEFAULTS)
-            self._use(self.default, save=False)
-            self.path.unlink(missing_ok=True)
-            self.notice = {"model": chosen, "back": self.default}
-            log.warning("saved model %s didn't load (%s); back on %s", preset, failed, self.default)
+        if failed:
+            self.notice = {"model": chosen}
+            log.warning("model %s didn't load (%s); the household picks another", preset, failed)
+        elif self.saved not in (None, chosen):
+            self.notice = {"model": self.saved, "back": chosen}
+            log.warning("saved model %s isn't here; on %s", self.saved, chosen)
+        else:
+            self.notice = None
