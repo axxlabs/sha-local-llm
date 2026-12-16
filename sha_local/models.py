@@ -244,22 +244,10 @@ class Model:
 
 
 # In the order the app shows them, most capable first; the ids are the presets of deploy/models.ini (SPEC §3.2).
-# Each named after its model file.
 MODELS: dict[str, Model] = {
-    "qwen4-35b": Model(
-        "Qwen4-35B-A3B-UD-IQ2_XXS",
-        "You don't need it, unless you need an assistant that is a PhD, brain scientist, rocket engineer, sociologist,"
-        " psychologist, economist, graphic artist and god at once, with Chinese characteristics. Needs 16 GB of VRAM"
-        " and is a bit slow.",
-    ),
-    "bonsai-2.5-27b-ptq1": Model(
-        "Ternary-Bonsai-2.5-27B-PTQ1_0",
-        "Good all-round model. sha is built around it. Needs 12 GB of VRAM and is a bit slow there; fast with 16 GB.",
-    ),
-    "bonsai-2-9b-ptq1": Model(
-        "Ternary-Bonsai-2-9B-PTQ1_0",
-        "Small model. Needs 8 GB of VRAM.",
-    ),
+    "qwen4-35b": Model("Qwen4 35B", "Most capable. Slow. 16 GB of VRAM."),
+    "bonsai-2.5-27b-ptq1": Model("Bonsai 2.5 27B", "Recommended. 12 GB of VRAM, faster with 16 GB."),
+    "bonsai-2-9b-ptq1": Model("Bonsai 2 9B", "Small. 8 GB of VRAM."),
 }
 
 
