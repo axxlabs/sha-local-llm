@@ -17,10 +17,14 @@ import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+from .vault import RestError, Vault
+
 log = logging.getLogger("sha.diagnostics")
 
 EVERY = 10.0  # seconds between readings while a device shows the app
 CPU_SENSORS = ("k10temp", "zenpower", "coretemp", "cpu_thermal", "cpu-thermal")  # AMD, Intel, ARM boards
+THERMAL_HOURS = 240
+THERMAL_SAVE_EVERY = 60.0
 
 
 class Reader:
@@ -85,6 +89,17 @@ class Reader:
                 self._gpu = False
         return self._gpu or None
 
+    def gpu_temp(self) -> int | None:
+        handle = self._nvml()
+        if handle is None:
+            return None
+        import pynvml
+
+        try:
+            return pynvml.nvmlDeviceGetTemperature(handle, pynvml.NVML_TEMPERATURE_GPU)
+        except Exception:
+            return None
+
     def gpu(self) -> dict | None:
         handle = self._nvml()
         if handle is None:
@@ -130,4 +145,46 @@ class Reader:
             out["remote"] = remote
         if self.busy():
             out["busy"] = True
+        return out
+
+
+class Thermal:
+    def __init__(self, vault: Vault, path: Path, clock: Callable[[], float] = time.time) -> None:
+        self.vault, self.path, self.clock = vault, path, clock
+        self.hours: dict[int, list[int | None]] = {}
+        self._changed = False
+        self._saved_at = 0.0
+        try:
+            self.hours = {
+                int(h): [lo_cpu, hi_cpu, lo_gpu, hi_gpu]
+                for h, lo_cpu, hi_cpu, lo_gpu, hi_gpu in vault.read_json(path, [])
+            }
+        except (RestError, ValueError, TypeError) as e:
+            log.warning("temperature history unreadable, starting with none: %s", e)
+
+    def add(self, cpu: int | None, gpu: int | None) -> None:
+        now = self.clock()
+        hour = int(now // 3600)
+        for at, value in ((0, cpu), (2, gpu)):
+            if value is None:
+                continue
+            row = self.hours.setdefault(hour, [None] * 4)
+            if row[at] is None or value < row[at]:
+                row[at], self._changed = value, True
+            if row[at + 1] is None or value > row[at + 1]:
+                row[at + 1], self._changed = value, True
+        for old in [h for h in self.hours if h <= hour - THERMAL_HOURS]:
+            del self.hours[old]
+        if self._changed and now - self._saved_at >= THERMAL_SAVE_EVERY:
+            self.vault.write_json(self.path, [[h, *row] for h, row in sorted(self.hours.items())])
+            self._changed, self._saved_at = False, now
+
+    def frame(self) -> dict:
+        hour = int(self.clock() // 3600)
+        out: dict = {"t": "thermal", "hour": hour}
+        for name, at in (("cpu", 0), ("gpu", 2)):
+            rows = [self.hours.get(h) for h in range(hour - THERMAL_HOURS + 1, hour + 1)]
+            bars = [row[at : at + 2] if row and row[at] is not None else None for row in rows]
+            if any(bars):
+                out[name] = bars
         return out

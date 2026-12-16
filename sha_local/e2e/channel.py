@@ -240,7 +240,8 @@ class Channel:
         self._tasks: set[asyncio.Task] = set()
         self._lanes: dict[str, asyncio.Task] = {}  # per account: the latest device message's handling
         self.watching: set[str] = set()  # devices showing the app now: they get live diagnostics (SPEC §7.4)
-        self._last_stats: dict[str, dict] = {}  # the last reading each was sent
+        self._last_stats: dict[str, dict[str, dict]] = {}
+        self.thermal = diagnostics.Thermal(accounts.vault, accounts.vault.root / "thermal.json")
         self.gateway_pin = ""
         self.gateway_features: frozenset[str] = frozenset()  # from the gateway's hello (SPEC §6.5)
         self.models = models  # the household's model choice (models.ModelChoice), for Settings
@@ -344,17 +345,23 @@ class Channel:
             await self.diagnostics_once(reader)
 
     async def diagnostics_once(self, reader) -> None:
+        try:
+            self.thermal.add(reader.cpu_temp(), reader.gpu_temp())
+        except Exception:
+            logs.failed(log, "recording temperatures failed")
         watching = [d for d in self.watching if d in self.online]
         if not watching:
             return
         try:
-            reading = await reader.read()
+            frames = [await reader.read(), self.thermal.frame()]
             for dev in watching:
                 found = self.accounts.by_device(dev)
-                if found is None or self._last_stats.get(dev) == reading:
+                if found is None:
                     continue
-                if await self._send(*found, reading):
-                    self._last_stats[dev] = reading
+                sent = self._last_stats.setdefault(dev, {})
+                for frame in frames:
+                    if sent.get(frame["t"]) != frame and await self._send(*found, frame):
+                        sent[frame["t"]] = frame
         except Exception:
             logs.failed(log, "live diagnostics failed")
 
