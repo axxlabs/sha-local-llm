@@ -159,7 +159,11 @@ CALL_WORDS = {
     "browser_navigate": lambda a: f"Opened {_host(a.get('url', ''))}",
     "whatsapp_chats": lambda a: "Looked at your WhatsApp chat list",
     "whatsapp_archived_chats": lambda a: "Looked at your archived WhatsApp chats",
-    "whatsapp_read": lambda a: f"Read the WhatsApp chat “{a.get('chat', '')}”",
+    "whatsapp_read": lambda a: (
+        f"Read {len(c)} WhatsApp chat{'s' * (len(c) != 1)}"
+        if isinstance(c := a.get("chat"), list)
+        else f"Read the WhatsApp chat “{c or ''}”"
+    ),
     "browser_navigate_back": lambda a: "Went back a page",
     "browser_snapshot": lambda a: "Read the page",
     "browser_read_more": lambda a: "Read more of the page",

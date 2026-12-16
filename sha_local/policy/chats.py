@@ -39,9 +39,12 @@ WHATSAPP = (
     + f"return {{ chat: t ? shown(t) : '', locales: {LOCALES} }}; }}, {json.dumps(WHATSAPP_TITLE)}))"
 )
 UNSHOWN = r"[\x00-\x1f\x7f-\x9f\xad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]"
+QUOTES = {"'": "‘’‛ʼ", '"': "“”„‟"}
+FOLD_QUOTES = str.maketrans({mark: same for same, marks in QUOTES.items() for mark in marks})
 NORM = (
-    f"const unshown = new RegExp({json.dumps(UNSHOWN)}, 'g'); "
-    "const norm = (t) => (t || '').replace(unshown, '').normalize('NFC').replace(/\\s+/g, ' ').trim().toLowerCase(); "
+    f"const unshown = new RegExp({json.dumps(UNSHOWN)}, 'g'); const QUOTES = {json.dumps(QUOTES)}; "
+    "const norm = (t) => Object.entries(QUOTES).reduce((s, [same, marks]) => s.replace(new RegExp('[' + marks + ']', "
+    "'g'), same), (t || '').replace(unshown, '').normalize('NFC')).replace(/\\s+/g, ' ').trim().toLowerCase(); "
     "const plain = (t) => (t || '').replace(unshown, '').replace(/\\s+/g, ' ').trim(); "
 )
 
@@ -94,8 +97,8 @@ def clean(name: object) -> str:
 
 
 def norm(name: object) -> str:
-    """A name as compared, the page's `NORM` in Python."""
-    return unicodedata.normalize("NFC", clean(name)).casefold()
+    """A name as compared, the page's `NORM` in Python: typographic apostrophes and quote marks as straight ones."""
+    return unicodedata.normalize("NFC", clean(name)).translate(FOLD_QUOTES).casefold()
 
 
 def words(found: dict) -> dict | None:

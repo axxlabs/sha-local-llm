@@ -15,12 +15,13 @@ read here and never passed on.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import logging
 import random
 import re
 
-from .. import messages
+from .. import dates, messages
 from ..approvals import Field
 from ..policy import chats
 from ..policy.gate import Action, explain
@@ -46,7 +47,9 @@ SITE = "whatsapp.com"
 SOURCE = "a WhatsApp contact"
 HOME = "https://web.whatsapp.com/"
 READ_SCREENS = 10  # of a chat, scrolling up for older messages
-DEFAULT_COUNT, MAX_COUNT = 20, 50
+DEFAULT_COUNT, MAX_COUNT = 10, 50
+MAX_CHATS = 20
+FIRST_DAY = "2009-01-01"
 MAX_TEXT = 4000
 OPEN_WAIT_MS = 500  # for a clicked chat to name itself (SPEC §3.4.121)
 OPEN_POLL_MS = 80
@@ -186,7 +189,7 @@ PIN = "ic-push-pin"
 META_MARKS = {"ic-grade-filled": "starred", "ic-push-pin": "pinned", "ic-bookmark-filled": "kept"}
 
 
-def _items(page_words: dict) -> str:
+def _items(page_words: dict, latest: str) -> str:
     return (
         chats.SHOWN_TEXT
         + chats.NORM
@@ -200,7 +203,7 @@ def _items(page_words: dict) -> str:
         "const icons = (e) => Array.from(e.querySelectorAll('svg title'), (t) => t.textContent); "
         f"const MEDIA = {json.dumps(MEDIA)}; "
         f"const MARKED = {json.dumps(MARKED)}; const TICKS = {json.dumps(TICKS)}; "
-        f"const META_MARKS = {json.dumps(META_MARKS)}; "
+        f"const META_MARKS = {json.dumps(META_MARKS)}; " + _DAYS + f"const LATEST = {json.dumps(latest)}; "
         "const row = (r) => { const d = r.querySelector('[data-id]'); const id = d ? d.getAttribute('data-id') : ''; "
         "const drawn = !!(r.innerText || '').trim() || !!r.querySelector('img'); "
         "const key = id || 'div:' + (r.innerText || '').trim().slice(0, 40); const meta = one(r, META); "
@@ -218,6 +221,7 @@ def _items(page_words: dict) -> str:
         "return { key, id, drawn, row: 'message', tail: tail ? tail.getAttribute('data-icon') : '', "
         "tick: icons(meta).some((t) => TICKS.includes(t)), "
         "pre: pre ? pre.getAttribute('data-pre-plain-text') : '', author: author ? shown(author) : '', "
+        "days: pre ? days(pre.getAttribute('data-pre-plain-text')) : null, "
         "label: label || '', "
         "time: words.length ? words[words.length - 1] : '', marks: words.slice(0, -1)"
         ".concat(icons(meta).map((t) => META_MARKS[t]).filter(Boolean)), text: "
@@ -231,6 +235,23 @@ def _items(page_words: dict) -> str:
     )
 
 
+_DAYS = (
+    "const digits = (g) => Array.from(g).reduce((n, c) => { const p = c.codePointAt(0); let z = p; "
+    "while (/\\p{Nd}/u.test(String.fromCodePoint(z - 1))) z--; return n * 10 + ((p - z) % 10); }, 0); "
+    "const groups = (t) => t.match(/\\p{Nd}+/gu) || []; const long = (g) => Array.from(g).length; "
+    "const day = (y, mo, d) => { const t = new Date(Date.UTC(y, mo - 1, d)); "
+    "const s = String(y).padStart(4, '0') + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0'); "
+    "return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d "
+    f"&& s >= {json.dumps(FIRST_DAY)} && s <= LATEST ? s : null; }}; "
+    "const days = (pre) => { const m = /^\\[([^\\]]*)\\]/.exec((pre || '').replace(unshown, '')); "
+    "const parts = m ? m[1].split(/[,\u060c]\\s*/).map(groups) : []; if (parts.length !== 2) return null; "
+    "const at = parts.findIndex((g) => g.length === 3 && (long(g[0]) === 4) !== (long(g[2]) === 4) && long(g[1]) <= 2 "
+    "&& long(g[0]) + long(g[2]) <= 6); if (at < 0 || parts[1 - at].length !== 2) return null; "
+    "const g = parts[at].map(digits); const [y, a, b] = long(parts[at][0]) === 4 ? g : [g[2], g[0], g[1]]; "
+    "return { md: day(y, a, b), dm: day(y, b, a) }; }; "
+)
+
+
 _LIST = (
     "const list = () => { const rows = document.querySelectorAll('#main [role=\"row\"]'); "
     "let e = rows.length ? rows[rows.length - 1] : null; "
@@ -238,15 +259,16 @@ _LIST = (
 )
 
 
-def read_code(count: int, page_words: dict, screens: int = READ_SCREENS) -> str:
+def read_code(count: int, page_words: dict, latest: str, since: str = "", screens: int = READ_SCREENS) -> str:
     """The open chat's rows and day labels in page order, scrolling up a screen at a time for older ones until
-    `count` messages + 1 are drawn. A row read once keeps what it showed when WhatsApp later stops drawing it."""
+    `count` messages + 1 are drawn or, with `since`, a message is before that day however its date reads. A row read
+    once keeps what it showed when WhatsApp later stops drawing it. `end`: scrolling up showed nothing more."""
     return (
         "async (page) => { "
         "if (!(await page.locator('#main').count())) return JSON.stringify({ error: 'no chat open' }); "
         + _MOVE
         + "const grab = () => page.evaluate(() => { "
-        + _items(page_words)
+        + _items(page_words, latest)
         + _LIST
         + "const e = list(); if (!e) return []; const out = []; "
         "const w = document.createTreeWalker(e, NodeFilter.SHOW_ELEMENT, { acceptNode: (n) => "
@@ -265,15 +287,17 @@ def read_code(count: int, page_words: dict, screens: int = READ_SCREENS) -> str:
         "order = now.concat(order.filter((k) => !now.includes(k))); "
         "for (const r of g) { const had = seen.get(r.key); if (!had || r.drawn || !had.drawn) seen.set(r.key, r); } }; "
         "const drawn = () => order.filter((k) => { const r = seen.get(k); return r.id && r.drawn; }).length; "
+        f"const SINCE = {json.dumps(since)}; const passed = () => order.some((k) => {{ const d = seen.get(k).days; "
+        "return !!d && !!(d.md || d.dm) && [d.md, d.dm].every((x) => !x || x < SINCE); }); let end = false; "
         "if (!(await scroller())) return JSON.stringify({ changed: 'the open chat has no message list' }); "
         "take(await grab()); "
-        f"for (let i = 0; i < {int(screens)} && drawn() < {int(count)} + 1; i++) {{ "
+        f"for (let i = 0; i < {int(screens)} && drawn() < {int(count)} + 1 && !passed(); i++) {{ "
         "const s = await scroller(); if (!s) break; await move(s.x, s.y); "
         "await page.mouse.wheel(0, -500 - Math.floor(Math.random() * 300)); "
         "await page.waitForTimeout(700 + Math.floor(Math.random() * 600)); "
         "const before = order.length; take(await grab()); const after = await scroller(); "
-        "if (after && after.top === s.top && order.length === before) break; } "
-        "return JSON.stringify({ rows: order.map((k) => seen.get(k)) }); }"
+        "if (after && after.top === s.top && order.length === before) { end = true; break; } } "
+        "return JSON.stringify({ rows: order.map((k) => seen.get(k)), end }); }"
     )
 
 
@@ -491,9 +515,48 @@ async def loaded(ctx: ToolContext, tool: str) -> tuple[object, dict] | ToolResul
     return session, page_words
 
 
+class Unusable(Exception):
+    """The page can't serve any chat: its result says why."""
+
+    def __init__(self, result: ToolResult) -> None:
+        super().__init__(result.text)
+        self.result = result
+
+
+def stopped(e: Exception) -> ToolResult:
+    if isinstance(e, Unusable):
+        return e.result
+    log.warning("whatsapp: %s", type(e).__name__)
+    return ToolResult(FAILED.format(what="its page didn't answer"), error=True)
+
+
+async def find_open(session, name: str, page_words: dict) -> str | ToolResult:
+    """The chat named found by search and clicked, its name checked: the chat's name as the page shows it."""
+    outcome, now, _ = await opened(session, name, page_words, 0)
+    if outcome == "ok":
+        return now
+    found = json.loads(await _run(session, find_code(name)))
+    if found.get("error") == "no search box":
+        raise Unusable(changed("no search box"))
+    if found.get("error"):
+        return ToolResult(FAILED.format(what=found["error"]), error=True)
+    if not found.get("title"):
+        titles = ", ".join(f"“{t}”" for t in dict.fromkeys(chats.clean(t) for t in found.get("titles") or []) if t)
+        if found.get("hits"):
+            return ToolResult(f"{found['hits']} chats are called “{name}”: ask the user which one.", error=True)
+        seen = f"Search results: {titles}." if titles else "Search found no chats."
+        return ToolResult(f"No chat called “{name}”. {seen}", error=True)
+    outcome, now, facts = await opened(session, name, page_words)
+    if outcome != "ok":
+        log.warning("whatsapp open-check %s: %s", outcome, facts)
+        seen = SEEN[outcome].format(shown=now)
+        return ToolResult(NOT_CONFIRMED.format(title=chats.clean(found["title"]), seen=seen), error=True)
+    return now
+
+
 async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str, dict] | ToolResult:
-    """WhatsApp Web open, the chat named found by search and clicked, its name checked: (session, the chat's name,
-    WhatsApp's words in the page's language)."""
+    """WhatsApp Web open and the chat named open: (session, the chat's name, WhatsApp's words in the page's
+    language)."""
     name = chats.clean(chat)
     if not name:
         return ToolResult("Give the chat's name as WhatsApp shows it.", error=True)
@@ -502,27 +565,10 @@ async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str
         if isinstance(ready, ToolResult):
             return ready
         session, page_words = ready
-        outcome, now, _ = await opened(session, name, page_words, 0)
-        if outcome == "ok":
-            return session, now, page_words
-        found = json.loads(await _run(session, find_code(name)))
-        if found.get("error"):
-            return ToolResult(FAILED.format(what=found["error"]), error=True)
-        if not found.get("title"):
-            titles = ", ".join(f"“{t}”" for t in dict.fromkeys(chats.clean(t) for t in found.get("titles") or []) if t)
-            if found.get("hits"):
-                return ToolResult(f"{found['hits']} chats are called “{name}”: ask the user which one.", error=True)
-            seen = f"Search results: {titles}." if titles else "Search found no chats."
-            return ToolResult(f"No chat called “{name}”. {seen}", error=True)
-        outcome, now, facts = await opened(session, name, page_words)
+        now = await find_open(session, name, page_words)
     except Exception as e:
-        log.warning("whatsapp: %s", type(e).__name__)
-        return ToolResult(FAILED.format(what="its page didn't answer"), error=True)
-    if outcome != "ok":
-        log.warning("whatsapp open-check %s: %s", outcome, facts)
-        seen = SEEN[outcome].format(shown=now)
-        return ToolResult(NOT_CONFIRMED.format(title=chats.clean(found["title"]), seen=seen), error=True)
-    return session, now, page_words
+        return stopped(e)
+    return now if isinstance(now, ToolResult) else (session, now, page_words)
 
 
 META = re.compile(r"^\[(?P<when>[^\]]+)\]\s*(?P<who>.*?):\s*$")
@@ -546,7 +592,7 @@ def read_rows(rows: list) -> list[dict]:
     for r in rows:
         if "day" in r:
             day, run = _line(r["day"]), None
-            out.append({"kind": "line", "text": day})
+            out.append({"kind": "day", "text": day})
         elif r.get("row") != "message":
             run = None
             if r.get("row") == "undrawn" or _line(r.get("text")):
@@ -572,6 +618,7 @@ def read_rows(rows: list) -> list[dict]:
                     + [_line(m) for m in r.get("marks") or []]
                     + ["text cut by WhatsApp"] * bool(r.get("cut")),
                     "replied": _replied(quote),
+                    "days": r.get("days") if isinstance(r.get("days"), dict) else None,
                 }
             )
     return out
@@ -579,7 +626,7 @@ def read_rows(rows: list) -> list[dict]:
 
 def message_line(m: dict) -> str:
     """One message for the model: when, who, kind of media (never opened), its text, its marks, what it replies to."""
-    if m["kind"] == "line":
+    if m["kind"] in ("line", "day"):
         return f"— {m['text']} —"
     body = " ".join(p for p in (f"[{m['media']}]" if m["media"] else "", m["text"]) if p) or "[unknown kind]"
     body += "".join(f" ({mark})" for mark in m["marks"])
@@ -593,39 +640,60 @@ def _undrawn(n: int) -> str:
     return f"— {n} row{'s' if n > 1 else ''} not drawn by WhatsApp, not read —"
 
 
-async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
-    count = bounded(args, "count", 1, MAX_COUNT, DEFAULT_COUNT)
-    if isinstance(count, ToolResult):
-        return count
-    opened = await open_chat(ctx, str(args.get("chat", "")), "whatsapp_read")
-    if isinstance(opened, ToolResult):
-        return opened
-    session, name, page_words = opened
-    try:
-        got = json.loads(await _run(session, read_code(count, page_words)))
-    except Exception as e:
-        log.warning("whatsapp read: %s", type(e).__name__)
-        return ToolResult(FAILED.format(what="the chat couldn't be read"), error=True)
+async def read_chat(session, page_words: dict, chat: str, count: int, since: str, latest: str):
+    """The chat named opened and read: (its name as the page shows it, its rows oldest first, whether scrolling up
+    showed nothing more), or why not."""
+    name = await find_open(session, chats.clean(chat), page_words)
+    if isinstance(name, ToolResult):
+        return name
+    got = json.loads(await _run(session, read_code(count, page_words, latest, since)))
     if got.get("error"):
-        return ToolResult(FAILED.format(what=got["error"]), error=True)
+        raise Unusable(ToolResult(FAILED.format(what=got["error"]), error=True))
     if got.get("changed"):
-        return changed(str(got["changed"]))
+        raise Unusable(changed(str(got["changed"])))
     raw = [r for r in got.get("rows") or [] if isinstance(r, dict)]
     if not raw:
-        return changed("the open chat shows no rows")
+        raise Unusable(changed("the open chat shows no rows"))
     if any(r.get("row") == "message" and not _line(r.get("time")) for r in raw):
-        return changed("a message has no time")
+        raise Unusable(changed("a message has no time"))
     rows = read_rows(raw)
     messages = [m for m in rows if m["kind"] == "message"]
     if len(messages) >= 3 and not any(m["text"] or m["media"] for m in messages):
-        return changed(f"none of the {len(messages)} messages read has text or a known kind")
+        raise Unusable(changed(f"none of the {len(messages)} messages read has text or a known kind"))
+    return name, rows, bool(got.get("end"))
+
+
+def date_orders(read: list[list[dict]]) -> set[str]:
+    """The ways the page's dates can be read, month or day first: those that make every date read a real day
+    from 2009 to tomorrow."""
+    orders = {"md", "dm"}
+    for m in (m for rows in read for m in rows if m.get("days")):
+        orders -= {o for o in orders if not m["days"].get(o)}
+    return orders
+
+
+def before(rows: list[dict], since: str, orders: set[str]) -> list[bool]:
+    """Whether each row is before `since` however the dates read: a dated message by its own day, any other row by
+    the next dated message's day, a day earlier when a day line lies between. None is when no way is left."""
+    out, after, crossed = [], None, False
+    for m in reversed(rows):
+        if m.get("days"):
+            after, crossed = m["days"], False
+        out.append(bool(orders and after) and all(after[o] < since or (crossed and after[o] == since) for o in orders))
+        crossed = crossed or m["kind"] == "day"
+    return out[::-1]
+
+
+def chat_result(name: str, rows: list[dict], end: bool, count: int, since: str, orders: set[str]) -> ToolResult:
+    dated = bool(since and orders and any(m.get("days") for m in rows))
+    cut = max((i + 1 for i, old in enumerate(before(rows, since, orders)) if old), default=0) if dated else 0
     kept: list[dict] = []
-    for m in reversed(rows):  # the latest `count` messages, with the chat's own lines among them
+    for m in reversed(rows[cut:]):  # the latest `count` messages, with the chat's own lines among them
         if sum(1 for k in kept if k["kind"] == "message") >= count:
             break
         kept.insert(0, m)
-    more = len(kept) < len(rows)
-    while kept and kept[0]["kind"] == "undrawn":  # older than what was read
+    more = len(kept) < len(rows) - cut
+    while not cut and kept and kept[0]["kind"] == "undrawn":  # older than what was read
         kept.pop(0)
         more = True
     lines: list[str] = []
@@ -642,11 +710,90 @@ async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
         lines.append(_undrawn(gap))
     shown = sum(1 for k in kept if k["kind"] == "message")
     if not shown:
-        return ToolResult(f"No messages shown in “{name}”.")
-    head = f"WhatsApp chat “{name}”, its latest {shown} messages, oldest first:"
-    tail = f"Earlier messages exist: count up to {MAX_COUNT}." if more else "Earlier messages weren't checked."
+        return ToolResult(f"No messages in “{name}” since {since}." if cut else f"No messages shown in “{name}”.")
+    if not dated:
+        head = f"WhatsApp chat “{name}”, its latest {shown} messages, oldest first:"
+        tail = [
+            "Earlier messages exist."
+            if more
+            else "WhatsApp showed nothing older."
+            if end
+            else "Earlier messages weren't checked."
+        ]
+        tail += [f"Their days couldn't be read, so none was left out as before {since}."] if since else []
+    else:
+        head = f"WhatsApp chat “{name}”, its {shown} messages from {since} on, oldest first:"
+        reached = cut and not more
+        tail = [
+            ""
+            if reached
+            else "WhatsApp showed nothing older."
+            if end and not more
+            else f"The read stopped at {shown} messages, before {since}: more from that day on may exist, not read.",
+            f"Dates read month or day first: messages were left out only when before {since} either way."
+            if len(orders) > 1
+            else "",
+        ]
     # The messages as the chat shows them; the chat's name the call gave is never in them
-    return ToolResult(head + "\n" + "\n".join(lines) + "\n" + tail, outside=[Outside(line) for line in lines])
+    text = "\n".join([head, *lines, *(t for t in tail if t)])
+    return ToolResult(text, outside=[Outside(line) for line in lines])
+
+
+def _since(value, today: dt.date) -> str | ToolResult:
+    try:
+        day = dt.date.fromisoformat(value) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value) else None
+    except ValueError:
+        day = None
+    if day is None:
+        return ToolResult("since: a day, YYYY-MM-DD.", error=True)
+    if day > today:
+        return ToolResult(f"since: {value} is after today, {today.isoformat()}.", error=True)
+    return value
+
+
+async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
+    chat = args.get("chat")
+    given = [chat] if isinstance(chat, str) else chat
+    if not isinstance(given, list) or not given or not all(isinstance(c, str) and chats.clean(c) for c in given):
+        return ToolResult("chat: a chat's name, or a list of names.", error=True)
+    if len(given) > MAX_CHATS:
+        return ToolResult(f"{len(given)} chats: {MAX_CHATS} at most a call. Call again for the rest.", error=True)
+    today = dates.now(ctx.config).date()
+    since = "" if args.get("since") is None else _since(str(args["since"]), today)
+    if isinstance(since, ToolResult):
+        return since
+    if since and args.get("count") is not None:
+        return ToolResult("Give count or since, not both.", error=True)
+    count = MAX_COUNT if since else bounded(args, "count", 1, MAX_COUNT, DEFAULT_COUNT)
+    if isinstance(count, ToolResult):
+        return count
+    done: list = []
+    stop = None
+    try:
+        ready = await loaded(ctx, "whatsapp_read")
+    except Exception as e:
+        return stopped(e)
+    if isinstance(ready, ToolResult):
+        return ready
+    session, page_words = ready
+    latest = (today + dt.timedelta(days=1)).isoformat()
+    for c in given:
+        try:
+            done.append(await read_chat(session, page_words, c, count, since, latest))
+        except Exception as e:
+            stop = stopped(e)
+            break
+    orders = date_orders([d[1] for d in done if not isinstance(d, ToolResult)])
+    results = [d if isinstance(d, ToolResult) else chat_result(*d, count, since, orders) for d in done]
+    if isinstance(chat, str):
+        return stop or results[0]
+    ok = sum(not r.error for r in results)
+    head = f"WhatsApp: {ok} of {len(given)} chats read" + (f", {len(given) - ok} failed." if ok < len(given) else ".")
+    parts = [f"“{chats.clean(c)}”: {r.text}" if r.error else r.text for c, r in zip(given, results, strict=False)]
+    if stop:
+        parts.append(f"{stop.text} Not read: {', '.join(f'“{chats.clean(c)}”' for c in given[len(results) :])}.")
+    outside = [o for r in results if not r.error for o in r.outside]
+    return ToolResult("\n\n".join([head, *parts]), error=not ok, outside=outside)
 
 
 async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
@@ -791,16 +938,18 @@ TOOLS = [
         PRIVATE_READ,
         Tool(
             "whatsapp_read",
-            "Read a WhatsApp chat of the user's (WhatsApp Web in their browser): opens the chat by its exact name and "
+            "Read WhatsApp chats of the user's (WhatsApp Web in their browser): opens each chat by its exact name and "
             "gives its latest messages, oldest first, with day lines, time, sender (the user's own as The user), "
             "kind of media and the message a reply quotes. Media aren't opened.",
             params(
                 ["chat"],
-                chat=string("The chat's exact name as WhatsApp shows it, a person's or a group's"),
-                count={
-                    "type": "integer",
-                    "description": f"Latest messages, 1-{MAX_COUNT}; {DEFAULT_COUNT} if not given",
+                chat={
+                    "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+                    "description": "The chat's exact name as WhatsApp shows it, a person's or a group's; a list reads "
+                    f"each in one call. At most {MAX_CHATS}",
                 },
+                count=integer(f"Latest messages per chat, 1-{MAX_COUNT}; {DEFAULT_COUNT} if not given"),
+                since=string(f"YYYY-MM-DD: messages from that day on, {MAX_COUNT} per chat at most; not with count"),
             ),
             whatsapp_read,
         ),
