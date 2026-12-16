@@ -77,13 +77,22 @@ class AgentOut(Protocol):
     ) -> None: ...
     # A run's record (SPEC §7.4.37-39): at its start, and at its end with its steps and calls (`counts`)
     async def steps(self, account: Account, check: bool = False, counts: tuple[int, int] | None = None) -> None: ...
-    # One thing a request did, as it happens. `line`: an id for a line updated later (`act_state`); `under`: the
-    # line it's nested under (a `for_each` item's step, SPEC §7.4.34-36).
+    # One thing a request does, as it starts or happens. `line`: an id for a line updated later (`act_state`);
+    # `under`: the line it's nested under (a sub-task's step, SPEC §7.4.34-36). `running`: it hasn't ended yet;
     # `failed`: the call didn't work (the line says so in its words too, for apps from before)
     async def act(
-        self, account: Account, text: str, line: str = "", under: str = "", failed: bool = False, why: str = ""
+        self,
+        account: Account,
+        text: str,
+        line: str = "",
+        under: str = "",
+        failed: bool = False,
+        why: str = "",
+        running: bool = False,
     ) -> None: ...
-    async def act_state(self, account: Account, line: str, text: str, failed: bool = False, why: str = "") -> None: ...
+    async def act_state(
+        self, account: Account, line: str, text: str, failed: bool = False, why: str = "", running: bool = False
+    ) -> None: ...
     async def note(self, account: Account, text: str) -> None: ...  # the harness telling the person (SPEC §4.1)
     async def step(self, account: Account, event: dict) -> None: ...  # one of its records, as it happens
     async def context(self, account: Account, value: dict) -> None: ...  # a model call, for the context bar (§7.4)
@@ -244,8 +253,7 @@ class Run:
     sub: dict | None = None  # a sub-task's place among the others ({"n", "of", "item", "word"}; an agent's: "name")
     calls: int = 0  # its model calls so far: its steps
     bar: dict = field(default_factory=dict)  # the prompt of its tree's latest call, for the context bar (SPEC §7.4)
-    line: str = ""  # its `for_each` or `web` call's line in the chat, while that call runs: its sub-tasks'
-    # lines go under it
+    line: str = ""  # its running call's line in the chat, while that call runs: its sub-tasks' lines go under it
     line_end: str = ""  # what that line says at the end, when its sub-tasks stopped early
     wakeup: bool = False  # a wakeup, or a sub-task under one
     seat: pool.Claim = field(default_factory=pool.Claim)
@@ -1013,7 +1021,10 @@ class Agent:
             if not prompt.fits():
                 raise context.TooLong(f"{prompt.tokens()} tokens over {prompt.ceiling}")
             msgs = prompt.messages()
-            reply = await llm.chat(msgs, run.tools, seat=run.seat)
+            if llm is self.llm.local:
+                await llm.seats.take(run.seat)
+            async with self._thinking(run):
+                reply = await llm.chat(msgs, run.tools, seat=run.seat)
         except ContextOverflow as e:
             tree.budget.give()
             prompt.refused(e.prompt_tokens, e.window)
@@ -1035,6 +1046,38 @@ class Agent:
             spent.setdefault(topic, live.Spent()).add(llm.model, reply.usage)
         await self._bar(run, reply, msgs)
         return reply, msgs
+
+    @contextlib.asynccontextmanager
+    async def _thinking(self, run: Run):
+        """A model call's line (SPEC §7.4.34-36), once it has run THINKING_SHOWN_AFTER seconds on its seat: running
+        while the call does, then how long it took. A shorter call has none."""
+        start, line = time.monotonic(), f"think-{secrets.token_hex(6)}"
+        under = run.parent.line if run.parent else ""
+        shown = False
+
+        async def show() -> None:
+            nonlocal shown
+            await asyncio.sleep(messages.THINKING_SHOWN_AFTER)
+            shown = True
+            await self.out.act(run.account, messages.THINKING, line=line, under=under, running=True)
+
+        showing = asyncio.create_task(show())
+        cut: BaseException | None = None
+        try:
+            yield
+        except BaseException as e:
+            cut = e
+            raise
+        finally:
+            if not shown:
+                showing.cancel()
+            else:
+                with contextlib.suppress(Exception):
+                    await asyncio.shield(showing)
+                    ended = messages.thought(time.monotonic() - start)
+                    await self.out.act_state(
+                        run.account, line, ended, failed=cut is not None, why=messages.cut_short(cut) if cut else ""
+                    )
 
     def _history(self, account: Account, topic: int) -> list[list]:
         key = (account.id, topic)
@@ -1102,19 +1145,27 @@ class Agent:
             told = STEP_LINE.format(n=run.calls + 1, aim=self.llm.agent_steps) if left else self._no_steps(run)
         for call in reply.tool_calls:
             before = len(ctx.task.record)
+            under = run.parent.line if run.parent else ""
+            called = _args(call.arguments)
+            run.line = line = f"call-{secrets.token_hex(6)}"
+            await self.out.act(account, messages.call_start(call.name, called), line=line, under=under, running=True)
             try:
                 if call.name in run.names:
                     result = await self.registry.call(call.name, call.arguments, ctx)
                 else:  # a tool the run wasn't given
                     result = ToolResult(f"There is no tool called {call.name}.", error=True)
             except BaseException as e:
+                ended, run.line, run.line_end = run.line_end, "", ""
+                with contextlib.suppress(Exception):
+                    ended = ended or messages.call_line(call.name, called, False)
+                    await self.out.act_state(account, line, ended, failed=True, why=messages.cut_short(e))
                 if told := getattr(e, "told", ""):
                     for message in [*step, {"role": "tool", "tool_call_id": call.id, "content": told}]:
                         prompt.add(message)
                 raise
+            run.line = ""
             text = result.text or "(no output)"
             did = action_lines(ctx.task.record[before:])
-            line, run.line = run.line, ""  # a for_each's or web's own line, shown when its sub-tasks started
             await run.record(
                 {
                     "kind": "tool",
@@ -1129,26 +1180,16 @@ class Agent:
                     **({"did": did} if did else {}),
                 }
             )
-            # Every call, in its topic, a wakeup's too (SPEC §4.1, §7.4.34-36). A for_each's line is
-            # updated where it is: what its items did is under it already.
-            under = run.parent.line if run.parent else ""
-            called = {**_args(call.arguments), **({"url": result.url} if result.url else {})}  # the address opened
+            # Every call, in its topic, a wakeup's too (SPEC §4.1, §7.4.34-36): its line, started with the call,
+            # says how it ended; a sub-task's lines are under it already.
+            called = {**called, **({"url": result.url} if result.url else {})}  # the address opened
             said_end, run.line_end = run.line_end, ""
             why = messages.failure_why(text, result.why) if result.error else ""  # its ✗ line's tip
-            if line:
-                ended = said_end or messages.call_line(call.name, called, result.error)
-                await self.out.act_state(account, line, ended, failed=result.error, why=why)
-            elif did:
-                for said in did:
-                    await self.out.act(account, said, under=under)
-            else:
-                await self.out.act(
-                    account,
-                    messages.call_line(call.name, called, result.error),
-                    under=under,
-                    failed=result.error,
-                    why=why,
-                )
+            changed = [] if call.name in messages.SUB_TASK_TOOLS else did
+            ended = said_end or (changed[0] if changed else messages.call_line(call.name, called, result.error))
+            await self.out.act_state(account, line, ended, failed=result.error, why=why)
+            for said in changed[1:]:
+                await self.out.act(account, said, under=under)
             # A site's or a tool's skill, the first time the run reaches it (SPEC §3.5.8-11): after the result
             due = skills.due(ctx.task, call.name)
             skill = "\n\n".join(skills.added(k) for k in due)
@@ -1173,11 +1214,10 @@ class Agent:
         account, of = parent.account, len(items)
         word = "item" if instruction else "mission"
         width = min(of, self.browser.tabs()) if side == scopes.WEB and self.browser is not None else 1
-        # Its line in the chat first, then each item's progress on it, its items' lines under it (SPEC
-        # §7.4.34-36); `_tools` says how it ended, on the same line. An app from before shows the first words only.
-        parent.line = line = f"each-{secrets.token_hex(6)}"
-        above = parent.parent.line if parent.parent else ""  # a sub-task's own for_each: under its line
-        await self.out.act(account, messages.each_start(of, word, width), line=line, under=above)
+        # Its call's line, started by `_tools`: each item's progress on it, its items' lines under it (SPEC
+        # §7.4.34-36); `_tools` says how it ended, on the same line.
+        line = parent.line
+        await self.out.act_state(account, line, messages.each_start(of, word, width), running=True)
         self._sub(parent, {"name": each.NAME, "of": of})
         results: dict[int, str] = {}
         stopped: dict[int, str] = {}
@@ -1200,15 +1240,15 @@ class Agent:
                 worker = parent if width == 1 else self._worker(parent, f"{line}-{n}", extra)
                 try:
                     if width == 1:
-                        await self.out.act_state(account, line, messages.each_progress(n, of, word))
+                        await self.out.act_state(account, line, messages.each_progress(n, of, word), running=True)
                     else:
-                        await self.out.act(account, said, line=worker.line, under=line)
+                        await self.out.act(account, said, line=worker.line, under=line, running=True)
                     done = await self._item(worker, sub, item, instruction, side)
                 except BaseException as e:
                     stopped[n] = getattr(e, "told", "")
                     if width > 1:
                         with contextlib.suppress(Exception):
-                            await self.out.act_state(account, worker.line, said, failed=True)
+                            await self.out.act_state(account, worker.line, said, failed=True, why=messages.cut_short(e))
                     raise
                 finally:
                     if extra:
@@ -1216,8 +1256,8 @@ class Agent:
                         worker.ctx.browser.release()
                 failed += not done.ok
                 results[n] = f"{n}. {item}\n{done.told}"
-                if width > 1 and not done.ok:
-                    await self.out.act_state(account, worker.line, said, failed=True, why=done.reason)
+                if width > 1:
+                    await self.out.act_state(account, worker.line, said, failed=not done.ok, why=done.reason)
             running -= 1
             if not extra and running:
                 self.llm.local.seats.give(parent.seat)
@@ -1248,9 +1288,7 @@ class Agent:
                 cause = e if isinstance(e, asyncio.CancelledError) else asyncio.CancelledError()
             else:
                 cause = next((w.exception() for w in workers if not w.cancelled() and w.exception()), e)
-            parent.line = ""
-            with contextlib.suppress(Exception):
-                await self.out.act_state(account, line, messages.each_stopped(len(results), of, word))
+            parent.line_end = messages.each_stopped(len(results), of, word)
             out = []
             for n in range(1, started + 1):
                 told = stopped.get(n, "") if isinstance(cause, asyncio.CancelledError) else getattr(cause, "told", "")
@@ -1293,18 +1331,13 @@ class Agent:
         """One mission as the agent `name` on `side` (`_child`), in the parent's turn: an item without the list, with
         a longer result; a `delegate` is one on the parent's own side. Its line in the chat first, its steps' lines
         under it; `_tools` says how it ended, on the same line."""
-        parent.line = line = f"sub-{secrets.token_hex(6)}"
-        above = parent.parent.line if parent.parent else ""
-        await self.out.act(parent.account, messages.agent_start(name, mission), line=line, under=above)
         sub = {"n": 1, "of": 1, "item": mission[:120], "name": name}
         ask = scopes.brief(MISSION, chars=each.AGENT_CHARS, mission=mission)
         self._sub(parent, {"name": name})
         try:
             done = await self._child(name, side, parent, sub, ask)
         except BaseException:
-            parent.line = ""
-            with contextlib.suppress(Exception):
-                await self.out.act_state(parent.account, line, messages.AGENT_STOPPED[name])
+            parent.line_end = messages.AGENT_STOPPED[name]
             raise
         finally:
             self._sub(parent, None)

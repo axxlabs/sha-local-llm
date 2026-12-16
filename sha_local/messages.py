@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Axxlabs Limited
 """Every text sha sends on its own (not written by the model). One place, so wording changes are one edit."""
 
+import asyncio
 import re
 
 STOPPED = "Stopped."
@@ -240,6 +241,56 @@ AGENT_STOPPED = {
     "private_write": "Accounts changes stopped",
     "delegate": "Sub-task stopped",
 }
+
+
+ONGOING = {
+    "Searched": "Searching",
+    "Read": "Reading",
+    "Opened": "Opening",
+    "Looked": "Looking",
+    "Went": "Going",
+    "Waited": "Waiting",
+    "Pointed": "Pointing",
+    "Scrolled": "Scrolling",
+    "Clicked": "Clicking",
+    "Pressed": "Pressing",
+    "Sent": "Sending",
+    "Checked": "Checking",
+    "Renamed": "Renaming",
+    "Set": "Setting",
+    "Stopped": "Stopping",
+    "Moved": "Moving",
+    "Wrote": "Writing",
+    "Handed": "Handing",
+    "Used": "Using",
+}
+SUB_TASK_TOOLS = ("for_each", *AGENT_WORKING)
+
+
+def call_start(name: str, args: dict) -> str:
+    """A call's line while it runs: its words with the verb in "-ing"; a sub-task's, its own start."""
+    if name in AGENT_WORKING:
+        return agent_start(name, args.get("mission", ""))
+    if name == "for_each":
+        items = args.get("items")
+        return each_start(len(items) if isinstance(items, list) else 0, "item", 1)
+    verb, _, rest = call_line(name, args, False).partition(" ")
+    return f"{ONGOING.get(verb, verb)} {rest}"
+
+
+THINKING = "Thinking"
+THINKING_SHOWN_AFTER = 10  # seconds of one model call before it gets a line
+
+
+def thought(seconds: float) -> str:
+    """A model call's line at its end: the whole call, from its start on its seat to its reply."""
+    m, s = divmod(round(seconds), 60)
+    return f"Thought for {f'{m} min {s} s' if m else f'{s} s'}"
+
+
+def cut_short(e: BaseException) -> str:
+    """Why a line ended before its call did: the person's Stop, else the run's end (the model down, a restart)."""
+    return "Stopped" if isinstance(e, asyncio.CancelledError) else "Didn't finish"
 
 
 def call_line(name: str, args: dict, failed: bool) -> str:
