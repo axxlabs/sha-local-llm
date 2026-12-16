@@ -10,13 +10,12 @@ before the last. Here each item is a sub-task: the same system prompt and tools 
 the instruction and that one item, none of the topic's log and none of the other items' pages. The agent runs them
 (`ToolContext.each`, agent.py), on the web side as many at a time as the user has tabs, each with its own step
 limit, under the parent's rules (the same approvals, addresses shown, "always allow" and record), and gives back
-each item's result whole, asked to be short (`ITEM_CHARS`). The tool only checks the call. An item has the side of
-the run that called `for_each`; an agent's tool given a list of missions runs each as an item on its own side,
-briefed as that one mission alone.
+each item's result whole. The tool only checks the call. An item has the side of the run that called `for_each`;
+an agent's tool given a list of missions runs each as an item on its own side, briefed as that one mission alone.
 
-An agent is the same run without the list (`agent._child` runs both): one mission, a longer result asked for
-(`AGENT_CHARS`). `delegate` is an agent on the caller's own side. Sub-tasks nest to any depth: a sub-task has the
-sub-task tools of its side and the step limit of its kind.
+An agent is the same run without the list (`agent._child` runs both): one mission. `delegate` is an agent on the
+caller's own side. Sub-tasks nest to any depth: a sub-task has the sub-task tools of its side and the step limit of
+its kind.
 """
 
 from __future__ import annotations
@@ -42,9 +41,7 @@ from .registry import (
 
 NAME = "for_each"
 MAX_ITEMS = 20  # a call's items
-ITEM_CHARS = 1_500  # of one item's result: twenty fit in less than two pages
 AGENT_TOOLS = {WEB: "web", PRIVATE_READ: "private_read", PRIVATE_WRITE: "private_write"}
-AGENT_CHARS = 4_000  # of its result: about a thousand tokens
 DELEGATE = "delegate"
 MISSION_MISSING = "mission: missing. One mission, or a list of missions."
 MISSION_FORM = "mission: one mission, or a list of missions, each non-empty text."

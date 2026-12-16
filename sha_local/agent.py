@@ -191,10 +191,10 @@ class CacheStats:
 
 STEP_LINE = "Step {n} of {aim}."
 ITEM = (
-    "[sha: one item of a list. Do only this. Aim to finish in {steps} steps. Reply with its result, under "
-    "{chars} characters.]\n{instruction}\n\nItem: {item}"
+    "[sha: one item of a list. Do only this. Aim to finish in {steps} steps. Reply with its result.]\n{instruction}"
+    "\n\nItem: {item}"
 )
-MISSION = "[sha: a mission. Do only this. Reply with its result, under {chars} characters.]\n{mission}"
+MISSION = "[sha: a mission. Do only this. Reply with its result.]\n{mission}"
 CLOSING = (
     "[sha: ended: {why}. This was the mission:]\n{mission}\n"
     "[sha: no tool calls now. Reply with what was read or done so far, as the sources say it, shortened, "
@@ -889,7 +889,7 @@ class Agent:
             numbers = call_numbers(reply)
             run.last = LastCall(msgs, reply.prompt_tokens, prompt.first, {k: numbers[k] for k in ("cached", "new")})
             if not reply.tool_calls:  # it completes (SPEC §3.3.3); a message that came meanwhile starts its own
-                return reply.content or "", text, ""
+                return noted(reply.content or "", reply.cut, "\n\n"), text, ""
             # Words with a tool call are said to the person, and the work goes on: talking no longer means ending the
             # task, so the model has no reason to stop and announce a plan. Not in a wakeup.
             said = (reply.content or "").strip()
@@ -977,13 +977,11 @@ class Agent:
             ("Or a wakeup's first message", account.wakeup_rules, "(the wakeup's brief)"),
         ]
         agent = [
-            ("A mission's first message", "", scopes.brief(MISSION, chars=each.AGENT_CHARS, mission="(the mission)")),
+            ("A mission's first message", "", scopes.brief(MISSION, mission="(the mission)")),
             (
                 "Or an item's first message",
                 "",
-                scopes.brief(
-                    ITEM, steps=steps, chars=each.ITEM_CHARS, instruction="(the instruction)", item="(the item)"
-                ),
+                scopes.brief(ITEM, steps=steps, instruction="(the instruction)", item="(the item)"),
             ),
         ]
         agents = []
@@ -1034,7 +1032,8 @@ class Agent:
             tree.budget.give()
             raise
         prompt.counted(reply.prompt_tokens, len(msgs))
-        prompt.add(context.said(reply.message()))
+        if reply.content or reply.tool_calls:
+            prompt.add(context.said(reply.message()))
         self.scale = prompt.scale
         kind = f"{run.kind} {'step' if run.called else 'first'}"
         run.called = True
@@ -1257,7 +1256,9 @@ class Agent:
                 failed += not done.ok
                 results[n] = f"{n}. {item}\n{done.told}"
                 if width > 1:
-                    await self.out.act_state(account, worker.line, said, failed=not done.ok, why=done.reason)
+                    await self.out.act_state(
+                        account, worker.line, noted(said, done.ok and done.cut), failed=not done.ok, why=done.reason
+                    )
             running -= 1
             if not extra and running:
                 self.llm.local.seats.give(parent.seat)
@@ -1332,7 +1333,7 @@ class Agent:
         a longer result; a `delegate` is one on the parent's own side. Its line in the chat first, its steps' lines
         under it; `_tools` says how it ended, on the same line."""
         sub = {"n": 1, "of": 1, "item": mission[:120], "name": name}
-        ask = scopes.brief(MISSION, chars=each.AGENT_CHARS, mission=mission)
+        ask = scopes.brief(MISSION, mission=mission)
         self._sub(parent, {"name": name})
         try:
             done = await self._child(name, side, parent, sub, ask)
@@ -1344,6 +1345,8 @@ class Agent:
         await self._bar(parent)
         if not done.ok and parent.ctx.task.budget.left <= 0:
             parent.line_end = messages.AGENT_STOPPED[name]
+        elif done.ok and done.cut:
+            parent.line_end = noted(messages.call_line(name, {"mission": mission}, False), True)
         return ToolResult(done.told, error=not done.ok)
 
     def _sub(self, parent: Run, sub: dict | None) -> None:
@@ -1438,11 +1441,9 @@ class Agent:
         """One item of a list: a sub-task (`_child`) on `side` given the instruction and the item; with no
         instruction, the item is a whole mission, briefed as an agent's."""
         if instruction:
-            ask = scopes.brief(
-                ITEM, steps=self.llm.agent_steps, chars=each.ITEM_CHARS, instruction=instruction, item=item
-            )
+            ask = scopes.brief(ITEM, steps=self.llm.agent_steps, instruction=instruction, item=item)
         else:
-            ask = scopes.brief(MISSION, chars=each.AGENT_CHARS, mission=item)
+            ask = scopes.brief(MISSION, mission=item)
         mine = cards.ITEM.set(sub["n"])  # a card it raises says which item's it is (cards.py)
         try:
             done = await self._child("item", side, parent, sub, ask, item=sub["n"])
@@ -1484,8 +1485,10 @@ class Agent:
         run = self._spawn(kind, parent.account, prompt, record, parent=parent, sub=sub, side=side, **given)
         task = run.ctx.task
 
-        def done(outcome: str, text: str = "", reason: str = "", report: dict | None = None) -> scopes.ChildResult:
-            return scopes.result(outcome, text, reason, task.record, report)
+        def done(
+            outcome: str, text: str = "", reason: str = "", report: dict | None = None, cut: bool = False
+        ) -> scopes.ChildResult:
+            return scopes.result(outcome, text, reason, task.record, report, cut)
 
         asked = False  # a wakeup ends with `report`, asked for once (SPEC §3.5.18)
         steps = self.config.max_model_calls if wakeup else self.llm.agent_steps
@@ -1510,7 +1513,7 @@ class Agent:
                         continue
                     if not reply.tool_calls:
                         if text := (reply.content or "").strip():
-                            return done(scopes.OK, text) if step < steps else done(scopes.ERROR, text, why)
+                            return done(scopes.OK if step < steps else scopes.ERROR, text, why, cut=reply.cut)
                         why = messages.NO_RESULT if step < steps else why
                         break
                     if step < steps:
@@ -1524,8 +1527,10 @@ class Agent:
                 raise
             except Exception as e:
                 why = why_ended(e, sub=True)
-            closing = "" if wakeup else await self._close(run, why)
-            return done(scopes.ERROR, closing, why)
+            closing = None if wakeup else await self._close(run, why)
+            text = (closing.content or "").strip() if closing else ""
+            answered = why == messages.NO_RESULT and text
+            return done(scopes.OK if answered else scopes.ERROR, text, why, cut=bool(text) and closing.cut)
         except BaseException as e:
             e.told = done(scopes.ERROR, reason=why_ended(e, sub=True)).told
             raise
@@ -1538,7 +1543,7 @@ class Agent:
     def _no_steps(self, run: Run) -> str:
         return NO_STEPS_LEFT.format(mission=self._mission(run))
 
-    async def _close(self, run: Run, why: str) -> str:
+    async def _close(self, run: Run, why: str) -> Reply | None:
         log = run.prompt.log
         context.close_calls(log)
         run.prompt.add({"role": "user", "content": CLOSING.format(why=why, mission=self._mission(run))})
@@ -1547,9 +1552,13 @@ class Agent:
         except ModelUnavailable:
             raise
         except Exception:
-            return ""
+            return None
         context.close_calls(log)
-        return (reply.content or "").strip()
+        return reply
+
+
+def noted(text: str, cut: bool, between: str = " ") -> str:
+    return f"{text}{between}({scopes.CUT})".strip() if cut else text
 
 
 def with_images(text: str, images: list[Image]) -> list[dict]:

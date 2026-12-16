@@ -84,6 +84,7 @@ class Reply:
     timings: dict = field(default_factory=dict)  # llama.cpp's: prompt_ms, prompt_n, predicted_ms, predicted_n
     unparsed_call: bool = False  # the content held a tool call the server didn't parse: cut from it (`split_call`)
     usage: dict = field(default_factory=dict)
+    cut: bool = False
 
     @property
     def calls(self) -> bool:
@@ -142,6 +143,7 @@ def reply_of(data: dict, ms: int) -> Reply:
         timings,
         unparsed,
         reported_usage(usage, cached, timings),
+        data["choices"][0].get("finish_reason") == "length",
     )
 
 
@@ -247,12 +249,11 @@ class LLM:
         if tools:
             body["tools"] = tools
             body["tool_choice"] = tool_choice
-        if not thinking:
-            # No thinking, by the sampler: a budget of 0 closes the thinking block at once, and the prompt is
-            # rendered as for any other call, so the cached prompt still matches (SPEC §3.2.36). The
-            # template's own switch (`enable_thinking`) rewrites the start of the system prompt in some templates
-            # (Qwen3.8's reasoning-effort line): seen, every title call read its whole prompt again (0% cached).
-            body["reasoning_budget_tokens"] = 0
+        # No thinking, by the sampler: a budget of 0 closes the thinking block at once, and the prompt is
+        # rendered as for any other call, so the cached prompt still matches (SPEC §3.2.36). The
+        # template's own switch (`enable_thinking`) rewrites the start of the system prompt in some templates
+        # (Qwen3.8's reasoning-effort line): seen, every title call read its whole prompt again (0% cached).
+        body["reasoning_budget_tokens"] = max_tokens // 2 if thinking else 0
         await self._window()
         once = seat is None
         seat = seat or Claim()

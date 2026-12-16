@@ -280,6 +280,7 @@ def brief(template: str, **parts) -> str:
 OK, ERROR = "ok", "error"
 FAILED = "failed: {why}."
 PARTIAL = " Partial report:\n{text}"
+CUT = "cut at the reply limit"
 
 
 @dataclass(frozen=True)
@@ -294,6 +295,7 @@ class ChildResult:
     reason: str = ""
     changed: tuple[str, ...] = ()
     report: dict = field(default_factory=dict)
+    cut: bool = False
 
     @property
     def ok(self) -> bool:
@@ -301,12 +303,14 @@ class ChildResult:
 
     @property
     def told(self) -> str:
-        if self.ok:
-            return self.text
-        return FAILED.format(why=self.reason) + (PARTIAL.format(text=self.text) if self.text else "")
+        partial = PARTIAL.format(text=self.text) if self.text else ""
+        told = self.text if self.ok else FAILED.format(why=self.reason) + partial
+        return f"{told}\n\n({CUT})" if self.cut else told
 
 
-def result(outcome: str, text: str = "", reason: str = "", changed=(), report: dict | None = None) -> ChildResult:
+def result(
+    outcome: str, text: str = "", reason: str = "", changed=(), report: dict | None = None, cut: bool = False
+) -> ChildResult:
     """A child's result: its texts neutralised here, once."""
 
     def safe(value):
@@ -318,4 +322,4 @@ def result(outcome: str, text: str = "", reason: str = "", changed=(), report: d
             return {k: safe(v) for k, v in value.items()}
         return value
 
-    return ChildResult(outcome, safe(text or ""), reason, tuple(changed), safe(dict(report or {})))
+    return ChildResult(outcome, safe(text or ""), reason, tuple(changed), safe(dict(report or {})), cut)
