@@ -74,7 +74,6 @@ class AgentOut(Protocol):
         text: str,
         image: Image | None = None,
         run: str = "",
-        replies: list[str] | None = None,
     ) -> None: ...
     # A run's record (SPEC §7.4.37-39): at its start, and at its end with its steps and calls (`counts`)
     async def steps(self, account: Account, check: bool = False, counts: tuple[int, int] | None = None) -> None: ...
@@ -101,6 +100,7 @@ class Waiting:
     text: str
     image: Image | None = None
     seq: int = 0
+    reply: bool = False
 
 
 @dataclass
@@ -381,40 +381,38 @@ class Agent:
         image: Image | None = None,
         run: str = "",
     ) -> None:
-        """`run`: the request it ends (SPEC §7.4). Quick replies the model listed go with it as
-        buttons, out of its text (SPEC §7.4.30-33)."""
+        """`run`: the request it ends (SPEC §7.4)."""
         self.last_activity = time.monotonic()
         self.heard(account)
-        text, replies = messages.split_replies(text)
-        account.transcript(
-            {"kind": "out", "text": text, "image": bool(image), **({"replies": replies} if replies else {})}
-        )
-        await self.out.message(account, text[:20_000], image, run, replies)
+        account.transcript({"kind": "out", "text": text, "image": bool(image)})
+        await self.out.message(account, text[:20_000], image, run)
 
     # ---- inbound
 
     async def inbound(
-        self, account: Account, text: str, image: Image | None = None, topic: int = 0, seq: int = 0
+        self, account: Account, text: str, image: Image | None = None, topic: int = 0, seq: int = 0, reply: bool = False
     ) -> None:
         """A message the person typed in `topic`, maybe with a photo (already shown on their devices by the
         channel, which chose the topic: the one open in their app, or a new one, SPEC §4.1.23-24)."""
         topic = topic or topics.new(account, first=account.seq)  # every message belongs to a topic (SPEC §4.1)
         token = topics.TOPIC.set(topic)  # what's said straight back (help, stopped) goes in that topic
         try:
-            await self._inbound(account, text, image, topic, seq)
+            await self._inbound(account, text, image, topic, seq, reply)
         finally:
             topics.TOPIC.reset(token)
 
-    async def _inbound(self, account: Account, text: str, image: Image | None, topic: int, seq: int) -> None:
+    async def _inbound(
+        self, account: Account, text: str, image: Image | None, topic: int, seq: int, reply: bool
+    ) -> None:
         text = text.strip()
         self._input()
         # A topic checking on its own goes on (2026-11-30: "a bg task shouldn't stop when a message comes"): the
         # message waits for it, as for any run in its topic, and runs right after (`_start`). Only Stop or
         # "stop" in its topic stops it.
         account.transcript({"kind": "user", "text": text, "image": bool(image)})
-        if image is not None:
-            # A photo is never a command: it goes to the running task, or starts one (SPEC §6.5).
-            await self._start(account, Waiting(topic, text or PHOTO_ONLY, image, seq))
+        if image is not None or reply:
+            # A photo or a tapped reply is never a command: it goes to the running task, or starts one (SPEC §6.5).
+            await self._start(account, Waiting(topic, text or PHOTO_ONLY, image, seq, reply))
             return
         command = text.lower().rstrip(".!")
 
@@ -446,8 +444,9 @@ class Agent:
     def _begin(self, account: Account, messages_of_topic: list[Waiting], job: Job | None = None) -> None:
         topic = messages_of_topic[0].topic
         text = "\n\n".join(m.text for m in messages_of_topic)
+        typed = "\n\n".join(m.text for m in messages_of_topic if not m.reply)
         photos = [m.image for m in messages_of_topic if m.image is not None]
-        task = asyncio.create_task(self.run(account, text, topic, job, photos))
+        task = asyncio.create_task(self.run(account, text, topic, job, photos, typed))
         self.session(account).runs[topic] = Running(task, wake=job is not None)
         task.add_done_callback(lambda done: self._ended(account, topic, done))
 
@@ -647,11 +646,17 @@ class Agent:
         self._begin(account, [Waiting(n, text)], Job(n))
 
     async def run(
-        self, account: Account, text: str, topic: int = 0, job: Job | None = None, photos: list[Image] | None = None
+        self,
+        account: Account,
+        text: str,
+        topic: int = 0,
+        job: Job | None = None,
+        photos: list[Image] | None = None,
+        typed: str = "",
     ) -> None:
         token = topics.TOPIC.set(topic or None)
         try:
-            await self._request(account, text, topic, "scheduled" if job else "request", photos or [])
+            await self._request(account, text, topic, "scheduled" if job else "request", photos or [], typed)
         finally:
             topics.TOPIC.reset(token)
 
@@ -666,17 +671,17 @@ class Agent:
             log.warning("couldn't send a waiting message")
 
     async def _request(
-        self, account: Account, text: str, topic: int, kind: str, photos: list[Image]
+        self, account: Account, text: str, topic: int, kind: str, photos: list[Image], typed: str
     ) -> tuple[scopes.ChildResult, scopes.TaskState | None]:
         # The task's records in the transcript carry its id, so a message's details can be found (SPEC §3.8).
         token = TASK.set(secrets.token_hex(6))
         try:
-            return await self._request_body(account, text, topic, kind, photos)
+            return await self._request_body(account, text, topic, kind, photos, typed)
         finally:
             TASK.reset(token)
 
     async def _request_body(
-        self, account: Account, text: str, topic: int, kind: str, photos: list[Image]
+        self, account: Account, text: str, topic: int, kind: str, photos: list[Image], typed: str
     ) -> tuple[scopes.ChildResult, scopes.TaskState | None]:
         """One request or scheduled run (`kind`), from its first model call to what's kept of it. Its result, the
         same shape for each (`scopes.ChildResult`), and its state. A scheduled run's `text` is its wakeup's brief."""
@@ -692,7 +697,7 @@ class Agent:
         try:
             try:
                 answer, text, why = await self.solve(
-                    account, text, kind, topic, record, check if wake else None, steps, runs, at, photos
+                    account, text, kind, topic, record, check if wake else None, steps, runs, at, photos, typed
                 )
             except asyncio.CancelledError:
                 self.run_mark(account, topic, None)
@@ -728,7 +733,6 @@ class Agent:
             if answer or record:
                 run = "" if quiet else TASK.get() or ""
                 await self.send(account, answer, run=run)
-            answer = messages.split_replies(answer)[0]  # the buttons aren't part of what was said
             account.transcript({"kind": "answer", "text": answer, **({"why": why} if why else {})})
             last = runs[0].last if runs else None
             if topic and last and last.tokens:
@@ -797,6 +801,7 @@ class Agent:
         out: list[Run] | None = None,
         at: float = 0,
         photos: list[Image] | None = None,
+        typed: str = "",
     ) -> tuple[str, str, str]:
         """Returns the answer, everything the person said during the task, and why it didn't complete (its step
         limit; "" when it completed).
@@ -852,7 +857,7 @@ class Agent:
         # wakeup's words: neither shows an address (SPEC §5.2.27); both have what the topic was shown, the
         # addresses its schedule's card or the person approved among them (`_spawn`).
         if not quiet:
-            addresses.remember(ctx.task.seen_urls, text)
+            addresses.remember(ctx.task.seen_urls, typed)
         if kind == "scheduled":  # its wakeup first; its first message is the wakeup's report (SPEC §4.1)
             done, n = await self._wakeup(run, text)
             if done.ok:
@@ -879,7 +884,7 @@ class Agent:
                 return reply.content or "", text, ""
             # Words with a tool call are said to the person, and the work goes on: talking no longer means ending the
             # task, so the model has no reason to stop and announce a plan. Not in a wakeup.
-            said = messages.split_replies(reply.content or "")[0].strip()
+            said = (reply.content or "").strip()
             if said and not quiet:
                 await self.send(account, said)
             await self._tools(run, reply)
@@ -1379,7 +1384,7 @@ class Agent:
         unless it replied NONE. A wakeup that didn't finish was said by its check
         (`_post_check`): then nothing more shows; a follow-up that didn't complete says why (`answer`)."""
         why = why or check.get("why", "")
-        said = messages.split_replies(answer)[0].strip()
+        said = answer.strip()
         if check.get("skip") or said.strip(" .*").upper() == NONE:
             said = ""
         kept = {"why": why} if why else {}
@@ -1470,7 +1475,7 @@ class Agent:
                         prompt.add({"role": "user", "content": background.REPORT_RETRY})
                         continue
                     if not reply.tool_calls:
-                        if text := messages.split_replies(reply.content or "")[0].strip():
+                        if text := (reply.content or "").strip():
                             return done(scopes.OK, text) if step < steps else done(scopes.ERROR, text, why)
                         why = messages.NO_RESULT if step < steps else why
                         break
@@ -1510,7 +1515,7 @@ class Agent:
         except Exception:
             return ""
         context.close_calls(log)
-        return messages.split_replies(reply.content or "")[0].strip()
+        return (reply.content or "").strip()
 
 
 def with_images(text: str, images: list[Image]) -> list[dict]:

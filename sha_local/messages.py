@@ -54,25 +54,6 @@ WRONG_VERSION = (
     "sha on the computer and its gateway were on different releases, so this stopped. Ask again once they match."
 )
 
-# Quick replies (SPEC §7.4.30-33): the model ends an answer with the replies the person may want to tap,
-# one per line in <replies>…</replies>; the app shows them as buttons and a tap sends that text.
-REPLIES = re.compile(r"<replies>(.*?)(?:</replies>|$)", re.I | re.S)
-MAX_REPLIES = 4
-MAX_REPLY = 60  # characters
-
-
-def split_replies(text: str) -> tuple[str, list[str]]:
-    """A message without its <replies> block (an unclosed one, cut short, too), and the replies it listed: a few
-    short lines, bullets and numbers taken off, each once."""
-    replies: list[str] = []
-    for block in REPLIES.findall(text):
-        for line in block.splitlines():
-            line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip().strip('"“”').strip()
-            if line and len(line) <= MAX_REPLY and line.lower() not in {r.lower() for r in replies}:
-                replies.append(line)
-    return REPLIES.sub("", text).rstrip(), replies[:MAX_REPLIES]
-
-
 NOT_EDITABLE = "Cards can't be edited now, so that one was declined. Update the app, and tell me what to change."
 
 HELP = """**sha** is a truly private personal assistant, and it runs on your own computer. Ask me anything: \

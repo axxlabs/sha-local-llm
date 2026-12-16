@@ -262,11 +262,8 @@ class Channel:
         text: str,
         image: Image | None = None,
         run: str = "",
-        replies: list[str] | None = None,
     ) -> None:
         item: dict = {"t": "msg", "role": "sha", "text": text}
-        if replies:  # quick replies: buttons under it while it's the topic's latest (§7.4.30-33)
-            item["replies"] = replies
         if run:  # the request it ends (§7.4)
             item["run"] = run
         if image is not None:
@@ -577,7 +574,7 @@ class Channel:
             echo["image"] = image.to_dict()
         echo = await self.publish(r.account, echo)
         if self.agent is not None:
-            await self.agent.inbound(r.account, text, image, topic, echo["seq"])
+            await self.agent.inbound(r.account, text, image, topic, echo["seq"], r.msg.get("reply") is True)
 
     async def _approval_reply(self, r: Request) -> None:
         decision = r.msg.get("decision")
