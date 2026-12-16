@@ -25,6 +25,7 @@ EVERY = 10.0  # seconds between readings while a device shows the app
 CPU_SENSORS = ("k10temp", "zenpower", "coretemp", "cpu_thermal", "cpu-thermal")  # AMD, Intel, ARM boards
 THERMAL_HOURS = 240
 THERMAL_SAVE_EVERY = 60.0
+THERMAL_SAVE_MEAN_EVERY = 600.0
 
 
 class Reader:
@@ -151,40 +152,48 @@ class Reader:
 class Thermal:
     def __init__(self, vault: Vault, path: Path, clock: Callable[[], float] = time.time) -> None:
         self.vault, self.path, self.clock = vault, path, clock
-        self.hours: dict[int, list[int | None]] = {}
-        self._changed = False
+        self.hours: dict[int, list] = {}
+        self._save_after: float | None = None
         self._saved_at = 0.0
         try:
-            self.hours = {
-                int(h): [lo_cpu, hi_cpu, lo_gpu, hi_gpu]
-                for h, lo_cpu, hi_cpu, lo_gpu, hi_gpu in vault.read_json(path, [])
-            }
-        except (RestError, ValueError, TypeError) as e:
+            for h, *row in vault.read_json(path, []):
+                self.hours[int(h)] = row if len(row) == 8 else [row[0], row[1], None, None, row[2], row[3], None, None]
+        except (RestError, ValueError, TypeError, IndexError) as e:
+            self.hours = {}
             log.warning("temperature history unreadable, starting with none: %s", e)
 
     def add(self, cpu: int | None, gpu: int | None) -> None:
         now = self.clock()
         hour = int(now // 3600)
-        for at, value in ((0, cpu), (2, gpu)):
+        for at, value in ((0, cpu), (4, gpu)):
             if value is None:
                 continue
-            row = self.hours.setdefault(hour, [None] * 4)
+            row = self.hours.setdefault(hour, [None, None, 0, 0] * 2)
+            self._save_after = min(self._save_after or THERMAL_SAVE_MEAN_EVERY, THERMAL_SAVE_MEAN_EVERY)
             if row[at] is None or value < row[at]:
-                row[at], self._changed = value, True
+                row[at], self._save_after = value, THERMAL_SAVE_EVERY
             if row[at + 1] is None or value > row[at + 1]:
-                row[at + 1], self._changed = value, True
+                row[at + 1], self._save_after = value, THERMAL_SAVE_EVERY
+            if row[at + 3] is not None:
+                row[at + 2] += value
+                row[at + 3] += 1
         for old in [h for h in self.hours if h <= hour - THERMAL_HOURS]:
             del self.hours[old]
-        if self._changed and now - self._saved_at >= THERMAL_SAVE_EVERY:
+        if self._save_after is not None and now - self._saved_at >= self._save_after:
             self.vault.write_json(self.path, [[h, *row] for h, row in sorted(self.hours.items())])
-            self._changed, self._saved_at = False, now
+            self._save_after, self._saved_at = None, now
 
     def frame(self) -> dict:
         hour = int(self.clock() // 3600)
         out: dict = {"t": "thermal", "hour": hour}
-        for name, at in (("cpu", 0), ("gpu", 2)):
+        for name, at in (("cpu", 0), ("gpu", 4)):
             rows = [self.hours.get(h) for h in range(hour - THERMAL_HOURS + 1, hour + 1)]
-            bars = [row[at : at + 2] if row and row[at] is not None else None for row in rows]
+            bars = [
+                [row[at], row[at + 1], round(row[at + 2] / row[at + 3]) if row[at + 3] else None]
+                if row and row[at] is not None
+                else None
+                for row in rows
+            ]
             if any(bars):
                 out[name] = bars
         return out
