@@ -50,7 +50,12 @@ CHAT_SITES = {"whatsapp.com": WHATSAPP}
 MAX_NAME = 120
 
 # WhatsApp Web's own words for each of its languages, taken from its code by scripts/whatsapp-names.py
-LABELS = json.loads(Path(__file__).with_name("whatsapp_labels.json").read_text(encoding="utf-8"))
+_KNOWN = json.loads(Path(__file__).with_name("whatsapp_labels.json").read_text(encoding="utf-8"))
+LABELS, CHECKED_REVISION = _KNOWN["locales"], _KNOWN["revision"]
+REVISION = (
+    "Array.from(document.querySelectorAll('script:not([src])'), "
+    "(s) => (s.textContent.match(/\"client_revision\":(\\d+)/) || [])[1]).find(Boolean) || ''"
+)
 UNKNOWN_LANGUAGE = (
     "WhatsApp Web is in a language sha has no words for ({language}), so its chats can't be checked. Nothing was done."
 )
