@@ -12,7 +12,7 @@ Only what was asked, at a person's pace.
 - No exact name: whatsapp_chats first.
 - Not found or several: reply the listed names. Never open a listed name that isn't the wanted person.
 - "Tool failed": no new call; reply its error.
-- Several chats: one whatsapp_read with all their names. Recent days: since, not count.
+- Several chats: one whatsapp_read with all their names. Recent days: not_before.
 - Read only as far back as needed; say what was skipped.
 - Never open media or files: mention them and their caption.
 - Send only what the mission asked: one message, to whom named. No forwarding, no bulk, groups only when named.

@@ -47,9 +47,10 @@ SITE = "whatsapp.com"
 SOURCE = "a WhatsApp contact"
 HOME = "https://web.whatsapp.com/"
 READ_SCREENS = 10  # of a chat, scrolling up for older messages
-DEFAULT_COUNT, MAX_COUNT = 10, 50
+DEFAULT_COUNT, MAX_COUNT = 5, 50
 MAX_CHATS = 20
 FIRST_DAY = "2009-01-01"
+DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 MAX_TEXT = 4000
 OPEN_WAIT_MS = 500  # for a clicked chat to name itself (SPEC §3.4.121)
 OPEN_POLL_MS = 80
@@ -259,10 +260,10 @@ _LIST = (
 )
 
 
-def read_code(count: int, page_words: dict, latest: str, since: str = "", screens: int = READ_SCREENS) -> str:
+def read_code(count: int, page_words: dict, latest: str, not_before: str = "", screens: int = READ_SCREENS) -> str:
     """The open chat's rows and day labels in page order, scrolling up a screen at a time for older ones until
-    `count` messages + 1 are drawn or, with `since`, a message is before that day however its date reads. A row read
-    once keeps what it showed when WhatsApp later stops drawing it. `end`: scrolling up showed nothing more."""
+    `count` messages + 1 are drawn or a message is before `not_before` however its date reads. A row read once keeps
+    what it showed when WhatsApp later stops drawing it. `top`: scrolling up showed nothing more."""
     return (
         "async (page) => { "
         "if (!(await page.locator('#main').count())) return JSON.stringify({ error: 'no chat open' }); "
@@ -287,8 +288,9 @@ def read_code(count: int, page_words: dict, latest: str, since: str = "", screen
         "order = now.concat(order.filter((k) => !now.includes(k))); "
         "for (const r of g) { const had = seen.get(r.key); if (!had || r.drawn || !had.drawn) seen.set(r.key, r); } }; "
         "const drawn = () => order.filter((k) => { const r = seen.get(k); return r.id && r.drawn; }).length; "
-        f"const SINCE = {json.dumps(since)}; const passed = () => order.some((k) => {{ const d = seen.get(k).days; "
-        "return !!d && !!(d.md || d.dm) && [d.md, d.dm].every((x) => !x || x < SINCE); }); let end = false; "
+        f"const NOT_BEFORE = {json.dumps(not_before)}; "
+        "const passed = () => order.some((k) => { const d = seen.get(k).days; "
+        "return !!d && !!(d.md || d.dm) && [d.md, d.dm].every((x) => !x || x < NOT_BEFORE); }); let top = false; "
         "if (!(await scroller())) return JSON.stringify({ changed: 'the open chat has no message list' }); "
         "take(await grab()); "
         f"for (let i = 0; i < {int(screens)} && drawn() < {int(count)} + 1 && !passed(); i++) {{ "
@@ -296,8 +298,8 @@ def read_code(count: int, page_words: dict, latest: str, since: str = "", screen
         "await page.mouse.wheel(0, -500 - Math.floor(Math.random() * 300)); "
         "await page.waitForTimeout(700 + Math.floor(Math.random() * 600)); "
         "const before = order.length; take(await grab()); const after = await scroller(); "
-        "if (after && after.top === s.top && order.length === before) { end = true; break; } } "
-        "return JSON.stringify({ rows: order.map((k) => seen.get(k)), end }); }"
+        "if (after && after.top === s.top && order.length === before) { top = true; break; } } "
+        "return JSON.stringify({ rows: order.map((k) => seen.get(k)), top }); }"
     )
 
 
@@ -640,13 +642,13 @@ def _undrawn(n: int) -> str:
     return f"— {n} row{'s' if n > 1 else ''} not drawn by WhatsApp, not read —"
 
 
-async def read_chat(session, page_words: dict, chat: str, count: int, since: str, latest: str):
+async def read_chat(session, page_words: dict, chat: str, count: int, not_before: str, latest: str):
     """The chat named opened and read: (its name as the page shows it, its rows oldest first, whether scrolling up
     showed nothing more), or why not."""
     name = await find_open(session, chats.clean(chat), page_words)
     if isinstance(name, ToolResult):
         return name
-    got = json.loads(await _run(session, read_code(count, page_words, latest, since)))
+    got = json.loads(await _run(session, read_code(count, page_words, latest, not_before)))
     if got.get("error"):
         raise Unusable(ToolResult(FAILED.format(what=got["error"]), error=True))
     if got.get("changed"):
@@ -660,7 +662,7 @@ async def read_chat(session, page_words: dict, chat: str, count: int, since: str
     messages = [m for m in rows if m["kind"] == "message"]
     if len(messages) >= 3 and not any(m["text"] or m["media"] for m in messages):
         raise Unusable(changed(f"none of the {len(messages)} messages read has text or a known kind"))
-    return name, rows, bool(got.get("end"))
+    return name, rows, bool(got.get("top"))
 
 
 def date_orders(read: list[list[dict]]) -> set[str]:
@@ -672,28 +674,29 @@ def date_orders(read: list[list[dict]]) -> set[str]:
     return orders
 
 
-def before(rows: list[dict], since: str, orders: set[str]) -> list[bool]:
-    """Whether each row is before `since` however the dates read: a dated message by its own day, any other row by
-    the next dated message's day, a day earlier when a day line lies between. None is when no way is left."""
+def before(rows: list[dict], not_before: str, orders: set[str]) -> list[bool]:
+    """Whether each row is before `not_before` however the dates read: a dated message by its own day, any other row by
+    the next dated message's day, a day earlier when a day line lies between."""
     out, after, crossed = [], None, False
     for m in reversed(rows):
         if m.get("days"):
             after, crossed = m["days"], False
-        out.append(bool(orders and after) and all(after[o] < since or (crossed and after[o] == since) for o in orders))
+        out.append(bool(after) and all(after[o] < not_before or (crossed and after[o] == not_before) for o in orders))
         crossed = crossed or m["kind"] == "day"
     return out[::-1]
 
 
-def chat_result(name: str, rows: list[dict], end: bool, count: int, since: str, orders: set[str]) -> ToolResult:
-    dated = bool(since and orders and any(m.get("days") for m in rows))
-    cut = max((i + 1 for i, old in enumerate(before(rows, since, orders)) if old), default=0) if dated else 0
+def chat_result(name: str, rows: list[dict], top: bool, count: int, not_before: str, orders: set[str]) -> ToolResult:
+    dated = bool(not_before and orders and any(m.get("days") for m in rows))
+    low = max((i + 1 for i, x in enumerate(before(rows, not_before, orders)) if x), default=0) if dated else 0
+    window = rows[low:]
     kept: list[dict] = []
-    for m in reversed(rows[cut:]):  # the latest `count` messages, with the chat's own lines among them
+    for m in reversed(window):  # the latest `count` messages, with the chat's own lines among them
         if sum(1 for k in kept if k["kind"] == "message") >= count:
             break
         kept.insert(0, m)
-    more = len(kept) < len(rows) - cut
-    while not cut and kept and kept[0]["kind"] == "undrawn":  # older than what was read
+    more = len(kept) < len(window)
+    while not low and kept and kept[0]["kind"] == "undrawn":  # older than what was read
         kept.pop(0)
         more = True
     lines: list[str] = []
@@ -709,45 +712,43 @@ def chat_result(name: str, rows: list[dict], end: bool, count: int, since: str, 
     if gap:
         lines.append(_undrawn(gap))
     shown = sum(1 for k in kept if k["kind"] == "message")
+    span = f" from {not_before} on" if dated else ""
+    if not shown and low:
+        return ToolResult(f"No messages in “{name}”{span}.")
     if not shown:
-        return ToolResult(f"No messages in “{name}” since {since}." if cut else f"No messages shown in “{name}”.")
-    if not dated:
-        head = f"WhatsApp chat “{name}”, its latest {shown} messages, oldest first:"
-        tail = [
-            "Earlier messages exist."
-            if more
-            else "WhatsApp showed nothing older."
-            if end
-            else "Earlier messages weren't checked."
-        ]
-        tail += [f"Their days couldn't be read, so none was left out as before {since}."] if since else []
-    else:
-        head = f"WhatsApp chat “{name}”, its {shown} messages from {since} on, oldest first:"
-        reached = cut and not more
-        tail = [
-            ""
-            if reached
-            else "WhatsApp showed nothing older."
-            if end and not more
-            else f"The read stopped at {shown} messages, before {since}: more from that day on may exist, not read.",
-            f"Dates read month or day first: messages were left out only when before {since} either way."
-            if len(orders) > 1
-            else "",
-        ]
+        return ToolResult(f"No messages shown in “{name}”.")
+    complete = not more and (low or top)
+    head = f"WhatsApp chat “{name}”, its {'' if complete else 'latest '}{shown} messages{span}, oldest first:"
+    tail = [
+        f"Earlier messages{span} exist."
+        if more
+        else ""
+        if low
+        else "WhatsApp showed nothing older."
+        if top
+        else f"Read back to {next(m['when'] for m in kept if m['kind'] == 'message')}: older messages weren't read.",
+        "Their days couldn't be read, so none was left out by day." if not_before and not dated else "",
+        f"Dates read month or day first: messages were left out only when before {not_before} either way."
+        if dated and len(orders) > 1
+        else "",
+    ]
     # The messages as the chat shows them; the chat's name the call gave is never in them
     text = "\n".join([head, *lines, *(t for t in tail if t)])
     return ToolResult(text, outside=[Outside(line) for line in lines])
 
 
-def _since(value, today: dt.date) -> str | ToolResult:
+def _day(args: dict, field: str, today: dt.date) -> str | ToolResult:
+    value = args.get(field)
+    if value is None:
+        return ""
     try:
-        day = dt.date.fromisoformat(value) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value) else None
+        day = dt.date.fromisoformat(value) if isinstance(value, str) and re.fullmatch(DAY, value) else None
     except ValueError:
         day = None
     if day is None:
-        return ToolResult("since: a day, YYYY-MM-DD.", error=True)
+        return ToolResult(f"{field}: a day, YYYY-MM-DD.", error=True)
     if day > today:
-        return ToolResult(f"since: {value} is after today, {today.isoformat()}.", error=True)
+        return ToolResult(f"{field}: {value} is after today, {today.isoformat()}.", error=True)
     return value
 
 
@@ -759,12 +760,10 @@ async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
     if len(given) > MAX_CHATS:
         return ToolResult(f"{len(given)} chats: {MAX_CHATS} at most a call. Call again for the rest.", error=True)
     today = dates.now(ctx.config).date()
-    since = "" if args.get("since") is None else _since(str(args["since"]), today)
-    if isinstance(since, ToolResult):
-        return since
-    if since and args.get("count") is not None:
-        return ToolResult("Give count or since, not both.", error=True)
-    count = MAX_COUNT if since else bounded(args, "count", 1, MAX_COUNT, DEFAULT_COUNT)
+    not_before = _day(args, "not_before", today)
+    if isinstance(not_before, ToolResult):
+        return not_before
+    count = bounded(args, "count", 1, MAX_COUNT, DEFAULT_COUNT)
     if isinstance(count, ToolResult):
         return count
     done: list = []
@@ -779,19 +778,20 @@ async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
     latest = (today + dt.timedelta(days=1)).isoformat()
     for c in given:
         try:
-            done.append(await read_chat(session, page_words, c, count, since, latest))
+            done.append(await read_chat(session, page_words, c, count, not_before, latest))
         except Exception as e:
             stop = stopped(e)
             break
     orders = date_orders([d[1] for d in done if not isinstance(d, ToolResult)])
-    results = [d if isinstance(d, ToolResult) else chat_result(*d, count, since, orders) for d in done]
+    results = [d if isinstance(d, ToolResult) else chat_result(*d, count, not_before, orders) for d in done]
     if isinstance(chat, str):
         return stop or results[0]
     ok = sum(not r.error for r in results)
     head = f"WhatsApp: {ok} of {len(given)} chats read" + (f", {len(given) - ok} failed." if ok < len(given) else ".")
     parts = [f"“{chats.clean(c)}”: {r.text}" if r.error else r.text for c, r in zip(given, results, strict=False)]
     if stop:
-        parts.append(f"{stop.text} Not read: {', '.join(f'“{chats.clean(c)}”' for c in given[len(results) :])}.")
+        left = ", ".join(f"“{chats.clean(c)}”" for c in given[len(results) :])
+        parts.append(f"{stop.text.replace(' Nothing was done.', '')} Not read: {left}.")
     outside = [o for r in results if not r.error for o in r.outside]
     return ToolResult("\n\n".join([head, *parts]), error=not ok, outside=outside)
 
@@ -948,8 +948,8 @@ TOOLS = [
                     "description": "The chat's exact name as WhatsApp shows it, a person's or a group's; a list reads "
                     f"each in one call. At most {MAX_CHATS}",
                 },
-                count=integer(f"Latest messages per chat, 1-{MAX_COUNT}; {DEFAULT_COUNT} if not given"),
-                since=string(f"YYYY-MM-DD: messages from that day on, {MAX_COUNT} per chat at most; not with count"),
+                count=integer(f"Messages per chat at most, the latest, 1-{MAX_COUNT}; {DEFAULT_COUNT} if not given"),
+                not_before=string("YYYY-MM-DD: no messages from before this day"),
             ),
             whatsapp_read,
         ),
