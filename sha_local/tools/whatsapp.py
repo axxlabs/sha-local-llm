@@ -76,8 +76,7 @@ LOAD = (
     "async (page) => { const until = Date.now() + 45000; "
     "while (Date.now() < until) { "
     "if (await page.locator('#pane-side').count()) "
-    f"return JSON.stringify({{ state: 'chats', locales: await page.evaluate(() => {chats.LOCALES}), "
-    f"revision: await page.evaluate(() => {chats.REVISION}) }}); "
+    f"return JSON.stringify({{ state: 'chats', locales: await page.evaluate(() => {chats.LOCALES}) }}); "
     "if (await page.locator('canvas[aria-label]').count()) return JSON.stringify({ state: 'qr' }); "
     "await page.waitForTimeout(500); } "
     "return JSON.stringify({ state: 'loading' }); }"
@@ -458,9 +457,6 @@ async def opened(session, chat: str, page_words: dict, wait_ms: int = OPEN_WAIT_
     return ("ok" if named else "other"), header or box, facts
 
 
-_REVISIONS_SEEN: set[str] = set()
-
-
 def changed(what: str, done: str = "done") -> ToolResult:
     """WhatsApp Web's page lacks a part the tools rely on: said, and logged with what is missing only."""
     log.warning("whatsapp changed: %s", what)
@@ -489,10 +485,6 @@ async def loaded(ctx: ToolContext, tool: str) -> tuple[object, dict] | ToolResul
         return ToolResult(NOT_LINKED, error=True)
     if found.get("state") != "chats":
         return ToolResult(NOT_LOADED, error=True)
-    revision = str(found.get("revision") or "not found")
-    if revision != chats.CHECKED_REVISION and revision not in _REVISIONS_SEEN:
-        _REVISIONS_SEEN.add(revision)
-        log.warning("WhatsApp Web revision %s, names checked on %s", revision, chats.CHECKED_REVISION)
     page_words = chats.words(found)
     if page_words is None:
         return ToolResult(chats.UNKNOWN_LANGUAGE.format(language=chats.language(found)), error=True)
