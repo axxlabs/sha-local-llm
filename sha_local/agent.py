@@ -1066,13 +1066,14 @@ class Agent:
         model = self.llm.of(run.ctx.task.side).model
         if reply is not None and msgs is not None:
             numbers = live.call_numbers(reply)
+            first = not main.bar
             main.bar = {
                 "tokens": reply.prompt_tokens,
                 "window": run.prompt.window,
                 "parts": context.prompt_parts(msgs, run.prompt.first, run.tools, reply.prompt_tokens),
                 **numbers,
             }
-            history.append(live.step_point(reply.prompt_tokens, run.prompt.window, numbers, model))
+            history.append(live.step_point(reply.prompt_tokens, run.prompt.window, numbers, model, first))
             del history[: -live.HISTORY]
         if not main.bar:
             return
