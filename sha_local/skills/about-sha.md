@@ -51,10 +51,10 @@ Changes to the model, Read images in RAM, Prompt cache and Requests at once wait
 - [Read images in RAM](#sha/settings/model/vision): the image reader leaves VRAM (0.6 GB for the 9B, 0.9 GB for the others). Images read slower.
 - [Prompt cache](#sha/settings/model/cache): RAM that keeps each person's prompt, from 0 GB up to the RAM less 5 GB (that top is 2 GB at least, 16 GB at most). Larger: fewer long waits before a reply. Too large: the system runs out of RAM and stops the model. Model stops or crashes: lower it.
 - [Requests at once](#sha/settings/model/requests): 1–10, default 1. How many requests the local model serves together, and browser tabs per person. Each holds its own 128k context in VRAM: about 1.2 GB for the 9B, 2.45 GB for the 27B, about 3.3 GB for Qwen4 (one 16 GB card; the popup's Context VRAM is this computer's truth). Too many: layers move to RAM, replies slow.
+- [Subagents step limit](#sha/settings/model/steps): 5–20, default 5. Steps of each subagent (web agent, private reader, private writer, delegate, list item), local or remote; not the Assistant's own. More: longer tasks, longer waits.
 - [Remote models](#sha/settings/model/remote): On while any agent uses one.
   - [Privatemode key](#sha/settings/model/remote/key): Save, Replace, Remove. Kept encrypted on the computer; the app never shows it.
   - [Assistant](#sha/settings/model/remote/assistant), [Web agent](#sha/settings/model/remote/web), [Private reader](#sha/settings/model/remote/reader), [Private writer](#sha/settings/model/remote/writer): Local or a remote model. GLM-5.3 and gpt-oss-120b take no images (a web agent on one gets no screenshots); GLM-5.3-Flash does.
-  - [Agent step limit](#sha/settings/model/remote/steps): 5–20, default 5. Steps of every agent, local or remote. More: longer tasks, longer waits.
   - [Context size](#sha/settings/model/remote/context): remote agents only, 32k to the model's window, default 128k. Larger: longer topics, each step costs more. Local is always 128k.
 - [Devices](#sha/settings/devices): this person's devices, last seen. Remove one; Unpair this one. New device: `sha pair <name>` on the computer.
 - [Computer](#sha/settings/computer): its name and fingerprint; the fingerprint matches `sha status` on the computer.
@@ -136,8 +136,8 @@ computer_state gives the popup's numbers and the model settings. Ask if privacy 
 - settings/model/remote/context: Context size.
 - settings/model/remote/key: Privatemode key.
 - settings/model/remote/reader: Private reader's model.
-- settings/model/remote/steps: Agent step limit.
 - settings/model/remote/web: Web agent's model.
 - settings/model/remote/writer: Private writer's model.
 - settings/model/requests: Requests at once.
+- settings/model/steps: Subagents step limit.
 - settings/model/vision: Read images in RAM.
