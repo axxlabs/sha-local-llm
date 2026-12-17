@@ -1075,7 +1075,7 @@ def cmd_mail(a) -> None:
             }
         )
         print("Saved the Google OAuth client (encrypted on this computer). You can delete the downloaded file.")
-        print("Next: each person taps Add in the app (Settings → Connections), or: sha mail connect <person>")
+        print("Next: each person taps Add in the app (Settings → Accounts), or: sha mail connect <person>")
         return
     if a.action == "status":
         for row in admin({"cmd": "mail_status"})["accounts"]:
@@ -1643,7 +1643,7 @@ def main(argv: list[str] | None = None) -> None:
      calendar.calendarlist.readonly and drive.
   4. Clients: create an OAuth client of type "Desktop app" and download its JSON.
   5. sha mail setup --client <that file>
-Then each person: Settings → Connections → Add in the app, or sha mail connect <person> here.""",
+Then each person: Settings → Accounts → Add in the app, or sha mail connect <person> here.""",
     )
     s.add_argument("action", choices=["setup", "connect", "disconnect", "status"])
     s.add_argument("account", nargs="?", help="the person (for connect and disconnect)")

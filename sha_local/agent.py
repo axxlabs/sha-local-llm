@@ -345,7 +345,7 @@ class Agent:
         self.histories: dict[tuple[str, int], list[list]] = {}
         self.spent: dict[str, dict[int, live.Spent]] = {}
         self.scale = 1.0  # real prompt tokens per estimated one, from the server's latest count (context.Prompt)
-        self.browser_actions = actions.Browser(self)  # Settings → Your browser, and the chat commands for it
+        self.browser_actions = actions.Browser(self)  # Security → Browser, and the chat commands for it
         self._following: set[asyncio.Task] = set()
 
     def session(self, account: Account) -> Session:

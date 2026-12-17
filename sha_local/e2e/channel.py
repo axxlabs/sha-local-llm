@@ -951,7 +951,7 @@ class Channel:
             await r.reply({"t": "error", "code": "bad_value"})
 
     async def _browser(self, r: Request) -> None:
-        """Settings → Your browser (SPEC §3.4, §7.4): what it remembers."""
+        """Security → Browser (SPEC §3.4, §7.4): what it remembers."""
         t, site = r.msg.get("t"), clean_text(r.msg.get("site"), 255) or ""
         browser = self.agent.browser_actions if self.agent is not None else None
         if t == "browser_forget" and site and browser is not None:
@@ -1002,7 +1002,7 @@ class Channel:
             await self.to_devices(r.account, {"t": "seen", "topic": n, "seq": seen})
 
     async def _connections(self, r: Request) -> None:
-        """Settings → Connections (SPEC §7.4): what this person connected sha to. Addresses only, never a token."""
+        """Settings → Accounts (SPEC §7.4): what this person connected sha to. Addresses only, never a token."""
         if r.msg.get("t") == "email_disconnect":
             await actions.disconnect_email(r.account, clean_text(r.msg.get("email"), 320) or "", via="settings")
         given = [{"email": c["email"], "services": google.services(c)} for c in google.connections(r.account)]
@@ -1016,7 +1016,7 @@ class Channel:
         )
 
     async def _connect(self, r: Request) -> None:
-        """Settings → Connections → Add (SPEC §3.4.42-45): a Google sign-in for this person's own
+        """Settings → Accounts → Add (SPEC §3.4.42-45): a Google sign-in for this person's own
         account. The app gets the sign-in link, then the address; never a token. Errors: `{"t": "connect",
         "error": code}` (tools/google_connect.py)."""
         try:

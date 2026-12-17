@@ -57,7 +57,7 @@ TRANSPORT: httpx.AsyncBaseTransport | None = None  # tests put a fake Google her
 
 NOT_GRANTED = (
     "This person connected Google without letting sha {what}, so this can't be done. Say so in plain words: to "
-    "allow it, they connect again in the app (Settings → Connections → Add) with {service} ticked, and tick "
+    "allow it, they connect again in the app (Settings → Accounts → Add) with {service} ticked, and tick "
     "that box on Google's page. Don't suggest any other way."
 )
 
@@ -73,7 +73,7 @@ def unavailable(account, scope: str) -> str:
 
 NOT_CONNECTED = (
     "Email isn't connected for this person yet. Explain it in plain words: they connect it in the app (Settings → "
-    "Connections → Add) and sign in with Google. Once per household first, whoever set up sha on the computer "
+    "Accounts → Add) and sign in with Google. Once per household first, whoever set up sha on the computer "
     "sets up a free Google Cloud app there (about 15 minutes; the steps are in `sha mail --help` and the Email "
     "section of the README at https://github.com/axxlabs/sha-local-llm#email-gmail). Their mail stays between "
     "Google and this computer. Don't suggest any other way to connect."
@@ -136,12 +136,12 @@ def add_connection(account, provider: str, email: str, refresh_token: str, scope
 
 
 def addresses(account, scope: str | None = None) -> list[str]:
-    """The connected addresses (Settings → Connections, `sha mail status`); with `scope`, those granted it."""
+    """The connected addresses (Settings → Accounts, `sha mail status`); with `scope`, those granted it."""
     return [c["email"] for c in connections(account, scope)]
 
 
 def services(conn: dict) -> list[str]:
-    """The services a connection has at least one permission for, in order (Settings → Connections)."""
+    """The services a connection has at least one permission for, in order (Settings → Accounts)."""
     return [name for name, scopes in SERVICES.items() if any(s in conn.get("scopes", []) for s in scopes)]
 
 

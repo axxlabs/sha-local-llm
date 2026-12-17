@@ -127,7 +127,7 @@ class Browser:
             return await signins.sites(None)
 
     async def listing(self, account: Account) -> list[dict]:
-        """Settings → Your browser: the sites it remembers."""
+        """Security → Browser: the sites it remembers."""
         return [{"site": s} for s in sorted(set(await self.sites(account)))]
 
     async def forget_site(self, account: Account, site: str, via: str) -> bool:

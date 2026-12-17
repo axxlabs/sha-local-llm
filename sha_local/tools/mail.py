@@ -1064,7 +1064,7 @@ async def _modify(ctx: ToolContext, conn: dict, mids: list[str], change: str, ad
 
 NO_MODIFY = (
     "sha can't change this person's emails yet: their Google connection was made before it could. Tell them to "
-    "connect again in the app (Settings → Connections → Add) and allow every permission on Google's page."
+    "connect again in the app (Settings → Accounts → Add) and allow every permission on Google's page."
 )
 
 

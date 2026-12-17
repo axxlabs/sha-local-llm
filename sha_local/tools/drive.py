@@ -69,7 +69,7 @@ NAMES = {FOLDER: "folder", DOC: "Google Doc", SHEET: "Google Sheet", SLIDES: "Go
 
 NO_DRIVE = (
     "Google Drive isn't connected for this person yet: their Google connection was made before sha could use Drive. "
-    "Tell them to connect again in the app (Settings → Connections → Add) and allow Drive on Google's page. "
+    "Tell them to connect again in the app (Settings → Accounts → Add) and allow Drive on Google's page. "
     "Don't suggest any other way."
 )
 API_OFF = (

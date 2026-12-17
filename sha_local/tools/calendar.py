@@ -40,7 +40,7 @@ MAX_EVENTS = 2500
 SEARCH_SPAN = dt.timedelta(days=365)  # a search with words and no end: this far either side of its start
 NO_CALENDAR = (
     "The calendar isn't connected for this person yet: their Google connection was made before sha could use "
-    "calendars. Tell them to connect again in the app (Settings → Connections → Add) and allow the calendar "
+    "calendars. Tell them to connect again in the app (Settings → Accounts → Add) and allow the calendar "
     "on Google's page. Don't suggest any other way."
 )
 

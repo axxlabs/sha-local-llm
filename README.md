@@ -10,7 +10,7 @@ Decline.
 What it does: searches and reads the web (citing pages), uses websites in its own browser (bookings, forms,
 screenshots sent to your chat), signs in to sites when you want (you type your password on a card; the model
 never sees it) and stays signed in: each person's browser remembers cookies and site data like their own does,
-encrypted on this computer, until they forget a site or clear it in Settings. When a site still asks "are you
+encrypted on this computer, until they forget a site or clear it in Security. When a site still asks "are you
 human?", you tap the check on a card. It reads and writes your Gmail, reads photos you send
 (receipts, tickets), reminds you, runs tasks on a schedule and watches for changes (quiet until there's news).
 Each person in the household has their own account, browser and mail.
@@ -79,7 +79,7 @@ To keep it running while you're logged out: `loginctl enable-linger $USER`.
 | `sha-search` | SearXNG | internet |
 | `sha-browser` | Playwright MCP, Chromium in a virtual display (Xvfb) with your household's language and timezone, so sites see an ordinary browser; a separate browser per person, each with its own profile (cookies, site data, everything a site stores) in an encrypted folder (gocryptfs, unlocked from sha's data key) | internet |
 | `sha-agent` | this repo: agent loop, tools, policy, approvals, end-to-end encryption, tunnel | both |
-| `sha-privatemode` | [Privatemode](https://www.privatemode.ai) proxy, only while a Privatemode key is set (Settings → Model → Remote): verifies Privatemode's enclaves by remote attestation and encrypts each remote model request to them | internet |
+| `sha-privatemode` | [Privatemode](https://www.privatemode.ai) proxy, only while a Privatemode key is set (Settings → Model → Remote models): verifies Privatemode's enclaves by remote attestation and encrypts each remote model request to them | internet |
 
 All are rootless Podman containers managed by systemd Quadlet units (`deploy/quadlet/`), with capabilities
 dropped and read-only file systems where the image allows. Your data lives in `~/.local/share/sha/`;
@@ -109,7 +109,7 @@ Setting it up takes about 15 minutes, once per household, on the computer:
      `https://www.googleapis.com/auth/calendar.calendarlist.readonly` and `https://www.googleapis.com/auth/drive`;
    - **Clients**: create a client of type **Desktop app** and download its JSON file.
 2. `sha mail setup --client ~/Downloads/client_secret_….json` (it's stored encrypted; delete the download).
-3. Each person connects in the app: Settings → Connections → Add, with only what they want sha to use
+3. Each person connects in the app: Settings → Accounts → Add, with only what they want sha to use
    ticked (default: all three); on a phone, the last page won't load: copy its address into the app. Or on the
    computer: `sha mail connect <person> --services gmail,calendar,drive` (on a phone, paste the last page's
    address into the terminal). They sign in with Google; past "Google hasn't
