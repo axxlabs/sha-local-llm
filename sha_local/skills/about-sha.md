@@ -115,7 +115,7 @@ sha cannot see the hardware. Ask the user to open [the computer popup](#sha/comp
 - prompt/your-prompt: Your Prompt text.
 - security: Security pane.
 - security/actions: its Actions section.
-- security/browser: Your browser: sites sha's browser remembers, Forget, Clear.
+- security/browser: Browser: sites sha's browser remembers, Forget, Clear.
 - security/people: its People section.
 - security/websites: its Websites section.
 - settings: Settings.
