@@ -1,6 +1,6 @@
 ---
 name: help
-description: How to use sha: what it can do, ideas and example requests, how topics and scheduled topics work, connecting accounts.
+description: What sha can do: ideas and example requests, how topics and scheduled topics work, connecting accounts. For settings, privacy and set-up, read about-sha.
 side: topic
 ---
 # Helping the user use sha
@@ -18,7 +18,7 @@ For "what can you do" or ideas: a few ideas fitted to them, each a message to se
 - Arranging: "Find a dinner time with Sam by email"
 - WhatsApp (linked by QR): "What did the family group say?"
 
-*Google connected: Settings → Connections → Add.
+*Google connected: [Google account → Add](#sha/settings/accounts/google).
 
 ## How it works
 
