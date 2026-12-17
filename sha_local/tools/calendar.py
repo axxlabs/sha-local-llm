@@ -178,7 +178,7 @@ async def which(ctx: ToolContext, args: dict) -> Cal | ToolResult:
     return ToolResult(f"No single calendar “{name}”. The calendars: {names}.", error=True)
 
 
-def read_only(cal: Cal) -> ToolResult:
+def read_only() -> ToolResult:
     return ToolResult("That calendar is read-only for the user.", error=True)
 
 
@@ -337,7 +337,7 @@ async def calendar_add(args: dict, ctx: ToolContext) -> ToolResult:
     if isinstance(cal, ToolResult):
         return cal
     if not cal.writable:
-        return read_only(cal)
+        return read_only()
     fields = event_fields(
         " ".join(str(args.get("title", "")).split()),
         dates.editable(start),
@@ -391,7 +391,7 @@ async def _event(ctx: ToolContext, args: dict) -> tuple[Cal, dict] | ToolResult:
             )
         return event
     if not cal.writable:
-        return read_only(cal)
+        return read_only()
     return cal, event
 
 

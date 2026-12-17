@@ -136,7 +136,7 @@ def box_is(names: list[str], name: str) -> bool:
     return norm(name) in {norm(n) for n in names}
 
 
-def resolve(site: str, found: dict, box_labels: list[str]) -> str:
+def resolve(found: dict, box_labels: list[str]) -> str:
     """The chat a message goes to: the header's name (the site's reader), checked against the message box's label
     when it names one; either alone if only one reads. "" when neither does, they disagree, or the page's language
     has no words here: then nothing is typed."""

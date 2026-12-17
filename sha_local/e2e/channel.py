@@ -413,7 +413,7 @@ class Channel:
             if self.is_online(device):
                 await self._send(account, device, live)
             elif notify:
-                await self._push(account, device, item)
+                await self._push(device, item)
         return item
 
     def is_online(self, device: Device) -> bool:
@@ -446,7 +446,7 @@ class Channel:
             return False
         return True
 
-    async def _push(self, account: Account, device: Device, item: dict) -> None:
+    async def _push(self, device: Device, item: dict) -> None:
         if not device.push or not webpush.valid_subscription(device.push):
             return
         payload: dict = {"seq": item["seq"]}
@@ -503,10 +503,6 @@ class Channel:
             await self._dispatch(account, device, message)
         except Exception:
             logs.failed(log, "handling a device message failed")
-
-    async def drained(self) -> None:
-        """Every device message received so far has been handled (tests, and a clean stop)."""
-        await asyncio.gather(*self._lanes.values(), return_exceptions=True)
 
     async def on_device_status(self, frame: DeviceStatus) -> None:
         if frame.online:
@@ -902,18 +898,6 @@ class Channel:
         """The Memory pane's Clear: every entry goes; each device gets the empty list (knowledge.WATCHERS)."""
         knowledge.clear(r.account)
 
-    async def _rules_old(self, r: Request) -> None:
-        """An app from before `rules_request` (SPEC §10.2.10): its Prompt pane asks with `memories_request`, and
-        `memory_forget` from it changes nothing. Its two texts, and empty lists where it showed memories."""
-        reply = {
-            "t": "memories",
-            "items": [],
-            "topics": [],
-            "rules": r.account.rules,
-            "wakeups": r.account.wakeup_rules,
-        }
-        await r.reply(reply)
-
     async def _rules_set(self, r: Request) -> None:
         """The person's texts (SPEC §3.5.19-38): Your Prompt (`text`) and Wakeups (`wakeups`), each optional, so an
         app that sends fewer leaves the others as they are, and one that sends others (an older app's `about`) changes
@@ -1209,7 +1193,7 @@ class Channel:
             if self.is_online(device):
                 await self._send(account, device, {"t": "alert", **alert})
             else:
-                await self._push(account, device, {"seq": account.seq})
+                await self._push(device, {"seq": account.seq})
 
     async def _alert_seen(self, r: Request) -> None:
         alert_id = r.msg.get("id")
@@ -1274,8 +1258,6 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "knowledge_request": Channel._knowledge,
     "knowledge_clear": Channel._knowledge_clear,
     "prompt_request": Channel._prompt,
-    "memories_request": Channel._rules_old,  # older apps' Prompt pane (SPEC §10.2.10)
-    "memory_forget": Channel._rules_old,
     "stats_watch": Channel._stats_watch,
     "browser_view": Channel._browser_view,
     "browser_input": Channel._browser_input,

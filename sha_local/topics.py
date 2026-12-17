@@ -27,7 +27,6 @@ from collections.abc import Callable
 from contextvars import ContextVar
 
 FILE = "topics.json"
-STATES = ("", "waiting", "done", "failed")
 MAX_TITLE = 60
 MAX_QUESTION = 200
 

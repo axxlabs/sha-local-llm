@@ -530,9 +530,3 @@ def push_seal(push_key: bytes, payload: dict, nonce: bytes | None = None) -> dic
     nonce = nonce or os.urandom(12)
     body = json.dumps(payload, separators=(",", ":")).encode()
     return {"v": VERSION, "n": b64e(nonce), "box": b64e(seal(push_key, nonce, body, AD_PUSH))}
-
-
-def push_open(push_key: bytes, sealed: dict) -> dict:
-    if sealed.get("v") != VERSION:
-        raise CryptoError("bad push version")
-    return json.loads(unseal(push_key, b64d(sealed["n"], 12), b64d(sealed["box"]), AD_PUSH))

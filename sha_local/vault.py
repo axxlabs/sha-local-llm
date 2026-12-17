@@ -35,9 +35,6 @@ KEY_BYTES = 32
 FORMAT_FILE = "format.json"
 # Not encrypted (SPEC §3.8.17-31): the format marker, the socket, exports (the person's own plaintext copy),
 # temporary files.
-PLAIN = {FORMAT_FILE, "agent.sock"}
-PLAIN_DIRS = ("exports/",)
-LOGS = (".jsonl",)
 
 
 class RestError(Exception):
@@ -220,40 +217,6 @@ class Vault:
         """Drop cached log state for files removed from disk (account deletion)."""
         for p in [p for p in self._logs if p == path or path in p.parents]:
             del self._logs[p]
-
-    # ---- upgrade from plaintext
-
-    def _is_plain(self, rel: str) -> bool:
-        return rel in PLAIN or rel.startswith(PLAIN_DIRS) or rel.endswith(".tmp")
-
-    def encrypt_plaintext(self) -> int:
-        """Encrypt every plaintext file in place (migration 0001); idempotent, so a crash halfway is finished at
-        the next start."""
-        self.root.mkdir(parents=True, exist_ok=True)
-        done = 0
-        for path in sorted(p for p in self.root.rglob("*") if p.is_file() and not p.is_symlink()):
-            rel = self._rel(path)
-            if self._is_plain(rel):
-                continue
-            raw = path.read_bytes()
-            if raw.startswith((WHOLE, LOG)):
-                continue
-            if rel.endswith(LOGS):
-                lines = [line.encode() for line in raw.decode().splitlines() if line.strip()]
-                blob = bytearray(LOG)
-                for i, line in enumerate(lines):
-                    record = self._seal(self._file_key(path), line, struct.pack(">Q", i))
-                    blob += struct.pack(">I", len(record)) + record
-                self._replace_synced(path, bytes(blob))
-                self._logs[path] = (len(blob), len(lines))
-            else:
-                self._replace_synced(path, WHOLE + self._seal(self._file_key(path), raw, WHOLE))
-            done += 1
-        for path in self.root.rglob("*"):
-            if path.is_dir():
-                os.chmod(path, 0o700)
-        os.chmod(self.root, 0o700)
-        return done
 
     @staticmethod
     def _replace_synced(path: Path, blob: bytes) -> None:

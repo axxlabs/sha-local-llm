@@ -26,7 +26,7 @@ def site_name(text: str) -> str:
     return site_of(name) if "." in name else ""
 
 
-async def sites(account: Account, session) -> list[str]:
+async def sites(session) -> list[str]:
     """The sites the browser keeps cookies for, sorted."""
     names: set[str] = set()
     if session is not None:
@@ -59,7 +59,7 @@ async def forget(account: Account, session, site: str) -> bool:
     name = site_name(site)
     if not name:
         return False
-    known = name in await sites(account, session)
+    known = name in await sites(session)
     if session is not None:
         from .browser_page import code_result
 

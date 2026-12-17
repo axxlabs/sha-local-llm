@@ -121,10 +121,10 @@ class Browser:
     async def sites(self, account: Account) -> list[str]:
         """The sites the person's browser keeps data for, read from it."""
         try:
-            return await signins.sites(account, self._session(account))
+            return await signins.sites(self._session(account))
         except Exception:
             log.warning("couldn't read the browser's sites")
-            return await signins.sites(account, None)
+            return await signins.sites(None)
 
     async def listing(self, account: Account) -> list[dict]:
         """Settings → Your browser: the sites it remembers."""

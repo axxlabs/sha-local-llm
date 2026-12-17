@@ -248,10 +248,6 @@ def switch(release: str) -> None:
     tmp.rename(link)
 
 
-def sha_in(release_dir: Path) -> str:
-    return str(release_dir / ".venv" / "bin" / "sha")
-
-
 # ---- what `sha status` shows
 
 

@@ -752,7 +752,7 @@ def edit(account: Account, n: int, changes: dict) -> str:
     return ""
 
 
-def wake_prompt(s: dict, now: float, tz: ZoneInfo) -> str:
+def wake_prompt(s: dict, now: float) -> str:
     """The wakeup's brief: the schedule alone. What the model or the person wrote (the title, the prompt, what ends
     it) goes under sha's own header: neutralised like any brief (scopes.brief)."""
     late = now - s["next"] > s["every"] * 60
@@ -821,4 +821,4 @@ class Runner:
         _, account, n, s = min(asked or due, key=lambda d: d[0])
         if s.get("now"):  # started: no longer waiting (its planned next keeps its time: `finish` keeps one ahead)
             change(account, n, lambda s: {k: v for k, v in s.items() if k != "now"})
-        await self.agent.start_wake(account, n, wake_prompt(s, now, self.tz))
+        await self.agent.start_wake(account, n, wake_prompt(s, now))

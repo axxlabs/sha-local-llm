@@ -11,7 +11,7 @@ results page is a search, not an open.
 from __future__ import annotations
 
 import re
-from urllib.parse import parse_qsl, unquote_plus, urlencode, urljoin, urlsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 
 from .urls import site_of
 
@@ -114,10 +114,6 @@ def shown_in(text: str, base: str = "") -> list[str]:
     return [u for u in found if key(u)]
 
 
-def seen_in(text: str, base: str = "") -> set[tuple]:
-    return {k for u in shown_in(text, base) if (k := key(u))}
-
-
 def remember(seen: set[tuple], text: str, base: str = "", source: str = "") -> None:
     if not isinstance(seen, Seen) and len(seen) >= MAX_SEEN:
         return
@@ -168,14 +164,3 @@ def home(url: str) -> str:
     except ValueError:
         return ""
     return f"{p.scheme or 'https'}://{p.netloc}/" if p.netloc else ""
-
-
-def data_of(url: str) -> str:
-    """What an address sends besides the site's name: its path, query and fragment, decoded to read (a card shows
-    it as the data being written)."""
-    try:
-        p = urlsplit(url.strip())
-    except ValueError:
-        return url
-    rest = p.path + (f"?{p.query}" if p.query else "") + (f"#{p.fragment}" if p.fragment else "")
-    return unquote_plus(rest)

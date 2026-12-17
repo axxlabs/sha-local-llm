@@ -540,9 +540,6 @@ PRESET = re.compile(r"^\[([^*\]]+)\]$")
 PRESET_FILE = re.compile(r"^(model|mmproj)\s*=\s*(\S+)$")
 
 
-PRESET_SETTING = re.compile(r"^([\w-]+)\s*=\s*(\S+)$")
-
-
 def sections(text: str) -> list[list[str]]:
     """The lines of a presets file, a list per section (the first: what's above them all)."""
     out: list[list[str]] = [[]]

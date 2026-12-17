@@ -107,7 +107,6 @@ def fits(model: str, vram: int, ram: int) -> tuple[bool, bool]:
 
 
 SYSTEM_GIB = 4  # RAM the system, the browser and the agent keep (SPEC §3.2)
-FIT_LABELS = ("fits", "slow", "wont_fit")  # the app says: -, "May be slow on this computer", "Probably won't fit"
 
 
 def fit(model: str, vram: int, ram: int, device: str) -> str:
@@ -462,7 +461,6 @@ class ModelChoice:
                 "note": m.note,
                 "ready": k in listed and self.files_here(k),
                 "size": 0 if k in self.local else model_size(k),
-                "fits": True,  # older apps show Download only when true: any model may be tried
                 "fit": self.fit(k),
             }
             for k, m in self.models.items()

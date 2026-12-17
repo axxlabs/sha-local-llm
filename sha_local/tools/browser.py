@@ -188,7 +188,7 @@ def make_handler(name: str, schema: dict):
             action = replace(action, chat=chats.PUBLIC)
         elif action.kind == "send":  # who it goes to, from the page (chats.py)
             found = await open_chat(session, action.site)
-            chat = chats.resolve(action.site, found, labels)
+            chat = chats.resolve(found, labels)
             if found and chats.words(found) is None:
                 return ToolResult(chats.UNKNOWN_LANGUAGE.format(language=chats.language(found)), error=True)
             if not chat and chats.is_chat_site(action.site):
