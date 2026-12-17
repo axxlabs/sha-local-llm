@@ -55,7 +55,6 @@ WRONG_VERSION = (
     "sha on the computer and its gateway were on different releases, so this stopped. Ask again once they match."
 )
 
-NOT_EDITABLE = "Cards can't be edited now, so that one was declined. Update the app, and tell me what to change."
 
 HELP = """**sha** is a truly private personal assistant, and it runs on your own computer. Ask me anything: \
 I look things up, read web pages, book things on websites (you sign in yourself in Browser, in the ⋯ menu, and I \
@@ -203,7 +202,7 @@ CALL_WORDS = {
 
 
 def each_start(of: int, word: str, width: int) -> str:
-    """A `for_each` line, or a list of missions' (`word`), as its items start: all an app from before shows of it."""
+    """A `for_each` line, or a list of missions' (`word`), as its items start."""
     return f"Working through {of} {word}s, " + ("one at a time" if width == 1 else f"{width} at a time")
 
 
@@ -275,7 +274,7 @@ def call_start(name: str, args: dict) -> str:
     if name == "for_each":
         items = args.get("items")
         return each_start(len(items) if isinstance(items, list) else 0, "item", 1)
-    verb, _, rest = call_line(name, args, False).partition(" ")
+    verb, _, rest = call_line(name, args).partition(" ")
     return f"{ONGOING.get(verb, verb)} {rest}"
 
 
@@ -294,14 +293,13 @@ def cut_short(e: BaseException) -> str:
     return "Stopped" if isinstance(e, asyncio.CancelledError) else "Didn't finish"
 
 
-def call_line(name: str, args: dict, failed: bool) -> str:
+def call_line(name: str, args: dict) -> str:
     """The line for a call that didn't change anything (or didn't work)."""
     words = CALL_WORDS.get(name)
     try:
-        line = words(args) if words else f"Used {tool_label(name) or name.replace('_', ' ')}"
+        return words(args) if words else f"Used {tool_label(name) or name.replace('_', ' ')}"
     except Exception:
-        line = f"Used {tool_label(name) or name.replace('_', ' ')}"
-    return line + (" (didn't work)" if failed else "")
+        return f"Used {tool_label(name) or name.replace('_', ' ')}"
 
 
 # Why a call didn't work, on its ✗ line's tip (SPEC §6.5.34, §7.4.122-124): from its result as the model read it,

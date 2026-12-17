@@ -219,7 +219,7 @@ def for_app(entry: dict) -> dict:
         "last": entry.get("last", 0),
         "seen": entry.get("seen", 0),
         "news": entry.get("news", 0),
-        "open_card": entry.get("open_card"),  # always there: an app tells this computer by it (SPEC §6.6)
+        "open_card": entry.get("open_card"),
     }
     if entry.get("question"):
         out["question"] = entry["question"]
@@ -239,7 +239,6 @@ def for_app(entry: dict) -> dict:
             **({"at": s["at"]} if s.get("at") else {}),
             **({"repeat": s.get("repeat") or "daily"} if s.get("at") else {}),
             "next": s.get("next", 0),
-            "checks": s.get("checks", 0),
             "paused": bool(s.get("paused")),
             **({"starting": True} if s.get("now") else {}),  # a Run now waiting for the model
         }

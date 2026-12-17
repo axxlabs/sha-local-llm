@@ -267,11 +267,8 @@ class Channel:
         account: Account,
         text: str,
         image: Image | None = None,
-        run: str = "",
     ) -> None:
         item: dict = {"t": "msg", "role": "sha", "text": text}
-        if run:  # the request it ends (§7.4)
-            item["run"] = run
         if image is not None:
             item["image"] = image.to_dict()
         await self.publish(account, item, notify=True)
@@ -324,11 +321,11 @@ class Channel:
         self._spawn(self.publish(account, {"t": "topic", **topics.for_app(entry)}))
         self.screens.changed(account)
 
-    async def steps(self, account: Account, check: bool = False, counts: tuple[int, int] | None = None) -> None:
+    async def steps(self, account: Account, counts: tuple[int, int] | None = None) -> None:
         """A run's record (SPEC §7.4.37-39): a chat item, no push, where its work starts; again at its end with its
         steps and calls (`counts`), so a device that wasn't there live shows them. Its records come live (`step`);
         opened later, the app asks for them (`trace_request`)."""
-        item: dict = {"t": "steps", "task": TASK.get() or "", **({"check": True} if check else {})}
+        item: dict = {"t": "steps", "task": TASK.get() or ""}
         if counts is not None:
             item.update(steps=counts[0], calls=counts[1])
         await self.publish(account, item)
@@ -383,9 +380,6 @@ class Channel:
         except Exception:
             logs.failed(log, "live diagnostics failed")
 
-    async def text(self, account: Account, text: str) -> None:
-        await self.message(account, text)
-
     async def card(self, account: Account, card: dict) -> None:
         await self.publish(account, card, notify=True)
         self.screens.changed(account)  # a hand-over turns the Browser panel's input on
@@ -398,7 +392,7 @@ class Channel:
         self.screens.changed(account)
 
     async def waiting(self, account: Account, queued: list[int]) -> None:
-        await self.to_devices(account, {"t": "waiting", "topics": [], "queued": queued})
+        await self.to_devices(account, {"t": "waiting", "queued": queued})
 
     async def unsent(self, account: Account, seq: int, topic: int) -> None:
         await self.publish(account, {"t": "msg_state", "msg": seq, "state": "not_sent", "topic": topic})
@@ -602,9 +596,8 @@ class Channel:
         approval_id = clean_text(r.msg.get("id"), 32)
         if decision not in ("approve", "decline") or not approval_id or self.agent is None:
             return
-        note = clean_text(r.msg.get("note"), 2000) or ""
         always = r.msg.get("always") is True  # "Always allow for this task" ticked (SPEC §5.3)
-        await self.agent.approval_reply(r.account, approval_id, decision, r.msg.get("values"), note, always)
+        await self.agent.approval_reply(r.account, approval_id, decision, always)
 
     async def _stats_watch(self, r: Request) -> None:
         """The app is on screen (`on`) or not: live diagnostics go only to a device showing it (SPEC §7.4)."""
@@ -666,7 +659,6 @@ class Channel:
                 "last": r.account.seq,
                 "start": start,
                 "topics": known,
-                "waiting": [],
                 "queued": self.agent.waiting_seqs(r.account) if self.agent is not None else [],
                 # Each topic's latest model call: the context bar of a task running now (SPEC §7.4)
                 "context": self.live.of(r.account, {t["topic"] for t in known}),
@@ -904,10 +896,9 @@ class Channel:
         knowledge.clear(r.account)
 
     async def _rules_set(self, r: Request) -> None:
-        """The person's texts (SPEC §3.5.19-38): Your Prompt (`text`) and Wakeups (`wakeups`), each optional, so an
-        app that sends fewer leaves the others as they are, and one that sends others (an older app's `about`) changes
-        nothing with them. Kept on this computer, for their next run. Over the limit is refused, never cut, and then
-        none changes. Each of their devices gets all."""
+        """The person's texts (SPEC §3.5.19-38): Your Prompt (`text`) and Wakeups (`wakeups`), each optional, so one
+        sent leaves the other as it is. Kept on this computer, for their next run. Over the limit is refused, never
+        cut, and then none changes. Each of their devices gets all."""
         clean = {k: clean_rules(r.msg[k]) for k in ("text", "wakeups") if k in r.msg}
         if any(v is None for v in clean.values()):
             await r.reply({"t": "error", "code": "bad_value"})
@@ -1011,14 +1002,7 @@ class Channel:
         if r.msg.get("t") == "email_disconnect":
             await actions.disconnect_email(r.account, clean_text(r.msg.get("email"), 320) or "", via="settings")
         given = [{"email": c["email"], "services": google.services(c)} for c in google.connections(r.account)]
-        await r.reply(
-            {
-                "t": "connections",
-                "email": google.address(r.account),
-                "emails": google.addresses(r.account),
-                "accounts": given,  # what each was given (SPEC §3.4.46-48)
-            }
-        )
+        await r.reply({"t": "connections", "accounts": given})  # what each was given (SPEC §3.4.46-48)
 
     async def _connect(self, r: Request) -> None:
         """Settings → Accounts → Add (SPEC §3.4.42-45): a Google sign-in for this person's own
@@ -1026,8 +1010,7 @@ class Channel:
         "error": code}` (tools/google_connect.py)."""
         try:
             if r.msg.get("t") == "connect_start":
-                chosen = r.msg.get("services")
-                services = list(google.SERVICES) if chosen is None else chosen
+                services = r.msg.get("services")
                 if not isinstance(services, list) or not all(isinstance(s, str) for s in services):
                     raise google_connect.SignInError("bad_services")
                 client = r.account.vault.read_json(google.client_file(r.account.vault), None)

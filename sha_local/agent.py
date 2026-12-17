@@ -73,13 +73,12 @@ class AgentOut(Protocol):
         account: Account,
         text: str,
         image: Image | None = None,
-        run: str = "",
     ) -> None: ...
     # A run's record (SPEC §7.4.37-39): at its start, and at its end with its steps and calls (`counts`)
-    async def steps(self, account: Account, check: bool = False, counts: tuple[int, int] | None = None) -> None: ...
+    async def steps(self, account: Account, counts: tuple[int, int] | None = None) -> None: ...
     # One thing a request does, as it starts or happens. `line`: an id for a line updated later (`act_state`);
     # `under`: the line it's nested under (a sub-task's step, SPEC §7.4.34-36). `running`: it hasn't ended yet;
-    # `failed`: the call didn't work (the line says so in its words too, for apps from before)
+    # `failed`: the call didn't work
     async def act(
         self,
         account: Account,
@@ -100,7 +99,6 @@ class AgentOut(Protocol):
     async def unsent(self, account: Account, seq: int, topic: int) -> None: ...
     async def card(self, account: Account, card: dict) -> None: ...
     async def state(self, account: Account, approval_id: str, state: str, topic: int = 0) -> None: ...
-    async def text(self, account: Account, text: str) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -289,10 +287,6 @@ class _Counted:
     async def state(self, account: Account, approval_id: str, state: str, topic: int = 0) -> None:
         await self.agent.out.state(account, approval_id, state, topic)
 
-    async def text(self, account: Account, text: str) -> None:
-        self.agent.heard(account)
-        await self.agent.out.text(account, text)
-
 
 class _Pausing:
     def __init__(
@@ -387,13 +381,11 @@ class Agent:
         account: Account,
         text: str,
         image: Image | None = None,
-        run: str = "",
     ) -> None:
-        """`run`: the request it ends (SPEC §7.4)."""
         self.last_activity = time.monotonic()
         self.heard(account)
         account.transcript({"kind": "out", "text": text, "image": bool(image)})
-        await self.out.message(account, text[:20_000], image, run)
+        await self.out.message(account, text[:20_000], image)
 
     # ---- inbound
 
@@ -480,13 +472,11 @@ class Agent:
         account: Account,
         approval_id: str,
         decision: str,
-        values: list | None = None,
-        note: str = "",
         always: bool = False,
     ) -> None:
         account.transcript({"kind": "approval_reply", "id": approval_id, "decision": decision})
         self._input()
-        await self.approvals.answer(account, approval_id, decision, values, note, always)
+        await self.approvals.answer(account, approval_id, decision, always)
 
     async def stop_topic(self, account: Account, topic: int) -> bool:
         cancelled = await self.cancel_waiting(account, topic)
@@ -694,7 +684,7 @@ class Agent:
         """One request or scheduled run (`kind`), from its first model call to what's kept of it. Its result, the
         same shape for each (`scopes.ChildResult`), and its state. A scheduled run's `text` is its wakeup's brief."""
         at = time.time()  # the message's time: its date line's, in this run and as its turn is kept (SPEC §4.2.44-46)
-        wake = quiet = kind == "scheduled"  # quiet: no "working…"; its ✓ lines and cards still show
+        wake = kind == "scheduled"
         record: list[str] = []  # what it changed (SPEC §4.2.25)
         steps: list[str] = []
         check: dict = {}  # a scheduled run's check, once its report is posted (`_wakeup`)
@@ -739,8 +729,7 @@ class Agent:
                 root = runs[0] if runs else None
                 return await self._followed(account, topic, answer, text, check, record, why, root), state
             if answer or record:
-                run = "" if quiet else TASK.get() or ""
-                await self.send(account, answer, run=run)
+                await self.send(account, answer)
             account.transcript({"kind": "answer", "text": answer, **({"why": why} if why else {})})
             last = runs[0].last if runs else None
             if topic and last and last.tokens:
@@ -840,7 +829,7 @@ class Agent:
                 steps.append(entry.get("kind", ""))
             if not steps_shown:
                 steps_shown = True
-                await self.out.steps(account, check=quiet)
+                await self.out.steps(account)
             await self.out.step(account, entry)
 
         tools = self.tool_list()  # as `_spawn` gives it
@@ -1156,7 +1145,7 @@ class Agent:
             except BaseException as e:
                 ended, run.line, run.line_end = run.line_end, "", ""
                 with contextlib.suppress(Exception):
-                    ended = ended or messages.call_line(call.name, called, False)
+                    ended = ended or messages.call_line(call.name, called)
                     await self.out.act_state(account, line, ended, failed=True, why=messages.cut_short(e))
                 if told := getattr(e, "told", ""):
                     for message in [*step, {"role": "tool", "tool_call_id": call.id, "content": told}]:
@@ -1185,7 +1174,7 @@ class Agent:
             said_end, run.line_end = run.line_end, ""
             why = messages.failure_why(text, result.why) if result.error else ""  # its ✗ line's tip
             changed = [] if call.name in messages.SUB_TASK_TOOLS else did
-            ended = said_end or (changed[0] if changed else messages.call_line(call.name, called, result.error))
+            ended = said_end or (changed[0] if changed else messages.call_line(call.name, called))
             await self.out.act_state(account, line, ended, failed=result.error, why=why)
             for said in changed[1:]:
                 await self.out.act(account, said, under=under)
@@ -1346,7 +1335,7 @@ class Agent:
         if not done.ok and parent.ctx.task.budget.left <= 0:
             parent.line_end = messages.AGENT_STOPPED[name]
         elif done.ok and done.cut:
-            parent.line_end = noted(messages.call_line(name, {"mission": mission}, False), True)
+            parent.line_end = noted(messages.call_line(name, {"mission": mission}), True)
         return ToolResult(done.told, error=not done.ok)
 
     def _sub(self, parent: Run, sub: dict | None) -> None:

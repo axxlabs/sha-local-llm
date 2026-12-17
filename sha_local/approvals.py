@@ -18,7 +18,7 @@ import secrets
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from . import cards, messages, topics
+from . import cards, topics
 from .accounts import Account
 from .items import Image
 
@@ -37,7 +37,6 @@ class Field:
 class Decision:
     approved: bool
     values: list[str] = field(default_factory=list)
-    note: str = ""
     reason: str = ""  # declined | stopped
     card: str = ""  # the card it answered (a topic's schedule keeps the one that set it up, SPEC §4.1)
     always: bool = False  # "Always allow for this topic" was ticked (SPEC §5.3)
@@ -65,7 +64,6 @@ class Out(Protocol):
 
     async def card(self, account: Account, card: dict) -> None: ...
     async def state(self, account: Account, approval_id: str, state: str, topic: int = 0) -> None: ...
-    async def text(self, account: Account, text: str) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -217,7 +215,6 @@ class Approvals:
                 "approval": p.id,
                 "decision": "approved" if decision.approved else decision.reason,
                 "final": decision.values,
-                "note": decision.note,
                 **({"always": True} if decision.always else {}),
             }
         )
@@ -228,34 +225,21 @@ class Approvals:
         account: Account,
         approval_id: str,
         decision: str,
-        values: list | None = None,
-        note: str = "",
         always: bool = False,
     ) -> None:
-        """A tap on a card: approve or decline. Changed values come from an older app's edit: cards have two answers
-        and carry no input, so the card is declined. A tap on a card that isn't open gets its state again, in its
-        own topic (SPEC §5.3)."""
+        """A tap on a card: approve or decline. A tap on a card that isn't open gets its state again, in its own topic
+        (SPEC §5.3)."""
         p = self._pending.get(approval_id)
         if p is None or p.account.address != account.address:
             await self._stale(account, approval_id)
             return
         shown = [f.value for f in p.fields]
-        if decision == "approve" and values not in (None, shown):
-            await self._say(account, p.id, messages.NOT_EDITABLE)
-            decision = "decline"
         if decision == "approve":
             cards.close(account, p.id, "approved")
             self._resolve(p, Decision(True, shown, always=always and p.always))
         elif decision == "decline":
             cards.close(account, p.id, "declined")
-            self._resolve(p, Decision(False, note=str(note)[:MAX_VALUE].strip(), reason="declined"))
-
-    async def _say(self, account: Account, approval_id: str, text: str) -> None:
-        token = topics.TOPIC.set((cards.get(account, approval_id) or {}).get("topic") or None)  # in its topic
-        try:
-            await self.out.text(account, text)
-        finally:
-            topics.TOPIC.reset(token)
+            self._resolve(p, Decision(False, reason="declined"))
 
     async def _stale(self, account: Account, approval_id: str) -> None:
         card = cards.get(account, approval_id)

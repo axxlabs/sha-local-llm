@@ -132,12 +132,10 @@ def stopped(decision: Decision, then: str = "", declined: str = "") -> ToolResul
     """A card the person said no to (or stopped): the same words for every kind of card. `declined`: what a
     card that isn't an action (a check the person does) says instead."""
     if declined:
-        text = declined + (f" They said: “{decision.note}”. Follow that." if decision.note else "")
-        return ToolResult(text, error=True, why=DECLINED)
+        return ToolResult(declined, error=True, why=DECLINED)
     if decision.reason != "declined":
         return ToolResult(STOPPED, error=True, why=DECLINED)
-    said = f"They said: “{decision.note}”. Follow that." if decision.note else then or NO_RETRY
-    return ToolResult(f"{USER_DECLINED} {said}", error=True, why=DECLINED)
+    return ToolResult(f"{USER_DECLINED} {then or NO_RETRY}", error=True, why=DECLINED)
 
 
 async def ask(

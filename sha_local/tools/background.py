@@ -698,7 +698,7 @@ def next_words(when: float, tz: ZoneInfo, now: float | None = None) -> str:
     return at.strftime("%a %d %b ") + clock
 
 
-EDITABLE = ("title", "prompt", "done_when", "every", "when", "at", "next")  # what the topic's strip sends
+EDITABLE = ("title", "prompt", "done_when", "every", "when", "next")  # what the topic's strip sends
 
 
 def edit(account: Account, n: int, changes: dict) -> str:
@@ -733,9 +733,9 @@ def edit(account: Account, n: int, changes: dict) -> str:
         new["every"] = minutes
         new.pop("at", None)  # an interval replaces times
         new.pop("repeat", None)
-    if when := changes.get("when") or changes.get("at"):  # `at`: times of day, from an older app
+    if when := changes.get("when"):
         tz = dates.tz(s.get("tz") or "UTC")
-        got, why = parse_checks(when if changes.get("when") else f"daily {when}", tz, now)
+        got, why = parse_checks(when, tz, now)
         if got is None:
             return why
         new = {k: v for k, v in new.items() if k not in ("at", "repeat")} | got
