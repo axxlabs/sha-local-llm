@@ -27,6 +27,7 @@ from .tools import (
     browser,
     browser_pool,
     calendar,
+    computer,
     conversation,
     drive,
     each,
@@ -54,7 +55,7 @@ def machine_facts() -> tuple[int, int] | None:
 
 
 # Every tool but the browser's (those come from its image: `browser.register`)
-TOOL_MODULES = (web, each, mail, calendar, drive, background, conversation, knowledge, skills)
+TOOL_MODULES = (web, each, mail, calendar, drive, background, conversation, knowledge, computer, skills)
 
 
 class Service:
@@ -114,6 +115,7 @@ class Service:
         topics.WATCHERS.append(self.channel.topic_changed)
         trust.WATCHERS.append(self.channel.security_changed)
         knowledge.WATCHERS.append(self.channel.knowledge_changed)
+        computer.READ = self.channel.computer
         self.channel.background = self.background  # Run now starts a check at once
         self.started = time.time()
 

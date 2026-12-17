@@ -78,7 +78,7 @@ Changes to the model, Read images in RAM, Prompt cache and Requests at once wait
 
 ## Best set-up for this computer
 
-sha cannot see the hardware. Ask the user to open [the computer popup](#sha/computer) and read: VRAM total, RAM total, the model, Layers in RAM, Slots in use. Ask if privacy or speed matters more. Then one of these, each step a link.
+computer_state gives the popup's numbers and the model settings. Ask if privacy or speed matters more. Then one of these, each step a link.
 
 ### Fully local (most private)
 - Aim: the most capable model the card holds whole, with the wanted Requests at once: Layers in RAM 0.

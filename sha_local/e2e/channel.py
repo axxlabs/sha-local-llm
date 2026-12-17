@@ -246,6 +246,7 @@ class Channel:
         self.watching: set[str] = set()  # devices showing the app now: they get live diagnostics (SPEC §7.4)
         self._last_stats: dict[str, dict[str, dict]] = {}
         self.thermal = diagnostics.Thermal(accounts.vault, accounts.vault.root / "thermal.json")
+        self.reader: diagnostics.Reader | None = None
         self.gateway_pin = ""
         self.gateway_features: frozenset[str] = frozenset()  # from the gateway's hello (SPEC §6.5)
         self.models = models  # the household's model choice (models.ModelChoice), for Settings
@@ -348,14 +349,17 @@ class Channel:
         showing the app now (`stats_watch`), and only when it changed. Each message to a device moves its
         encryption on and is saved, so a reading every 3 s to every online device was ~29,000 writes a day each,
         app open or not."""
-        reader = reader or diagnostics.Reader(
+        self.reader = reader or diagnostics.Reader(
             model=self.models.load_info if self.models is not None else None,
             busy=lambda: self.agent is not None and self.agent.busy(),
             backends=getattr(self.models, "backends", None),
         )
         while True:
             await asyncio.sleep(every)
-            await self.diagnostics_once(reader)
+            await self.diagnostics_once(self.reader)
+
+    async def computer(self) -> tuple[dict, dict, dict]:
+        return await self.reader.read(), self.thermal.frame(), await self.models.listing(fresh=False)
 
     async def diagnostics_once(self, reader) -> None:
         try:
@@ -364,6 +368,7 @@ class Channel:
             logs.failed(log, "recording temperatures failed")
         watching = [d for d in self.watching if d in self.online]
         if not watching:
+            reader.cpu_load()
             return
         try:
             frames = [await reader.read(), self.thermal.frame()]

@@ -183,6 +183,7 @@ CALL_WORDS = {
     "email_labels": lambda a: "Looked at your email labels",
     "calendar_list": lambda a: "Looked at your calendar",
     "current_time": lambda a: "Checked the time",
+    "computer_state": lambda a: "Checked the computer",
     "skill_read": lambda a: skill_line(str(a.get("name", "")).strip().lower()),
     "topic_search": lambda a: f"Searched {_topic(a.get('number'))} for “{a.get('text', '')}”",
     "message_user": lambda a: "Sent you a message",
