@@ -231,9 +231,9 @@ def classify(name: str, args: dict, page_site: str = "", labels: list[str] | Non
             return Action("send", page_site, what="post" if posts_publicly(labels) else "")
         if labels is not None and search_box(name, labels):
             return Action("type", page_site, what="search_box")
-        return Action("type", page_site)
+        return Action("type", page_site, named=tuple(labels or ()))
     if name == "browser_click" and labels and commits(labels[0]):
-        return Action("other", page_site, what="commit")
+        return Action("other", page_site, what="commit", named=(labels[0],))
     if name in AUTO:
         return Action("read")
     return Action("other", page_site)

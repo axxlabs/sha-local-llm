@@ -10,7 +10,7 @@ This is the only module that shows cards (`ask`): every tool reaches the person 
 audited and declined the same way (no tool calls `approvals.ask` itself).
 
 "Always allow for this topic" (SPEC §4.1, §5.3): every action card has the tick. Ticked and approved, the same
-action (searching, typing on that site, an email to those people…, its `allow_key`) runs without a card in that
+action (searching, typing into that field of that site, an email to those people…, its `allow_key`) runs without a card in that
 topic from then on, its wakeups included. It's one of the topic's grants (grants.py) and never lapses.
 """
 
@@ -67,7 +67,15 @@ def allow_key(action: Action) -> str:
         return f"search_box:{action.site}"
     if action.kind == "open" and action.what == "address":  # this address only, never its site
         return f"address:{addresses.canon(action.url)}"
+    if action.kind in ("type", "other"):
+        return f"{action.kind}:{action.site}:{'\x1f'.join(sorted(action.named))}" if named_on(action) else ""
     return f"{action.kind}:{action.site}" if action.site else action.kind
+
+
+def named_on(action: Action) -> str:
+    if not action.site or not action.named or not all(action.named):
+        return ""
+    return ", ".join(f"“{label}”" for label in action.named) + f" on {action.site}"
 
 
 def decided(action: Action, verdict: Verdict) -> Action:

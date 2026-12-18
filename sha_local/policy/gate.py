@@ -35,6 +35,7 @@ class Action:
     chat: str = ""
     # The page's own host, "www." left off (web.whatsapp.com): a site's row in Security, each subdomain its own
     host: str = ""
+    named: tuple[str, ...] = ()
 
 
 @dataclass
