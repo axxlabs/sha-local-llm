@@ -17,6 +17,11 @@ Ask the user, don't guess:
   see that a device is connected, when, and how big each message is. Don't name a price: none is set. The
   alternative is hosting both (sha-gateway's README: a small server, a domain and TLS; and sha-app). Let the
   user choose;
+- with the hosted ones, which updates: the default (as they come, sometimes several a day) or **stable** (about
+  once a week): `--gateway wss://stable.gateway.sha.axxlabs.ai/v1/tunnel --app https://stable.app.sha.axxlabs.ai`,
+  fingerprint in the TXT record `_sha-gateway-stable.axxlabs.ai`. Stable starts from the release its gateway runs
+  (`version` at https://stable.gateway.sha.axxlabs.ai/.well-known/sha-gateway.json), not the newest: a newer
+  install serves nothing until stable reaches it;
 - the household's name and timezone;
 - where the model files may go (~7 GB), if not in sha's own folder (`/var/lib/sha/sha-models`), and whether
   they're already downloaded somewhere;
