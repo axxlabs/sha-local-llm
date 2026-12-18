@@ -26,6 +26,7 @@ import json
 import math
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -182,11 +183,30 @@ class Log:
     path: Path | None = None
     messages: list[dict] = field(default_factory=list)
 
+    held: int | None = None
+
     def add(self, message: dict) -> None:
         self.messages.append(message)
+        if self.held is None:
+            self._write(message)
+
+    def _write(self, message: dict) -> None:
         if self.account is not None and self.path is not None:
             line = json.dumps({"ts": time.time(), "message": message}, ensure_ascii=False).encode()
             self.account.vault.append(self.path, line)
+
+    def hold(self) -> None:
+        self.held = len(self.messages)
+
+    def release(self, keep: Callable[[list[dict]], bool]) -> None:
+        if self.held is None:
+            return
+        start, self.held = self.held, None
+        if keep(self.messages[start:]):
+            for message in self.messages[start:]:
+                self._write(message)
+        else:
+            del self.messages[start:]
 
 
 def log_of(account: Account, topic: int, name: str = "") -> Log:

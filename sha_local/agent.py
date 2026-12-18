@@ -288,6 +288,14 @@ class _Counted:
         await self.agent.out.state(account, approval_id, state, topic)
 
 
+def unsaid(answer: str) -> bool:
+    return answer.strip(" .*").upper() in ("", NONE)
+
+
+def acted(said: list[dict]) -> bool:
+    return any(m.get("tool_calls") for m in said)
+
+
 class _Pausing:
     def __init__(
         self,
@@ -707,6 +715,7 @@ class Agent:
                 if wake and not check:  # before its report: the check ended early (after it, the report stands)
                     background.interrupted(account, topic)
                 if runs:
+                    runs[0].prompt.log.release(lambda held: True)
                     context.settle(runs[0].prompt.log, messages.STOPPED)
                 raise
             except Exception as e:
@@ -716,6 +725,7 @@ class Agent:
                 answer = messages.not_done(why)
             if runs:
                 context.settle(runs[0].prompt.log, answer)
+                runs[0].prompt.log.release(lambda held: bool(why) or not unsaid(answer) or acted(held))
             state = runs[0].ctx.task if runs else None
             how = scopes.ERROR if why else scopes.OK
             if not answer.strip() and not wake:
@@ -870,6 +880,8 @@ class Agent:
             )
             if check is None or check["skip"]:
                 return "", text, ""
+            if not check["said"] and not run.ctx.task.record:
+                prompt.log.hold()
         prompt.begin(context.dated(first, at, self.config.timezone))
 
         for _ in range(self.config.max_model_calls):
@@ -1389,7 +1401,8 @@ class Agent:
             run.posted = True
         self.run_change(account, topic, posted=True)
         skip = not (done.ok and how)
-        check.update(posted=True, skip=skip, shown=report if show == "report" else "", record_at=len(record))
+        shown = report if show == "report" else ""
+        check.update(posted=True, skip=skip, shown=shown, said=bool(text), record_at=len(record))
         if not done.ok:
             check["why"] = done.reason  # on record, said or not
         if text:
@@ -1415,7 +1428,7 @@ class Agent:
         (`_post_check`): then nothing more shows; a follow-up that didn't complete says why (`answer`)."""
         why = why or check.get("why", "")
         said = answer.strip()
-        if check.get("skip") or said.strip(" .*").upper() == NONE:
+        if check.get("skip") or unsaid(said):
             said = ""
         kept = {"why": why} if why else {}
         account.transcript({"kind": "answer", "text": said, "job": "wake", **({} if said else {"quiet": True}), **kept})
