@@ -42,6 +42,7 @@ from .protocol import (
 )
 
 log = logging.getLogger("sha.tunnel")
+PAIRING_BUSY = "the gateway has too many pairings open: try again in a few minutes"
 
 
 class PinMismatch(Exception):
@@ -158,20 +159,26 @@ class Tunnel:
             case DeviceStatus():
                 await self.channel.on_device_status(frame)
             case PairCode():
-                for fut in self._code_waiters:
-                    if not fut.done():
-                        fut.set_result(frame.code)
-                self._code_waiters.clear()
+                if (fut := self._oldest_code_waiter()) is not None:
+                    fut.set_result(frame.code)
             case ReportResult():
                 self.channel.on_report_result(frame)
             case Notice():
                 log.info("gateway notice: %s", frame.code)
+                if frame.code == "pairing_busy" and (fut := self._oldest_code_waiter()) is not None:
+                    fut.set_exception(ConnectionError(PAIRING_BUSY))
             case GatewayRelease():
                 self._gateway_said(frame.version)
             case Ping():
                 await self.send(Pong())
             case Pong() | None:  # None: a frame type this version doesn't know (SPEC §6.5)
                 pass
+
+    def _oldest_code_waiter(self) -> asyncio.Future | None:
+        while self._code_waiters:
+            if not (fut := self._code_waiters.pop(0)).done():
+                return fut
+        return None
 
     def _gateway_said(self, version: str) -> None:
         if self.on_gateway_release is None:
