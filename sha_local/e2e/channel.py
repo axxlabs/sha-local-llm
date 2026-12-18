@@ -413,7 +413,7 @@ class Channel:
         for device in list(account.devices.values()):
             if self.is_online(device):
                 await self._send(account, device, live)
-            elif notify:
+            if notify and device.dev not in self.watching:
                 await self._push(device, item)
         return item
 
@@ -1185,7 +1185,7 @@ class Channel:
             account.save_device(device)
             if self.is_online(device):
                 await self._send(account, device, {"t": "alert", **alert})
-            else:
+            if device.dev not in self.watching:
                 await self._push(device, {"seq": account.seq})
 
     async def _alert_seen(self, r: Request) -> None:
