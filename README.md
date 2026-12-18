@@ -15,6 +15,11 @@ human?", you tap the check on a card. It reads and writes your Gmail, reads phot
 (receipts, tickets), reminds you, runs tasks on a schedule and watches for changes (quiet until there's news).
 Each person in the household has their own account, browser and mail.
 
+<p>
+<img src="docs/browser.png" alt="sha's browser, watched from the app" width="240">
+<img src="docs/computer.png" alt="The computer's load, memory and model, in the app" width="240">
+</p>
+
 This repo is the part that runs on your computer. Messages reach it through an
 [sha gateway](https://github.com/axxlabs/sha-gateway): the one Axxlabs hosts, or your own. Messages are
 end-to-end encrypted between your phone and your computer, so the gateway can't read anything you send and keeps
