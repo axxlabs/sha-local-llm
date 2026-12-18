@@ -42,6 +42,7 @@ LOGS = "logs"
 # 2,000 characters (~600 tokens) is room for a dozen rules while every request still reads it, and a small model
 # still follows a list that short.
 RULES_CHARS = 2_000
+RECENT_ECHOES = 500
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
@@ -119,6 +120,7 @@ class Account:
     history_days: int | None = None  # how long the computer keeps this person's history; None: forever (§3.8.10-15)
     rules: str = ""  # their Your Prompt text, at the start of a topic's first user message (SPEC §3.5.19-38)
     wakeup_rules: str = ""  # their Wakeups text, at the start of each wakeup's brief (SPEC §3.5.19-38); in rules.json
+    echoes: dict[str, dict] | None = field(default=None, repr=False)
 
     @property
     def address(self) -> str:
@@ -182,6 +184,18 @@ class Account:
         entry = {**entry, "task": task} if (task := TASK.get()) else entry
         entry = {**entry, "topic": topic} if (topic := TOPIC.get()) and "topic" not in entry else entry
         self.vault.append(self.dir / "transcript.jsonl", _log_line(entry))
+
+    def echo(self, cid: str) -> dict | None:
+        if self.echoes is None:
+            self.echoes = {i["cid"]: i for i in self.items(limit=RECENT_ECHOES) if i.get("cid")}
+        return self.echoes.get(cid)
+
+    def echoed(self, item: dict) -> None:
+        if self.echoes is None:
+            return
+        self.echoes[item["cid"]] = item
+        while len(self.echoes) > RECENT_ECHOES:
+            del self.echoes[next(iter(self.echoes))]
 
     def full_results_file(self, topic: int) -> Path:
         return self.dir / FULL_RESULTS / f"{topic}.jsonl"
@@ -291,6 +305,7 @@ class Account:
         from . import cards, grants, topics
 
         grants.clear(self)
+        self.echoes = None
         for path in (self.dir / "transcript.jsonl", self.dir / "audit.jsonl", *self.full_results_files()):
             self.vault.rewrite(path, [])
         shutil.rmtree(self.dir / LOGS, ignore_errors=True)
@@ -303,6 +318,7 @@ class Account:
         from . import grants
 
         grants.forget(self, n)
+        self.echoes = None
         self.vault.rewrite(self.full_results_file(n), [])
         shutil.rmtree(self.log_file(n).parent, ignore_errors=True)
         self.vault.forget(self.log_file(n).parent)

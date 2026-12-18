@@ -403,6 +403,8 @@ class Channel:
             item["topic"] = topic  # every chat item belongs to the topic it happened in (SPEC §4.1)
         item = {**item, "seq": account.next_seq(), "ts": int(time.time())}
         account.transcript({"kind": "item", "item": item})
+        if item.get("cid"):
+            account.echoed(item)
         topics.item_shown(account, item)
         live = {
             **item,
@@ -581,6 +583,9 @@ class Channel:
             await r.reply({"t": "error", "code": "bad_image"})
             return
         if not text.strip() and image is None:
+            return
+        if cid and (sent := r.account.echo(cid)) is not None:
+            await r.reply({**sent, "item": True})
             return
         # The topic open in the app, or a new one when every topic was collapsed (SPEC §4.1.23-24).
         topic = topics.route(r.account, r.msg.get("topic"), first=r.account.seq + 1)

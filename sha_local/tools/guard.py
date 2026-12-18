@@ -10,8 +10,8 @@ This is the only module that shows cards (`ask`): every tool reaches the person 
 audited and declined the same way (no tool calls `approvals.ask` itself).
 
 "Always allow for this topic" (SPEC §4.1, §5.3): every action card has the tick. Ticked and approved, the same
-action (searching, typing into that field of that site, an email to those people…, its `allow_key`) runs without a card in that
-topic from then on, its wakeups included. It's one of the topic's grants (grants.py) and never lapses.
+action (searching, typing into that field of that site, an email to those people…, its `allow_key`) runs without
+a card in that topic from then on, its wakeups included. It's one of the topic's grants (grants.py) and never lapses.
 """
 
 from __future__ import annotations
