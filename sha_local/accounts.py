@@ -28,7 +28,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .protocol import Cert
-from .vault import Vault
+from .vault import DAMAGED, Vault
 
 # The task running in this asyncio context (SPEC §3.8): the records written while it runs carry its id, and its
 # full record is named by it. A context variable, not a field on the account: only what runs inside the task
@@ -356,11 +356,13 @@ class Accounts:
             )
             days = raw.get("history_days")
             acct.history_days = days if isinstance(days, int) and days > 0 else None
-            kept = vault.read_json(d / "rules.json", None) or {}
+            kept = vault.read_json_or_set_aside(d / "rules.json") or {}
             acct.rules = clean_rules(kept.get("text")) or ""
             acct.wakeup_rules = clean_rules(kept.get("wakeups")) or ""
             for df in sorted((d / "devices").glob("*.json")) if (d / "devices").exists() else []:
-                device = Device(**vault.read_json(df))
+                if (kept_device := vault.read_json_or_set_aside(df)) is None:
+                    continue
+                device = Device(**kept_device)
                 acct.devices[device.dev] = device
                 self._by_device[device.dev] = acct.id
             self._cache[acct.id] = acct
@@ -428,7 +430,7 @@ class Accounts:
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as out, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
             for f in [*sorted(acct.dir.iterdir()), *acct.full_results_files(), *acct.log_files()]:
-                if not f.is_file() or f.name.endswith(".tmp"):
+                if not f.is_file() or f.name.endswith((".tmp", DAMAGED)):
                     continue
                 name = f.relative_to(acct.dir).as_posix()
                 if f.suffix == ".jsonl":

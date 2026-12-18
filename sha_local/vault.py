@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import secrets
 import struct
@@ -28,11 +29,13 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+log = logging.getLogger("sha.vault")
 WHOLE = b"SHAR1"
 LOG = b"SHAL1"
 NONCE = 24
 KEY_BYTES = 32
 FORMAT_FILE = "format.json"
+DAMAGED = ".damaged"
 # Not encrypted (SPEC §3.8.17-31): the format marker, the socket, exports (the person's own plaintext copy),
 # temporary files.
 
@@ -69,6 +72,7 @@ class Vault:
         self._key = key
         self._file_keys: dict[str, bytes] = {}
         self._logs: dict[Path, tuple[int, int]] = {}  # valid end offset, record count
+        self._skipped: set[tuple[Path, int]] = set()
 
     @classmethod
     def open(cls, root: Path, key_file: Path) -> Vault:
@@ -135,11 +139,16 @@ class Vault:
     def write(self, path: Path, data: bytes) -> None:
         blob = WHOLE + self._seal(self._file_key(path), data, WHOLE)
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(blob)
-        os.replace(tmp, path)
+        self._replace_synced(path, blob)
+
+    def read_json_or_set_aside(self, path: Path):
+        try:
+            return self.read_json(path)
+        except (RestError, ValueError):
+            aside = path.with_name(path.name + DAMAGED)
+            path.replace(aside)
+            log.warning("%s doesn't read: set aside as %s", self._rel(path), aside.name)
+            return None
 
     def write_json(self, path: Path, data) -> None:
         self.write(path, json.dumps(data, ensure_ascii=False, indent=1).encode())
@@ -195,7 +204,12 @@ class Vault:
         out, offset = [], len(LOG)
         for i in range(count):
             (n,) = struct.unpack(">I", raw[offset : offset + 4])
-            out.append(self._open(key, raw[offset + 4 : offset + 4 + n], struct.pack(">Q", i), path))
+            try:
+                out.append(self._open(key, raw[offset + 4 : offset + 4 + n], struct.pack(">Q", i), path))
+            except RestError:
+                if (path, i) not in self._skipped:
+                    self._skipped.add((path, i))
+                    log.warning("skipped record %d of %s: it doesn't decrypt", i, self._rel(path))
             offset += 4 + n
         return out
 
