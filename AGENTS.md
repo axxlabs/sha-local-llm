@@ -149,3 +149,9 @@ Don't test it by reading their mail yourself.
 
 Never ask for, type or see anyone's Google password or 2-Step code, or the address Google redirects to.
 Never read, search or send their email to check the setup.
+
+# Changing this repo
+
+`deploy/sha-key`, `deploy/sha-key.service` and `deploy/setup-key.sh` are the root side: any edit to them, even
+a comment, blocks the next release until `SETUP_VERSION` and `ROOT_SETUP` go up, and then every computer waits
+for a person to run `sudo deploy/setup-key.sh`. Leave them alone unless the root side really changes.
