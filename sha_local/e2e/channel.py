@@ -69,6 +69,7 @@ MAX_TEXT = 20_000
 SYNC_LIMIT = 500
 HISTORY_LIMIT = 50
 REPLY_BYTES = 1_500_000  # items in one sync or history reply, as JSON: well inside a 2 MB ratchet message
+TOPICS_BYTES = REPLY_BYTES // 2
 FULL_RESULT_PART_CHARS = REPLY_BYTES // 6
 FULL_RESULT_ID = re.compile(r"^[0-9a-f]{16}$")
 
@@ -127,10 +128,14 @@ def _cut(value, cap: int):
     return value
 
 
+def sent_bytes(value) -> int:
+    return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode())
+
+
 def fit(items: list[dict], budget: int = REPLY_BYTES) -> list[dict]:
     """Items that fit one reply (SPEC §6.6): leave out the oldest items' pictures first (a few hundred KB each),
     then, only if still too large, the oldest items themselves."""
-    sizes = [len(json.dumps(it, ensure_ascii=False)) for it in items]
+    sizes = [sent_bytes(it) for it in items]
     total = sum(sizes)
     out = list(items)
     for i, it in enumerate(out):
@@ -138,10 +143,33 @@ def fit(items: list[dict], budget: int = REPLY_BYTES) -> list[dict]:
             return out
         if "image" in it:
             slim = {k: v for k, v in it.items() if k != "image"}
-            total -= sizes[i] - len(json.dumps(slim, ensure_ascii=False))
+            total -= sizes[i] - sent_bytes(slim)
             out[i] = slim
     while out and total > budget:
-        total -= len(json.dumps(out.pop(0), ensure_ascii=False))
+        total -= sent_bytes(out.pop(0))
+    return out
+
+
+def without_history(topic: dict) -> dict:
+    prompt = topic.get("prompt") or {}
+    return {**topic, "prompt": {k: v for k, v in prompt.items() if k != "history"}} if "history" in prompt else topic
+
+
+def without_prompt(topic: dict) -> dict:
+    return {k: v for k, v in topic.items() if k != "prompt"}
+
+
+def fit_topics(known: list[dict], budget: int = TOPICS_BYTES) -> list[dict]:
+    out = list(known)
+    total = sum(sent_bytes(t) for t in out)
+    oldest_first = sorted(range(len(out)), key=lambda i: out[i].get("last", 0))
+    for slim in (without_history, without_prompt):
+        for i in oldest_first:
+            if total <= budget:
+                return out
+            total -= sent_bytes(out[i])
+            out[i] = slim(out[i])
+            total += sent_bytes(out[i])
     return out
 
 
@@ -650,30 +678,27 @@ class Channel:
         before = r.msg.get("before") if after == 0 else None
         before = before if isinstance(before, int) and before > 0 else None
         window = r.account.items(after=after, before=before, since=since)
-        items = fit(window[-SYNC_LIMIT:])
-        # The first sync fills the window in pages (SPEC §6.6): `more` while older items of it were left out.
-        more = after == 0 and bool(items) and len(items) < len(window)
         start = r.account.history_start()
         # Every topic's title and state, whatever the device keeps: a topic scheduled long ago still shows its strip
         # and its state icon (SPEC §4.1).
-        known = [topics.for_app(e) for e in topics.all_topics(r.account)]
-        await r.reply(
-            {
-                "t": "sync",
-                "items": items,
-                "last": r.account.seq,
-                "start": start,
-                "topics": known,
-                "queued": self.agent.waiting_seqs(r.account) if self.agent is not None else [],
-                # Each topic's latest model call: the context bar of a task running now (SPEC §7.4)
-                "context": self.live.of(r.account, {t["topic"] for t in known}),
-                **({"usage": self.agent.usage(r.account, {t["topic"] for t in known})} if self.agent else {}),
-                **({"more": True} if more else {}),
-                **({"release": RELEASE_NUMBER} if RELEASE_NUMBER is not None else {}),  # SPEC §10.2
-                # The gateway takes problem reports: the app shows Feedback (SPEC §7.7.10). Absent: it hides it.
-                **({"reports": True} if REPORTS_ON in self.gateway_features else {}),
-            }
-        )
+        known = fit_topics([topics.for_app(e) for e in topics.all_topics(r.account)])
+        reply = {
+            "t": "sync",
+            "last": r.account.seq,
+            "start": start,
+            "topics": known,
+            "queued": self.agent.waiting_seqs(r.account) if self.agent is not None else [],
+            # Each topic's latest model call: the context bar of a task running now (SPEC §7.4)
+            "context": self.live.of(r.account, {t["topic"] for t in known}),
+            **({"usage": self.agent.usage(r.account, {t["topic"] for t in known})} if self.agent else {}),
+            **({"release": RELEASE_NUMBER} if RELEASE_NUMBER is not None else {}),  # SPEC §10.2
+            # The gateway takes problem reports: the app shows Feedback (SPEC §7.7.10). Absent: it hides it.
+            **({"reports": True} if REPORTS_ON in self.gateway_features else {}),
+        }
+        items = fit(window[-SYNC_LIMIT:], REPLY_BYTES - sent_bytes(reply))
+        # The first sync fills the window in pages (SPEC §6.6): `more` while older items of it were left out.
+        more = after == 0 and bool(items) and len(items) < len(window)
+        await r.reply({**reply, "items": items, **({"more": True} if more else {})})
         for alert in list(r.device.alerts):  # again on every connect until closed (SPEC §6.6)
             await r.reply({"t": "alert", **alert})
 
