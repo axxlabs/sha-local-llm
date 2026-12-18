@@ -81,7 +81,7 @@ def check(ctx: ToolContext, action: Action, tool: str, card: bool = False) -> Ve
     "always" in this topic, runs without asking. Every card that comes up is counted for Security, shown or not.
     A run because of trust or an "always" is audited (the tool and what it covers, never the values). `card`:
     the action always shows its card, whatever the trust and the grants (text a reader could not read). An address
-    only an email showed always shows its card too (SPEC §5.2)."""
+    only the person's accounts showed shows its card too, until approved (SPEC §5.2)."""
     verdict = decide(action, facts(ctx))
     if verdict.why == "open_any" and ctx.account is not None:
         ctx.account.audit({"open_any": action.site or "", "tool": tool})
@@ -109,6 +109,10 @@ def remember(ctx: ToolContext, key: str) -> None:
     """The person ticked "always" on a card: its topic allows it, in this run and every later one, its wakeups and
     their items included. It never lapses (SPEC §4.1, §5.3). Written now, with the topic's other grants."""
     ctx.task.allowed.add(key)
+    keep_grants(ctx)
+
+
+def keep_grants(ctx: ToolContext) -> None:
     if ctx.task.topic and ctx.account is not None:
         from .. import grants
 
@@ -258,6 +262,9 @@ async def open_address(
             fields = [Field("Address", url, "info"), Field("Site", urlsplit(url).hostname or "", "info")]
             why = explain(PRIVATE_LINK, source=source)
             _, refused = await ask(ctx, "action", f"Open link from {source}?", fields, why=why)
+            if not refused and isinstance(ctx.task.seen_urls, addresses.Seen):
+                ctx.task.seen_urls.note(url)
+                keep_grants(ctx)
             return url, verdict, refused
         title, fields = f"Open {action.site}?", [Field("Address", url, "info")]
         why = explain(verdict.why, action.site)

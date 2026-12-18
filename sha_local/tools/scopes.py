@@ -75,7 +75,7 @@ class Grants:
     # exactly isn't the model writing an address (SPEC §5.2.24-32).
     seen_urls: set[tuple] = field(default_factory=addresses.Seen)
     # Addresses a private side tool showed, with the service that showed each first: never shown ones; opening one
-    # asks every time, whatever the trust, unless a page or the person showed it too (SPEC §5.2)
+    # asks until approved, whatever the trust, unless a page or the person showed it too (SPEC §5.2)
     private_urls: set[tuple] = field(default_factory=addresses.Seen)
     # hosts opened in the topic, "www." left off (SPEC §5.2): per host, so one opened page on a shared host
     # (a.github.io) or one of Google's doesn't vouch for every other one there
