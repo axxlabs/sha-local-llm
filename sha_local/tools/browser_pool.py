@@ -43,6 +43,7 @@ ONLY_TAB = (
 LISTED = re.compile(r"^- (\d+): .*\((about:blank#sha-[0-9a-f]+)\)$", re.M)
 WHATSAPP_TAB = MAX_SLOTS
 LIST_TRIES = 15
+UNKNOWN = -1
 
 
 TAB_FIELDS = ("last_snapshot", "page_url", "ref_lines", "banners_tried", "whole_page")
@@ -215,6 +216,7 @@ class BrowserPool:
         self._pages: dict[str, dict[int, Page]] = {}
         self._kept: dict[str, dict[int, tuple[int, Page]]] = {}
         self._topic_tabs: dict[str, dict[int, int]] = {}
+        self._shows: dict[str, dict[int, int | None]] = {}
         self._leases: dict[str, Pool] = {}
         self._whatsapp: dict[str, Pool] = {}
         self._opening: dict[str, asyncio.Lock] = {}
@@ -343,11 +345,20 @@ class BrowserPool:
         for page in self._pages.get(account_id, {}).values():
             blank(page)
         self._kept.pop(account_id, None)
+        self._shows.pop(account_id, None)
 
     def forget_tab(self, account_id: str, n: int) -> None:
         if (page := self.page(account_id, n)) is not None:
             settle(page)
         self._kept.get(account_id, {}).pop(n, None)
+        if self.lease(account_id).holder(n) is None:
+            self._shows.setdefault(account_id, {})[n] = None
+
+    async def own_page(self, account_id: str, claim: Claim) -> None:
+        shows = self._shows.setdefault(account_id, {})
+        if shows.get(claim.unit, UNKNOWN) not in (None, claim.topic):
+            await (await self.tab(account_id, claim.unit)).call("browser_navigate", {"url": "about:blank"})
+        shows[claim.unit] = claim.topic
 
     def taken(self, account_id: str, claim: Claim, page: Page) -> None:
         n, primary = claim.unit, claim.rank != EXTRA
@@ -374,6 +385,7 @@ class BrowserPool:
             s = sessions.pop(n)
             self._kept.get(account_id, {}).pop(n, None)
             self._pages.get(account_id, {}).pop(n, None)
+            self._shows.get(account_id, {}).pop(n, None)
             self._stop(account_id, s, close_tab=True)
 
     def topic_tab(self, account_id: str, topic: int) -> int | None:
@@ -451,6 +463,11 @@ class AccountBrowser:
             self.claim.last = self._pool.topic_tab(self._account_id, self.claim.topic)
         await self._pool.lease(self._account_id).take(self.claim)
         self._pool.taken(self._account_id, self.claim, self.page)
+        try:
+            await self._pool.own_page(self._account_id, self.claim)
+        except BaseException:
+            self.release()
+            raise
 
     def release(self) -> None:
         if self.claim is not None:
