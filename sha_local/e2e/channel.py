@@ -430,7 +430,7 @@ class Channel:
         if item.get("t") in titles.SHOWN and "topic" not in item and (topic := topics.TOPIC.get()):
             item["topic"] = topic  # every chat item belongs to the topic it happened in (SPEC §4.1)
         item = {**item, "seq": account.next_seq(), "ts": int(time.time())}
-        account.transcript({"kind": "item", "item": item})
+        account.keep_item(item)
         if item.get("cid"):
             account.echoed(item)
         topics.item_shown(account, item)
@@ -677,7 +677,7 @@ class Channel:
             since = time.time() - days * 86400
         before = r.msg.get("before") if after == 0 else None
         before = before if isinstance(before, int) and before > 0 else None
-        window = r.account.items(after=after, before=before, since=since)
+        window = r.account.item_numbers(after=after, before=before, since=since)
         start = r.account.history_start()
         # Every topic's title and state, whatever the device keeps: a topic scheduled long ago still shows its strip
         # and its state icon (SPEC §4.1).
@@ -695,7 +695,7 @@ class Channel:
             # The gateway takes problem reports: the app shows Feedback (SPEC §7.7.10). Absent: it hides it.
             **({"reports": True} if REPORTS_ON in self.gateway_features else {}),
         }
-        items = fit(window[-SYNC_LIMIT:], REPLY_BYTES - sent_bytes(reply))
+        items = fit(r.account.items(window[-SYNC_LIMIT:]), REPLY_BYTES - sent_bytes(reply))
         # The first sync fills the window in pages (SPEC §6.6): `more` while older items of it were left out.
         more = after == 0 and bool(items) and len(items) < len(window)
         await r.reply({**reply, "items": items, **({"more": True} if more else {})})
@@ -710,8 +710,8 @@ class Channel:
         topic = r.msg.get("topic")
         if topic is not None and (type(topic) is not int or topic < 1):
             return
-        window = r.account.items(before=before, topic=topic)
-        items = fit(window[-limit:])
+        window = r.account.item_numbers(before=before, topic=topic)
+        items = fit(r.account.items(window[-limit:]))
         more = topic is not None and bool(items) and len(items) < len(window)
         await r.reply(
             {"t": "history", "items": items, **({"topic": topic} if topic else {}), **({"more": True} if more else {})}

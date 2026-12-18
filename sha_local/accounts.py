@@ -26,8 +26,10 @@ import zipfile
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 from .protocol import Cert
+from .search import fold, item_text
 from .vault import DAMAGED, Vault
 
 # The task running in this asyncio context (SPEC §3.8): the records written while it runs carry its id, and its
@@ -37,6 +39,7 @@ TASK: ContextVar[str | None] = ContextVar("sha_task", default=None)
 
 VERSION = 2
 FULL_RESULTS = "full-results"
+ITEMS = "items.jsonl"
 LOGS = "logs"
 # The person's texts (SPEC §3.5.19-38): Your Prompt and Wakeups, each once at the start of a run's first user message.
 # 2,000 characters (~600 tokens) is room for a dozen rules while every request still reads it, and a small model
@@ -107,6 +110,24 @@ class Device:
         return Cert.model_validate(self.cert) if self.cert else None
 
 
+class Kept(NamedTuple):
+    number: int
+    seq: int
+    ts: float
+    topic: int | None
+    text: str
+
+
+def kept(number: int, item: dict) -> Kept:
+    ts = item.get("ts")
+    return Kept(number, item["seq"], ts if isinstance(ts, int | float) else 0, item.get("topic"), fold(item_text(item)))
+
+
+def shown_item(entry: dict) -> dict | None:
+    item = entry.get("item") if entry.get("kind") == "item" else None
+    return item if isinstance(item, dict) and isinstance(item.get("seq"), int) else None
+
+
 @dataclass
 class Account:
     id: str
@@ -121,6 +142,7 @@ class Account:
     rules: str = ""  # their Your Prompt text, at the start of a topic's first user message (SPEC §3.5.19-38)
     wakeup_rules: str = ""  # their Wakeups text, at the start of each wakeup's brief (SPEC §3.5.19-38); in rules.json
     echoes: dict[str, dict] | None = field(default=None, repr=False)
+    kept_items: list[Kept] | None = field(default=None, repr=False)
 
     @property
     def address(self) -> str:
@@ -187,7 +209,8 @@ class Account:
 
     def echo(self, cid: str) -> dict | None:
         if self.echoes is None:
-            self.echoes = {i["cid"]: i for i in self.items(limit=RECENT_ECHOES) if i.get("cid")}
+            recent = self.items(self.item_numbers()[-RECENT_ECHOES:])
+            self.echoes = {i["cid"]: i for i in recent if i.get("cid")}
         return self.echoes.get(cid)
 
     def echoed(self, item: dict) -> None:
@@ -244,30 +267,49 @@ class Account:
                 continue
         return out
 
-    def items(
-        self, after: int = 0, before: int | None = None, since: float = 0, limit: int = 10_000, topic: int | None = None
-    ) -> list[dict]:
-        """Items shown in the app (messages, approval cards and their states, topics), by sequence number."""
-        out = []
-        for e in self.read_transcript():
-            item = e.get("item") if e.get("kind") == "item" else None
-            if not item or item.get("seq", 0) <= after or (before is not None and item["seq"] >= before):
-                continue
-            if since and item.get("ts", 0) < since:
-                continue
-            if topic is not None and item.get("topic") != topic:
-                continue
-            out.append(item)
-        return out[-limit:]
+    def keep_item(self, item: dict) -> None:
+        index, path = self.item_index(), self.dir / ITEMS
+        self.vault.append(path, json.dumps(item, ensure_ascii=False).encode())
+        index.append(kept(self.vault.count(path) - 1, item))
+        self.transcript({"kind": "item", "item": item})
+
+    def item_index(self) -> list[Kept]:
+        if self.kept_items is None:
+            path = self.dir / ITEMS
+            index = [kept(i, json.loads(r)) for i, r in self.vault.numbered(path)]
+            last = index[-1].seq if index else 0
+            behind = self.read_transcript() if last < self.seq else []
+            missing = [i for e in behind if (i := shown_item(e)) and i["seq"] > last]
+            lines = [json.dumps(i, ensure_ascii=False).encode() for i in missing]
+            if lines and not index:
+                self.vault.rewrite(path, lines)
+            for line in lines if index else []:
+                self.vault.append(path, line)
+            first = self.vault.count(path) - len(missing)
+            self.kept_items = index + [kept(first + k, i) for k, i in enumerate(missing)]
+        return self.kept_items
+
+    def item_numbers(
+        self, after: int = 0, before: int | None = None, since: float = 0, topic: int | None = None
+    ) -> list[int]:
+        return [
+            e.number
+            for e in self.item_index()
+            if e.seq > after
+            and (before is None or e.seq < before)
+            and (not since or e.ts >= since)
+            and (topic is None or e.topic == topic)
+        ]
+
+    def items(self, numbers: list[int]) -> list[dict]:
+        return [json.loads(r) for _, r in self.vault.numbered(self.dir / ITEMS, numbers)]
 
     # ---- history length and clearing (SPEC §3.8.10-15)
 
     def history_start(self) -> int:
         """The first sequence number still held: anything before it was deleted."""
-        for e in self.read_transcript():
-            if e.get("kind") == "item" and isinstance(e.get("item", {}).get("seq"), int):
-                return e["item"]["seq"]
-        return self.seq + 1
+        index = self.item_index()
+        return index[0].seq if index else self.seq + 1
 
     def _keep_log(self, path: Path, cutoff: float) -> bool:
         records = self.vault.records(path)
@@ -283,10 +325,14 @@ class Account:
             return False
         cutoff = (time.time() if now is None else now) - self.history_days * 86400
         changed = False
-        for path in (self.dir / "transcript.jsonl", self.dir / "audit.jsonl", *self.full_results_files()):
+        for path in (self.dir / ITEMS, self.dir / "transcript.jsonl", self.dir / "audit.jsonl"):
+            changed = self._keep_log(path, cutoff) or changed
+        for path in self.full_results_files():
             changed = self._keep_log(path, cutoff) or changed
         for path in self.log_files():
             changed = self._keep_messages(path, cutoff) or changed
+        if changed:
+            self.echoes = self.kept_items = None
         return changed
 
     def _keep_messages(self, path: Path, cutoff: float) -> bool:
@@ -305,8 +351,10 @@ class Account:
         from . import cards, grants, topics
 
         grants.clear(self)
-        self.echoes = None
-        for path in (self.dir / "transcript.jsonl", self.dir / "audit.jsonl", *self.full_results_files()):
+        self.echoes = self.kept_items = None
+        for path in (self.dir / ITEMS, self.dir / "transcript.jsonl", self.dir / "audit.jsonl"):
+            self.vault.rewrite(path, [])
+        for path in self.full_results_files():
             self.vault.rewrite(path, [])
         shutil.rmtree(self.dir / LOGS, ignore_errors=True)
         self.vault.forget(self.dir / LOGS)
@@ -318,8 +366,10 @@ class Account:
         from . import grants
 
         grants.forget(self, n)
-        self.echoes = None
+        self.echoes = self.kept_items = None
         self.vault.rewrite(self.full_results_file(n), [])
+        shown = self.dir / ITEMS
+        self.vault.rewrite(shown, [r for r in self.vault.records(shown) if json.loads(r).get("topic") != n])
         shutil.rmtree(self.log_file(n).parent, ignore_errors=True)
         self.vault.forget(self.log_file(n).parent)
         path = self.dir / "transcript.jsonl"

@@ -22,6 +22,7 @@ import logging
 import os
 import secrets
 import struct
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
@@ -72,6 +73,7 @@ class Vault:
         self._key = key
         self._file_keys: dict[str, bytes] = {}
         self._logs: dict[Path, tuple[int, int]] = {}  # valid end offset, record count
+        self._starts: dict[Path, list[int]] = {}
         self._skipped: set[tuple[Path, int]] = set()
 
     @classmethod
@@ -164,21 +166,22 @@ class Vault:
     def _scan(self, path: Path) -> tuple[int, int]:
         if path in self._logs:
             return self._logs[path]
+        starts: list[int] = []
         if not path.exists():
             state = (0, 0)
         else:
             raw = path.read_bytes()
             if not raw.startswith(LOG):
                 raise RestError(f"{self._rel(path)} isn't an encrypted log")
-            offset, count = len(LOG), 0
+            offset = len(LOG)
             while offset + 4 <= len(raw):
                 (n,) = struct.unpack(">I", raw[offset : offset + 4])
                 if offset + 4 + n > len(raw):
                     break  # cut short at the end
+                starts.append(offset)
                 offset += 4 + n
-                count += 1
-            state = (offset, count)
-        self._logs[path] = state
+            state = (offset, len(starts))
+        self._logs[path], self._starts[path] = state, starts
         return state
 
     def append(self, path: Path, data: bytes) -> None:
@@ -194,43 +197,52 @@ class Vault:
             f.write(struct.pack(">I", len(record)) + record)
             f.truncate()
             self._logs[path] = (f.tell(), count + 1)
+            self._starts[path].append(offset)
+
+    def count(self, path: Path) -> int:
+        return self._scan(path)[1]
+
+    def numbered(self, path: Path, numbers: Iterable[int] | None = None) -> Iterator[tuple[int, bytes]]:
+        if not path.exists():
+            return
+        _, count = self._scan(path)
+        starts, key = self._starts[path], self._file_key(path)
+        with path.open("rb") as f:
+            for i in range(count) if numbers is None else numbers:
+                f.seek(starts[i])
+                (n,) = struct.unpack(">I", f.read(4))
+                try:
+                    yield i, self._open(key, f.read(n), struct.pack(">Q", i), path)
+                except RestError:
+                    if (path, i) not in self._skipped:
+                        self._skipped.add((path, i))
+                        log.warning("skipped record %d of %s: it doesn't decrypt", i, self._rel(path))
 
     def records(self, path: Path) -> list[bytes]:
-        if not path.exists():
-            return []
-        end, count = self._scan(path)
-        raw = path.read_bytes()[:end]
-        key = self._file_key(path)
-        out, offset = [], len(LOG)
-        for i in range(count):
-            (n,) = struct.unpack(">I", raw[offset : offset + 4])
-            try:
-                out.append(self._open(key, raw[offset + 4 : offset + 4 + n], struct.pack(">Q", i), path))
-            except RestError:
-                if (path, i) not in self._skipped:
-                    self._skipped.add((path, i))
-                    log.warning("skipped record %d of %s: it doesn't decrypt", i, self._rel(path))
-            offset += 4 + n
-        return out
+        return [record for _, record in self.numbered(path)]
 
     def rewrite(self, path: Path, records: list[bytes]) -> None:
         """Replace a log with these records, sealed again at their new positions (SPEC §3.8.16)."""
         if not records:
             path.unlink(missing_ok=True)
             self._logs.pop(path, None)
+            self._starts.pop(path, None)
             return
         key = self._file_key(path)
-        blob = bytearray(LOG)
+        blob, starts = bytearray(LOG), []
         for i, data in enumerate(records):
             record = self._seal(key, data, struct.pack(">Q", i))
+            starts.append(len(blob))
             blob += struct.pack(">I", len(record)) + record
+        path.parent.mkdir(parents=True, exist_ok=True)
         self._replace_synced(path, bytes(blob))
-        self._logs[path] = (len(blob), len(records))
+        self._logs[path], self._starts[path] = (len(blob), len(records)), starts
 
     def forget(self, path: Path) -> None:
         """Drop cached log state for files removed from disk (account deletion)."""
         for p in [p for p in self._logs if p == path or path in p.parents]:
             del self._logs[p]
+            self._starts.pop(p, None)
 
     @staticmethod
     def _replace_synced(path: Path, blob: bytes) -> None:

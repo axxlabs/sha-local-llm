@@ -56,9 +56,8 @@ def matches(account, query: str) -> list[dict]:
         return []
     has = lambda text: pattern.search(fold(text)) is not None  # noqa: E731
     counts: dict[int, int] = {}
-    for item in account.items():
-        n = item.get("topic")
-        if isinstance(n, int) and n > 0 and (text := item_text(item)) and has(text):
+    for n, text in ((e.topic, e.text) for e in account.item_index()):
+        if isinstance(n, int) and n > 0 and text and pattern.search(text) is not None:
             counts[n] = counts.get(n, 0) + 1
     for entry in topics.all_topics(account):
         if entry["n"] not in counts and has(str(entry.get("title", ""))):
