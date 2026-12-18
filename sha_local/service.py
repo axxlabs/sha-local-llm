@@ -166,12 +166,12 @@ class Service:
     async def run(self) -> None:
         await self._close_orphan_cards()
         self.models.downloads.resume()  # a download a restart cut off goes on (SPEC §3.2)
-        count = await browser.register(self.registry, self.browser)
+        browsing = asyncio.create_task(browser.register(self.registry, self.browser))
         self.background.start()
         pruning = asyncio.create_task(self._prune_history())
         warming = asyncio.create_task(self._warm())
         live = asyncio.create_task(self.channel.diagnostics())  # the app's header (SPEC §7.4.43)
-        log.info("sha %s: %d tools (%d browser)", __version__, len(self.registry.names()), count)
+        log.info("sha %s: %d tools, the browser's when it answers", __version__, len(self.registry.names()))
         sock = self.config.data_dir / "agent.sock"
         sock.unlink(missing_ok=True)
         admin = await asyncio.start_unix_server(self._admin, path=str(sock))
@@ -181,6 +181,7 @@ class Service:
                 await self.tunnel.run()
         finally:
             sock.unlink(missing_ok=True)  # a socket left behind reads as "running" to anything that only looks
+            browsing.cancel()
             pruning.cancel()
             warming.cancel()
             live.cancel()

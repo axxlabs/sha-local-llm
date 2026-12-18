@@ -335,11 +335,12 @@ HARNESS_TOOLS = (
 async def register(reg: Registry, pool: BrowserPool, wait: float = 60) -> int:
     """The browser's tools, as its image defines them: the image is pinned by digest (SPEC §9.2), so a change is a
     reviewed commit."""
-    try:
-        tools = await pool.tools(wait)
-    except TimeoutError:
-        log.warning("browser not reachable; browsing is unavailable until restart")
-        return 0
+    while True:
+        try:
+            tools = await pool.tools(wait)
+            break
+        except TimeoutError:
+            log.warning("browser not reachable; browsing is unavailable until it is")
     count = 0
     for t in tools:
         if not offered(t.name):
