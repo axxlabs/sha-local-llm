@@ -483,9 +483,10 @@ async def opened(session, chat: str, page_words: dict, wait_ms: int = OPEN_WAIT_
     return ("ok" if named else "other"), header or box, facts
 
 
-def changed(what: str, done: str = "done") -> ToolResult:
-    """WhatsApp Web's page lacks a part the tools rely on: said, and logged with what is missing only."""
-    log.warning("whatsapp changed: %s", what)
+def changed(what: str, done: str = "done", had: str = "") -> ToolResult:
+    """WhatsApp Web's page lacks a part the tools rely on: said, and logged with what is missing and what the page
+    had instead, never a name or text."""
+    log.warning("whatsapp changed: %s%s", what, f" ({had})" if had else "")
     return ToolResult(CHANGED.format(what=what, done=done), error=True)
 
 
@@ -843,7 +844,7 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
         log.warning("whatsapp send: %s", type(e).__name__)
         return ToolResult(FAILED.format(what="the message couldn't be typed") + " Check the chat first.", error=True)
     if sent.get("error") == "no send button":
-        return changed("no Send button next to the message box", "sent")
+        return changed("no Send button next to the message box", "sent", chat_send.had(sent))
     if sent.get("error"):
         return ToolResult(FAILED.format(what=chat_send.why(str(sent["error"]))), error=True)
     short = " ".join(signed.split())

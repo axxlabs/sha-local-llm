@@ -264,6 +264,8 @@ async def send_chat(session, args: dict, action, ctx: ToolContext) -> ToolResult
         log.warning("chat send: %s", type(e).__name__)
         return ToolResult(NO_PASTE, error=True)
     if err := str(got.get("error") or ""):
+        if "page" in got:
+            log.warning("chat send: %s (%s)", err, chat_send.had(got))
         return ToolResult(f"Not sent: {chat_send.why(err)}.", error=True)
     result = await call_with_snapshot(session, "browser_snapshot", {}, ctx)
     what = f"Send clicked for {action.chat}: “{text}”."

@@ -18,14 +18,14 @@ import re
 from ..policy import chats
 from . import human
 
-SEND_BUTTON = {"whatsapp.com": "page.locator('#main footer [data-testid=\"compose-btn-send\"]').last()"}
+SEND_ICONS = {"whatsapp.com": ("ic-send-filled", "wds-ic-ai-send-filled")}
 
 LINE_BREAKS = re.compile(r"\r\n|\r| | ")
 
 
 def handles(site: str) -> bool:
     """Whether a message typed on `site` is sent by this code."""
-    return site in SEND_BUTTON
+    return site in SEND_ICONS
 
 
 def normalise(text: str) -> str:
@@ -48,9 +48,10 @@ def _move(target: str, rng: random.Random) -> str:
 
 def code(site: str, box: str, text: str, check: str = "", rng: random.Random | None = None) -> str:
     """Paste `text` into the message box `box` (a Playwright locator expression made by the harness) and click the
-    site's Send button. `check`: fixed JS run once the box is found, that may return an error. Returns JSON:
-    {clicked: true} or {error}. Nothing looks for the message afterwards."""
-    if site not in SEND_BUTTON:
+    site's Send button: the button by the box that holds one of the site's own Send icons. `check`: fixed JS run once
+    the box is found, that may return an error. Returns JSON: {clicked: true} or {error}, with `page` (what the box
+    and the buttons by it had, no text) when there is no Send button. Nothing looks for the message afterwards."""
+    if site not in SEND_ICONS:
         raise ValueError("no Send button known for this site")
     rng = rng or random.Random()
     literal = json.dumps(json.dumps(normalise(text)))
@@ -68,9 +69,15 @@ def code(site: str, box: str, text: str, check: str = "", rng: random.Random | N
         "data.setData('text/plain', t); el.dispatchEvent(new ClipboardEvent('paste', "
         "{ clipboardData: data, bubbles: true, cancelable: true })); }, text); "
         # The Send button shows once the box has text: waited for, 1 s at most
-        f"const send = {SEND_BUTTON[site]}; "
+        "const send = box.locator('xpath=ancestor::footer[1]').locator('button').filter({ has: page.locator("
+        f"'svg title', {{ hasText: /^({'|'.join(SEND_ICONS[site])})$/ }}) }}).last(); "
         "await send.waitFor({ state: 'visible', timeout: 1000 }).catch(() => null); "
-        "if (!(await send.count())) { await clear(); return JSON.stringify({ error: 'no send button' }); } "
+        "if (!(await send.count())) { "
+        "const had = await box.evaluate((el) => { "
+        "const by = Array.from((el.closest('footer') || el).querySelectorAll('button')); "
+        "return { text: el.textContent.length > 0, buttons: by.length, "
+        "icons: by.flatMap((b) => Array.from(b.querySelectorAll('svg title'), (t) => t.textContent)) }; }); "
+        "await clear(); return JSON.stringify({ error: 'no send button', page: had }); } "
         f"await page.waitForTimeout({rng.randint(40, 120)}); "
         + _move("send", rng)
         + "await send.click({ timeout: 5000 }); "
@@ -88,6 +95,15 @@ def ref_box(ref: str) -> str:
 WHY = {
     "no send button": "no Send button next to the message box; nothing was sent",
 }
+
+
+def had(sent: dict) -> str:
+    """What the page had when no Send button was found, for the log: counts and the site's icon names, no text."""
+    page = sent.get("page") or {}
+    return (
+        f"box holds text {bool(page.get('text'))}, buttons by the box {page.get('buttons')}, "
+        f"their icons {','.join(map(str, page.get('icons') or [])) or 'none'}"
+    )
 
 
 def why(error: str) -> str:
