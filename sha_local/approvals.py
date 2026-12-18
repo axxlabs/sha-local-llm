@@ -23,6 +23,7 @@ from .accounts import Account
 from .items import Image
 
 MAX_VALUE = 2000
+ON_PAGE = ("browser", "handover")
 
 
 @dataclass

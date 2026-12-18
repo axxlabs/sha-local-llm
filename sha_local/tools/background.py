@@ -813,7 +813,7 @@ class Runner:
                 s = entry.get("schedule")
                 if not s or not (topics.scheduled(entry) or s.get("now")):  # paused: only on Run now
                     continue
-                if (s["next"] <= now or s.get("now")) and not self.agent.is_running(account):
+                if (s["next"] <= now or s.get("now")) and not self.agent.runs_in(account, entry["n"]):
                     due.append((s["next"], account, entry["n"], s))
         asked = [d for d in due if d[3].get("now")]  # Run now: no idle wait, only a free model
         if self.agent.busy() or not (asked or (due and self.agent.idle(now))):

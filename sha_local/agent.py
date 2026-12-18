@@ -27,7 +27,7 @@ from typing import Protocol
 
 from . import actions, cards, context, dates, grants, live, logs, messages, pool, skills, titles, topics
 from .accounts import TASK, Account, Accounts
-from .approvals import Approvals
+from .approvals import ON_PAGE, Approvals
 from .config import Config
 from .items import Image
 from .live import call_numbers
@@ -296,21 +296,25 @@ class _Pausing:
         seat: pool.Claim,
         waits: Callable[[str], None],
         blocked: Callable[[int], None],
+        browser=None,
     ) -> None:
         self._approvals, self._seats, self._seat, self._waits, self._blocked = approvals, seats, seat, waits, blocked
+        self._browser = browser
         self.tally = self
         self.answered = 0
 
-    def lent(self, seat: pool.Claim) -> _Pausing:
-        other = _Pausing(self._approvals, self._seats, seat, self._waits, self._blocked)
+    def lent(self, seat: pool.Claim, browser) -> _Pausing:
+        other = _Pausing(self._approvals, self._seats, seat, self._waits, self._blocked, browser)
         other.tally = self.tally
         return other
 
-    async def ask(self, *args, **kw):
+    async def ask(self, account: Account, kind: str, *args, **kw):
         self._seats.give(self._seat)
+        if self._browser is not None and kind not in ON_PAGE:
+            self._browser.release()
         self._blocked(1)
         try:
-            decision = await self._approvals.ask(*args, **kw)
+            decision = await self._approvals.ask(account, kind, *args, **kw)
         finally:
             self._blocked(-1)
             self._waits("")
@@ -924,7 +928,7 @@ class Agent:
             lease = pool.Claim(account.address, rank, topic, browser_waits)
             # The browser is reached only through this account's own context (SPEC §3.4).
             browser = self.browser.for_account(account.id, lease) if self.browser else None
-            approvals = _Pausing(self.approvals, seats, seat, waits, blocked)
+            approvals = _Pausing(self.approvals, seats, seat, waits, blocked, browser)
 
             async def send(message: str, image: Image | None = None) -> None:
                 await self.send(account, message, image)
@@ -1311,7 +1315,7 @@ class Agent:
             seat = pool.Claim(account.address, pool.EXTRA, topic)
             browser = self.browser.for_account(account.id, pool.Claim(account.address, pool.EXTRA, topic, waits))
             task = scopes.on_page(ctx.task, browser.page)
-            ctx = dataclasses.replace(ctx, approvals=ctx.approvals.lent(seat), task=task, browser=browser)
+            ctx = dataclasses.replace(ctx, approvals=ctx.approvals.lent(seat, browser), task=task, browser=browser)
         record, wakeup = parent.record, parent.wakeup
         return Run(
             parent.account, ctx, parent.prompt, parent.tools, record, parent=parent, line=line, wakeup=wakeup, seat=seat
