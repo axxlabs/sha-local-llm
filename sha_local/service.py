@@ -93,6 +93,7 @@ class Service:
             self.browser,
         )
         self.models.backends = self.backends
+        self.models.short_days = self.channel.ram_pressure.short_days
         self.browser.tabs = lambda: int(self.models.options["slots"])
         self.models.needed = lambda: self.backends.uses_local
         self.models.downloads = Downloads(self.vault, data, config.models_dir, self.channel.download_progress)

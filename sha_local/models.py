@@ -370,6 +370,7 @@ class ModelChoice:
         self.busy: Callable[[], bool] = lambda: False
         self.needed: Callable[[], bool] = lambda: True
         self.backends = None
+        self.short_days: Callable[[], int] = lambda: 0
         self.want: dict[str, str] = {}
         self.cache_want: int | None = None
         self.data_dir = data_dir
@@ -478,6 +479,8 @@ class ModelChoice:
             out["cache"] = {"value": live, "max": most}
             if self.cache_want is not None:
                 out["cache"]["want"] = self.cache_want
+            if short := self.short_days():
+                out["cache"]["short_days"] = short
         if self.backends is not None:
             out["remote"] = self.backends.listing()
         if self.downloads is not None and (state := self.downloads.status()):

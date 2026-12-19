@@ -274,6 +274,7 @@ class Channel:
         self.watching: set[str] = set()  # devices showing the app now: they get live diagnostics (SPEC §7.4)
         self._last_stats: dict[str, dict[str, dict]] = {}
         self.thermal = diagnostics.Thermal(accounts.vault, accounts.vault.root / "thermal.json")
+        self.ram_pressure = diagnostics.RamPressure(accounts.vault, accounts.vault.root / "ram-pressure.json")
         self.reader: diagnostics.Reader | None = None
         self.gateway_pin = ""
         self.gateway_features: frozenset[str] = frozenset()  # from the gateway's hello (SPEC §6.5)
@@ -391,6 +392,10 @@ class Channel:
             self.thermal.add(reader.cpu_temp(), reader.gpu_temp())
         except Exception:
             logs.failed(log, "recording temperatures failed")
+        try:
+            self.ram_pressure.add(reader.ram_stalled())
+        except Exception:
+            logs.failed(log, "recording RAM pressure failed")
         watching = [d for d in self.watching if d in self.online]
         if not watching:
             reader.cpu_load()

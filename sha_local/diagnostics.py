@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -26,6 +27,9 @@ CPU_SENSORS = ("k10temp", "zenpower", "coretemp", "cpu_thermal", "cpu-thermal") 
 THERMAL_HOURS = 240
 THERMAL_SAVE_EVERY = 60.0
 THERMAL_SAVE_MEAN_EVERY = 600.0
+RAM_SHORT_PERIOD = 60.0
+RAM_SHORT_SHARE = 0.1
+RAM_SHORT_DAYS = 7
 
 
 class Reader:
@@ -77,6 +81,13 @@ class Reader:
         except (OSError, ValueError, KeyError):
             return None
         return round((total - free) / 1024**2, 1), round(total / 1024**2, 1)
+
+    def ram_stalled(self) -> int | None:
+        try:
+            some = next(ln for ln in (self.proc / "pressure" / "memory").read_text().splitlines() if ln[:5] == "some ")
+            return int(some.rsplit("total=", 1)[1])
+        except (OSError, ValueError, IndexError, StopIteration):
+            return None
 
     def _nvml(self):
         if self._gpu is None:
@@ -147,6 +158,44 @@ class Reader:
         if self.busy():
             out["busy"] = True
         return out
+
+
+class RamPressure:
+    def __init__(
+        self,
+        vault: Vault,
+        path: Path,
+        clock: Callable[[], float] = time.time,
+        elapsed: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.vault, self.path, self.clock, self.elapsed = vault, path, clock, elapsed
+        self.readings: deque[tuple[float, int]] = deque()
+        try:
+            self.days = {int(day) for day in vault.read_json(path, [])}
+        except (RestError, ValueError, TypeError):
+            self.days = set()
+            log.warning("the days short of RAM are unreadable, starting with none")
+
+    def add(self, stalled: int | None) -> None:
+        if stalled is None:
+            self.readings.clear()
+            return
+        now = self.elapsed()
+        self.readings.append((now, stalled))
+        while len(self.readings) > 2 and now - self.readings[1][0] >= RAM_SHORT_PERIOD:
+            self.readings.popleft()
+        since, before = self.readings[0]
+        period = now - since
+        day = int(self.clock() // 86400)
+        if period < RAM_SHORT_PERIOD or stalled - before < RAM_SHORT_SHARE * period * 1_000_000 or day in self.days:
+            return
+        self.days = {d for d in self.days | {day} if d > day - RAM_SHORT_DAYS}
+        self.vault.write_json(self.path, sorted(self.days))
+        log.warning("short of RAM: programs waited %.1f s of the last %.0f s", (stalled - before) / 1_000_000, period)
+
+    def short_days(self) -> int:
+        day = int(self.clock() // 86400)
+        return sum(day - RAM_SHORT_DAYS < d <= day for d in self.days)
 
 
 class Thermal:
