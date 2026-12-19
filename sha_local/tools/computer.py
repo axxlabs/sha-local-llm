@@ -56,6 +56,8 @@ def _settings(listing: dict) -> list[str]:
     if "cache" in listing:
         out.append(_setting("Prompt cache", listing["cache"], lambda v: f"{_gb(v)} RAM"))
         out[-1] += f", most {_gb(listing['cache']['max'])} RAM"
+        if short := listing["cache"].get("short_days"):
+            out.append(f"Short of RAM on {short} of the last 7 days")
     if remote := listing.get("remote"):
         out.append(
             "Agents: "
