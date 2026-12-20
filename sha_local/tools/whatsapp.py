@@ -959,7 +959,7 @@ TOOLS = [
         PRIVATE_WRITE,
         Tool(
             "whatsapp_send",
-            "Send a WhatsApp message to one chat of the user's, in their name: the user approves it on a card first. "
+            "Send a WhatsApp message to one chat of the user's: the user approves it on a card first. "
             "Opens the chat by its exact name, types the message and sends it.",
             params(
                 ["chat", "text"],
