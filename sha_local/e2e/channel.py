@@ -67,6 +67,8 @@ log = logging.getLogger("sha.channel")
 PAIR_LIFETIME = 600
 MAX_TEXT = 20_000
 SYNC_LIMIT = 500
+SYNC_PAGE = 100
+SYNC_PAGE_BYTES = 200_000
 HISTORY_LIMIT = 50
 REPLY_BYTES = 1_500_000  # items in one sync or history reply, as JSON: well inside a 2 MB ratchet message
 TOPICS_BYTES = REPLY_BYTES // 2
@@ -147,6 +149,16 @@ def fit(items: list[dict], budget: int = REPLY_BYTES) -> list[dict]:
             out[i] = slim
     while out and total > budget:
         total -= sent_bytes(out.pop(0))
+    return out
+
+
+def oldest_that_fit(items: list[dict], budget: int) -> list[dict]:
+    total, out = 0, []
+    for it in items:
+        total += sent_bytes(it)
+        if out and total > budget:
+            break
+        out.append(it)
     return out
 
 
@@ -271,6 +283,7 @@ class Channel:
         self._cert_waiters: dict[str, asyncio.Future] = {}
         self._tasks: set[asyncio.Task] = set()
         self._lanes: dict[str, asyncio.Task] = {}  # per account: the latest device message's handling
+        self.catching_up: set[str] = set()
         self.watching: set[str] = set()  # devices showing the app now: they get live diagnostics (SPEC §7.4)
         self._last_stats: dict[str, dict[str, dict]] = {}
         self.thermal = diagnostics.Thermal(accounts.vault, accounts.vault.root / "thermal.json")
@@ -436,15 +449,13 @@ class Channel:
             item["topic"] = topic  # every chat item belongs to the topic it happened in (SPEC §4.1)
         item = {**item, "seq": account.next_seq(), "ts": int(time.time())}
         account.keep_item(item)
-        if item.get("cid"):
-            account.echoed(item)
         topics.item_shown(account, item)
         live = {
             **item,
             "item": True,
         }  # a chat item, whatever its type: the app keeps and draws it (SPEC §6.5)
         for device in list(account.devices.values()):
-            if self.is_online(device):
+            if self.is_online(device) and device.dev not in self.catching_up:
                 await self._send(account, device, live)
             if notify and device.dev not in self.watching:
                 await self._push(device, item)
@@ -687,25 +698,44 @@ class Channel:
         # Every topic's title and state, whatever the device keeps: a topic scheduled long ago still shows its strip
         # and its state icon (SPEC §4.1).
         known = fit_topics([topics.for_app(e) for e in topics.all_topics(r.account)])
-        reply = {
+        page = {
             "t": "sync",
             "last": r.account.seq,
             "start": start,
-            "topics": known,
             "queued": self.agent.waiting_seqs(r.account) if self.agent is not None else [],
-            # Each topic's latest model call: the context bar of a task running now (SPEC §7.4)
-            "context": self.live.of(r.account, {t["topic"] for t in known}),
-            **({"usage": self.agent.usage(r.account, {t["topic"] for t in known})} if self.agent else {}),
             **({"release": RELEASE_NUMBER} if RELEASE_NUMBER is not None else {}),  # SPEC §10.2
             # The gateway takes problem reports: the app shows Feedback (SPEC §7.7.10). Absent: it hides it.
             **({"reports": True} if REPORTS_ON in self.gateway_features else {}),
         }
-        items = fit(r.account.items(window[-SYNC_LIMIT:]), REPLY_BYTES - sent_bytes(reply))
-        # The first sync fills the window in pages (SPEC §6.6): `more` while older items of it were left out.
-        more = after == 0 and bool(items) and len(items) < len(window)
-        await r.reply({**reply, "items": items, **({"more": True} if more else {})})
+        reply = {
+            **page,
+            "topics": known,
+            # Each topic's latest model call: the context bar of a task running now (SPEC §7.4)
+            "context": self.live.of(r.account, {t["topic"] for t in known}),
+            **({"usage": self.agent.usage(r.account, {t["topic"] for t in known})} if self.agent else {}),
+        }
+        if after == 0:
+            items = fit(r.account.items(window[-SYNC_LIMIT:]), REPLY_BYTES - sent_bytes(reply))
+            # The first sync fills the window in pages (SPEC §6.6): `more` while older items of it were left out.
+            more = bool(items) and len(items) < len(window)
+            await r.reply({**reply, "items": items, **({"more": True} if more else {})})
+        else:
+            await self._catch_up(r, window, reply, page)
         for alert in list(r.device.alerts):  # again on every connect until closed (SPEC §6.6)
             await r.reply({"t": "alert", **alert})
+
+    async def _catch_up(self, r: Request, window: list[int], reply: dict, page: dict) -> None:
+        self.catching_up.add(r.device.dev)
+        try:
+            while True:
+                items = oldest_that_fit(r.account.items(window[:SYNC_PAGE]), SYNC_PAGE_BYTES)
+                await r.reply({**reply, "items": fit(items, REPLY_BYTES - sent_bytes(reply))})
+                window = r.account.item_numbers(after=items[-1]["seq"]) if items else []
+                if not window:
+                    return
+                reply = page
+        finally:
+            self.catching_up.discard(r.device.dev)
 
     async def _history(self, r: Request) -> None:
         before, limit = r.msg.get("before"), r.msg.get("limit")

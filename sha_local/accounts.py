@@ -47,7 +47,6 @@ TEXTS = ("personality", "style", "text", "wakeups")
 # 2,000 characters (~600 tokens) is room for a dozen rules while every request still reads it, and a small model
 # still follows a list that short.
 RULES_CHARS = 2_000
-RECENT_ECHOES = 500
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
@@ -118,11 +117,13 @@ class Kept(NamedTuple):
     ts: float
     topic: int | None
     text: str
+    cid: str
 
 
 def kept(number: int, item: dict) -> Kept:
     ts = item.get("ts")
-    return Kept(number, item["seq"], ts if isinstance(ts, int | float) else 0, item.get("topic"), fold(item_text(item)))
+    at = ts if isinstance(ts, int | float) else 0
+    return Kept(number, item["seq"], at, item.get("topic"), fold(item_text(item)), item.get("cid") or "")
 
 
 def shown_item(entry: dict) -> dict | None:
@@ -142,7 +143,7 @@ class Account:
     devices: dict[str, Device] = field(default_factory=dict)
     history_days: int | None = None  # how long the computer keeps this person's history; None: forever (§3.8.10-15)
     texts: dict[str, str] = field(default_factory=dict)  # their texts that aren't empty, by `TEXTS` key; in rules.json
-    echoes: dict[str, dict] | None = field(default=None, repr=False)
+    cids: dict[str, int] = field(default_factory=dict, repr=False)
     kept_items: list[Kept] | None = field(default=None, repr=False)
 
     @property
@@ -208,17 +209,9 @@ class Account:
         self.vault.append(self.dir / "transcript.jsonl", _log_line(entry))
 
     def echo(self, cid: str) -> dict | None:
-        if self.echoes is None:
-            recent = self.items(self.item_numbers()[-RECENT_ECHOES:])
-            self.echoes = {i["cid"]: i for i in recent if i.get("cid")}
-        return self.echoes.get(cid)
-
-    def echoed(self, item: dict) -> None:
-        if self.echoes is None:
-            return
-        self.echoes[item["cid"]] = item
-        while len(self.echoes) > RECENT_ECHOES:
-            del self.echoes[next(iter(self.echoes))]
+        self.item_index()
+        number = self.cids.get(cid)
+        return None if number is None else next(iter(self.items([number])), None)
 
     def full_results_file(self, topic: int) -> Path:
         return self.dir / FULL_RESULTS / f"{topic}.jsonl"
@@ -270,7 +263,9 @@ class Account:
     def keep_item(self, item: dict) -> None:
         index, path = self.item_index(), self.dir / ITEMS
         self.vault.append(path, json.dumps(item, ensure_ascii=False).encode())
-        index.append(kept(self.vault.count(path) - 1, item))
+        index.append(entry := kept(self.vault.count(path) - 1, item))
+        if entry.cid:
+            self.cids[entry.cid] = entry.number
         self.transcript({"kind": "item", "item": item})
 
     def item_index(self) -> list[Kept]:
@@ -287,6 +282,7 @@ class Account:
                 self.vault.append(path, line)
             first = self.vault.count(path) - len(missing)
             self.kept_items = index + [kept(first + k, i) for k, i in enumerate(missing)]
+            self.cids = {e.cid: e.number for e in self.kept_items if e.cid}
         return self.kept_items
 
     def item_numbers(
@@ -332,7 +328,7 @@ class Account:
         for path in self.log_files():
             changed = self._keep_messages(path, cutoff) or changed
         if changed:
-            self.echoes = self.kept_items = None
+            self.kept_items = None
         return changed
 
     def _keep_messages(self, path: Path, cutoff: float) -> bool:
@@ -351,7 +347,7 @@ class Account:
         from . import cards, grants, topics
 
         grants.clear(self)
-        self.echoes = self.kept_items = None
+        self.kept_items = None
         for path in (self.dir / ITEMS, self.dir / "transcript.jsonl", self.dir / "audit.jsonl"):
             self.vault.rewrite(path, [])
         for path in self.full_results_files():
@@ -366,7 +362,7 @@ class Account:
         from . import grants
 
         grants.forget(self, n)
-        self.echoes = self.kept_items = None
+        self.kept_items = None
         self.vault.rewrite(self.full_results_file(n), [])
         shown = self.dir / ITEMS
         self.vault.rewrite(shown, [r for r in self.vault.records(shown) if json.loads(r).get("topic") != n])
