@@ -42,7 +42,7 @@ from .. import (
     titles,
     topics,
 )
-from ..accounts import TASK, Account, Accounts, Device, clean_rules
+from ..accounts import TASK, TEXTS, Account, Accounts, Device, clean_rules
 from ..certs import needs_renewal
 from ..items import Image
 from ..protocol import (
@@ -105,7 +105,7 @@ def trace(records: list[dict], seq: int, budget: int = REPLY_BYTES) -> list[dict
 
 def texts_frame(account: Account) -> dict:
     """The person's texts as the Prompt pane shows them (SPEC §3.5.19-38)."""
-    return {"t": "rules", "text": account.rules, "wakeups": account.wakeup_rules}
+    return {"t": "rules", **{k: account.texts.get(k, "") for k in TEXTS}}
 
 
 def knowledge_list(account: Account) -> dict:
@@ -931,14 +931,14 @@ class Channel:
         knowledge.clear(r.account)
 
     async def _rules_set(self, r: Request) -> None:
-        """The person's texts (SPEC §3.5.19-38): Your Prompt (`text`) and Wakeups (`wakeups`), each optional, so one
-        sent leaves the other as it is. Kept on this computer, for their next run. Over the limit is refused, never
-        cut, and then none changes. Each of their devices gets all."""
-        clean = {k: clean_rules(r.msg[k]) for k in ("text", "wakeups") if k in r.msg}
+        """The person's texts, each optional, so one sent leaves the others as they are. Kept on
+        this computer, for their next run. Over the limit is refused, never cut, and then none changes. Each of
+        their devices gets all."""
+        clean = {k: clean_rules(r.msg[k]) for k in TEXTS if k in r.msg}
         if any(v is None for v in clean.values()):
             await r.reply({"t": "error", "code": "bad_value"})
             return
-        r.account.set_rules(clean.get("text"), clean.get("wakeups"))
+        r.account.set_texts(clean)
         await self.to_devices(r.account, texts_frame(r.account))
 
     async def _topic(self, r: Request) -> None:

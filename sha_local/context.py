@@ -8,7 +8,7 @@ the topic continues, and one per sub-task. Kept on disk, encrypted, append-only 
 is ever removed, shortened or replaced, so a request's prompt is the one before it with more at its end, within a
 run and from one run to the next, and the model server reuses all it read before.
 
-Two things are applied as the log is sent, the same way every time: the person's Your Prompt or Wakeups text at the
+Two things are applied as the log is sent, the same way every time: the person's texts for the run at the
 start of the first user message (`with_custom`), and, for a model that takes no images, a line for each image.
 
 The person's messages and each run's first message start with a date line (`date_line`): the time of that message,
@@ -117,10 +117,18 @@ def prefixed(message: dict, text: str) -> dict:
 # The person's text as it's sent: in tags, nothing else around it (the model kept to it better so). Always the same,
 # whatever was typed.
 PREFERENCES = "<preferences>\n{text}\n</preferences>"
+LABELS = {"personality": "Personality:", "style": "Writing style:"}
+
+
+def preferences(texts: dict[str, str], own: str) -> str:
+    """The person's texts for one run: the run's `own` (`text` in a topic, `wakeups` in a wakeup)
+    as written, then each of `LABELS` under its label; an empty one left out, a blank line between them."""
+    labelled = [f"{label}\n{texts[key]}" for key, label in LABELS.items() if texts.get(key)]
+    return "\n\n".join([*([texts[own]] if texts.get(own) else []), *labelled])
 
 
 def with_custom(text: str, msgs: list[dict]) -> list[dict]:
-    """One of the person's texts (SPEC §3.5.19-38) once, at the start of the first user message: in
+    """The person's texts for the run (`preferences`) once, at the start of the first user message: in
     `<preferences>` tags (`PREFERENCES`), a blank line, then the message, its date line first. Only in what the model
     is sent, never in the log, so the log holds each message as written. Safety is code (the gate, the cards):
     neither can turn that off."""

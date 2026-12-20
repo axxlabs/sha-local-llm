@@ -853,7 +853,7 @@ class Agent:
             context.head(tools, scopes.TOPIC, self.llm.agent_steps),
             context.log_of(account, topic),
             await llm.context_tokens(self.config.context_tokens),
-            rules=account.rules,
+            rules=context.preferences(account.texts, "text"),
             images=llm.images,
             tool_tokens=int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN),
             scale=self.scale,
@@ -979,8 +979,8 @@ class Agent:
         with the tools of the side's first kind and the first message of each kind on it."""
         steps = self.llm.agent_steps
         topic = [
-            ("A topic's first message", account.rules, "(the message)"),
-            ("Or a wakeup's first message", account.wakeup_rules, "(the wakeup's brief)"),
+            ("A topic's first message", context.preferences(account.texts, "text"), "(the message)"),
+            ("Or a wakeup's first message", context.preferences(account.texts, "wakeups"), "(the wakeup's brief)"),
         ]
         agent = [
             ("A mission's first message", "", scopes.brief(MISSION, mission="(the mission)")),
@@ -1476,9 +1476,9 @@ class Agent:
         wakeup = kind == WAKEUP
         tools = self.tool_list(side, wakeup or parent.wakeup, wakeup)  # as `_spawn` gives it
         head = context.head(tools, side, self.llm.agent_steps, wakeup)
-        # A wakeup's brief opens with the person's Wakeups text; a sub-task's with neither text: its parent, which
-        # wrote its brief, read Your Prompt (SPEC §3.5.19-38). Then its date line: when it started (SPEC §4.2.44).
-        own = parent.account.wakeup_rules if kind == WAKEUP else ""
+        # A wakeup's brief opens with the person's texts for a wakeup; a sub-task's with none: its parent, which
+        # wrote its brief, read them. Then its date line: when it started.
+        own = context.preferences(parent.account.texts, "wakeups") if kind == WAKEUP else ""
         name = f"{TASK.get() or 'run'}-{secrets.token_hex(4)}"
         prompt = context.Prompt(
             head,

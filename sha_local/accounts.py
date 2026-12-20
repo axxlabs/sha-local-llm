@@ -41,7 +41,9 @@ VERSION = 2
 FULL_RESULTS = "full-results"
 ITEMS = "items.jsonl"
 LOGS = "logs"
-# The person's texts (SPEC §3.5.19-38): Your Prompt and Wakeups, each once at the start of a run's first user message.
+# The person's texts, by the key each is kept and sent under: Personality and Writing style, in
+# every topic and wakeup; Topics only (`text`); Wakeups only (`wakeups`).
+TEXTS = ("personality", "style", "text", "wakeups")
 # 2,000 characters (~600 tokens) is room for a dozen rules while every request still reads it, and a small model
 # still follows a list that short.
 RULES_CHARS = 2_000
@@ -139,8 +141,7 @@ class Account:
     seq: int = 0
     devices: dict[str, Device] = field(default_factory=dict)
     history_days: int | None = None  # how long the computer keeps this person's history; None: forever (§3.8.10-15)
-    rules: str = ""  # their Your Prompt text, at the start of a topic's first user message (SPEC §3.5.19-38)
-    wakeup_rules: str = ""  # their Wakeups text, at the start of each wakeup's brief (SPEC §3.5.19-38); in rules.json
+    texts: dict[str, str] = field(default_factory=dict)  # their texts that aren't empty, by `TEXTS` key; in rules.json
     echoes: dict[str, dict] | None = field(default=None, repr=False)
     kept_items: list[Kept] | None = field(default=None, repr=False)
 
@@ -170,14 +171,13 @@ class Account:
             },
         )
 
-    def set_rules(self, text: str | None = None, wakeups: str | None = None) -> None:
-        """Keep the person's texts (already `clean_rules`), encrypted like every file here: Your Prompt (`text`) and
-        Wakeups (`wakeups`); None leaves that one as it is. Both empty: the file goes."""
-        self.rules = self.rules if text is None else text
-        self.wakeup_rules = self.wakeup_rules if wakeups is None else wakeups
+    def set_texts(self, changed: dict[str, str]) -> None:
+        """Keep the person's texts (already `clean_rules`), encrypted like every file here; one that isn't in
+        `changed` stays as it is. All empty: the file goes."""
+        self.texts = {k: v for k in TEXTS if (v := changed.get(k, self.texts.get(k, "")))}
         path = self.dir / "rules.json"
-        if self.rules or self.wakeup_rules:
-            self.vault.write_json(path, {"text": self.rules, "wakeups": self.wakeup_rules})
+        if self.texts:
+            self.vault.write_json(path, self.texts)
         elif path.exists():
             path.unlink()
 
@@ -407,8 +407,7 @@ class Accounts:
             days = raw.get("history_days")
             acct.history_days = days if isinstance(days, int) and days > 0 else None
             kept = vault.read_json_or_set_aside(d / "rules.json") or {}
-            acct.rules = clean_rules(kept.get("text")) or ""
-            acct.wakeup_rules = clean_rules(kept.get("wakeups")) or ""
+            acct.texts = {k: v for k in TEXTS if (v := clean_rules(kept.get(k)))}
             for df in sorted((d / "devices").glob("*.json")) if (d / "devices").exists() else []:
                 if (kept_device := vault.read_json_or_set_aside(df)) is None:
                     continue

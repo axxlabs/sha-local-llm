@@ -18,14 +18,14 @@ Each step in the app: a Markdown link to its place, target `#sha/` and the place
 - The Assistant answers in the topic and sends missions to three agents: Web agent (searches, pages, forms, bookings), Private reader (reads email, WhatsApp, Drive, calendar), Private writer (sends and changes them). Agents don't see the topic or each other; they return results to the Assistant.
 - Online: searches and web pages. Gmail, Calendar and Drive: through Google's API, each person's own account only.
 - Memory: what sha learned about the user, in the [Memory pane](#sha/memory). Clear there.
-- Prompt: [Your Prompt](#sha/prompt/your-prompt) goes with every request and scheduled run; [Wakeups](#sha/prompt/wakeups) with each scheduled check. 2,000 characters each; agents get neither.
+- Prompt: [Personality](#sha/prompt/personality) and [Writing style](#sha/prompt/writing-style) go with every request, scheduled run and scheduled check; [Topics only](#sha/prompt/topics-only) with requests and scheduled runs; [Wakeups only](#sha/prompt/wakeups-only) with scheduled checks. 2,000 characters each; agents get none.
 
 ## Remote models and privacy
 
 - Default: all four agents on Local; nothing the model reads leaves the computer.
 - Any agent can use a remote model instead ([Remote models](#sha/settings/model/remote)). The only provider is Privatemode; needs a Privatemode key.
 - An agent on a remote model sends Privatemode all it reads: its prompt, its tools' results, its images.
-  - Assistant: the user's messages, the topic, Your Prompt, memory it searches, and every agent's results, also the Private reader's.
+  - Assistant: the user's messages, the topic, the Prompt texts, memory it searches, and every agent's results, also the Private reader's.
   - Web agent: its missions, search results, pages, screenshots.
   - Private reader: its missions and the emails, WhatsApp messages, Drive files and events it reads.
   - Private writer: its missions and what it sends or changes.
@@ -111,8 +111,10 @@ computer_state gives the popup's numbers and the model settings. Ask if privacy 
 - feedback: Feedback, a problem report the user reads before sending. Hidden: opens the menu.
 - memory: Memory pane.
 - prompt: Prompt pane.
-- prompt/wakeups: Wakeups text.
-- prompt/your-prompt: Your Prompt text.
+- prompt/personality: Personality text.
+- prompt/topics-only: Topics only text.
+- prompt/wakeups-only: Wakeups only text.
+- prompt/writing-style: Writing style text.
 - security: Security pane.
 - security/actions: its Actions section.
 - security/browser: Browser: sites sha's browser remembers, Forget, Clear.
