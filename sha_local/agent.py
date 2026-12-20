@@ -1475,7 +1475,7 @@ class Agent:
         carries that result as its parent reads it (`told`)."""
         wakeup = kind == WAKEUP
         tools = self.tool_list(side, wakeup or parent.wakeup, wakeup)  # as `_spawn` gives it
-        head = context.head(tools, side, self.llm.agent_steps)
+        head = context.head(tools, side, self.llm.agent_steps, wakeup)
         # A wakeup's brief opens with the person's Wakeups text; a sub-task's with neither text: its parent, which
         # wrote its brief, read Your Prompt (SPEC §3.5.19-38). Then its date line: when it started (SPEC §4.2.44).
         own = parent.account.wakeup_rules if kind == WAKEUP else ""

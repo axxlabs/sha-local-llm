@@ -49,19 +49,23 @@ class TooLong(Exception):
     """The prompt doesn't fit the model's window."""
 
 
-def system_prompt(tools: list[dict], side: str, steps: int) -> str:
+WITH_USER = re.compile(r"^<conversation>\n(?s:.*?)^</conversation>\n+|^<conversation> .*\n", re.M)
+
+
+def system_prompt(tools: list[dict], side: str, steps: int, wakeup: bool = False) -> str:
     """The side's prompt as written (`PROMPT_FILES`), with the side's skills and the run's
     tools listed where it puts them (SPEC §3.5): each tool as "name: description", in name order. Nothing in it from
     the time or the person, so it's the same for every run of one kind and every account."""
     fn = [t.get("function") or {} for t in tools]
-    return _system(tuple(sorted(f"{f.get('name', '')}: {f.get('description', '')}" for f in fn)), side, steps)
+    return _system(tuple(sorted(f"{f.get('name', '')}: {f.get('description', '')}" for f in fn)), side, steps, wakeup)
 
 
 @cache
-def _system(tools: tuple[str, ...], side: str, steps: int) -> str:
+def _system(tools: tuple[str, ...], side: str, steps: int, wakeup: bool) -> str:
     from . import skills
 
     text = (PROMPTS / PROMPT_FILES[side]).read_text().strip().replace("{steps}", str(steps))
+    text = WITH_USER.sub("", text) if wakeup else text
     return _listed(_listed(text, "skills", skills.listing(side).splitlines()), "tools", list(tools))
 
 
@@ -135,9 +139,10 @@ def dated(message: dict, at: float, timezone: str) -> dict:
     return prefixed(message, date_line(at, timezone))
 
 
-def head(tools: list[dict], side: str, steps: int) -> list[dict]:
-    """What every prompt starts with: its side's system prompt, with the run's tools listed."""
-    return [{"role": "system", "content": system_prompt(tools, side, steps)}]
+def head(tools: list[dict], side: str, steps: int, wakeup: bool = False) -> list[dict]:
+    """What every prompt starts with: its side's system prompt, with the run's tools listed; a wakeup's without the
+    part for a user who is there."""
+    return [{"role": "system", "content": system_prompt(tools, side, steps, wakeup)}]
 
 
 def preview(tools: list[dict], side: str, steps: int, firsts: list[tuple[str, str, str]], timezone: str) -> list[dict]:
