@@ -253,20 +253,21 @@ class Form:
     fields: list[Field]
 
 
-def signed(name: str, args: dict, labels: list[str], signer: str) -> dict:
-    """A message's text, signed in `signer`'s name in code (SPEC §3.4): browser_type's text, or each message box a
-    form fills."""
+def texts_for_others(name: str, args: dict, labels: list[str], change: Callable[[str], str], every=False) -> dict:
     if name == "browser_type":
-        return {**args, "text": messages.signed(str(args.get("text", "")), signer, medium="chat")}
+        return {**args, "text": change(str(args.get("text", "")))}
     if name == "browser_fill_form":
         fields = [
-            {**f, "value": messages.signed(str(f.get("value", "")), signer, medium="chat")}
-            if is_message_box(label)
-            else f
+            {**f, "value": change(str(f.get("value", "")))} if every or is_message_box(label) else f
             for f, label in zip(_fill_fields(args), labels, strict=False)
         ]
         return {**args, "fields": fields}
     return args
+
+
+def signed(name: str, args: dict, labels: list[str], signer: str) -> dict:
+    """A message's text, signed in `signer`'s name in code (SPEC §3.4)."""
+    return texts_for_others(name, args, labels, lambda text: messages.signed(text, signer, medium="chat"))
 
 
 def form_for(name: str, args: dict, site: str, send: bool = False, chat: str = "", post: bool = False) -> Form:

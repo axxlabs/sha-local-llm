@@ -665,8 +665,7 @@ async def compose(
     return ToolResult(f"The email was {done}.", did=said)
 
 
-def own_text(ctx: ToolContext, args: dict) -> tuple[str, str]:
-    text = str(args.get("body", "") or "").strip()
+def own_text(ctx: ToolContext, text: str) -> tuple[str, str]:
     text = text.removesuffix(messages.signature(ctx.account.label)).strip()
     return text, messages.signed(text, ctx.account.label)[len(text) :]
 
@@ -705,6 +704,10 @@ async def get_draft(ctx: ToolContext, conn: dict, draft_id: str, fmt: str) -> di
 
 def _compose(kind: str):
     async def handler(args: dict, ctx: ToolContext) -> ToolResult:
+        body = guard.given_text(ctx, args.get("body"))
+        subject = guard.given_text(ctx, args["subject"]) if args.get("subject") else ""
+        if refused := next((t for t in (body, subject) if isinstance(t, ToolResult)), None):
+            return refused
         if not connections(ctx.account, COMPOSE):
             return ToolResult(unavailable(ctx.account, COMPOSE), error=True)
         reply, thread, refs = None, None, ()
@@ -743,19 +746,18 @@ def _compose(kind: str):
             kept = _headers(old.get("message", {}))
             thread = old.get("message", {}).get("threadId")
             refs = tuple((k, kept[k.lower()]) for k in ("In-Reply-To", "References") if kept.get(k.lower()))
-        subject = " ".join(str(args.get("subject", "")).split())
+        subject = " ".join(subject.split())
         if reply and not subject:
             original = reply.get("subject", "")
             subject = original if original.lower().startswith("re:") else f"Re: {original}".strip()
         if not subject:  # a new email always has one (seen: emails sent with no subject)
             return ToolResult(
-                "Give a subject: a short line saying what the email is about, in the language of the email.",
-                error=True,
+                "Nothing sent: the mission gave no subject. Reply that the subject is missing.", error=True
             )
         files = await files_of(ctx, args.get("attachments"))
         if isinstance(files, ToolResult):
             return files
-        text, signature = own_text(ctx, args)
+        text, signature = own_text(ctx, body)
         info = [Field("In reply to", f"{reply.get('from', '')}: {reply.get('subject', '')}", "info")] if reply else []
         draft = Draft(subject, text, signature, files=tuple(files), refs=refs)
         how = "replace" if draft_id else kind
@@ -771,6 +773,9 @@ FORWARDED = "---------- Forwarded message ---------"
 
 
 async def email_forward(args: dict, ctx: ToolContext) -> ToolResult:
+    note = guard.given_text(ctx, args["body"]) if args.get("body") else ""
+    if isinstance(note, ToolResult):
+        return note
     if not connections(ctx.account, COMPOSE):
         return ToolResult(unavailable(ctx.account, COMPOSE), error=True)
     if not connections(ctx.account, READ):
@@ -805,7 +810,7 @@ async def email_forward(args: dict, ctx: ToolContext) -> ToolResult:
     original = h.get("subject", "")
     subject = original if original.lower().startswith("fwd:") else f"Fwd: {original}".strip()
     same = chosen[0]["email"].lower() == conn["email"].lower()
-    note, signature = own_text(ctx, args)
+    note, signature = own_text(ctx, note)
     draft = Draft(subject, note, signature, tail, tuple(files), reply_refs(h) if same else ())
     info = [Field("Forwarding", f"{h.get('from', '')}: {original}", "info")]
     return await compose(ctx, "forward", chosen, args, draft, info, orig.get("threadId") if same else None)
@@ -1151,8 +1156,8 @@ ATTACHMENTS_ARG = {
 }
 EMAIL_ARGS = dict(
     to=string("Recipients: name <address>, comma-separated"),
-    subject=string("Subject line, always for a new email (for a reply, empty uses Re: and the original subject)"),
-    body=string("The message text, Markdown"),
+    subject=integer("Number of the given text that is the subject; a reply without it keeps the original's"),
+    body=integer("Number of the given text that is the message"),
     cc=string("Optional Cc recipients"),
     bcc=string("Optional Bcc recipients"),
     attachments=ATTACHMENTS_ARG,
@@ -1277,7 +1282,7 @@ def register(reg: Registry) -> None:
         Tool(
             "email_send",
             "Send an email from the user's own address or alias.",
-            params(["to", "subject", "body"], **EMAIL_ARGS),
+            params(["to", "body"], **EMAIL_ARGS),
             email_send,
         ),
         PRIVATE_WRITE,
@@ -1287,7 +1292,7 @@ def register(reg: Registry) -> None:
         Tool(
             "email_draft",
             "Save an email as a draft in the user's mailbox (not sent), or replace a draft with one.",
-            params(["to", "subject", "body"], **EMAIL_ARGS, draft=string("Optional: draft id to replace, whole")),
+            params(["to", "body"], **EMAIL_ARGS, draft=string("Optional: draft id to replace, whole")),
             email_draft,
         ),
         PRIVATE_WRITE,
@@ -1304,7 +1309,7 @@ def register(reg: Registry) -> None:
                 to=EMAIL_ARGS["to"],
                 cc=EMAIL_ARGS["cc"],
                 bcc=EMAIL_ARGS["bcc"],
-                body=string("Optional note above the original, Markdown"),
+                body=integer("Optional: number of the given text that is the note above the original"),
                 attachments=ATTACHMENTS_ARG
                 | {"description": "Optional files to attach; all the email's attachments if not given, none if empty"},
                 **{

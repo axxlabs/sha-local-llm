@@ -16,6 +16,7 @@ a card in that topic from then on, its wakeups included. It's one of the topic's
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
@@ -177,6 +178,24 @@ async def ask(
     if decision.approved and action is not None and ctx.account is not None:
         trust_people(ctx.account, action)
     return decision, (None if decision.approved else stopped(decision, then, declined))
+
+
+NO_TEXT = "Nothing sent: the mission gave no text. Reply that the text is missing."
+NOT_GIVEN = "Nothing sent: “{said}” is not a given text. Its number: 1 to {of}."
+TEXT_NUMBER = re.compile(r"(?:text\s*)?(\d+)", re.I)
+
+
+def given_text(ctx: ToolContext, value) -> str | ToolResult:
+    texts = ctx.task.texts
+    if not texts:
+        return ToolResult(NO_TEXT, error=True)
+    said = str(value or "").strip()
+    number = TEXT_NUMBER.fullmatch(said)
+    if number and 0 < int(number[1]) <= len(texts):
+        return texts[int(number[1]) - 1]
+    if said in texts:
+        return said
+    return ToolResult(NOT_GIVEN.format(said=said[:40], of=len(texts)), error=True)
 
 
 NOT_READ = "Not read"

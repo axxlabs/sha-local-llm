@@ -129,6 +129,7 @@ class Own:
     # `did`: the top run's is kept with the request's answer, so a later request knows, even when this one stopped
     # before saying so (SPEC §4).
     record: list[str] = field(default_factory=list)
+    texts: tuple[str, ...] = ()
 
 
 class Lines(list):
@@ -195,6 +196,7 @@ TABLE: dict[str, dict[str, str]] = {
     "report": _OWN,  # only the wakeup itself ends the check
     "skills": _OWN,  # a loop's own reading (the person's call for items)
     "record": _row(FRESH, FRESH, NESTED),
+    "texts": _OWN,
 }
 
 OWNER: dict[str, str] = {f.name: scope for scope, cls in SCOPES.items() for f in dataclasses.fields(cls)}

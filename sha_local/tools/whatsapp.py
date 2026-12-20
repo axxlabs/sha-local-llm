@@ -798,9 +798,9 @@ async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
 
 
 async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
-    text = str(args.get("text", "") or "").strip()
-    if not text:
-        return ToolResult("Give the message's text.", error=True)
+    text = guard.given_text(ctx, args.get("text"))
+    if isinstance(text, ToolResult):
+        return text
     if len(text) > MAX_TEXT:
         return ToolResult(
             f"That message is too long for one WhatsApp message here ({MAX_TEXT} characters).", error=True
@@ -964,7 +964,7 @@ TOOLS = [
             params(
                 ["chat", "text"],
                 chat=string("The chat's exact name as WhatsApp shows it"),
-                text=string("The message, plain text; new lines are kept"),
+                text=integer("Number of the given text that is the message"),
             ),
             whatsapp_send,
         ),

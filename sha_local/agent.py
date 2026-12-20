@@ -193,6 +193,7 @@ ITEM = (
     "\n\nItem: {item}"
 )
 MISSION = "[sha: a mission. Do only this. Reply with its result.]\n{mission}"
+GIVEN_TEXT = "\n\n[sha: text {n}, for others, as it goes out.]\n{text}"
 CLOSING = (
     "[sha: ended: {why}. This was the mission:]\n{mission}\n"
     "[sha: no tool calls now. Reply with what was read or done so far, as the sources say it, shortened, "
@@ -962,13 +963,13 @@ class Agent:
         tools = self.tool_list(state.side, wakeup, kind == WAKEUP)
         run = Run(account, ctx, prompt, tools, write, parent=parent, sub=sub, wakeup=wakeup, seat=seat)
 
-        async def items(given: list[str], instruction: str, side: str) -> ToolResult:
+        async def items(given: list[str], instruction: str, side: str, texts: tuple[str, ...] = ()) -> ToolResult:
             """Each item a sub-task on `side`, then one result for all."""
-            return await self._each(run, given, instruction, side)
+            return await self._each(run, given, instruction, side, texts)
 
-        async def one(name: str, side: str, mission: str) -> ToolResult:
+        async def one(name: str, side: str, mission: str, texts: tuple[str, ...] = ()) -> ToolResult:
             """The agent `name` on `side`, then its result."""
-            return await self._agent(run, name, side, mission)
+            return await self._agent(run, name, side, mission, texts)
 
         ctx.each, ctx.agent = items, one
         return run
@@ -1211,7 +1212,9 @@ class Agent:
 
     # ---- for_each and the agents (SPEC §3.3.32-44)
 
-    async def _each(self, parent: Run, items: list[str], instruction: str, side: str) -> ToolResult:
+    async def _each(
+        self, parent: Run, items: list[str], instruction: str, side: str, texts: tuple[str, ...] = ()
+    ) -> ToolResult:
         """Each item as a sub-task (`_item`) in the parent's turn, on the web side as many at a time as the user has
         tabs, then all their results at once, in order: one short text per item, one that didn't finish saying why.
         Nothing is tried twice."""
@@ -1247,7 +1250,7 @@ class Agent:
                         await self.out.act_state(account, line, messages.each_progress(n, of, word), running=True)
                     else:
                         await self.out.act(account, said, line=worker.line, under=line, running=True)
-                    done = await self._item(worker, sub, item, instruction, side)
+                    done = await self._item(worker, sub, item, instruction, side, texts)
                 except BaseException as e:
                     stopped[n] = getattr(e, "told", "")
                     if width > 1:
@@ -1333,15 +1336,15 @@ class Agent:
             parent.account, ctx, parent.prompt, parent.tools, record, parent=parent, line=line, wakeup=wakeup, seat=seat
         )
 
-    async def _agent(self, parent: Run, name: str, side: str, mission: str) -> ToolResult:
+    async def _agent(self, parent: Run, name: str, side: str, mission: str, texts: tuple[str, ...] = ()) -> ToolResult:
         """One mission as the agent `name` on `side` (`_child`), in the parent's turn: an item without the list, with
         a longer result; a `delegate` is one on the parent's own side. Its line in the chat first, its steps' lines
         under it; `_tools` says how it ended, on the same line."""
         sub = {"n": 1, "of": 1, "item": mission[:120], "name": name}
-        ask = scopes.brief(MISSION, mission=mission)
+        ask = scopes.brief(MISSION, mission=mission) + given_texts(texts)
         self._sub(parent, {"name": name})
         try:
-            done = await self._child(name, side, parent, sub, ask)
+            done = await self._child(name, side, parent, sub, ask, texts=texts)
         except BaseException:
             parent.line_end = messages.AGENT_STOPPED[name]
             raise
@@ -1443,16 +1446,19 @@ class Agent:
             await self._topic(account, topic, told, last.prompt, root.seat, asked, waits=False)
         return scopes.result(scopes.ERROR if why else scopes.OK, said, why, record)
 
-    async def _item(self, parent: Run, sub: dict, item: str, instruction: str, side: str) -> scopes.ChildResult:
+    async def _item(
+        self, parent: Run, sub: dict, item: str, instruction: str, side: str, texts: tuple[str, ...] = ()
+    ) -> scopes.ChildResult:
         """One item of a list: a sub-task (`_child`) on `side` given the instruction and the item; with no
         instruction, the item is a whole mission, briefed as an agent's."""
         if instruction:
             ask = scopes.brief(ITEM, steps=self.llm.agent_steps, instruction=instruction, item=item)
         else:
             ask = scopes.brief(MISSION, mission=item)
+        ask += given_texts(texts)
         mine = cards.ITEM.set(sub["n"])  # a card it raises says which item's it is (cards.py)
         try:
-            done = await self._child("item", side, parent, sub, ask, item=sub["n"])
+            done = await self._child("item", side, parent, sub, ask, item=sub["n"], texts=texts)
         finally:
             cards.ITEM.reset(mine)
         return done
@@ -1561,6 +1567,10 @@ class Agent:
             return None
         context.close_calls(log)
         return reply
+
+
+def given_texts(texts: tuple[str, ...]) -> str:
+    return "".join(scopes.brief(GIVEN_TEXT, n=n, text=text) for n, text in enumerate(texts, 1))
 
 
 def noted(text: str, cut: bool, between: str = " ") -> str:

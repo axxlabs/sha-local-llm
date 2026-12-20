@@ -47,6 +47,7 @@ MISSION_MISSING = "mission: missing. One mission, or a list of missions."
 MISSION_FORM = "mission: one mission, or a list of missions, each non-empty text."
 DELEGATE_MISSING = "mission: missing. One mission."
 DELEGATE_FORM = "mission: one mission, as text."
+TEXTS_FORM = "texts: a list, each a whole text for others."
 
 
 def checked_items(items, ctx: ToolContext) -> list[str] | ToolResult:
@@ -79,7 +80,7 @@ async def for_each(args: dict, ctx: ToolContext) -> ToolResult:
         return items
     if not instruction:
         return ToolResult("instruction: what to do with one item.", error=True)
-    return await ctx.each(items, instruction, ctx.task.side)
+    return await ctx.each(items, instruction, ctx.task.side, ctx.task.texts)
 
 
 async def mission(side: str, args: dict, ctx: ToolContext) -> ToolResult:
@@ -88,13 +89,17 @@ async def mission(side: str, args: dict, ctx: ToolContext) -> ToolResult:
     given = args.get("mission")
     if given in (None, []) or (isinstance(given, str) and not given.strip()):
         return ToolResult(MISSION_MISSING, error=True)
+    texts = args.get("texts") or []
+    if not isinstance(texts, list) or not all(isinstance(t, str) and t.strip() for t in texts):
+        return ToolResult(TEXTS_FORM, error=True)
+    texts = tuple(t.strip() for t in texts)
     if isinstance(given, str):
-        return await ctx.agent(AGENT_TOOLS[side], side, given.strip())
+        return await ctx.agent(AGENT_TOOLS[side], side, given.strip(), texts)
     if not isinstance(given, list) or not all(isinstance(m, str) and m.strip() for m in given):
         return ToolResult(MISSION_FORM, error=True)
     if len(given) > MAX_ITEMS:
         return ToolResult(f"{len(given)} missions: {MAX_ITEMS} at most a call. Call again for the rest.", error=True)
-    return await ctx.each([m.strip() for m in given], "", side)
+    return await ctx.each([m.strip() for m in given], "", side, texts)
 
 
 async def delegate(args: dict, ctx: ToolContext) -> ToolResult:
@@ -103,7 +108,7 @@ async def delegate(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult(DELEGATE_MISSING, error=True)
     if not isinstance(given, str):
         return ToolResult(DELEGATE_FORM, error=True)
-    return await ctx.agent(DELEGATE, ctx.task.side, given.strip())
+    return await ctx.agent(DELEGATE, ctx.task.side, given.strip(), ctx.task.texts)
 
 
 AGENT_WORK = {
@@ -114,6 +119,13 @@ AGENT_WORK = {
     PRIVATE_WRITE: "Send or change in the user's own accounts in a fresh context: email, WhatsApp, Drive, calendar. "
     "Returns done, or why it failed.",
 }
+TEXTS = {
+    "type": "array",
+    "items": {"type": "string"},
+    "description": "Every text for others, whole, each on its own: a subject, an email, a message, a post, a comment. "
+    "Goes out unchanged. The mission names each by its number, from 1",
+}
+SENDS = (WEB, PRIVATE_WRITE)
 
 
 def register(reg: Registry) -> None:
@@ -147,6 +159,7 @@ def register(reg: Registry) -> None:
                         "description": "What to do or find and what to reply. Complete on its own. A list runs each "
                         f"mission in a fresh context. At most {MAX_ITEMS}",
                     },
+                    **({"texts": TEXTS} if side in SENDS else {}),
                 ),
                 partial(mission, side),
             ),

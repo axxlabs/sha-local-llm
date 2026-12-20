@@ -20,8 +20,8 @@ from dataclasses import replace
 from urllib.parse import urlsplit
 
 from ..policy import chats
-from ..policy.browser import TYPING, classify, form_for, offered, open_action, opens, signed
-from ..policy.gate import explain
+from ..policy.browser import TYPING, classify, form_for, offered, open_action, opens, signed, texts_for_others
+from ..policy.gate import explain, for_others
 from ..policy.urls import check_url, site_of
 from . import chat_send, guard, human
 from .browser_page import (
@@ -155,6 +155,20 @@ def labelled(name: str, args: dict, ctx: ToolContext) -> dict:
     return out
 
 
+def given(name: str, args: dict, labels: list[str], action, ctx: ToolContext) -> dict | ToolResult:
+    refused: list[ToolResult] = []
+
+    def text(said: str) -> str:
+        found = guard.given_text(ctx, said)
+        if isinstance(found, ToolResult):
+            refused.append(found)
+            return said
+        return found
+
+    out = texts_for_others(name, args, labels, text, every=action.kind == "type")
+    return refused[0] if refused else out
+
+
 def make_handler(name: str, schema: dict):
     async def handler(args: dict, ctx: ToolContext) -> ToolResult:
         if refused := misfit(args, schema):
@@ -184,6 +198,10 @@ def make_handler(name: str, schema: dict):
             site, host = place(url)
         labels = labels_of(name, args, ctx)
         action = replace(classify(name, args, site, labels), host=host)
+        if for_others(action):
+            args = given(name, args, labels, action, ctx)
+            if isinstance(args, ToolResult):
+                return args
         if action.kind == "send" and action.what == "post":  # everyone: a destination of its own
             action = replace(action, chat=chats.PUBLIC)
         elif action.kind == "send":  # who it goes to, from the page (chats.py)
@@ -197,7 +215,7 @@ def make_handler(name: str, schema: dict):
                 action = replace(action, chat=chat)
         if chat_message(action) and name != "browser_type":  # one way in for a chat message: no keys (SPEC §3.4)
             return ToolResult(f"On {action.site}, put a message in with browser_type.", error=True)
-        if action.kind == "send" and action.what != "post":  # signed in code, with or without its card (SPEC §3.4)
+        if action.kind == "send":  # signed in code, with or without its card (SPEC §3.4)
             args = signed(name, args, labels, ctx.account.label)
         verdict = guard.check(ctx, action, name)  # SPEC §5.2: the one place that decides
         if verdict.outcome == "block":

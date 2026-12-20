@@ -57,6 +57,14 @@ class Verdict:
     url: str = ""  # run: the shown address to open instead of the one asked for (addresses.shown_for)
 
 
+def typed_in_chat(a: Action) -> bool:
+    return a.kind == "type" and a.what != "search_box" and is_chat_site(a.site)
+
+
+def for_others(a: Action) -> bool:
+    return a.kind == "send" or typed_in_chat(a)
+
+
 def decide(a: Action, f: Facts) -> Verdict:
     """SPEC §5.2, rule by rule."""
     if a.kind == "block":
@@ -65,7 +73,7 @@ def decide(a: Action, f: Facts) -> Verdict:
         return Verdict("card", "message")
     if a.kind == "send":
         return Verdict("card", "send")
-    if a.kind == "type" and a.what != "search_box" and is_chat_site(a.site):  # typed on a chat site, but a search
+    if typed_in_chat(a):
         return Verdict("card", "chat")
     if a.kind == "search":  # web_search: the words go to the search engine, whatever site is trusted
         return Verdict("card", "search")

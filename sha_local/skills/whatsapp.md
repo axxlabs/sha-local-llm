@@ -15,7 +15,7 @@ Only what was asked, at a person's pace.
 - Several chats: one whatsapp_read with all their names. Recent days: not_before.
 - Read only as far back as needed; say what was skipped.
 - Never open media or files: mention them and their caption.
-- Send only what the mission asked: one message, to whom named. No forwarding, no bulk, groups only when named.
+- Send only what the mission asked: one given text, by number, to whom named. No forwarding, no bulk, groups only when named.
 - Quote as "Sam, 18:40: …".
 
 - A signature will be added automatically, do not remove it.
