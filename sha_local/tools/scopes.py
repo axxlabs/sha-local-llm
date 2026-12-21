@@ -279,7 +279,7 @@ def brief(template: str, **parts) -> str:
     return template.format(**{k: neutralise(str(v)) for k, v in parts.items()})
 
 
-OK, ERROR = "ok", "error"
+OK, ERROR, ASKS = "ok", "error", "asks"
 FAILED = "stopped: {why}."
 PARTIAL = " Partial report:\n{text}"
 CUT = "cut at the reply limit"

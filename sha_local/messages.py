@@ -107,6 +107,7 @@ TOOL_LABELS = {
     "current_time": None,
     "message_user": None,
     "work": "helpers",
+    "work_more": "helpers",
     "private_write": "accounts",
 }
 TOOL_GROUPS = (
@@ -190,6 +191,7 @@ CALL_WORDS = {
     "report": lambda a: "Wrote the check's report",
     "browser_hand_to_the_user": lambda a: "Handed you the browser",
     "work": lambda a: f"Worked through {len(a.get('items') or [])} items",
+    "work_more": lambda a: f"Went on with {len(a.get('rows') or [])} rows",
     "private_write": lambda a: f"Did in your accounts: {_brief(a.get('mission', ''))}",
 }
 
@@ -209,6 +211,10 @@ def work_line(side: str, ended: int, of: int, width: int) -> str:
 
 def work_stopped(side: str, ended: int, of: int) -> str:
     return f"{WORK_STOPPED[side]} after {ended} of {of}"
+
+
+def row_asks(n: int, question: str) -> str:
+    return f"Row {n} asks: {_brief(question)}"
 
 
 def row_line(n: int, item: str) -> str:
@@ -236,12 +242,12 @@ ONGOING = {
     "Handed": "Handing",
     "Used": "Using",
 }
-SUB_TASK_TOOLS = ("work", "private_write")
+SUB_TASK_TOOLS = ("work", "work_more", "private_write")
 
 
 def call_start(name: str, args: dict) -> str:
     if name in SUB_TASK_TOOLS:
-        given = args.get("items" if name == "work" else "mission")
+        given = args.get({"work": "items", "work_more": "rows"}.get(name, "mission"))
         of = len(given) if isinstance(given, list) else 1
         return work_line(WORK_ON.get(args.get("on"), "private_write"), 0, of, 1)
     verb, _, rest = call_line(name, args).partition(" ")

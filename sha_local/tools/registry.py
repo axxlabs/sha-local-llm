@@ -93,6 +93,7 @@ class ToolContext:
     browser: Any = None  # tools.browser.AccountBrowser: this account's own browser context, if available
     send: Callable[..., Awaitable[None]] | None = None  # message the person now (text, image=None), mid-task
     work: Callable[[str, str, list[str], tuple[str, ...]], Awaitable[ToolResult]] | None = None
+    more: Callable[[list[tuple[int, str]]], Awaitable[ToolResult]] | None = None
 
 
 Handler = Callable[[dict, ToolContext], Awaitable[ToolResult]]

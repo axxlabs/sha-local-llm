@@ -234,12 +234,16 @@ def _last_said(log: Log) -> int:
     return next((i for i in range(len(log.messages) - 1, -1, -1) if log.messages[i].get("role") == "assistant"), -1)
 
 
-def close_calls(log: Log) -> None:
+def open_calls(log: Log) -> list[str]:
     last = _last_said(log)
     answered = {m.get("tool_call_id") for m in log.messages[last + 1 :] if m.get("role") == "tool"}
-    for call in log.messages[last].get("tool_calls") or [] if last >= 0 else []:
-        if call["id"] not in answered:
-            log.add({"role": "tool", "tool_call_id": call["id"], "content": NO_RESULT})
+    calls = log.messages[last].get("tool_calls") or [] if last >= 0 else []
+    return [call["id"] for call in calls if call["id"] not in answered]
+
+
+def close_calls(log: Log) -> None:
+    for call in open_calls(log):
+        log.add({"role": "tool", "tool_call_id": call, "content": NO_RESULT})
 
 
 def settle(log: Log, answer: str) -> None:

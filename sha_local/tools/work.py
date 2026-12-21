@@ -10,6 +10,10 @@ from ..policy import addresses
 from .registry import PRIVATE_READ, PRIVATE_WRITE, TOPIC, WEB, Registry, Tool, ToolContext, ToolResult, params, string
 
 NAME = "work"
+MORE = "work_more"
+ASK = "ask"
+ROWS_FORM = "rows: a list, each with row (a row's number) and say (a text)."
+QUESTION_MISSING = "question: what to ask."
 WRITE = "private_write"
 MAX_ITEMS = 100
 ON = {"web": WEB, "private": PRIVATE_READ}
@@ -46,6 +50,20 @@ async def work(args: dict, ctx: ToolContext) -> ToolResult:
     if side == WEB:
         items = [addresses.shown_for(i, ctx.task.seen_urls) or i for i in items]
     return await ctx.work(side, do.strip(), items, texts)
+
+
+async def work_more(args: dict, ctx: ToolContext) -> ToolResult:
+    given = args.get("rows")
+    if not isinstance(given, list) or not given or not all(isinstance(r, dict) for r in given):
+        return ToolResult(ROWS_FORM, error=True)
+    says = [(r.get("row"), r.get("say")) for r in given]
+    if not all(isinstance(n, int) and isinstance(say, str) and say.strip() for n, say in says):
+        return ToolResult(ROWS_FORM, error=True)
+    return await ctx.more([(n, say.strip()) for n, say in says])
+
+
+async def ask(args: dict, ctx: ToolContext) -> ToolResult:
+    return ToolResult(QUESTION_MISSING, error=True)
 
 
 async def private_write(args: dict, ctx: ToolContext) -> ToolResult:
@@ -93,6 +111,39 @@ def register(reg: Registry) -> None:
             work,
         ),
         TOPIC,
+    )
+    reg.add(
+        Tool(
+            MORE,
+            "Answer a row that asks, or continue a row that is done or stopped: it goes on with what it has read. "
+            "Returns each row's result.",
+            params(
+                ["rows"],
+                rows={
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "row": {"type": "integer", "description": "The row's number"},
+                            "say": string("The answer to its question, or what to do next"),
+                        },
+                        "required": ["row", "say"],
+                    },
+                },
+            ),
+            work_more,
+        ),
+        TOPIC,
+    )
+    reg.add(
+        Tool(
+            ASK,
+            "Ask the assistant: something missing, a contradiction, or a choice the mission does not decide. "
+            "Returns its answer.",
+            params(["question"], question=string("One question, with what was found that raises it")),
+            ask,
+        ),
+        (WEB, PRIVATE_READ),
     )
     reg.add(
         Tool(
