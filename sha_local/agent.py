@@ -193,7 +193,7 @@ class CacheStats:
 STEP_LINE = "Step {n} of {aim}."
 ROW = "[sha: one mission. Do only this. Reply with its result.]\n{do}\n\nItem: {item}"
 PAGE = "\n\n[sha: the item's page, opened.]\n{page}"
-ADDRESS = re.compile(r"https?://\S+")
+ADDRESS = re.compile(r"https?://[^\s<>\"']+")
 OPEN = "browser_navigate"
 NOT_RUN = "Not run: the question went first."
 NO_ROW = "Row {n}: there is no such row to continue."
@@ -1186,7 +1186,7 @@ class Agent:
             CALL.reset(mine)
         text = result.text or "(no output)"
         if run.parent is not None and call.name not in NOT_EVIDENCE:
-            run.evidence.append((call.name, call.arguments, result.url or "", text))
+            run.evidence.append((call.name, call.arguments, result.url or ctx.task.page_url, text))
         did = action_lines(ctx.task.record[before:])
         await run.record(
             {
@@ -1291,7 +1291,8 @@ class Agent:
         await self.out.act(account, said, line=worker.line, under=line, running=True)
         ask = scopes.brief(ROW, do=row.do, item=row.item) if row.do else scopes.brief(MISSION, mission=row.item)
         ask += given_texts(row.texts)
-        first = m.group() if row.side == scopes.WEB and (m := ADDRESS.match(row.item)) else ""
+        named = ADDRESS.findall(row.item) if row.side == scopes.WEB else []
+        first = named[0].rstrip(".,;:)") if len(named) == 1 else ""
         asked, row.log = row.state == rows.ASKS, row.log or f"{TASK.get() or 'run'}-{secrets.token_hex(4)}"
         mine = cards.ITEM.set(row.n)
         row.state = rows.RUNNING
@@ -1505,7 +1506,7 @@ class Agent:
             run.evidence = evidence
         if opens and OPEN in run.names:
             page = await self.registry.call(OPEN, {"url": opens}, run.ctx)
-            run.evidence.append((OPEN, json.dumps({"url": opens}), page.url or "", page.text))
+            run.evidence.append((OPEN, json.dumps({"url": opens}), page.url or task.page_url, page.text))
             await run.record(
                 {
                     "kind": "tool",
