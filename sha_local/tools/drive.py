@@ -26,7 +26,7 @@ from ..approvals import Field
 from . import google, guard
 from .registry import (
     PRIVATE_READ,
-    PRIVATE_WRITE,
+    TOPIC,
     Outside,
     Registry,
     Tool,
@@ -934,7 +934,7 @@ def register(reg: Registry) -> None:
             ),
             drive_create,
         ),
-        PRIVATE_WRITE,
+        TOPIC,
         SOURCE,
     )
     reg.add(
@@ -950,7 +950,7 @@ def register(reg: Registry) -> None:
             ),
             drive_change,
         ),
-        PRIVATE_WRITE,
+        TOPIC,
         SOURCE,
     )
     reg.add(
@@ -970,6 +970,6 @@ def register(reg: Registry) -> None:
             ),
             drive_edit,
         ),
-        PRIVATE_WRITE,
+        TOPIC,
         SOURCE,
     )

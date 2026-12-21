@@ -31,7 +31,7 @@ from . import drive, google, guard
 from .google import COMPOSE, MODIFY, READ, NotConnected, addresses, connections, pick, unavailable
 from .registry import (
     PRIVATE_READ,
-    PRIVATE_WRITE,
+    TOPIC,
     Outside,
     Registry,
     Tool,
@@ -702,12 +702,14 @@ async def get_draft(ctx: ToolContext, conn: dict, draft_id: str, fmt: str) -> di
         raise
 
 
+NO_BODY = "Nothing sent: body is missing."
+
+
 def _compose(kind: str):
     async def handler(args: dict, ctx: ToolContext) -> ToolResult:
-        body = guard.given_text(ctx, args.get("body"))
-        subject = guard.given_text(ctx, args["subject"]) if args.get("subject") else ""
-        if refused := next((t for t in (body, subject) if isinstance(t, ToolResult)), None):
-            return refused
+        body, subject = str(args.get("body") or "").strip(), str(args.get("subject") or "").strip()
+        if not body:
+            return ToolResult(NO_BODY, error=True)
         if not connections(ctx.account, COMPOSE):
             return ToolResult(unavailable(ctx.account, COMPOSE), error=True)
         reply, thread, refs = None, None, ()
@@ -773,9 +775,7 @@ FORWARDED = "---------- Forwarded message ---------"
 
 
 async def email_forward(args: dict, ctx: ToolContext) -> ToolResult:
-    note = guard.given_text(ctx, args["body"]) if args.get("body") else ""
-    if isinstance(note, ToolResult):
-        return note
+    note = str(args.get("body") or "").strip()
     if not connections(ctx.account, COMPOSE):
         return ToolResult(unavailable(ctx.account, COMPOSE), error=True)
     if not connections(ctx.account, READ):
@@ -1156,8 +1156,8 @@ ATTACHMENTS_ARG = {
 }
 EMAIL_ARGS = dict(
     to=string("Recipients: name <address>, comma-separated"),
-    subject=integer("Number of the given text that is the subject; a reply without it keeps the original's"),
-    body=integer("Number of the given text that is the message"),
+    subject=string("The subject, whole; a reply without it keeps the original's"),
+    body=string("The message, whole, as it goes out"),
     cc=string("Optional Cc recipients"),
     bcc=string("Optional Bcc recipients"),
     attachments=ATTACHMENTS_ARG,
@@ -1275,7 +1275,7 @@ def register(reg: Registry) -> None:
             ),
             email_change,
         ),
-        PRIVATE_WRITE,
+        TOPIC,
         SOURCE,
     )
     reg.add(
@@ -1285,7 +1285,7 @@ def register(reg: Registry) -> None:
             params(["to", "body"], **EMAIL_ARGS),
             email_send,
         ),
-        PRIVATE_WRITE,
+        TOPIC,
         SOURCE,
     )
     reg.add(
@@ -1295,7 +1295,7 @@ def register(reg: Registry) -> None:
             params(["to", "body"], **EMAIL_ARGS, draft=string("Optional: draft id to replace, whole")),
             email_draft,
         ),
-        PRIVATE_WRITE,
+        TOPIC,
         SOURCE,
     )
     reg.add(
@@ -1309,7 +1309,7 @@ def register(reg: Registry) -> None:
                 to=EMAIL_ARGS["to"],
                 cc=EMAIL_ARGS["cc"],
                 bcc=EMAIL_ARGS["bcc"],
-                body=integer("Optional: number of the given text that is the note above the original"),
+                body=string("Optional: the note above the original, whole"),
                 attachments=ATTACHMENTS_ARG
                 | {"description": "Optional files to attach; all the email's attachments if not given, none if empty"},
                 **{
@@ -1320,7 +1320,7 @@ def register(reg: Registry) -> None:
             ),
             email_forward,
         ),
-        PRIVATE_WRITE,
+        TOPIC,
         SOURCE,
     )
     reg.add(
@@ -1330,7 +1330,7 @@ def register(reg: Registry) -> None:
             params(["mailbox", "draft"], mailbox=string("Connected address the draft is in"), draft=DRAFT_ARG),
             email_draft_send,
         ),
-        PRIVATE_WRITE,
+        TOPIC,
         SOURCE,
     )
     reg.add(
@@ -1340,7 +1340,7 @@ def register(reg: Registry) -> None:
             params(["mailbox", "draft"], mailbox=string("Connected address the draft is in"), draft=DRAFT_ARG),
             email_draft_delete,
         ),
-        PRIVATE_WRITE,
+        TOPIC,
         SOURCE,
     )
     reg.add(
@@ -1356,6 +1356,6 @@ def register(reg: Registry) -> None:
             ),
             email_label_change,
         ),
-        PRIVATE_WRITE,
+        TOPIC,
         SOURCE,
     )

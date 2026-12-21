@@ -3,7 +3,7 @@
 """What a run knows, by who owns it (SPEC §3.3.21-25).
 
 A run is one model loop: a person's request, a topic's scheduled run, or a sub-task (a topic's wakeup under its
-scheduled run, an item of a list, an agent: web, private reader or private writer).
+scheduled run, a row of work: the web agent's or the private reader's).
 Its tools read and write one object, `TaskState` (`ctx.task`), which is four owned parts:
 
 - `Page`: what the harness knows of the page in a tab. A tree's, or an extra sub-task's, bound to the tab it holds.
@@ -145,12 +145,12 @@ class Lines(list):
 
 SCOPES: dict[str, type] = {"page": Page, "grants": Grants, "tree": Tree, "own": Own}
 SHARED, COPIED, FRESH, NESTED = "shared", "copied", "fresh", "nested"
-TOPIC, WEB, PRIVATE_READ, PRIVATE_WRITE = "topic", "web", "private_read", "private_write"
-SIDES = (TOPIC, WEB, PRIVATE_READ, PRIVATE_WRITE)
-AGENTS = (WEB, PRIVATE_READ, PRIVATE_WRITE)
-PRIVATE = (PRIVATE_READ, PRIVATE_WRITE)
+TOPIC, WEB, PRIVATE_READ = "topic", "web", "private_read"
+SIDES = (TOPIC, WEB, PRIVATE_READ)
+AGENTS = (WEB, PRIVATE_READ)
+PRIVATE = (PRIVATE_READ,)
 APART = ()
-NAMES = {TOPIC: "Assistant", WEB: "Web agent", PRIVATE_READ: "Private reader", PRIVATE_WRITE: "Private writer"}
+NAMES = {TOPIC: "Assistant", WEB: "Web agent", PRIVATE_READ: "Private reader"}
 # Sub-tasks (tools/each.py): an item of a list, an agent (its kind is its tool's name), a scheduled run's wakeup
 CHILDREN = ("item", "wakeup")
 KINDS = ("request", "scheduled", *CHILDREN)

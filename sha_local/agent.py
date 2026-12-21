@@ -201,7 +201,6 @@ NO_ROW = "Row {n}: there is no such row to continue."
 ROW_RUNS = "Row {n} runs now."
 NOT_EVIDENCE = ("skill_read", "current_time")
 HELPER_STEPS = 600
-MISSION = "[sha: a mission. Do only this. Reply with its result.]\n{mission}"
 GIVEN_TEXT = "\n\n[sha: text {n}, for others, as it goes out.]\n{text}"
 CLOSING = (
     "[sha: ended: {why}. This was the mission:]\n{mission}\n"
@@ -1298,7 +1297,7 @@ class Agent:
         said = messages.row_line(row.n, row.item)
         worker.line = f"{line}-{row.n}"
         await self.out.act(account, said, line=worker.line, under=line, running=True)
-        ask = scopes.brief(ROW, do=row.do, item=row.item) if row.do else scopes.brief(MISSION, mission=row.item)
+        ask = scopes.brief(ROW, do=row.do, item=row.item)
         ask += given_texts(row.texts)
         named = ADDRESS.findall(row.item) if row.side == scopes.WEB else []
         first = named[0].rstrip(".,;:)") if len(named) == 1 else ""

@@ -1,27 +1,24 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """`work`: the assistant gives work to the helpers, one row for each item. The agent runs the rows
-(`ToolContext.work`, agent.py); the tool only checks the call. `private_write`: one mission that sends or changes
-in the user's accounts, in a run of its own."""
+(`ToolContext.work`, agent.py); the tool only checks the call. `work_more` answers or continues rows; a helper calls
+`ask`."""
 
 from __future__ import annotations
 
 from ..policy import addresses
-from .registry import PRIVATE_READ, PRIVATE_WRITE, TOPIC, WEB, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import PRIVATE_READ, TOPIC, WEB, Registry, Tool, ToolContext, ToolResult, params, string
 
 NAME = "work"
 MORE = "work_more"
 ASK = "ask"
 ROWS_FORM = "rows: a list, each with row (a row's number) and say (a text)."
 QUESTION_MISSING = "question: what to ask."
-WRITE = "private_write"
 MAX_ITEMS = 100
 ON = {"web": WEB, "private": PRIVATE_READ}
 ON_FORM = "on: web or private."
 DO_MISSING = "do: what to do with one item and what to reply."
 ITEMS_FORM = f"items: a list of 1 to {MAX_ITEMS} texts, one item each."
-MISSION_MISSING = "mission: missing. One mission, or a list of missions."
-MISSION_FORM = "mission: one mission, or a list of missions, each non-empty text."
 TEXTS_FORM = "texts: a list, each a whole text for others."
 
 
@@ -64,21 +61,6 @@ async def work_more(args: dict, ctx: ToolContext) -> ToolResult:
 
 async def ask(args: dict, ctx: ToolContext) -> ToolResult:
     return ToolResult(QUESTION_MISSING, error=True)
-
-
-async def private_write(args: dict, ctx: ToolContext) -> ToolResult:
-    given = args.get("mission")
-    if given in (None, []) or (isinstance(given, str) and not given.strip()):
-        return ToolResult(MISSION_MISSING, error=True)
-    texts = given_texts(args)
-    if isinstance(texts, ToolResult):
-        return texts
-    missions = [given] if isinstance(given, str) else given
-    if not isinstance(missions, list) or not all(isinstance(m, str) and m.strip() for m in missions):
-        return ToolResult(MISSION_FORM, error=True)
-    if len(missions) > MAX_ITEMS:
-        return ToolResult(MISSION_FORM, error=True)
-    return await ctx.work(PRIVATE_WRITE, "", [m.strip() for m in missions], texts, False)
 
 
 TEXTS = {
@@ -149,22 +131,4 @@ def register(reg: Registry) -> None:
             ask,
         ),
         (WEB, PRIVATE_READ),
-    )
-    reg.add(
-        Tool(
-            WRITE,
-            "Send or change in the user's own accounts in a fresh context: email, WhatsApp, Drive, calendar. "
-            "Returns done, or why it stopped.",
-            params(
-                ["mission"],
-                mission={
-                    "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
-                    "description": "What to do and what to reply. Complete on its own. A list runs each mission in "
-                    "a fresh context",
-                },
-                texts=TEXTS,
-            ),
-            private_write,
-        ),
-        TOPIC,
     )

@@ -39,7 +39,7 @@ USER_DECLINED = "The user declined this."
 NO_RETRY = "Do not retry: find another path, or abort."
 PRIVATE_LINK = "private_link"
 ACCOUNTS = "your accounts"
-PRIVATE_HOST = "{host} opens only in private_read or private_write"
+PRIVATE_HOST = "{host} opens only on the private side"
 
 
 def facts(ctx: ToolContext) -> Facts:
@@ -180,7 +180,7 @@ async def ask(
     return decision, (None if decision.approved else stopped(decision, then, declined))
 
 
-NO_TEXT = "Nothing sent: the mission gave no text. Reply that the text is missing."
+NO_TEXT = "Nothing sent: the mission gave no text. Ask for it."
 NOT_GIVEN = "Nothing sent: “{said}” is not a given text. Its number: 1 to {of}."
 TEXT_NUMBER = re.compile(r"(?:text\s*)?(\d+)", re.I)
 

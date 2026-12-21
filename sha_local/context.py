@@ -34,10 +34,10 @@ from pathlib import Path
 from . import dates, markers
 from .accounts import Account
 from .llm import REPLY_TOKENS
-from .tools.scopes import PRIVATE_READ, PRIVATE_WRITE, TOPIC, WEB
+from .tools.scopes import PRIVATE_READ, TOPIC, WEB
 
 PROMPTS = Path(__file__).parent / "prompts"
-PROMPT_FILES = {TOPIC: "system.md", WEB: "web.md", PRIVATE_READ: "private_read.md", PRIVATE_WRITE: "private_write.md"}
+PROMPT_FILES = {TOPIC: "system.md", WEB: "web.md", PRIVATE_READ: "private_read.md"}
 CHARS_PER_TOKEN = 3.2
 IMAGE_TOKENS = 1200
 SCALE = (0.5, 3.0)  # real tokens per estimated one: what the server's counts may move the estimate to

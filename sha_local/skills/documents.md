@@ -1,7 +1,7 @@
 ---
 name: documents
 description: Finding, reading and organising the user's files and documents in Google Drive.
-side: private_read, private_write
+side: private_read, topic
 tools: drive_
 ---
 # Documents (Google Drive)
@@ -11,5 +11,5 @@ tools: drive_
 - Name each file and folder. Quote figures and dates as written.
 - Read long files part by part; say if you stopped early.
 - Read scans carefully; say when unclear.
-- drive_create, drive_change and drive_edit: only what the mission asks. drive_edit find: the exact text it gives.
+- drive_create, drive_change and drive_edit: only what was asked. drive_edit find: the exact text.
 - Use existing folders before making new ones.

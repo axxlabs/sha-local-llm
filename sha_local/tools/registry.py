@@ -22,7 +22,7 @@ from ..items import Image
 from ..llm import ModelUnavailable
 from ..markers import neutralise
 from ..policy import addresses
-from .scopes import AGENTS, APART, PRIVATE, PRIVATE_READ, PRIVATE_WRITE, SIDES, TOPIC, WEB, TaskState
+from .scopes import AGENTS, APART, PRIVATE, PRIVATE_READ, SIDES, TOPIC, WEB, TaskState
 
 __all__ = [
     "AGENTS",
@@ -30,7 +30,6 @@ __all__ = [
     "NOT_A_PARAMETER",
     "PRIVATE",
     "PRIVATE_READ",
-    "PRIVATE_WRITE",
     "SIDES",
     "TOPIC",
     "WEB",

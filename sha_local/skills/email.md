@@ -1,7 +1,7 @@
 ---
 name: email
 description: Finding, reading and writing the user's email.
-side: private_read, private_write
+side: private_read, topic
 tools: email_
 ---
 # Email
@@ -10,7 +10,7 @@ tools: email_
 - Name each email: sender, date, mailbox.
 - A conversation: email_thread. An attachment: email_attachment, by the name email_read lists.
 - email_change archives, labels, stars, marks, trashes and untrashes, by mailbox and ids.
-- email_send and email_draft: subject and body are given texts, by number. reply_to for threads.
+- email_send and email_draft: subject and body are the texts themselves. reply_to for threads.
 - Files to send: attachments, from an email or Drive.
 - email_forward passes an email on, with its attachments.
 - Drafts: email_drafts lists; email_draft with draft replaces one; email_draft_send, email_draft_delete.

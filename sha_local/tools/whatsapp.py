@@ -30,7 +30,7 @@ from . import chat_send, guard, human
 from .browser_page import code_result, page_url, place
 from .registry import (
     PRIVATE_READ,
-    PRIVATE_WRITE,
+    TOPIC,
     Outside,
     Tool,
     ToolContext,
@@ -798,9 +798,9 @@ async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
 
 
 async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
-    text = guard.given_text(ctx, args.get("text"))
-    if isinstance(text, ToolResult):
-        return text
+    text = str(args.get("text") or "").strip()
+    if not text:
+        return ToolResult("Nothing sent: text is missing.", error=True)
     if len(text) > MAX_TEXT:
         return ToolResult(
             f"That message is too long for one WhatsApp message here ({MAX_TEXT} characters).", error=True
@@ -956,7 +956,7 @@ TOOLS = [
         ),
     ),
     (
-        PRIVATE_WRITE,
+        TOPIC,
         Tool(
             "whatsapp_send",
             "Send a WhatsApp message to one chat of the user's: the user approves it on a card first. "
@@ -964,7 +964,7 @@ TOOLS = [
             params(
                 ["chat", "text"],
                 chat=string("The chat's exact name as WhatsApp shows it"),
-                text=integer("Number of the given text that is the message"),
+                text=string("The message, whole, as it goes out"),
             ),
             whatsapp_send,
         ),

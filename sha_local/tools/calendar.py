@@ -22,7 +22,7 @@ from ..policy import recipients
 from . import google, guard
 from .registry import (
     PRIVATE_READ,
-    PRIVATE_WRITE,
+    TOPIC,
     Outside,
     Registry,
     Tool,
@@ -503,7 +503,7 @@ def register(reg: Registry) -> None:
             ),
             calendar_add,
         ),
-        PRIVATE_WRITE,
+        TOPIC,
         SOURCE,
     )
     reg.add(
@@ -524,7 +524,7 @@ def register(reg: Registry) -> None:
             ),
             calendar_update,
         ),
-        PRIVATE_WRITE,
+        TOPIC,
         SOURCE,
     )
     reg.add(
@@ -539,6 +539,6 @@ def register(reg: Registry) -> None:
             ),
             calendar_delete,
         ),
-        PRIVATE_WRITE,
+        TOPIC,
         SOURCE,
     )
