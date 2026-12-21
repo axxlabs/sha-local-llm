@@ -49,7 +49,7 @@ async def work(args: dict, ctx: ToolContext) -> ToolResult:
     items = [" ".join(i.split()) for i in items]
     if side == WEB:
         items = [addresses.shown_for(i, ctx.task.seen_urls) or i for i in items]
-    return await ctx.work(side, do.strip(), items, texts)
+    return await ctx.work(side, do.strip(), items, texts, side == WEB and args.get("one_by_one") is True)
 
 
 async def work_more(args: dict, ctx: ToolContext) -> ToolResult:
@@ -78,7 +78,7 @@ async def private_write(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult(MISSION_FORM, error=True)
     if len(missions) > MAX_ITEMS:
         return ToolResult(MISSION_FORM, error=True)
-    return await ctx.work(PRIVATE_WRITE, "", [m.strip() for m in missions], texts)
+    return await ctx.work(PRIVATE_WRITE, "", [m.strip() for m in missions], texts, False)
 
 
 TEXTS = {
@@ -107,6 +107,11 @@ def register(reg: Registry) -> None:
                     f"{MAX_ITEMS}",
                 },
                 texts={**TEXTS, "description": TEXTS["description"] + ". Only on web"},
+                one_by_one={
+                    "type": "boolean",
+                    "description": "Only on web. True: the rows run one after the other on one page, each from where "
+                    "the last ended. For rows that change the same thing",
+                },
             ),
             work,
         ),

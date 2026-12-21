@@ -195,6 +195,7 @@ ROW = "[sha: one mission. Do only this. Reply with its result.]\n{do}\n\nItem: {
 PAGE = "\n\n[sha: the item's page, opened.]\n{page}"
 ADDRESS = re.compile(r"https?://[^\s<>\"']+")
 OPEN = "browser_navigate"
+SNAPSHOT = "browser_snapshot"
 NOT_RUN = "Not run: the question went first."
 NO_ROW = "Row {n}: there is no such row to continue."
 ROW_RUNS = "Row {n} runs now."
@@ -959,8 +960,8 @@ class Agent:
         tools = self.tool_list(state.side, wakeup, kind == WAKEUP)
         run = Run(account, ctx, prompt, tools, write, parent=parent, sub=sub, wakeup=wakeup, seat=seat)
 
-        async def given_work(side: str, do: str, items: list[str], texts: tuple[str, ...] = ()) -> ToolResult:
-            return await self._work(run, side, do, items, texts)
+        async def given_work(side: str, do: str, items: list[str], texts: tuple[str, ...], serial: bool) -> ToolResult:
+            return await self._work(run, side, do, items, texts, serial)
 
         async def given_more(says: list[tuple[int, str]]) -> ToolResult:
             return await self._more(run, says)
@@ -1220,9 +1221,11 @@ class Agent:
             for image in result.images
         ]
 
-    async def _work(self, parent: Run, side: str, do: str, items: list[str], texts: tuple[str, ...]) -> ToolResult:
+    async def _work(
+        self, parent: Run, side: str, do: str, items: list[str], texts: tuple[str, ...], serial: bool
+    ) -> ToolResult:
         listed = rows.new(parent.account, parent.ctx.task.topic, side, do, items, texts)
-        return await self._rows(parent, listed, {})
+        return await self._rows(parent, listed, {}, serial)
 
     async def _more(self, parent: Run, says: list[tuple[int, str]]) -> ToolResult:
         account, topic = parent.account, parent.ctx.task.topic
@@ -1234,10 +1237,12 @@ class Agent:
                 return ToolResult(ROW_RUNS.format(n=n), error=True)
         return await self._rows(parent, [kept[n] for n in dict(says)], dict(says))
 
-    async def _rows(self, parent: Run, listed: list[rows.Row], says: dict[int, str]) -> ToolResult:
+    async def _rows(
+        self, parent: Run, listed: list[rows.Row], says: dict[int, str], serial: bool = False
+    ) -> ToolResult:
         account, topic, side = parent.account, parent.ctx.task.topic, listed[0].side
         of, size = len(listed), self.llm.local.seats.size()
-        width = min(of, size)
+        width = 1 if serial else min(of, size)
         parent.gate = parent.gate or asyncio.Semaphore(size)
         shown = CALL.get()
         line, ended, waiting, began = shown["line"], 0, iter(listed), set()
@@ -1247,14 +1252,19 @@ class Agent:
 
         async def worker() -> None:
             nonlocal ended
-            for row in waiting:
-                if parent.ctx.task.budget.left <= 0:
-                    return
-                began.add(row.n)
-                async with parent.gate:
-                    await self._row(parent, row, line, of, says.get(row.n, ""))
-                ended += 1
-                await progress()
+            shared = self._worker(parent, line) if serial else None
+            try:
+                for row in waiting:
+                    if parent.ctx.task.budget.left <= 0:
+                        return
+                    began.add(row.n)
+                    async with parent.gate:
+                        await self._row(parent, row, line, of, says.get(row.n, ""), shared)
+                    ended += 1
+                    await progress()
+            finally:
+                if shared is not None:
+                    self._lend(shared)
 
         await progress()
         self._sub(parent, {"name": work.NAME, "of": of})
@@ -1283,16 +1293,21 @@ class Agent:
         await self._bar(parent)
         return ToolResult("\n\n".join(out), error=all(row.state == rows.STOPPED for row in listed))
 
-    async def _row(self, parent: Run, row: rows.Row, line: str, of: int, say: str = "") -> None:
+    async def _row(
+        self, parent: Run, row: rows.Row, line: str, of: int, say: str = "", shared: Run | None = None
+    ) -> None:
         account, topic = parent.account, parent.ctx.task.topic
         sub = {"n": row.n, "of": of, "item": row.item[:120], "word": "row"}
         said = messages.row_line(row.n, row.item)
-        worker = self._worker(parent, f"{line}-{row.n}")
+        worker = shared or self._worker(parent, "")
+        worker.line = f"{line}-{row.n}"
         await self.out.act(account, said, line=worker.line, under=line, running=True)
         ask = scopes.brief(ROW, do=row.do, item=row.item) if row.do else scopes.brief(MISSION, mission=row.item)
         ask += given_texts(row.texts)
         named = ADDRESS.findall(row.item) if row.side == scopes.WEB else []
         first = named[0].rstrip(".,;:)") if len(named) == 1 else ""
+        if shared is not None and shared.ctx.task.page_url:
+            first = SNAPSHOT
         asked, row.log = row.state == rows.ASKS, row.log or f"{TASK.get() or 'run'}-{secrets.token_hex(4)}"
         mine = cards.ITEM.set(row.n)
         row.state = rows.RUNNING
@@ -1328,7 +1343,8 @@ class Agent:
         finally:
             self.working.discard((account.id, topic, row.n))
             cards.ITEM.reset(mine)
-            self._lend(worker)
+            if shared is None:
+                self._lend(worker)
         if done.outcome == scopes.ASKS:
             kept(rows.ASKS, done.told)
             await self.out.act_state(account, worker.line, messages.row_asks(row.n, done.text))
@@ -1505,12 +1521,13 @@ class Agent:
         if evidence is not None:
             run.evidence = evidence
         if opens and OPEN in run.names:
-            page = await self.registry.call(OPEN, {"url": opens}, run.ctx)
-            run.evidence.append((OPEN, json.dumps({"url": opens}), page.url or task.page_url, page.text))
+            name, given = (SNAPSHOT, {}) if opens == SNAPSHOT else (OPEN, {"url": opens})
+            page = await self.registry.call(name, given, run.ctx)
+            run.evidence.append((name, json.dumps(given), page.url or task.page_url, page.text))
             await run.record(
                 {
                     "kind": "tool",
-                    "name": OPEN,
+                    "name": name,
                     "label": "",
                     "args": opens,
                     "result": page.text[:RECORD_RESULT_CHARS],
