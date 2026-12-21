@@ -109,8 +109,8 @@ def register(reg: Registry) -> None:
                 texts={**TEXTS, "description": TEXTS["description"] + ". Only on web"},
                 one_by_one={
                     "type": "boolean",
-                    "description": "Only on web. True: the rows run one after the other on one page, each from where "
-                    "the last ended. For rows that change the same thing",
+                    "description": "Only on web. True: one row at a time, in order, each from the page the last one "
+                    "left. Only when a row needs what the row before it did",
                 },
             ),
             work,

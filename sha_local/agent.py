@@ -1252,7 +1252,7 @@ class Agent:
 
         async def worker() -> None:
             nonlocal ended
-            shared = self._worker(parent, line) if serial else None
+            shared = self._worker(parent, line)
             try:
                 for row in waiting:
                     if parent.ctx.task.budget.left <= 0:
@@ -1263,8 +1263,7 @@ class Agent:
                     ended += 1
                     await progress()
             finally:
-                if shared is not None:
-                    self._lend(shared)
+                self._lend(shared)
 
         await progress()
         self._sub(parent, {"name": work.NAME, "of": of})
@@ -1293,20 +1292,17 @@ class Agent:
         await self._bar(parent)
         return ToolResult("\n\n".join(out), error=all(row.state == rows.STOPPED for row in listed))
 
-    async def _row(
-        self, parent: Run, row: rows.Row, line: str, of: int, say: str = "", shared: Run | None = None
-    ) -> None:
+    async def _row(self, parent: Run, row: rows.Row, line: str, of: int, say: str, worker: Run) -> None:
         account, topic = parent.account, parent.ctx.task.topic
         sub = {"n": row.n, "of": of, "item": row.item[:120], "word": "row"}
         said = messages.row_line(row.n, row.item)
-        worker = shared or self._worker(parent, "")
         worker.line = f"{line}-{row.n}"
         await self.out.act(account, said, line=worker.line, under=line, running=True)
         ask = scopes.brief(ROW, do=row.do, item=row.item) if row.do else scopes.brief(MISSION, mission=row.item)
         ask += given_texts(row.texts)
         named = ADDRESS.findall(row.item) if row.side == scopes.WEB else []
         first = named[0].rstrip(".,;:)") if len(named) == 1 else ""
-        if shared is not None and shared.ctx.task.page_url:
+        if not first and row.side == scopes.WEB and worker.ctx.task.page_url:
             first = SNAPSHOT
         asked, row.log = row.state == rows.ASKS, row.log or f"{TASK.get() or 'run'}-{secrets.token_hex(4)}"
         mine = cards.ITEM.set(row.n)
@@ -1343,8 +1339,6 @@ class Agent:
         finally:
             self.working.discard((account.id, topic, row.n))
             cards.ITEM.reset(mine)
-            if shared is None:
-                self._lend(worker)
         if done.outcome == scopes.ASKS:
             kept(rows.ASKS, done.told)
             await self.out.act_state(account, worker.line, messages.row_asks(row.n, done.text))
