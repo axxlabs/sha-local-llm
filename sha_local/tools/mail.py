@@ -753,9 +753,7 @@ def _compose(kind: str):
             original = reply.get("subject", "")
             subject = original if original.lower().startswith("re:") else f"Re: {original}".strip()
         if not subject:  # a new email always has one (seen: emails sent with no subject)
-            return ToolResult(
-                "Nothing sent: the mission gave no subject. Reply that the subject is missing.", error=True
-            )
+            return ToolResult("Nothing sent: subject is missing.", error=True)
         files = await files_of(ctx, args.get("attachments"))
         if isinstance(files, ToolResult):
             return files

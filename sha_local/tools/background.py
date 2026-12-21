@@ -50,15 +50,16 @@ NEVER = "never"
 WAKE = (
     "[This topic woke up on its own{late}; the user isn't looking]\n"
     "Waiting for: {title}\n\nWhat to do: {prompt}\n\nDone when: {done_when}\n\n"
-    "[sha: do it now, never from memory. Done, or it cannot be done: topic_stop. Nothing for the user: reply NONE.]"
+    "[sha: do it now, from the sources, never from memory. Its end is reached, or cannot be: topic_stop. Nothing new "
+    "for the user: reply NONE.]"
 )
 CHECKED = (
     "[This topic woke up on its own, check {n}; the user isn't looking. Its watch read:]\n{read}\n\n"
-    "[sha: go on as the schedule says. Done, or it cannot be done: topic_stop. Nothing for the user: reply NONE.]"
+    "[sha: go on from this, as the schedule and this topic say. Its end is reached, or cannot be: topic_stop. Nothing "
+    "new for the user: reply NONE.]"
 )
 WATCH_ON = {"web": WEB, "private": PRIVATE_READ}
 WATCH_FORM = "watch_on: web or private, with watch."
-WATCH_DO = "Read it now, never from memory. Reply with what the sources say."
 
 
 # ---- the schedule, in its topic

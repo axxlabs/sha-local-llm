@@ -75,24 +75,29 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             NAME,
-            "Give work to helpers: one row per item, each in a fresh context that sees only `do` and its item. "
-            "web: search, pages, forms, bookings, sign-ins (hands the browser to the user). private: reads the "
-            "user's email, WhatsApp, Drive, calendar. Returns each row's result with what it read.",
+            "Give work to helpers: one row per item, the rows at the same time, each in a fresh context that sees "
+            "only `do` and its item. web: search, pages, forms, bookings, sign-ins (hands the browser to the user). "
+            "private: reads the user's email, WhatsApp, Drive, calendar. Returns for each row its number, how it "
+            "ended (done, stopped, asks), its reply and what it read.",
             params(
                 ["on", "do", "items"],
                 on={"type": "string", "enum": list(ON), "description": "Where the rows work"},
-                do=string("What to do with one item, what to reply and when to stop. Complete on its own"),
+                do=string(
+                    "The one instruction for every item: what to do with it, what to reply, when to stop, with every "
+                    "choice already made. Complete on its own"
+                ),
                 items={
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": f"One unit of work each: an address, a query, a product, a person, an id. 1 to "
-                    f"{MAX_ITEMS}",
+                    "description": "One thing each, for one helper: one address, query, product, person, "
+                    f"conversation or file. Many things: as many items, never a batch in one. 1 to {MAX_ITEMS}",
                 },
                 texts={**TEXTS, "description": TEXTS["description"] + ". Only on web"},
                 one_by_one={
                     "type": "boolean",
-                    "description": "Only on web. True: one row at a time, in order, each from the page the last one "
-                    "left. Only when a row needs what the row before it did",
+                    "description": "Only on web. True: one row at a time, in order, each from the page the one before "
+                    "left: much slower. Only when an item needs what the item before it did; not for items that only "
+                    "share a site",
                 },
             ),
             work,
@@ -102,7 +107,7 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             MORE,
-            "Answer a row that asks, or continue a row that is done or stopped: it goes on with what it has read. "
+            "Answer a row that asks, or give a done or stopped row more to do: it goes on with what it has read. "
             "Returns each row's result.",
             params(
                 ["rows"],
@@ -112,7 +117,7 @@ def register(reg: Registry) -> None:
                         "type": "object",
                         "properties": {
                             "row": {"type": "integer", "description": "The row's number"},
-                            "say": string("The answer to its question, or what to do next"),
+                            "say": string("The answer to its question, or what to do next. Complete on its own"),
                         },
                         "required": ["row", "say"],
                     },
@@ -125,9 +130,9 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             ASK,
-            "Ask the assistant: something missing, a contradiction, or a choice the mission does not decide. "
-            "Returns its answer.",
-            params(["question"], question=string("One question, with what was found that raises it")),
+            "Ask the assistant and go on with its answer: a choice that changes the result and that the mission does "
+            "not decide, a contradiction, something missing that only the user knows. Not to confirm.",
+            params(["question"], question=string("One question, with what was found and the choices")),
             ask,
         ),
         (WEB, PRIVATE_READ),

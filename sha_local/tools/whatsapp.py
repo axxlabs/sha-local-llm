@@ -959,7 +959,7 @@ TOOLS = [
         TOPIC,
         Tool(
             "whatsapp_send",
-            "Send a WhatsApp message to one chat of the user's: the user approves it on a card first. "
+            "Send a WhatsApp message to one chat of the user's. "
             "Opens the chat by its exact name, types the message and sends it.",
             params(
                 ["chat", "text"],

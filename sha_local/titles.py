@@ -20,8 +20,8 @@ ASKED = 5
 ASK = (
     "[sha app. The user's latest messages in this topic:]\n{asked}\n\n"
     "[sha app. The latest answer to the user. Only for WAITING:]\n{answer}\n\n"
-    "[sha app. First line: TITLE: a title for the topic, from the user's messages only, at most 6 words, in their "
-    "language, no quotes, no full stop.\n"
+    "[sha app. First line: TITLE: what the user's messages are about, at most 6 words, in their language, no quotes, "
+    "no full stop. Nothing from the answer.\n"
     "Second line: WAITING: yes if the latest answer needs the user's reply before anything can go on (a question, "
     "a choice), else WAITING: no.]"
 )

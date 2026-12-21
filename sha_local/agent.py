@@ -194,8 +194,8 @@ class CacheStats:
 
 
 STEP_LINE = "Step {n} of {aim}."
-ROW = "[sha: one mission. Do only this. Reply with its result.]\n{do}\n\nItem: {item}"
-PAGE = "\n\n[sha: the item's page, opened.]\n{page}"
+ROW = "[sha: the mission. Do only this, for this one item. Reply with its result.]\n{do}\n\nItem: {item}"
+PAGE = "\n\n[sha: the page, open now.]\n{page}"
 ADDRESS = re.compile(r"https?://[^\s<>\"']+")
 OPEN = "browser_navigate"
 SNAPSHOT = "browser_snapshot"

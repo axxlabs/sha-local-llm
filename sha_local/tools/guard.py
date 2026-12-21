@@ -180,8 +180,8 @@ async def ask(
     return decision, (None if decision.approved else stopped(decision, then, declined))
 
 
-NO_TEXT = "Nothing sent: the mission gave no text. Ask for it."
-NOT_GIVEN = "Nothing sent: “{said}” is not a given text. Its number: 1 to {of}."
+NO_TEXT = "Nothing typed: the mission gave no text. ask for it."
+NOT_GIVEN = "Nothing typed: “{said}” is not a given text. Its number: 1 to {of}."
 TEXT_NUMBER = re.compile(r"(?:text\s*)?(\d+)", re.I)
 
 

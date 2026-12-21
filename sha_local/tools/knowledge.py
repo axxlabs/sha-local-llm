@@ -51,7 +51,8 @@ async def knowledge_add(args: dict, ctx: ToolContext) -> ToolResult:
     if not value or len(value) > VALUE_CHARS:
         return ToolResult(f"value: 1 to {VALUE_CHARS:,} characters.", error=True)
     given = args.get("tags")
-    tags = [" ".join(str(t).split()) for t in given] if isinstance(given, list) else []
+    given = given.split(",") if isinstance(given, str) else given
+    tags = [tag for t in given if (tag := " ".join(str(t).split()))] if isinstance(given, list) else []
     if not 0 < len(tags) <= TAGS or not all(0 < len(t) <= TAG_CHARS for t in tags):
         return ToolResult(f"tags: 1 to {TAGS}, each 1 to {TAG_CHARS} characters.", error=True)
     data = _load(ctx.account)
