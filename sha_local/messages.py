@@ -15,7 +15,6 @@ MODEL_FAILED = "the model couldn't load on this computer. Choose another in Sett
 TOO_LONG = "this topic is full for this model. Start a new topic"
 SUB_TOO_LONG = "its context is full"
 STEP_LIMIT = "it ran out of steps"
-TREE_LIMIT = "its sub-tasks used all its steps"  # the tree's budget (SPEC §3.3)
 FAILED = "something went wrong on this computer"
 NO_REPORT = "it didn't say what it found"  # a wakeup that ended without `report`
 NO_RESULT = "it gave no result"  # a sub-task's empty answer
@@ -107,11 +106,8 @@ TOOL_LABELS = {
     "browser_hand_to_the_user": "hand-over",
     "current_time": None,
     "message_user": None,
-    "for_each": "each item in turn",
-    "web": "online",
-    "private_read": "accounts",
+    "work": "helpers",
     "private_write": "accounts",
-    "delegate": "sub-task",
 }
 TOOL_GROUPS = (
     ("browser_", "browser"),
@@ -193,54 +189,30 @@ CALL_WORDS = {
     "topic_next_check": lambda a: f"Moved the next check to {a.get('at', '')}",
     "report": lambda a: "Wrote the check's report",
     "browser_hand_to_the_user": lambda a: "Handed you the browser",
-    "for_each": lambda a: f"Worked through {len(a.get('items') or [])} items, one at a time",
-    "web": lambda a: f"Did online: {_brief(a.get('mission', ''))}",
-    "private_read": lambda a: f"Read from your accounts: {_brief(a.get('mission', ''))}",
+    "work": lambda a: f"Worked through {len(a.get('items') or [])} items",
     "private_write": lambda a: f"Did in your accounts: {_brief(a.get('mission', ''))}",
-    "delegate": lambda a: f"Did a sub-task: {_brief(a.get('mission', ''))}",
 }
 
 
-def each_start(of: int, word: str, width: int) -> str:
-    """A `for_each` line, or a list of missions' (`word`), as its items start."""
-    return f"Working through {of} {word}s, " + ("one at a time" if width == 1 else f"{width} at a time")
-
-
-def each_one(n: int, of: int, word: str, item: str) -> str:
-    return f"{word.capitalize()} {n} of {of}: {_brief(item)}"
-
-
-def each_done(of: int, width: int) -> str:
-    return f"Worked through {of} items, {width} at a time"
-
-
-def each_progress(n: int, of: int, word: str) -> str:
-    """A `for_each` line while its items run (SPEC §7.4.34-36)."""
-    return f"Working through {of} {word}s: {word} {n} of {of}"
-
-
-def each_stopped(done: int, of: int, word: str) -> str:
-    """A `for_each` line when the request ended before its items did."""
-    return f"Stopped after {done} of {of} {word}s"
-
-
-def agent_start(name: str, mission: str) -> str:
-    """An agent's line as it starts: its steps' lines go under it."""
-    return f"{AGENT_WORKING[name]}: {_brief(mission)}"
-
-
-AGENT_WORKING = {
-    "web": "Working online",
-    "private_read": "Reading your accounts",
-    "private_write": "Changing your accounts",
-    "delegate": "Working on a sub-task",
-}
-AGENT_STOPPED = {
+WORKING = {"web": "Working online", "private_read": "Reading your accounts", "private_write": "Changing your accounts"}
+WORK_STOPPED = {
     "web": "Online work stopped",
     "private_read": "Accounts reading stopped",
     "private_write": "Accounts changes stopped",
-    "delegate": "Sub-task stopped",
 }
+WORK_ON = {"web": "web", "private": "private_read"}
+
+
+def work_line(side: str, ended: int, of: int, width: int) -> str:
+    return f"{WORKING[side]}: {ended} of {of} done" + (f", {width} at a time" if width > 1 else "")
+
+
+def work_stopped(side: str, ended: int, of: int) -> str:
+    return f"{WORK_STOPPED[side]} after {ended} of {of}"
+
+
+def row_line(n: int, item: str) -> str:
+    return f"Row {n}: {_brief(item)}"
 
 
 ONGOING = {
@@ -264,16 +236,14 @@ ONGOING = {
     "Handed": "Handing",
     "Used": "Using",
 }
-SUB_TASK_TOOLS = ("for_each", *AGENT_WORKING)
+SUB_TASK_TOOLS = ("work", "private_write")
 
 
 def call_start(name: str, args: dict) -> str:
-    """A call's line while it runs: its words with the verb in "-ing"; a sub-task's, its own start."""
-    if name in AGENT_WORKING:
-        return agent_start(name, args.get("mission", ""))
-    if name == "for_each":
-        items = args.get("items")
-        return each_start(len(items) if isinstance(items, list) else 0, "item", 1)
+    if name in SUB_TASK_TOOLS:
+        given = args.get("items" if name == "work" else "mission")
+        of = len(given) if isinstance(given, list) else 1
+        return work_line(WORK_ON.get(args.get("on"), "private_write"), 0, of, 1)
     verb, _, rest = call_line(name, args).partition(" ")
     return f"{ONGOING.get(verb, verb)} {rest}"
 

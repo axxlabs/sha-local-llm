@@ -30,12 +30,12 @@ from .tools import (
     computer,
     conversation,
     drive,
-    each,
     google,
     knowledge,
     mail,
     trust,
     web,
+    work,
 )
 from .tools.registry import Registry
 from .tunnel import Tunnel
@@ -55,7 +55,7 @@ def machine_facts() -> tuple[int, int] | None:
 
 
 # Every tool but the browser's (those come from its image: `browser.register`)
-TOOL_MODULES = (web, each, mail, calendar, drive, background, conversation, knowledge, computer, skills)
+TOOL_MODULES = (web, work, mail, calendar, drive, background, conversation, knowledge, computer, skills)
 
 
 class Service:
@@ -127,7 +127,7 @@ class Service:
         return self.channel.version_changed()
 
     async def _prune_history(self) -> None:
-        """At start and every hour: each person's history is kept only as long as they chose (SPEC §3.8.10-15)."""
+        """At start and every hour: work person's history is kept only as long as they chose (SPEC §3.8.10-15)."""
         while True:
             for account in self.accounts.all():
                 try:

@@ -18,6 +18,7 @@ import contextlib
 import dataclasses
 import json
 import logging
+import re
 import secrets
 import time
 from collections import defaultdict
@@ -26,7 +27,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from . import actions, cards, context, dates, grants, live, logs, messages, pool, skills, titles, topics
+from . import actions, cards, context, dates, grants, live, logs, messages, pool, rows, skills, titles, topics
 from .accounts import TASK, Account, Accounts
 from .approvals import ON_PAGE, Approvals
 from .config import Config
@@ -35,7 +36,7 @@ from .live import call_numbers
 from .llm import ContextOverflow, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
 from .remote import Backends, RemoteFailed
-from .tools import background, each, scopes
+from .tools import background, scopes, work
 from .tools.registry import Registry, ToolContext, ToolResult
 
 log = logging.getLogger("sha.agent")
@@ -190,10 +191,12 @@ class CacheStats:
 
 
 STEP_LINE = "Step {n} of {aim}."
-ITEM = (
-    "[sha: one item of a list. Do only this. Aim to finish in {steps} steps. Reply with its result.]\n{instruction}"
-    "\n\nItem: {item}"
-)
+ROW = "[sha: one mission. Do only this. Reply with its result.]\n{do}\n\nItem: {item}"
+PAGE = "\n\n[sha: the item's page, opened.]\n{page}"
+ADDRESS = re.compile(r"https?://\S+")
+OPEN = "browser_navigate"
+NOT_EVIDENCE = ("skill_read", "current_time")
+HELPER_STEPS = 600
 MISSION = "[sha: a mission. Do only this. Reply with its result.]\n{mission}"
 GIVEN_TEXT = "\n\n[sha: text {n}, for others, as it goes out.]\n{text}"
 CLOSING = (
@@ -209,9 +212,8 @@ REFUSED_ROUNDS = 5
 SCREENSHOT = "browser_take_screenshot"
 IMAGE_RETURNED = "[Image returned by"
 NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: nothing is posted
-# A `for_each` whose items ended early, as its parent reads it
-ITEMS_LEFT = "{Word}s {n} to {of} weren't done: {why}."
-NO_STEPS = "the request ran out of steps"
+ROWS_LEFT = "Rows {n} to {of} did not start: {why}."
+NO_STEPS = "the helper steps of this request are used"
 WAKEUP = "wakeup"  # a scheduled run's sub-task (`_wakeup`)
 
 
@@ -229,7 +231,7 @@ def why_ended(e: BaseException, sub: bool = False) -> str:
         (ModelFailed, messages.MODEL_FAILED),  # before ModelUnavailable: it is one
         (ModelUnavailable, messages.MODEL_DOWN),
         (context.TooLong, messages.SUB_TOO_LONG if sub else messages.TOO_LONG),  # the window, not the model
-        (OutOfSteps, NO_STEPS if sub else messages.TREE_LIMIT),
+        (OutOfSteps, NO_STEPS),
         (asyncio.CancelledError, messages.SUB_STOPPED),
     ):
         if isinstance(e, kind):
@@ -256,6 +258,8 @@ class Run:
     calls: int = 0  # its model calls so far: its steps
     bar: dict = field(default_factory=dict)  # the prompt of its tree's latest call, for the context bar (SPEC §7.4)
     line: str = ""
+    gate: asyncio.Semaphore | None = None
+    evidence: list[tuple[str, str, str, str]] = field(default_factory=list)
     wakeup: bool = False  # a wakeup, or a sub-task under one
     seat: pool.Claim = field(default_factory=pool.Claim)
     last: LastCall | None = None
@@ -851,8 +855,7 @@ class Agent:
             scale=self.scale,
         )
         given: dict = {"root": kind, "topic": topic, "record": kept if kept is not None else [], "photos": photos_sent}
-        # One budget for everything under it, at every depth (SPEC §3.3.26-31): its own steps and one full for_each
-        given.update(budget=scopes.Budget(self.config.max_model_calls + each.MAX_ITEMS * (self.llm.agent_steps + 1)))
+        given.update(budget=scopes.Budget(HELPER_STEPS))
         run = self._spawn(kind, account, prompt, record, **given)
         ctx = run.ctx
         if out is not None:
@@ -878,8 +881,6 @@ class Agent:
         prompt.begin(context.dated(first, at, self.config.timezone))
 
         for _ in range(self.config.max_model_calls):
-            if ctx.task.budget.left <= 0:  # its sub-tasks spent what the tree had
-                break
             if not run.called:  # what the model is given, for the run's full record (SPEC §7.4)
                 names = [str((t.get("function") or {}).get("name", "")) for t in tools if isinstance(t, dict)]
                 await record(context.prompt_record(prompt.messages(), prompt.first, names))
@@ -894,8 +895,7 @@ class Agent:
             if said and not quiet:
                 await self.send(account, said)
             await self._tools(run, reply)
-        spent = ctx.task.budget.left <= 0  # its sub-tasks used the tree's steps
-        return "", text, messages.TREE_LIMIT if spent else messages.STEP_LIMIT
+        return "", text, messages.STEP_LIMIT
 
     def _spawn(
         self,
@@ -955,15 +955,10 @@ class Agent:
         tools = self.tool_list(state.side, wakeup, kind == WAKEUP)
         run = Run(account, ctx, prompt, tools, write, parent=parent, sub=sub, wakeup=wakeup, seat=seat)
 
-        async def items(given: list[str], instruction: str, side: str, texts: tuple[str, ...] = ()) -> ToolResult:
-            """Each item a sub-task on `side`, then one result for all."""
-            return await self._each(run, given, instruction, side, texts)
+        async def given_work(side: str, do: str, items: list[str], texts: tuple[str, ...] = ()) -> ToolResult:
+            return await self._work(run, side, do, items, texts)
 
-        async def one(name: str, side: str, mission: str, texts: tuple[str, ...] = ()) -> ToolResult:
-            """The agent `name` on `side`, then its result."""
-            return await self._agent(run, name, side, mission, texts)
-
-        ctx.each, ctx.agent = items, one
+        ctx.work = given_work
         return run
 
     def preview(self, account: Account) -> list[dict]:
@@ -974,14 +969,7 @@ class Agent:
             ("A topic's first message", context.preferences(account.texts, "text"), "(the message)"),
             ("Or a wakeup's first message", context.preferences(account.texts, "wakeups"), "(the wakeup's brief)"),
         ]
-        agent = [
-            ("A mission's first message", "", scopes.brief(MISSION, mission="(the mission)")),
-            (
-                "Or an item's first message",
-                "",
-                scopes.brief(ITEM, steps=steps, instruction="(the instruction)", item="(the item)"),
-            ),
-        ]
+        agent = [("A row's first message", "", scopes.brief(ROW, do="(the instruction)", item="(the item)"))]
         agents = []
         for side in scopes.SIDES:
             firsts = topic if side == scopes.TOPIC else agent
@@ -1007,9 +995,11 @@ class Agent:
         (`context.TooLong`). Never "model down"."""
         prompt, tree = run.prompt, run.ctx.task.tree
         # The tree's budget, read here, at any depth (SPEC §3.3)
-        if tree.budget.left <= 0:
-            raise OutOfSteps
-        tree.budget.take()
+        helper = run.parent is not None
+        if helper:
+            if tree.budget.left <= 0:
+                raise OutOfSteps
+            tree.budget.take()
         llm = self.llm.of(run.ctx.task.side)
         try:
             prompt.window = await llm.context_tokens(self.config.context_tokens)
@@ -1022,12 +1012,14 @@ class Agent:
             async with self._thinking(run):
                 reply = await llm.chat(msgs, run.tools, seat=run.seat)
         except ContextOverflow as e:
-            tree.budget.give()
+            if helper:
+                tree.budget.give()
             prompt.refused(e.prompt_tokens, e.window)
             self.scale = prompt.scale
             raise context.TooLong(str(e)) from e
         except BaseException:
-            tree.budget.give()
+            if helper:
+                tree.budget.give()
             raise
         prompt.counted(reply.prompt_tokens, len(msgs))
         if reply.content or reply.tool_calls:
@@ -1186,6 +1178,8 @@ class Agent:
         finally:
             CALL.reset(mine)
         text = result.text or "(no output)"
+        if run.parent is not None and call.name not in NOT_EVIDENCE:
+            run.evidence.append((call.name, call.arguments, result.url or "", text))
         did = action_lines(ctx.task.record[before:])
         await run.record(
             {
@@ -1219,107 +1213,96 @@ class Agent:
             for image in result.images
         ]
 
-    # ---- for_each and the agents (SPEC §3.3.32-44)
-
-    async def _each(
-        self, parent: Run, items: list[str], instruction: str, side: str, texts: tuple[str, ...] = ()
-    ) -> ToolResult:
-        """Each item as a sub-task (`_item`) in the parent's turn, on the web side as many at a time as the user has
-        tabs, then all their results at once, in order: one short text per item, one that didn't finish saying why.
-        Nothing is tried twice."""
-        account, of = parent.account, len(items)
-        word = "item" if instruction else "mission"
-        web = side == scopes.WEB and self.browser is not None
-        width = min(of, self.browser.tabs() if web else self.llm.local.seats.size())
+    async def _work(self, parent: Run, side: str, do: str, items: list[str], texts: tuple[str, ...]) -> ToolResult:
+        account, topic = parent.account, parent.ctx.task.topic
+        listed = rows.new(account, topic, side, do, items, texts)
+        of, size = len(listed), self.llm.local.seats.size()
+        width = min(of, size)
+        parent.gate = parent.gate or asyncio.Semaphore(size)
         shown = CALL.get()
-        # Its call's line, started by `_tools`: each item's progress on it, its items' lines under it (SPEC
-        # §7.4.34-36); `_tools` says how it ended, on the same line.
-        line = shown["line"]
-        await self.out.act_state(account, line, messages.each_start(of, word, width), running=True)
+        line, ended, waiting = shown["line"], 0, iter(listed)
+
+        async def progress() -> None:
+            await self.out.act_state(account, line, messages.work_line(side, ended, of, width), running=True)
+
+        async def worker() -> None:
+            nonlocal ended
+            for row in waiting:
+                if parent.ctx.task.budget.left <= 0:
+                    return
+                async with parent.gate:
+                    await self._row(parent, row, line, of)
+                ended += 1
+                await progress()
+
+        await progress()
+        self._sub(parent, {"name": work.NAME, "of": of})
         self._lend(parent)
-        self._sub(parent, {"name": each.NAME, "of": of})
-        results: dict[int, str] = {}
-        stopped: dict[int, str] = {}
-        failed = started = 0
-
-        def next_item() -> int:
-            nonlocal started
-            if started == of or (started and parent.ctx.task.budget.left <= 0):
-                return 0
-            started += 1
-            return started
-
-        async def work() -> None:
-            nonlocal failed
-            while n := next_item():
-                item = items[n - 1]
-                sub = {"n": n, "of": of, "item": item[:120], "word": word}
-                said = messages.each_one(n, of, word, item)
-                worker = self._worker(parent, line if width == 1 else f"{line}-{n}")
-                try:
-                    if width == 1:
-                        await self.out.act_state(account, line, messages.each_progress(n, of, word), running=True)
-                    else:
-                        await self.out.act(account, said, line=worker.line, under=line, running=True)
-                    done = await self._item(worker, sub, item, instruction, side, texts)
-                except BaseException as e:
-                    stopped[n] = getattr(e, "told", "")
-                    if width > 1:
-                        with contextlib.suppress(Exception):
-                            await self.out.act_state(account, worker.line, said, failed=True, why=messages.cut_short(e))
-                    raise
-                finally:
-                    self._lend(worker)
-                failed += not done.ok
-                results[n] = f"{n}. {item}\n{done.told}"
-                if width > 1:
-                    await self.out.act_state(
-                        account, worker.line, noted(said, done.ok and done.cut), failed=not done.ok, why=done.reason
-                    )
-
-        topic, live = parent.ctx.task.topic, width
         self.run_lanes(account, topic, lanes=width - 1)
-
-        def ended(_) -> None:
-            nonlocal live
-            live -= 1
-            if live:
-                self.run_lanes(account, topic, lanes=-1)
-
-        workers = [asyncio.create_task(work()) for _ in range(width)]
-        for w in workers:
-            w.add_done_callback(ended)
+        workers = [asyncio.create_task(worker()) for _ in range(width)]
         try:
             await asyncio.gather(*workers)
-        except BaseException as e:  # Stop, or the model down: the line says where it ended
+        except BaseException as e:
             for w in workers:
                 w.cancel()
-            while not all(w.done() for w in workers):
-                with contextlib.suppress(asyncio.CancelledError):
-                    await asyncio.wait(workers)
-            if asyncio.current_task().cancelling():
-                cause = e if isinstance(e, asyncio.CancelledError) else asyncio.CancelledError()
-            else:
-                cause = next((w.exception() for w in workers if not w.cancelled() and w.exception()), e)
-            shown["end"] = messages.each_stopped(len(results), of, word)
-            out = []
-            for n in range(1, started + 1):
-                told = stopped.get(n, "") if isinstance(cause, asyncio.CancelledError) else getattr(cause, "told", "")
-                if n in results or told:
-                    out.append(results.get(n) or f"{n}. {items[n - 1]}\n{told}")
-            cause.told = "\n\n".join(out)
-            raise cause from None
+            await asyncio.gather(*workers, return_exceptions=True)
+            shown["end"] = messages.work_stopped(side, ended, of)
+            e.told = "\n\n".join(row.told for row in listed if row.state != rows.WAITING)
+            raise
         finally:
+            self.run_lanes(account, topic, lanes=1 - width)
             self._sub(parent, None)
-        out = [results[n] for n in range(1, started + 1)]
-        if started < of:  # the tree's budget is spent: the rest don't start, the parent ends next
-            shown["end"] = messages.each_stopped(started, of, word)
-            out.append(ITEMS_LEFT.format(Word=word.capitalize(), n=started + 1, of=of, why=NO_STEPS))
-            return ToolResult("\n\n".join(out), error=failed == started)
-        if width > 1 and instruction:
-            shown["end"] = messages.each_done(of, width)
-        await self._bar(parent)  # its items are done: the bar shows no item running
-        return ToolResult("\n\n".join(out), error=failed == of)
+        out = [row.told for row in listed if row.state != rows.WAITING]
+        left = [row.n for row in listed if row.state == rows.WAITING]
+        if left:
+            shown["end"] = messages.work_stopped(side, ended, of)
+            out.append(ROWS_LEFT.format(n=left[0], of=left[-1], why=NO_STEPS))
+        else:
+            shown["end"] = messages.work_line(side, ended, of, width)
+        await self._bar(parent)
+        return ToolResult("\n\n".join(out), error=all(row.state != rows.DONE for row in listed))
+
+    async def _row(self, parent: Run, row: rows.Row, line: str, of: int) -> None:
+        account, topic = parent.account, parent.ctx.task.topic
+        sub = {"n": row.n, "of": of, "item": row.item[:120], "word": "row"}
+        said = messages.row_line(row.n, row.item)
+        worker = self._worker(parent, f"{line}-{row.n}")
+        await self.out.act(account, said, line=worker.line, under=line, running=True)
+        ask = scopes.brief(ROW, do=row.do, item=row.item) if row.do else scopes.brief(MISSION, mission=row.item)
+        opens = m.group() if row.side == scopes.WEB and (m := ADDRESS.match(row.item)) else ""
+        mine = cards.ITEM.set(row.n)
+        row.state = rows.RUNNING
+        evidence: list[tuple[str, str, str, str]] = []
+        try:
+            done = await self._child(
+                "item",
+                row.side,
+                worker,
+                sub,
+                ask + given_texts(row.texts),
+                opens,
+                evidence,
+                item=row.n,
+                texts=row.texts,
+            )
+        except BaseException as e:
+            row.state, row.said, row.sources = rows.STOPPED, getattr(e, "told", ""), sources(row.side, evidence)
+            rows.save(account, topic, row)
+            with contextlib.suppress(Exception):
+                await self.out.act_state(account, worker.line, said, failed=True, why=messages.cut_short(e))
+            raise
+        finally:
+            cards.ITEM.reset(mine)
+            self._lend(worker)
+        row.state, row.said, row.sources = (
+            rows.DONE if done.ok else rows.STOPPED,
+            done.told,
+            sources(row.side, evidence),
+        )
+        rows.save(account, topic, row)
+        await self.out.act_state(
+            account, worker.line, noted(said, done.ok and done.cut), failed=not done.ok, why=done.reason
+        )
 
     def _lend(self, run: Run) -> None:
         self.llm.local.seats.give(run.seat)
@@ -1351,31 +1334,6 @@ class Agent:
             wakeup=parent.wakeup,
             seat=seat,
         )
-
-    async def _agent(self, parent: Run, name: str, side: str, mission: str, texts: tuple[str, ...] = ()) -> ToolResult:
-        """One mission as the agent `name` on `side` (`_child`), in the parent's turn: an item without the list, with
-        a longer result; a `delegate` is one on the parent's own side. Its line in the chat first, its steps' lines
-        under it; `_tools` says how it ended, on the same line."""
-        sub = {"n": 1, "of": 1, "item": mission[:120], "name": name}
-        ask = scopes.brief(MISSION, mission=mission) + given_texts(texts)
-        shown = CALL.get()
-        self._sub(parent, {"name": name})
-        self._lend(parent)
-        worker = self._worker(parent, shown["line"])
-        try:
-            done = await self._child(name, side, worker, sub, ask, texts=texts)
-        except BaseException:
-            shown["end"] = messages.AGENT_STOPPED[name]
-            raise
-        finally:
-            self._lend(worker)
-            self._sub(parent, None)
-        await self._bar(parent)
-        if not done.ok and parent.ctx.task.budget.left <= 0:
-            shown["end"] = messages.AGENT_STOPPED[name]
-        elif done.ok and done.cut:
-            shown["end"] = noted(messages.call_line(name, {"mission": mission}), True)
-        return ToolResult(done.told, error=not done.ok)
 
     def _sub(self, parent: Run, sub: dict | None) -> None:
         """The sub-tasks a topic's run has started, on its run state (SPEC §3.3): set by its own calls only."""
@@ -1466,24 +1424,17 @@ class Agent:
             await self._topic(account, topic, told, root.seat, waits=False)
         return scopes.result(scopes.ERROR if why else scopes.OK, said, why, record)
 
-    async def _item(
-        self, parent: Run, sub: dict, item: str, instruction: str, side: str, texts: tuple[str, ...] = ()
+    async def _child(
+        self,
+        kind: str,
+        side: str,
+        parent: Run,
+        sub: dict,
+        ask: str,
+        opens: str = "",
+        evidence: list | None = None,
+        **given,
     ) -> scopes.ChildResult:
-        """One item of a list: a sub-task (`_child`) on `side` given the instruction and the item; with no
-        instruction, the item is a whole mission, briefed as an agent's."""
-        if instruction:
-            ask = scopes.brief(ITEM, steps=self.llm.agent_steps, instruction=instruction, item=item)
-        else:
-            ask = scopes.brief(MISSION, mission=item)
-        ask += given_texts(texts)
-        mine = cards.ITEM.set(sub["n"])  # a card it raises says which item's it is (cards.py)
-        try:
-            done = await self._child("item", side, parent, sub, ask, item=sub["n"], texts=texts)
-        finally:
-            cards.ITEM.reset(mine)
-        return done
-
-    async def _child(self, kind: str, side: str, parent: Run, sub: dict, ask: str, **given) -> scopes.ChildResult:
         """A sub-task, an item's, an agent's and a wakeup's alike: a run of its own whose prompt is the head with its
         own tools (cached when they're its parent's), then a log of its own that starts with `ask`; nothing of the
         topic's log, nothing of any other sub-task. Its step limit: a request's for a wakeup; else `agent_steps`
@@ -1508,14 +1459,29 @@ class Agent:
             tool_tokens=int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN),
             scale=self.scale,
         )
-        prompt.begin(context.dated({"role": "user", "content": ask}, time.time(), self.config.timezone))
 
         async def record(entry: dict, inner: dict | None = None) -> None:
-            """Its own records carry its `sub`; a sub-task's below it, the path: its `sub` with theirs in it."""
             await parent.record(entry, {**sub, "sub": inner} if inner else sub)
 
         run = self._spawn(kind, parent.account, prompt, record, parent=parent, sub=sub, side=side, **given)
         task = run.ctx.task
+        if evidence is not None:
+            run.evidence = evidence
+        if opens and OPEN in run.names:
+            page = await self.registry.call(OPEN, {"url": opens}, run.ctx)
+            run.evidence.append((OPEN, json.dumps({"url": opens}), page.url or "", page.text))
+            await run.record(
+                {
+                    "kind": "tool",
+                    "name": OPEN,
+                    "label": "",
+                    "args": opens,
+                    "result": page.text[:RECORD_RESULT_CHARS],
+                    "error": page.error,
+                }
+            )
+            ask += scopes.brief(PAGE, page=page.text)
+        prompt.begin(context.dated({"role": "user", "content": ask}, time.time(), self.config.timezone))
 
         def done(
             outcome: str, text: str = "", reason: str = "", report: dict | None = None, cut: bool = False
@@ -1587,6 +1553,16 @@ class Agent:
             return None
         context.close_calls(log)
         return reply
+
+
+def sources(side: str, evidence: list[tuple[str, str, str, str]]) -> list[str]:
+    if side == scopes.WEB:
+        read = [url for _, _, url, _ in evidence if url]
+    else:
+        read = [
+            f"{name} {' '.join(f'{k}={v}' for k, v in _args(args).items())}".strip() for name, args, _, _ in evidence
+        ]
+    return [f"Read: {r}" for r in dict.fromkeys(read)]
 
 
 def given_texts(texts: tuple[str, ...]) -> str:

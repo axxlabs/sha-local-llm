@@ -92,11 +92,7 @@ class ToolContext:
     task: TaskState
     browser: Any = None  # tools.browser.AccountBrowser: this account's own browser context, if available
     send: Callable[..., Awaitable[None]] | None = None  # message the person now (text, image=None), mid-task
-    # Run each item as a sub-task of this run on a side, given the instruction; with none, each item is a mission
-    # (tools/each.py)
-    each: Callable[[list[str], str, str, tuple[str, ...]], Awaitable[ToolResult]] | None = None
-    # Run one mission as an agent or a delegate on a side under this run (tools/each.py)
-    agent: Callable[[str, str, str, tuple[str, ...]], Awaitable[ToolResult]] | None = None
+    work: Callable[[str, str, list[str], tuple[str, ...]], Awaitable[ToolResult]] | None = None
 
 
 Handler = Callable[[dict, ToolContext], Awaitable[ToolResult]]

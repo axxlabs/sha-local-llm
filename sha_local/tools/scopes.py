@@ -152,7 +152,7 @@ PRIVATE = (PRIVATE_READ, PRIVATE_WRITE)
 APART = ()
 NAMES = {TOPIC: "Assistant", WEB: "Web agent", PRIVATE_READ: "Private reader", PRIVATE_WRITE: "Private writer"}
 # Sub-tasks (tools/each.py): an item of a list, an agent (its kind is its tool's name), a scheduled run's wakeup
-CHILDREN = ("item", *AGENTS, "delegate", "wakeup")
+CHILDREN = ("item", "wakeup")
 KINDS = ("request", "scheduled", *CHILDREN)
 
 
@@ -280,7 +280,7 @@ def brief(template: str, **parts) -> str:
 
 
 OK, ERROR = "ok", "error"
-FAILED = "failed: {why}."
+FAILED = "stopped: {why}."
 PARTIAL = " Partial report:\n{text}"
 CUT = "cut at the reply limit"
 

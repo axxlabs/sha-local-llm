@@ -8,7 +8,6 @@ tools: email_
 
 - Their own things (bookings, orders, bills): email_search, then email_read.
 - Name each email: sender, date, mailbox.
-- Many emails to read: for_each with their mailbox and id.
 - A conversation: email_thread. An attachment: email_attachment, by the name email_read lists.
 - email_change archives, labels, stars, marks, trashes and untrashes, by mailbox and ids.
 - email_send and email_draft: subject and body are given texts, by number. reply_to for threads.
