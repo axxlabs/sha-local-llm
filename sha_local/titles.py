@@ -12,22 +12,26 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .markers import neutralise
+
 SHOWN = ("msg", "approval", "steps", "act", "note")  # what the chat shows: each belongs to a topic
 MAX_TITLE = 60
+ASKED = 5
 ASK = (
-    "[sha app, not from the user. Name this topic. Their latest message was: "
-    "“{asked}”.\n"
-    "First line: TITLE: a title for everything talked about in this topic, at most 6 words, in the language of the "
-    "conversation, no quotes, no full stop.\n"
-    "Second line: WAITING: yes if your last answer needs the user's reply before anything can go on (a question "
-    "you asked them, a choice for them to make), else WAITING: no.]"
+    "[sha app. The user's latest messages in this topic:]\n{asked}\n\n"
+    "[sha app. The latest answer to the user. Only for WAITING:]\n{answer}\n\n"
+    "[sha app. First line: TITLE: a title for the topic, from the user's messages only, at most 6 words, in their "
+    "language, no quotes, no full stop.\n"
+    "Second line: WAITING: yes if the latest answer needs the user's reply before anything can go on (a question, "
+    "a choice), else WAITING: no.]"
 )
 TITLE = re.compile(r"^\W*TITLE\W*[:\-]\s*", re.I)
 WAITING = re.compile(r"^\W*WAITING\W*[:\-]\s*\W*yes\b", re.I)
 
 
-def ask(asked: str = "") -> str:
-    return ASK.format(asked=" ".join(asked.split())[:300])
+def ask(asked: list[str], answer: str) -> str:
+    said = "\n\n".join(neutralise(m) for m in asked[-ASKED:])
+    return ASK.format(asked=said, answer=neutralise(answer))
 
 
 @dataclass(frozen=True)

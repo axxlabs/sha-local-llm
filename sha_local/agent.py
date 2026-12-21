@@ -205,6 +205,7 @@ NO_STEPS_LEFT = (
 )
 REFUSED_ROUNDS = 5
 SCREENSHOT = "browser_take_screenshot"
+IMAGE_RETURNED = "[Image returned by"
 NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: nothing is posted
 # A `for_each` whose items ended early, as its parent reads it
 ITEMS_LEFT = "{Word}s {n} to {of} weren't done: {why}."
@@ -754,7 +755,7 @@ class Agent:
             # The task's last request, still in the prompt cache: the topic's title is asked at its end, so it
             # costs only its own words (SPEC §3.2.36-38, §5.4, §7.4).
             if answer and topic and last:
-                await self._topic(account, topic, answer, last.prompt, runs[0].seat, text, waits=not why)
+                await self._topic(account, topic, answer, runs[0].seat, waits=not why)
             return done, state
         finally:
             if runs:
@@ -768,34 +769,24 @@ class Agent:
             if topic and runs:  # what the topic was shown, opened and allowed, for its next run (stopped or not)
                 grants.save(account, topic, runs[0].ctx.task.grants)
 
-    async def _topic(
-        self,
-        account: Account,
-        topic: int,
-        answer: str,
-        prompt: list[dict] | None,
-        seat: pool.Claim,
-        asked: str = "",
-        waits: bool = True,
-    ) -> None:
-        """Name the topic (§5.4); `waits`: whether the model may say its answer waits for the person's reply (the
-        topic then shows under Needs input, SPEC §4.1). A check's waiting is its report's question.
-
-        Asked at the end of the task's own last request, so the model server's cached prompt still matches and
-        it costs only the new words; the question and the reply are never part of the conversation."""
-        if prompt is None:
-            return
-        asked = asked.split("\n\n", 1)[0]  # the message that started the task, not later notes
-        request = after_task(prompt, answer, titles.ask(asked))
+    async def _topic(self, account: Account, topic: int, answer: str, seat: pool.Claim, waits: bool = True) -> None:
+        asked = [
+            text
+            for m in context.log_of(account, topic).messages
+            if m.get("role") == "user" and not (text := context.unseen(m)["content"]).startswith(IMAGE_RETURNED)
+        ]
+        llm = self.llm.of(scopes.PRIVATE_READ)
         try:
-            reply = await self.llm.of(scopes.TOPIC).chat(
-                request, self.tool_list(), max_tokens=500, seat=seat, thinking=False
+            if llm is self.llm.local:
+                await llm.seats.take(seat)
+            reply = await llm.chat(
+                [{"role": "user", "content": titles.ask(asked, answer)}], max_tokens=500, seat=seat, thinking=False
             )
         except (ModelUnavailable, ContextOverflow):
             return
         self.cache.add("title", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
-        found = titles.parse("" if reply.calls else reply.content or "")  # a reply that calls a tool is no title
-        named = (topics.get(account, topic) or {}).get("named")  # the person named it: the model doesn't rename it
+        found = titles.parse("" if reply.calls else reply.content or "")
+        named = (topics.get(account, topic) or {}).get("named")
         if found.title and not named:
             topics.set_title(account, topic, found.title)
         if waits and found.waiting:
@@ -1204,7 +1195,7 @@ class Agent:
                     await self.out.act(account, messages.skill_line(k.name), under=under)
             step.append({"role": "tool", "tool_call_id": call.id, "content": text + (f"\n\n{after}" if after else "")})
             step += [
-                {"role": "user", "content": with_images(f"[Image returned by {call.name}]", [image])}
+                {"role": "user", "content": with_images(f"{IMAGE_RETURNED} {call.name}]", [image])}
                 for image in result.images
             ]
         for message in step:
@@ -1443,7 +1434,7 @@ class Agent:
             parts = context.prompt_parts(last.prompt, last.start, self.tool_list(), last.tokens)
             window = await self.llm.of(scopes.TOPIC).context_tokens(self.config.context_tokens)
             topics.set_prompt(account, topic, parts, window, last.cache, self._history(account, topic))
-            await self._topic(account, topic, told, last.prompt, root.seat, asked, waits=False)
+            await self._topic(account, topic, told, root.seat, waits=False)
         return scopes.result(scopes.ERROR if why else scopes.OK, said, why, record)
 
     async def _item(
@@ -1581,12 +1572,6 @@ def with_images(text: str, images: list[Image]) -> list[dict]:
     """A message's content with pictures for the vision model: the person's photos, or a tool's screenshot."""
     parts = [{"type": "text", "text": text}]
     return parts + [{"type": "image_url", "image_url": {"url": f"data:{i.mime};base64,{i.b64}"}} for i in images]
-
-
-def after_task(prompt: list[dict], answer: str, question: str) -> list[dict]:
-    """A question asked at the end of the task's own last request (its title, a summary): the model server's
-    cached prompt still matches, so it costs only the new words (SPEC §3.2.36-38)."""
-    return [*prompt, {"role": "assistant", "content": answer}, {"role": "user", "content": question}]
 
 
 MAX_ACTION_LINE = 200
