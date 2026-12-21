@@ -28,6 +28,7 @@ class Row:
     sources: list[str] = field(default_factory=list)
     log: str = ""
     address: str = ""
+    seen: str = ""
 
     @property
     def told(self) -> str:

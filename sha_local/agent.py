@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import hashlib
 import json
 import logging
 import re
@@ -41,6 +42,8 @@ from .tools.registry import Registry, ToolContext, ToolResult
 
 log = logging.getLogger("sha.agent")
 CALL: ContextVar[dict] = ContextVar("sha_call")
+MUTED: ContextVar[bool] = ContextVar("sha_muted", default=False)
+LINES = ("act", "act_state", "step", "steps", "context")
 
 
 MAX_RECORDED = 20_000  # characters of a model call's text or thinking kept in the transcript
@@ -217,7 +220,6 @@ IMAGE_RETURNED = "[Image returned by"
 NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: nothing is posted
 ROWS_LEFT = "Rows {n} to {of} did not start: {why}."
 NO_STEPS = "the helper steps of this request are used"
-WAKEUP = "wakeup"  # a scheduled run's sub-task (`_wakeup`)
 
 
 class OutOfSteps(Exception):
@@ -263,7 +265,6 @@ class Run:
     line: str = ""
     gate: asyncio.Semaphore | None = None
     evidence: list[tuple[str, str, str, str]] = field(default_factory=list)
-    wakeup: bool = False  # a wakeup, or a sub-task under one
     seat: pool.Claim = field(default_factory=pool.Claim)
     last: LastCall | None = None
 
@@ -280,6 +281,22 @@ class Run:
     def quiet(self) -> bool:
         """Nobody is there (a scheduled run and its sub-tasks): no "working…", no skill lines in the chat."""
         return not self.ctx.task.attended
+
+
+class _Lines:
+    def __init__(self, out: AgentOut) -> None:
+        self._out = out
+
+    def __getattr__(self, name: str):
+        real = getattr(self._out, name)
+        if name not in LINES:
+            return real
+
+        async def unless_muted(*args, **kw):
+            if not MUTED.get():
+                await real(*args, **kw)
+
+        return unless_muted
 
 
 class _Counted:
@@ -351,7 +368,7 @@ class Agent:
         self.accounts = accounts
         self.llm = llm
         self.registry = registry
-        self.out = out
+        self.out = _Lines(out)
         self.browser = browser
         self.approvals = Approvals(_Counted(self))
         self.working: set[tuple[str, int, int]] = set()
@@ -723,7 +740,7 @@ class Agent:
             except asyncio.CancelledError:
                 self.run_mark(account, topic, None)
                 account.transcript({"kind": "stopped"})
-                if wake and not check:  # before its report: the check ended early (after it, the report stands)
+                if wake:
                     background.interrupted(account, topic)
                 if runs:
                     runs[0].prompt.log.release(lambda held: True)
@@ -734,7 +751,7 @@ class Agent:
             # It didn't complete (Stop raises CancelledError above): its reason is its answer, kept and said
             if why:
                 answer = messages.not_done(why)
-            if runs:
+            if runs and not check.get("quiet"):
                 context.settle(runs[0].prompt.log, answer)
                 runs[0].prompt.log.release(lambda held: bool(why) or not unsaid(answer) or acted(held))
             state = runs[0].ctx.task if runs else None
@@ -747,12 +764,8 @@ class Agent:
             self.run_mark(account, topic, None)  # ended: before the answer, so no refresh can land after it
             done = scopes.result(how, answer, why, record)
             if wake:
-                if not check:  # the wakeup didn't end (the model down, an error): a check that didn't finish
-                    done = scopes.result(scopes.ERROR, "", why or messages.NO_REPORT, record)
-                    log = runs[0].prompt.log if runs else context.log_of(account, topic)
-                    await self._post_check(account, topic, done, check, record, log)
-                root = runs[0] if runs else None
-                return await self._followed(account, topic, answer, text, check, record, why, root), state
+                seat = runs[0].seat if runs else pool.Claim()
+                return await self._woke(account, topic, answer, why, check, record, seat), state
             if answer or record:
                 await self.send(account, answer)
             account.transcript({"kind": "answer", "text": answer, **({"why": why} if why else {})})
@@ -778,7 +791,7 @@ class Agent:
             if topic and runs:  # what the topic was shown, opened and allowed, for its next run (stopped or not)
                 grants.save(account, topic, runs[0].ctx.task.grants)
 
-    async def _topic(self, account: Account, topic: int, answer: str, seat: pool.Claim, waits: bool = True) -> None:
+    async def _topic(self, account: Account, topic: int, answer: str, seat: pool.Claim, waits: bool = True) -> bool:
         asked = [
             text
             for m in context.log_of(account, topic).messages
@@ -792,7 +805,7 @@ class Agent:
                 [{"role": "user", "content": titles.ask(asked, answer)}], max_tokens=500, seat=seat, thinking=False
             )
         except (ModelUnavailable, ContextOverflow):
-            return
+            return False
         self.cache.add("title", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
         found = titles.parse("" if reply.calls else reply.content or "")
         named = (topics.get(account, topic) or {}).get("named")
@@ -800,6 +813,7 @@ class Agent:
             topics.set_title(account, topic, found.title)
         if waits and found.waiting:
             topics.wait_on_person(account, topic, answer)
+        return waits and found.waiting
 
     async def solve(
         self,
@@ -842,18 +856,22 @@ class Agent:
             account.transcript(entry)
             if steps is not None and not sub:
                 steps.append(entry.get("kind", ""))
-            if not steps_shown:
+            if not steps_shown and not MUTED.get():
                 steps_shown = True
                 await self.out.steps(account)
             await self.out.step(account, entry)
 
-        tools = self.tool_list()  # as `_spawn` gives it
+        tools = self.tool_list()
         llm = self.llm.of(scopes.TOPIC)
+        schedule = (background.schedule_of(account, topic) or {}) if quiet else {}
+        timed = quiet and not schedule.get("watch")
+        if check is not None:
+            check.update(own=timed, n=int(schedule.get("checks", 0)) + 1)
         prompt = context.Prompt(
             context.head(tools, scopes.TOPIC, self.llm.agent_steps),
-            context.log_of(account, topic),
+            context.log_of(account, topic, f"{TASK.get() or 'run'}-wake" if timed else ""),
             await llm.context_tokens(self.config.context_tokens),
-            rules=context.preferences(account.texts, "text"),
+            rules=context.preferences(account.texts, "wakeups" if timed else "text"),
             images=llm.images,
             tool_tokens=int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN),
             scale=self.scale,
@@ -869,19 +887,17 @@ class Agent:
         # addresses its schedule's card or the person approved among them (`_spawn`).
         if not quiet:
             addresses.remember(ctx.task.seen_urls, typed)
-        if kind == "scheduled":  # its wakeup first; its first message is the wakeup's report (SPEC §4.1)
-            done, n = await self._wakeup(run, text)
-            if done.ok:
-                first["content"] = background.scheduled_prompt(done.report, n) + context.did_note(list(done.changed))
-            at = time.time()
-            answered = getattr(ctx.approvals, "answered", 0) > 0
-            await self._post_check(
-                account, topic, done, check if check is not None else {}, run.ctx.task.record, prompt.log, answered
-            )
-            if check is None or check["skip"]:
+        if quiet and not timed:
+            row = await self._check(run, schedule)
+            unchanged = row.state == rows.DONE and row.seen == schedule.get("seen")
+            if check is not None:
+                check.update(seen=row.seen, quiet=unchanged)
+            if unchanged:
                 return "", text, ""
-            if not check["said"] and not run.ctx.task.record:
-                prompt.log.hold()
+            await self.out.act(account, messages.checked(schedule["title"]))
+            first["content"] = background.checked_prompt(int(schedule.get("checks", 0)) + 1, row.told)
+            at = time.time()
+            prompt.log.hold()
         prompt.begin(context.dated(first, at, self.config.timezone))
 
         for _ in range(self.config.max_model_calls):
@@ -955,9 +971,8 @@ class Agent:
             addresses.remember(held.seen_urls, " ".join((schedule or {}).get("addresses") or []))  # SPEC §4.1.55
             state = scopes.spawn(kind, page=page, grants=held, **given)
         ctx = ToolContext(account, approvals, self.config, state, browser, send)
-        wakeup = kind == WAKEUP or (parent is not None and parent.wakeup)
-        tools = self.tool_list(state.side, wakeup, kind == WAKEUP)
-        run = Run(account, ctx, prompt, tools, write, parent=parent, sub=sub, wakeup=wakeup, seat=seat)
+        tools = self.tool_list(state.side)
+        run = Run(account, ctx, prompt, tools, write, parent=parent, sub=sub, seat=seat)
 
         async def given_work(side: str, do: str, items: list[str], texts: tuple[str, ...], serial: bool) -> ToolResult:
             return await self._work(run, side, do, items, texts, serial)
@@ -974,7 +989,7 @@ class Agent:
         steps = self.llm.agent_steps
         topic = [
             ("A topic's first message", context.preferences(account.texts, "text"), "(the message)"),
-            ("Or a wakeup's first message", context.preferences(account.texts, "wakeups"), "(the wakeup's brief)"),
+            ("Or a timed wakeup's first message", context.preferences(account.texts, "wakeups"), "(the schedule)"),
         ]
         agent = [("A row's first message", "", scopes.brief(ROW, do="(the instruction)", item="(the item)"))]
         agents = []
@@ -985,14 +1000,8 @@ class Agent:
             agents.append({"id": side, "name": scopes.NAMES[side], "parts": parts})
         return agents
 
-    def tool_list(self, side: str = scopes.TOPIC, wakeup: bool = False, report: bool = False) -> list[dict]:
-        """A run's tools (SPEC §4.2): its side's, one list for a request and a scheduled run; a run of another kind
-        has none it could only fail with. `report` only in a wakeup, at the end; no `create_scheduled_topic` in a
-        wakeup or under it."""
-        without = ["create_scheduled_topic"] if wakeup else []
-        if not self.llm.of(side).images:
-            without.append(SCREENSHOT)
-        return self.registry.specs(side, without, [background.REPORT] if report else [])
+    def tool_list(self, side: str = scopes.TOPIC) -> list[dict]:
+        return self.registry.specs(side, [] if self.llm.of(side).images else [SCREENSHOT])
 
     # ---- the steps every run shares (SPEC §3.3, §4)
 
@@ -1133,7 +1142,7 @@ class Agent:
 
     async def _tools(self, run: Run, reply: Reply) -> None:
         told = ""
-        if run.parent and run.kind != WAKEUP:
+        if run.parent:
             left = run.calls < self.llm.agent_steps
             told = STEP_LINE.format(n=run.calls + 1, aim=self.llm.agent_steps) if left else self._no_steps(run)
         results: dict[str, list[dict]] = {call.id: [] for call in reply.tool_calls}
@@ -1313,6 +1322,8 @@ class Agent:
             row.state, row.said = state, text
             row.sources = list(dict.fromkeys([*row.sources, *sources(row.side, evidence)]))
             row.address = next((url for _, _, url, _ in reversed(evidence) if url), row.address)
+            read = sorted((name, given, text) for name, given, _, text in evidence)
+            row.seen = hashlib.sha256(json.dumps(read).encode()).hexdigest()
             rows.save(account, topic, row)
 
         try:
@@ -1374,7 +1385,6 @@ class Agent:
             parent.record,
             parent=parent,
             line=line,
-            wakeup=parent.wakeup,
             seat=seat,
         )
 
@@ -1383,88 +1393,37 @@ class Agent:
         if parent.parent is None:
             self.run_change(parent.account, parent.ctx.task.topic, sub=sub)
 
-    async def _wakeup(self, parent: Run, brief: str) -> tuple[scopes.ChildResult, int]:
-        """A scheduled run's wakeup (SPEC §4.1): a sub-task (`_child`) given the schedule alone, with a request's
-        step limit; it ends with `report`. Its result, and the check's number."""
+    async def _check(self, parent: Run, schedule: dict) -> rows.Row:
         account, topic = parent.account, parent.ctx.task.topic
-        s = background.schedule_of(account, topic) or {}
-        title = str(s.get("title", ""))
-        sub = {"n": 1, "of": 1, "item": title[:120], "name": WAKEUP}
-        self._sub(parent, {"name": WAKEUP})
+        row = rows.new(account, topic, schedule["watch_on"], schedule["watch"], [schedule["title"]], ())[0]
+        mine, muted = CALL.set({"line": f"check-{secrets.token_hex(6)}", "end": ""}), MUTED.set(True)
         try:
-            done = await self._child(WAKEUP, scopes.TOPIC, parent, sub, brief, report={})
+            await self._rows(parent, [row], {})
         finally:
-            self._sub(parent, None)
-        await self._bar(parent)  # the bar shows no sub-task running
-        return done, int(s.get("checks", 0)) + 1
+            CALL.reset(mine)
+            MUTED.reset(muted)
+        return row
 
-    async def _post_check(
-        self,
-        account: Account,
-        topic: int,
-        done: scopes.ChildResult,
-        check: dict,
-        record: list[str],
-        log: context.Log,
-        answered=False,
-    ) -> None:
-        """A wakeup's end, before any model call of its scheduled run (SPEC §4.1): the schedule's state and whether
-        its message shows (`background.finish`), the message posted; with no scheduled run after it, what it said is
-        added to the topic's log. `check` gets: `skip` (the scheduled run makes no model call: the
-        wakeup didn't finish, or the schedule was deleted meanwhile), `shown` (the message posted), `record_at`."""
-        n = int((background.schedule_of(account, topic) or {}).get("checks", 0)) + 1
-        how, show = background.finish(account, topic, done, answered)
-        goes_on = background.schedule_of(account, topic) is not None
-        report = background.posted(done.report)
-        text = {
-            "report": report,
-            "recovered": messages.CHECK_WORKS,
-            "error": messages.check_failed(done.reason, goes_on),
-        }.get(show, "")
-        if run := self.session(account).runs.get(topic):
-            run.posted = True
-        self.run_change(account, topic, posted=True)
-        skip = not (done.ok and how)
-        shown = report if show == "report" else ""
-        check.update(posted=True, skip=skip, shown=shown, said=bool(text), record_at=len(record))
-        if not done.ok:
-            check["why"] = done.reason  # on record, said or not
-        if text:
-            await self.send(account, text)
-        partial = "" if done.ok or not done.text else done.told
-        if skip and (text or record or partial):
-            answer = "\n\n".join(filter(None, [text, partial])) + context.did_note(list(record))
-            context.exchange(log, WOKE.format(n=n), answer, time.time(), self.config.timezone)
-
-    async def _followed(
-        self,
-        account: Account,
-        topic: int,
-        answer: str,
-        asked: str,
-        check: dict,
-        record: list[str],
-        why: str,
-        root: Run | None,
+    async def _woke(
+        self, account: Account, topic: int, answer: str, why: str, check: dict, record: list[str], seat: pool.Claim
     ) -> scopes.ChildResult:
-        """A scheduled run's end (SPEC §4.1). Its report is posted already; its own words show as a second message,
-        unless it replied NONE. A wakeup that didn't finish was said by its check
-        (`_post_check`): then nothing more shows; a follow-up that didn't complete says why (`answer`)."""
-        why = why or check.get("why", "")
-        said = answer.strip()
-        if check.get("skip") or unsaid(said):
-            said = ""
+        said = "" if check.get("quiet") or unsaid(answer) else answer.strip()
+        how, show = background.ran(account, topic, not why, bool(said) and not why, check.get("seen", ""))
+        goes_on = background.schedule_of(account, topic) is not None
+        if why:
+            said = messages.check_failed(why, goes_on) if show == "error" else ""
+        elif not said and show == "recovered":
+            said = messages.CHECK_WORKS
         kept = {"why": why} if why else {}
         account.transcript({"kind": "answer", "text": said, "job": "wake", **({} if said else {"quiet": True}), **kept})
         if said:
-            await self.send(account, answer)
-        last = root.last if root else None
-        told = said or check.get("shown", "")  # sha's own words about a check name no topic
-        if told and topic and last and not check.get("skip"):
-            parts = context.prompt_parts(last.prompt, last.start, self.tool_list(), last.tokens)
-            window = await self.llm.of(scopes.TOPIC).context_tokens(self.config.context_tokens)
-            topics.set_prompt(account, topic, parts, window, last.cache, self._history(account, topic))
-            await self._topic(account, topic, told, root.seat, waits=False)
+            await self.send(account, said)
+        if check.get("own") and (said or record):
+            told = said + context.did_note(list(record))
+            log = context.log_of(account, topic)
+            context.exchange(log, WOKE.format(n=check.get("n", 0)), told, time.time(), self.config.timezone)
+        if said and not why and how and await self._topic(account, topic, said, seat) and goes_on:
+            background.pause(account, topic)
         return scopes.result(scopes.ERROR if why else scopes.OK, said, why, record)
 
     async def _child(
@@ -1490,18 +1449,13 @@ class Agent:
         allow"; its record goes to the parent's too). Its records carry `sub`, so the full record nests them under
         the call. Its result (`scopes.ChildResult`): its answer, whole. When the tree ends during it, the exception
         carries that result as its parent reads it (`told`)."""
-        wakeup = kind == WAKEUP
-        tools = self.tool_list(side, wakeup or parent.wakeup, wakeup)  # as `_spawn` gives it
-        head = context.head(tools, side, self.llm.agent_steps, wakeup)
-        # A wakeup's brief opens with the person's texts for a wakeup; a sub-task's with none: its parent, which
-        # wrote its brief, read them. Then its date line: when it started.
-        own = context.preferences(parent.account.texts, "wakeups") if kind == WAKEUP else ""
+        tools = self.tool_list(side)
+        head = context.head(tools, side, self.llm.agent_steps)
         name = log or f"{TASK.get() or 'run'}-{secrets.token_hex(4)}"
         prompt = context.Prompt(
             head,
             context.log_of(parent.account, parent.ctx.task.topic, name),
             parent.prompt.window,
-            rules=own,
             tool_tokens=int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN),
             scale=self.scale,
         )
@@ -1541,32 +1495,15 @@ class Agent:
         else:
             prompt.begin(context.dated({"role": "user", "content": ask}, time.time(), self.config.timezone))
 
-        def done(
-            outcome: str, text: str = "", reason: str = "", report: dict | None = None, cut: bool = False
-        ) -> scopes.ChildResult:
-            return scopes.result(outcome, text, reason, task.record, report, cut)
+        def done(outcome: str, text: str = "", reason: str = "", cut: bool = False) -> scopes.ChildResult:
+            return scopes.result(outcome, text, reason, task.record, cut)
 
-        asked = False  # a wakeup ends with `report`, asked for once (SPEC §3.5.18)
-        steps = self.config.max_model_calls if wakeup else self.llm.agent_steps
+        steps = self.llm.agent_steps
         why = messages.STEP_LIMIT
         try:
             try:
-                for step in range(steps if wakeup else steps + REFUSED_ROUNDS):
-                    last = wakeup and step == steps - 1
-                    if last:
-                        prompt.add({"role": "user", "content": background.LAST_REPORT})
+                for step in range(steps + REFUSED_ROUNDS):
                     reply, _ = await self._model(run)
-                    reports = reply.tool_calls and all(c.name == background.REPORT for c in reply.tool_calls)
-                    if last and reply.calls and not (reports and not reply.unparsed_call):
-                        break
-                    if not reply.tool_calls and wakeup:  # words are no report
-                        if asked or last:
-                            why = messages.NO_REPORT
-                            break
-                        asked = True
-                        await run.record({"kind": "check", "name": "report"})
-                        prompt.add({"role": "user", "content": background.REPORT_RETRY})
-                        continue
                     if not reply.tool_calls:
                         if text := (reply.content or "").strip():
                             return done(scopes.OK if step < steps else scopes.ERROR, text, why, cut=reply.cut)
@@ -1580,7 +1517,7 @@ class Agent:
                         ),
                         "",
                     )
-                    if question and step < steps and not wakeup:
+                    if question and step < steps:
                         asking = next(c for c in reply.tool_calls if c.name == work.ASK)
                         for call in reply.tool_calls:
                             if call is not asking:
@@ -1593,13 +1530,11 @@ class Agent:
                     else:
                         for call in reply.tool_calls:
                             prompt.add({"role": "tool", "tool_call_id": call.id, "content": self._no_steps(run)})
-                    if task.report:  # the wakeup's outcome: it ends here
-                        return done(scopes.OK, task.report["message"], report=task.report)
             except (asyncio.CancelledError, ModelUnavailable):
                 raise
             except Exception as e:
                 why = why_ended(e, sub=True)
-            closing = None if wakeup else await self._close(run, why)
+            closing = await self._close(run, why)
             text = (closing.content or "").strip() if closing else ""
             answered = why == messages.NO_RESULT and text
             return done(scopes.OK if answered else scopes.ERROR, text, why, cut=bool(text) and closing.cut)

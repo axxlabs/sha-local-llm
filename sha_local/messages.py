@@ -16,7 +16,6 @@ TOO_LONG = "this topic is full for this model. Start a new topic"
 SUB_TOO_LONG = "its context is full"
 STEP_LIMIT = "it ran out of steps"
 FAILED = "something went wrong on this computer"
-NO_REPORT = "it didn't say what it found"  # a wakeup that ended without `report`
 NO_RESULT = "it gave no result"  # a sub-task's empty answer
 SUB_STOPPED = "the user stopped it"
 RESTARTED = "sha restarted"  # a run left on a topic by a process that ended (SPEC §3.3.52)
@@ -208,6 +207,10 @@ def work_line(side: str, ended: int, of: int, width: int) -> str:
 
 def work_stopped(side: str, ended: int, of: int) -> str:
     return f"{WORK_STOPPED[side]} after {ended} of {of}"
+
+
+def checked(title: str) -> str:
+    return f"Checked: {_brief(title)}"
 
 
 def row_asks(n: int, question: str) -> str:

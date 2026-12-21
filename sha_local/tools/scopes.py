@@ -121,9 +121,6 @@ class Own:
     kind: str = "request"  # request | scheduled | wakeup | item | an agent's side
     side: str = "topic"
     item: int = 0  # an item of a `for_each`: its place, from 1
-    # A wakeup (SPEC §4.1): where its `report` call puts {"message", "found", "done", "question"}. None: this isn't
-    # one, and `report` refuses.
-    report: dict | None = None
     skills: set[str] = field(default_factory=set)  # skills read or added in this run (sha_local/skills.py)
     # What it and its sub-tasks changed, one line per action that worked, set by the registry from each result's
     # `did`: the top run's is kept with the request's answer, so a later request knows, even when this one stopped
@@ -152,7 +149,7 @@ PRIVATE = (PRIVATE_READ,)
 APART = ()
 NAMES = {TOPIC: "Assistant", WEB: "Web agent", PRIVATE_READ: "Private reader"}
 # Sub-tasks (tools/each.py): an item of a list, an agent (its kind is its tool's name), a scheduled run's wakeup
-CHILDREN = ("item", "wakeup")
+CHILDREN = ("item",)
 KINDS = ("request", "scheduled", *CHILDREN)
 
 
@@ -193,7 +190,6 @@ TABLE: dict[str, dict[str, str]] = {
     "kind": _OWN,
     "side": _OWN,
     "item": _OWN,
-    "report": _OWN,  # only the wakeup itself ends the check
     "skills": _OWN,  # a loop's own reading (the person's call for items)
     "record": _row(FRESH, FRESH, NESTED),
     "texts": _OWN,
@@ -296,7 +292,6 @@ class ChildResult:
     text: str = ""
     reason: str = ""
     changed: tuple[str, ...] = ()
-    report: dict = field(default_factory=dict)
     cut: bool = False
 
     @property
@@ -310,18 +305,7 @@ class ChildResult:
         return f"{told}\n\n({CUT})" if self.cut else told
 
 
-def result(
-    outcome: str, text: str = "", reason: str = "", changed=(), report: dict | None = None, cut: bool = False
-) -> ChildResult:
+def result(outcome: str, text: str = "", reason: str = "", changed=(), cut: bool = False) -> ChildResult:
     """A child's result: its texts neutralised here, once."""
 
-    def safe(value):
-        if isinstance(value, str):
-            return neutralise(value)
-        if isinstance(value, list):
-            return [safe(v) for v in value]
-        if isinstance(value, dict):
-            return {k: safe(v) for k, v in value.items()}
-        return value
-
-    return ChildResult(outcome, safe(text or ""), reason, tuple(changed), safe(dict(report or {})), cut)
+    return ChildResult(outcome, neutralise(text or ""), reason, tuple(changed), cut)
