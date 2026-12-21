@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Axxlabs Limited
 """The agent loop (SPEC §3.3): one continuous chat per account, tasks, approvals, commands.
 
-A run (a request, a topic's scheduled run, a sub-task: a scheduled run's wakeup, one item of a list, an agent)
+A run (a request, a topic's scheduled run, a sub-task: a helper's work on one row)
 is a `Run`: its prompt, the head and a log that only grows at its end
 (`context.Prompt`, SPEC §4), its tools' state, and where its records go. Every run is started in one place
 (`_spawn`), its state built from one table (tools/scopes.py: what's the page's, the topic's, the tree's and the
@@ -832,13 +832,11 @@ class Agent:
         """Returns the answer, everything the person said during the task, and why it didn't complete (its step
         limit; "" when it completed).
         `kind`: request or scheduled; a scheduled run is quiet, and the person's messages wait for a run of their
-        own (SPEC §3.3.20). It first runs its wakeup (`_wakeup`, `text` its brief), whose report is posted
-        (`_post_check`), then reads the report at the end of the topic's log, for follow-up work. `kept`: filled with
-        what it changes, one line each (SPEC §4.2.25), kept by the caller even if it stops. `check`: a scheduled
-        run's, filled once its report is posted. `topic`: the topic it works in: its log is continued, and its
-        grants hold (SPEC §4.1, §5.3). `steps`: filled with the kind of each of its records. `out`: given the run once
-        it started. `at`: when its first message came (its date line); a scheduled run's is when its wakeup's report
-        came."""
+        own. With a watch, its check comes first (`_check`), and it goes on only when what the watch read changed.
+        `kept`: filled with what it changes, one line each, kept by the caller even if it stops. `check`: a
+        scheduled run's: whether its check was quiet, what it read, whether its log is its own. `topic`: the topic
+        it works in. `steps`: filled with the kind of each of its records. `out`: given the run once it started.
+        `at`: when its first message came (its date line)."""
         quiet = kind == "scheduled"
         at = at or time.time()
 
@@ -1315,6 +1313,7 @@ class Agent:
         asked, row.log = row.state == rows.ASKS, row.log or f"{TASK.get() or 'run'}-{secrets.token_hex(4)}"
         mine = cards.ITEM.set(row.n)
         row.state = rows.RUNNING
+        rows.save(account, topic, row)
         evidence: list[tuple[str, str, str, str]] = []
         self.working.add((account.id, topic, row.n))
 
@@ -1440,15 +1439,10 @@ class Agent:
         asked: bool = False,
         **given,
     ) -> scopes.ChildResult:
-        """A sub-task, an item's, an agent's and a wakeup's alike: a run of its own whose prompt is the head with its
-        own tools (cached when they're its parent's), then a log of its own that starts with `ask`; nothing of the
-        topic's log, nothing of any other sub-task. Its step limit: a request's for a wakeup; else `agent_steps`
-        steps. One that ends without its answer gets one closing call (`_close`) when the model can be asked, and
-        gives back why, with what it wrote itself. Its tools run under the parent's rules and on the parent's page,
-        or an extra sub-task's own (`scopes.TABLE`: the same approvals, shown addresses, opened sites and "always
-        allow"; its record goes to the parent's too). Its records carry `sub`, so the full record nests them under
-        the call. Its result (`scopes.ChildResult`): its answer, whole. When the tree ends during it, the exception
-        carries that result as its parent reads it (`told`)."""
+        """A sub-task: a helper's run for one row. Its prompt is the head with its own tools, then a log of its own
+        that starts with `ask`, or goes on with `say` when the row continues; nothing of the topic's log or of any
+        other sub-task. One that ends without its answer gets one closing call (`_close`) and gives back why, with
+        what it wrote itself. A call to `ask` ends it with its question. Its records carry `sub`."""
         tools = self.tool_list(side)
         head = context.head(tools, side, self.llm.agent_steps)
         name = log or f"{TASK.get() or 'run'}-{secrets.token_hex(4)}"

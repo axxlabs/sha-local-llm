@@ -4,17 +4,14 @@
 
 When the work has to wait (a reply, a delivery, a page changing, a time), the model schedules the topic it's working
 in (`create_scheduled_topic`, a card: a change that outlives the run is a `send`, SPEC §5.2.53): what it
-waits for, how each wakeup checks, when (every so many minutes, at least 5; or at given times: once, daily, weekly
+waits for, what each wakeup does, when (every so many minutes, at least 5; or at given times: once, daily, weekly
 or monthly) and what ends it (or never). What runs is what the card showed. Only the card or the person's own edit
 changes the brief; a wakeup never does. The model moves its own next check with `topic_next_check`, never sooner
 than 5 minutes after the last. The schedule is the topic's own (topics.json).
-Scheduled runs start only when the household is idle (nobody typed or answered a card for 5 minutes, no request
-running), one at a time, in the topic. A scheduled run first starts its wakeup, a sub-task that is fresh: its
-schedule alone, none of the topic's log, no past reports. The wakeup decides: it ends with `report` (its message,
-what it found, done yes, no or cannot, a question). The computer (`finish`) then writes the schedule's state, decides
-from the report and the schedule's kind whether the message shows, posts it. Only then
-does the scheduled run read the report at the end of the topic's log, which keeps it, for follow-up work; it can't
-change the report.
+Wakeups start only when the household is idle (nobody typed or answered a card for 5 minutes, no request
+running), one at a time, in the topic. A schedule with a watch has a helper read it first; the assistant runs, on
+the topic's log, only when what was read changed since the last check. A schedule without one runs the assistant
+in a log of its own, and its answer goes to the topic. The computer (`ran`) writes the schedule's state.
 """
 
 from __future__ import annotations
