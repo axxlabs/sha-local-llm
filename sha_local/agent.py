@@ -196,6 +196,7 @@ class CacheStats:
 STEP_LINE = "Step {n} of {aim}."
 ROW = "[sha: the mission. Do only this, for this one item. Reply with its result.]\n{do}\n\nItem: {item}"
 PAGE = "\n\n[sha: the page, open now.]\n{page}"
+AGAIN = "\n\n[sha: its last result.]\n{said}\n\n[sha: now.]\n{say}"
 ADDRESS = re.compile(r"https?://[^\s<>\"']+")
 OPEN = "browser_navigate"
 SNAPSHOT = "browser_snapshot"
@@ -1024,7 +1025,7 @@ class Agent:
             if llm is self.llm.local:
                 await llm.seats.take(run.seat)
             async with self._thinking(run):
-                reply = await llm.chat(msgs, run.tools, seat=run.seat)
+                reply = await llm.chat(msgs, run.tools, seat=run.seat, helper=helper)
         except ContextOverflow as e:
             if helper:
                 tree.budget.give()
@@ -1265,7 +1266,7 @@ class Agent:
                         return
                     began.add(row.n)
                     async with parent.gate:
-                        await self._row(parent, row, line, of, says.get(row.n, ""), shared)
+                        await self._row(parent, row, line, of, says.get(row.n, ""), shared, serial)
                     ended += 1
                     await progress()
             finally:
@@ -1298,7 +1299,9 @@ class Agent:
         await self._bar(parent)
         return ToolResult("\n\n".join(out), error=all(row.state == rows.STOPPED for row in listed))
 
-    async def _row(self, parent: Run, row: rows.Row, line: str, of: int, say: str, worker: Run) -> None:
+    async def _row(
+        self, parent: Run, row: rows.Row, line: str, of: int, say: str, worker: Run, serial: bool = False
+    ) -> None:
         account, topic = parent.account, parent.ctx.task.topic
         sub = {"n": row.n, "of": of, "item": row.item[:120], "word": "row"}
         said = messages.row_line(row.n, row.item)
@@ -1306,11 +1309,17 @@ class Agent:
         await self.out.act(account, said, line=worker.line, under=line, running=True)
         ask = scopes.brief(ROW, do=row.do, item=row.item)
         ask += given_texts(row.texts)
-        named = ADDRESS.findall(row.item) if row.side == scopes.WEB else []
-        first = named[0].rstrip(".,;:)") if len(named) == 1 else ""
-        if not first and row.side == scopes.WEB and worker.ctx.task.page_url:
-            first = SNAPSHOT
-        asked, row.log = row.state == rows.ASKS, row.log or f"{TASK.get() or 'run'}-{secrets.token_hex(4)}"
+        first = ""
+        if row.side == scopes.WEB:
+            held = SNAPSHOT if serial and worker.ctx.task.page_url else ""
+            first = one_address(row.item) or held or one_address(row.do)
+        asked = row.state == rows.ASKS
+        if say and not asked:
+            ask, say, row.log = ask + scopes.brief(AGAIN, said=row.said, say=say), "", ""
+            first = row.address or first
+        elif say:
+            first = row.address
+        row.log = row.log or f"{TASK.get() or 'run'}-{secrets.token_hex(4)}"
         mine = cards.ITEM.set(row.n)
         row.state = rows.RUNNING
         rows.save(account, topic, row)
@@ -1332,7 +1341,7 @@ class Agent:
                 worker,
                 sub,
                 ask,
-                row.address if say else first,
+                first,
                 evidence,
                 row.log,
                 say,
@@ -1440,9 +1449,9 @@ class Agent:
         **given,
     ) -> scopes.ChildResult:
         """A sub-task: a helper's run for one row. Its prompt is the head with its own tools, then a log of its own
-        that starts with `ask`, or goes on with `say` when the row continues; nothing of the topic's log or of any
-        other sub-task. One that ends without its answer gets one closing call (`_close`) and gives back why, with
-        what it wrote itself. A call to `ask` ends it with its question. Its records carry `sub`."""
+        that starts with `ask`, or goes on with `say` when the row answers a question; nothing of the topic's log or
+        of any other sub-task. One that ends without its answer gets one closing call (`_close`) and gives back why,
+        with what it wrote itself. A call to `ask` ends it with its question. Its records carry `sub`."""
         tools = self.tool_list(side)
         head = context.head(tools, side, self.llm.agent_steps)
         name = log or f"{TASK.get() or 'run'}-{secrets.token_hex(4)}"
@@ -1566,6 +1575,11 @@ def sources(side: str, evidence: list[tuple[str, str, str, str]]) -> list[str]:
             f"{name} {' '.join(f'{k}={v}' for k, v in _args(args).items())}".strip() for name, args, _, _ in evidence
         ]
     return [f"Read: {r}" for r in dict.fromkeys(read)]
+
+
+def one_address(text: str) -> str:
+    named = {a.rstrip(".,;:)") for a in ADDRESS.findall(text)}
+    return named.pop() if len(named) == 1 else ""
 
 
 def given_texts(texts: tuple[str, ...]) -> str:

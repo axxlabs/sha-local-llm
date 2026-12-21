@@ -36,6 +36,7 @@ class Known:
     window: int
     images: bool
     thinking_off: bool
+    effort: str = ""
 
 
 @dataclass(frozen=True)
@@ -45,14 +46,15 @@ class Provider:
     models: dict[str, Known]
 
 
+TOP_EFFORT, LOWER_EFFORT = "max", "high"
 PRIVATEMODE = "privatemode"
 PROVIDERS = {
     PRIVATEMODE: Provider(
         "Privatemode",
         "http://sha-privatemode:8080/v1",
         {
-            "glm-5.3": Known("GLM-5.3", 1_048_576, False, True),
-            "glm-5.3-flash": Known("GLM-5.3-Flash", 1_048_576, True, True),
+            "glm-5.3": Known("GLM-5.3", 1_048_576, False, True, LOWER_EFFORT),
+            "glm-5.3-flash": Known("GLM-5.3-Flash", 1_048_576, True, True, LOWER_EFFORT),
             "gpt-oss-120b": Known("gpt-oss-120b", 131_072, False, False),
         },
     ),
@@ -69,13 +71,20 @@ class RemoteFailed(ModelUnavailable):
 
 def listed_model(entry: dict, known: Known | None) -> Known:
     tasks = entry.get("tasks") or []
-    effort = (entry.get("capabilities") or {}).get("effort") or {}
-    none = effort.get("none") if isinstance(effort, dict) else None
+    controls = entry.get("capabilities") or {}
+    effort = controls.get("effort") or {}
+    levels = effort if isinstance(effort, dict) else {}
+
+    def takes(level: str) -> bool:
+        return isinstance(levels.get(level), dict) and levels[level].get("supported") is True
+
+    lower = LOWER_EFFORT if controls.get("default_reasoning_effort") == TOP_EFFORT and takes(LOWER_EFFORT) else ""
     return Known(
         known.name if known else str(entry["id"]),
         known.window if known else 0,
         "vision" in tasks or bool(known and known.images),
-        none.get("supported") is True if isinstance(none, dict) else bool(known and known.thinking_off),
+        takes("none") if isinstance(levels.get("none"), dict) else bool(known and known.thinking_off),
+        lower if controls else known.effort if known else "",
     )
 
 
@@ -108,16 +117,18 @@ class Remote:
         seat: Claim | None = None,
         tool_choice: str = "auto",
         thinking: bool = True,
+        helper: bool = False,
     ) -> Reply:
         provider = PROVIDERS[self.provider]
         key = self.hub.keys.get(self.provider)
         if not key:
             raise RemoteFailed(remote_failed(provider.name, 0))
+        effort = self.about.effort if thinking else "none" if self.about.thinking_off else ""
         body: dict = {
             "model": self.model,
             "messages": [{THINKING_FIELD.get(k, k): v for k, v in m.items()} for m in messages],
             "max_tokens": max_tokens,
-            **({} if thinking or not self.about.thinking_off else {"reasoning_effort": "none"}),
+            **({"reasoning_effort": effort} if effort else {}),
         }
         if tools:
             body.update(tools=tools, tool_choice=tool_choice)

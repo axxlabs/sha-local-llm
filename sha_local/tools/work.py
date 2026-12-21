@@ -75,8 +75,9 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             NAME,
-            "Give work to helpers: one row per item, the rows at the same time, each in a fresh context that sees "
-            "only `do` and its item. web: search, pages, forms, bookings, sign-ins (hands the browser to the user). "
+            "Give work to helpers: one row per item, the rows at the same time, each a new helper that sees only "
+            "`do` and its item. Web rows share the user's browser, its sign-ins and what a site keeps, each in its "
+            "own tab. web: search, pages, forms, bookings, sign-ins (hands the browser to the user). "
             "private: reads the user's email, WhatsApp, Drive, calendar. Returns for each row its number, how it "
             "ended (done, stopped, asks), its reply and what it read.",
             params(
@@ -96,8 +97,8 @@ def register(reg: Registry) -> None:
                 one_by_one={
                     "type": "boolean",
                     "description": "Only on web. True: one row at a time, in order, each from the page the one before "
-                    "left: much slower. Only when an item needs what the item before it did; not for items that only "
-                    "share a site",
+                    "left: much slower. Only when an item starts from the page the item before it left; not for items "
+                    "that share a site, a sign-in or what a site keeps",
                 },
             ),
             work,
@@ -107,7 +108,8 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             MORE,
-            "Answer a row that asks, or give a done or stopped row more to do: it goes on with what it has read. "
+            "Answer a row that asks, or give a done or stopped row more to do: it goes on from its last result "
+            "and page. "
             "Returns each row's result.",
             params(
                 ["rows"],

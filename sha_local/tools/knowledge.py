@@ -69,7 +69,7 @@ async def knowledge_search(args: dict, ctx: ToolContext) -> ToolResult:
     wanted = words(text)
     if not wanted:
         return ToolResult("text: words to find.", error=True)
-    count = bounded(args, "max", 1, MAX_FOUND, 20)
+    count = bounded(args, "max", 1, MAX_FOUND, MAX_FOUND)
     if isinstance(count, ToolResult):
         return count
     skip = bounded(args, "skip", 0, None, 0)
@@ -121,7 +121,7 @@ def register(reg: Registry) -> None:
             params(
                 ["text"],
                 text=string("Words to find"),
-                max=integer(f"Entries, best matches first, 1-{MAX_FOUND}; 20 if not given"),
+                max=integer(f"Entries, best matches first, 1-{MAX_FOUND}; {MAX_FOUND} if not given"),
                 skip=integer("Entries to pass over first; 0 if not given"),
             ),
             knowledge_search,
