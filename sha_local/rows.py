@@ -26,6 +26,7 @@ class Row:
     state: str = WAITING
     said: str = ""
     sources: list[str] = field(default_factory=list)
+    did: list[str] = field(default_factory=list)
     log: str = ""
     address: str = ""
     seen: str = ""
@@ -33,7 +34,7 @@ class Row:
     @property
     def told(self) -> str:
         head = f"{self.n}. {self.state}: {self.item[:ITEM_SHOWN]}"
-        return "\n".join(filter(None, [head, self.said, *self.sources]))
+        return "\n".join(filter(None, [head, self.said, *(f"Did: {d}" for d in self.did), *self.sources]))
 
 
 def load(account: Account, topic: int) -> dict[int, Row]:

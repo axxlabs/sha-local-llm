@@ -1326,8 +1326,9 @@ class Agent:
         evidence: list[tuple[str, str, str, str]] = []
         self.working.add((account.id, topic, row.n))
 
-        def kept(state: str, text: str) -> None:
+        def kept(state: str, text: str, did: tuple[str, ...] = ()) -> None:
             row.state, row.said = state, text
+            row.did += action_lines(list(did))
             row.sources = list(dict.fromkeys([*row.sources, *sources(row.side, evidence)]))
             row.address = next((url for _, _, url, _ in reversed(evidence) if url), row.address)
             read = sorted((name, given, text) for name, given, _, text in evidence)
@@ -1358,10 +1359,10 @@ class Agent:
             self.working.discard((account.id, topic, row.n))
             cards.ITEM.reset(mine)
         if done.outcome == scopes.ASKS:
-            kept(rows.ASKS, done.told)
+            kept(rows.ASKS, done.told, done.changed)
             await self.out.act_state(account, worker.line, messages.row_asks(row.n, done.text))
             return
-        kept(rows.DONE if done.ok else rows.STOPPED, done.told)
+        kept(rows.DONE if done.ok else rows.STOPPED, done.told, done.changed)
         await self.out.act_state(
             account, worker.line, noted(said, done.ok and done.cut), failed=not done.ok, why=done.reason
         )
