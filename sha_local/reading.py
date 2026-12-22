@@ -96,9 +96,9 @@ def changed(tab: Tab, address: str, text: str) -> str:
     return "\n".join([*shown, *more, f"({gone} lines are gone.)"] if gone else [*shown, *more])
 
 
-def page_lines(address: str, text: str, number: int, changes: str) -> str:
+def page_lines(address: str, text: str, changes: str) -> str:
     title = TITLE.search(text)
-    head = f"Page: {address}" + (f" “{title.group(1).strip()}”" if title else "") + f", tab {number}"
+    head = f"Page: {address or 'none open'}" + (f" “{title.group(1).strip()}”" if title else "")
     return head + (f"\nChanged:\n{changes}" if changes else "")
 
 

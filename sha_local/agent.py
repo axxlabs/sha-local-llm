@@ -1371,7 +1371,7 @@ class Agent:
         except Exception as e:
             logs.failed(log, "reader call failed")
             said, cut = "", f"the reader failed ({type(e).__name__})"
-        page = reading.page_lines(got.address, text, got.number, got.changes) if got.number else ""
+        page = reading.page_lines(got.address, text, got.changes) if got.number else ""
         outline = reading.outline(text) if said == reading.NOTHING and got.address else ""
         told = NOT_READ.format(why=cut) if cut else said
         read = reading.sources(name, arguments, text, got.address)
