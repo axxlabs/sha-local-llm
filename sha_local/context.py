@@ -39,6 +39,7 @@ from .llm import REPLY_TOKENS
 PROMPTS = Path(__file__).parent / "prompts"
 PROMPT_FILES = {"topic": "system.md", "web": "web.md"}
 READER = "reader.md"
+WHOLE_SKILLS = ("web",)
 CHARS_PER_TOKEN = 3.2
 IMAGE_TOKENS = 1200
 SCALE = (0.5, 3.0)  # real tokens per estimated one: what the server's counts may move the estimate to
@@ -63,7 +64,8 @@ def _system(tools: tuple[str, ...], side: str) -> str:
     from . import skills
 
     text = (PROMPTS / PROMPT_FILES[side]).read_text().strip()
-    return _listed(_listed(text, "skills", skills.listing(side).splitlines()), "tools", list(tools))
+    listed = skills.whole(side) if side in WHOLE_SKILLS else skills.listing(side)
+    return _listed(_listed(text, "skills", listed.splitlines()), "tools", list(tools))
 
 
 @cache

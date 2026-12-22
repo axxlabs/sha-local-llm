@@ -32,7 +32,7 @@ One item of web work comes from the assistant, with one instruction. The reply i
 </report>
 
 <skills>
-    {skills}
+{skills}
 </skills>
 
 <safety>

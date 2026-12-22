@@ -161,7 +161,6 @@ def bounded(args: dict, name: str, low: int, high: int | None, default: int) -> 
 
 
 BRIEF = "brief"
-EVERY_AGENT = ("skill_read",)
 BRIEF_FORM = "brief: what the report must hold, a text."
 BRIEF_PARAM = {
     "type": "string",
@@ -210,8 +209,7 @@ class Registry:
 
     def specs(self, agent: str, without: Iterable[str] = ()) -> list[dict]:
         gone, kinds = set(without), TOOLS_OF[agent]
-        mine = [n for n in sorted(self._tools) if self._kinds[n] in kinds or n in EVERY_AGENT]
-        return [self.spec(n) for n in mine if n not in gone]
+        return [self.spec(n) for n in sorted(self._tools) if self._kinds[n] in kinds and n not in gone]
 
     def names(self) -> list[str]:
         return sorted(self._tools)

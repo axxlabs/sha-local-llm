@@ -1022,6 +1022,7 @@ class Agent:
             steps=tree.steps,
             topic=topic,
             side=scopes.WEB,
+            skills=set(skills.of_side(scopes.WEB)),
         )
         approvals = parent.ctx.approvals.lent(seat, browser)
         ctx = ToolContext(account, approvals, self.config, state, browser, parent.ctx.send, self.registry.fetches)
