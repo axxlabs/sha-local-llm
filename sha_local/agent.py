@@ -864,7 +864,7 @@ class Agent:
         tools = self.tool_list()
         llm = self.llm.of(scopes.TOPIC)
         schedule = (background.schedule_of(account, topic) or {}) if quiet else {}
-        timed = quiet and not schedule.get("watch")
+        timed = quiet and not isinstance(schedule.get("watch"), list)
         if check is not None:
             check.update(own=timed, n=int(schedule.get("checks", 0)) + 1)
         prompt = context.Prompt(
@@ -1117,7 +1117,7 @@ class Agent:
         turns: dict[str, tuple[asyncio.Event | None, asyncio.Event]] = {}
         last: dict[int, asyncio.Event] = {}
         for call in fetches:
-            tab = _args(call.arguments).get(TAB, 1) if self.registry.on_tab(call.name) else None
+            tab = tab_number(_args(call.arguments)) if self.registry.on_tab(call.name) else None
             turns[call.id] = (last.get(tab) if tab is not None else None, asyncio.Event())
             if tab is not None:
                 last[tab] = turns[call.id][1]
@@ -1164,13 +1164,13 @@ class Agent:
             else:
                 result = await self.registry.call(call.name, call.arguments, run.ctx)
             ctx = fetched.ctx if fetched else run.ctx
-            did = action_lines([result.did] if result.did and not result.error else [])
+            did = action_lines([f"{call.name}: {result.did}"] if result.did and not result.error else [])
             text = result.text or "(no output)"
             kept = {"result": text[:RECORD_RESULT_CHARS], **account.keep_full_result(text, RECORD_RESULT_CHARS)}
             if fetched and not result.error:
-                why = messages.reading(messages.call_line(call.name, shown), len(reading.pieces(text)))
+                why = messages.call_line(call.name, shown)
                 brief = str(called.get(BRIEF, ""))
-                text = await self._report(run, call.name, call.arguments, fetched, brief, did, line, why)
+                text = await self._report(run, call.name, call.arguments, fetched, brief, did, line, why) or text
                 kept = {
                     "result": text[:RECORD_RESULT_CHARS],
                     "read": kept["result"],
@@ -1220,8 +1220,8 @@ class Agent:
             args = {k: v for k, v in called.items() if k not in (BRIEF, TAB)}
             if brief and not (isinstance(called.get(BRIEF), str) and called[BRIEF].strip()):
                 return Fetched(ToolResult(BRIEF_FORM, error=True), run.ctx)
-            number, of = called.get(TAB, 1), max(self.llm.local.seats.size(), 1)
-            if type(number) is not int or not 1 <= number <= of:
+            number, of = tab_number(called), max(self.llm.local.seats.size(), 1)
+            if not 1 <= number <= of:
                 return Fetched(ToolResult(TAB_FORM.format(of=of), error=True), run.ctx)
             if not self.registry.on_tab(name):
                 ctx = run.tabs[number].ctx if number in run.tabs else run.ctx
@@ -1252,7 +1252,7 @@ class Agent:
         try:
             parts = reading.pieces(text)
             if line and len(parts) > 1:
-                await self.out.act_state(run.account, line, why, running=True)
+                await self.out.act_state(run.account, line, messages.reading(why, len(parts)), running=True)
             said = await self._read(run, parts, got.result.images, brief, got.changes) if text.strip() else ""
         except reading.TooLarge as e:
             return str(e)
@@ -1342,7 +1342,7 @@ class Agent:
                     return NO_APPROVAL.format(title=asked[0])
                 if fetched.result.error:
                     return scopes.brief("{error}", error=fetched.result.text)
-                did = action_lines([fetched.result.did] if fetched.result.did else [])
+                did = action_lines([f"{call['tool']}: {fetched.result.did}"] if fetched.result.did else [])
                 return await self._report(run, call["tool"], json.dumps(call["args"]), fetched, call["brief"], did)
 
             reports = await gather_all(told(c, f, asked) for c, (f, asked) in zip(calls, got, strict=True))
@@ -1392,6 +1392,11 @@ async def gather_all(coroutines) -> list:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
+
+
+def tab_number(called: dict) -> int:
+    given = called.get(TAB, 1)
+    return int(given) if type(given) is int or (isinstance(given, str) and given.isdigit()) else 0
 
 
 def why_stopped(e: BaseException) -> str:
