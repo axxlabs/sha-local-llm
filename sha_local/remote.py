@@ -25,8 +25,6 @@ KEYS_FILE = Path("keys") / "providers.json"
 KEY_CHARS = 200
 K = 1024
 CONTEXT_K = (32, 128)
-AGENT_STEPS = (5, 20)
-DEFAULT_AGENT_STEPS = 5
 MODEL_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 
 
@@ -117,7 +115,6 @@ class Remote:
         seat: Claim | None = None,
         tool_choice: str = "auto",
         thinking: bool = True,
-        helper: bool = False,
     ) -> Reply:
         provider = PROVIDERS[self.provider]
         key = self.hub.keys.get(self.provider)
@@ -166,11 +163,10 @@ class Backends:
         self.listed: dict[str, dict[str, Known]] = {}
         self.usage: dict[tuple[str, str], Usage] = {}
         saved = (vault.read_json(self.choices_path, None) if self.choices_path.exists() else None) or {}
-        self.agents = {side: model for side, model in saved.items() if side in scopes.SIDES and self.valid(model)}
+        named = {scopes.RENAMED_AGENTS.get(agent, agent): model for agent, model in saved.items()}
+        self.agents = {agent: model for agent, model in named.items() if agent in scopes.AGENTS and self.valid(model)}
         context = saved.get("context")
         self.context_k = context if type(context) is int and self.context_fits(context) else CONTEXT_K[1]
-        steps = saved.get("steps")
-        self.agent_steps = steps if self.steps_fit(steps) else DEFAULT_AGENT_STEPS
         if saved and saved != self._saved():
             self._save()
         keys = (vault.read_json(self.keys_path, None) if self.keys_path.exists() else None) or {}
@@ -200,7 +196,7 @@ class Backends:
 
     @property
     def uses_local(self) -> bool:
-        return any(self.choice(side) == LOCAL for side in scopes.SIDES)
+        return any(self.choice(side) == LOCAL for side in scopes.AGENTS)
 
     @property
     def context_max(self) -> int:
@@ -212,7 +208,7 @@ class Backends:
     def choose(self, side: str, model: str) -> bool:
         provider, _, name = model.partition("/")
         listed = model == LOCAL or (provider in PROVIDERS and name in self.models_of(provider))
-        if side not in scopes.SIDES or not listed:
+        if side not in scopes.AGENTS or not listed:
             return False
         self.agents[side] = model
         self._save()
@@ -225,20 +221,9 @@ class Backends:
         self._save()
         return True
 
-    @staticmethod
-    def steps_fit(steps: object) -> bool:
-        return type(steps) is int and AGENT_STEPS[0] <= steps <= AGENT_STEPS[1]
-
-    def set_agent_steps(self, steps: object) -> bool:
-        if not self.steps_fit(steps):
-            return False
-        self.agent_steps = steps
-        self._save()
-        return True
-
     def _saved(self) -> dict:
         agents = {s: m for s, m in self.agents.items() if m != LOCAL}
-        return {**agents, "context": self.context_k, "steps": self.agent_steps}
+        return {**agents, "context": self.context_k}
 
     def _save(self) -> None:
         self.vault.write_json(self.choices_path, self._saved())
@@ -289,14 +274,13 @@ class Backends:
             }
             for p, provider in PROVIDERS.items()
         ]
-        agents = [{"id": s, "name": scopes.NAMES[s], "model": self.choice(s)} for s in scopes.SIDES]
+        agents = [{"id": s, "name": scopes.NAMES[s], "model": self.choice(s)} for s in scopes.AGENTS]
         context = {"value": self.context_k, "min": CONTEXT_K[0], "max": self.context_max}
-        steps = {"value": self.agent_steps, "min": AGENT_STEPS[0], "max": AGENT_STEPS[1]}
-        return {"providers": providers, "agents": agents, "context": context, "steps": steps}
+        return {"providers": providers, "agents": agents, "context": context}
 
     def stats(self) -> list[dict]:
         out: dict[str, dict] = {}
-        for side in scopes.SIDES:
+        for side in scopes.AGENTS:
             if (chosen := self.choice(side)) == LOCAL:
                 continue
             if chosen not in out:

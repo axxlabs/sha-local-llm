@@ -22,15 +22,11 @@ from ..items import Image
 from ..llm import ModelUnavailable
 from ..markers import neutralise
 from ..policy import addresses
-from .scopes import AGENTS, APART, PRIVATE, PRIVATE_READ, SIDES, TOPIC, WEB, TaskState
+from .scopes import FETCH, PRIVATE_READ, TOOL_KINDS, TOPIC, WEB, TaskState
 
 __all__ = [
-    "AGENTS",
-    "APART",
     "NOT_A_PARAMETER",
-    "PRIVATE",
     "PRIVATE_READ",
-    "SIDES",
     "TOPIC",
     "WEB",
     "Outside",
@@ -91,8 +87,7 @@ class ToolContext:
     task: TaskState
     browser: Any = None  # tools.browser.AccountBrowser: this account's own browser context, if available
     send: Callable[..., Awaitable[None]] | None = None  # message the person now (text, image=None), mid-task
-    work: Callable[[str, str, list[str], tuple[str, ...], bool], Awaitable[ToolResult]] | None = None
-    more: Callable[[list[tuple[int, str]]], Awaitable[ToolResult]] | None = None
+    fetches: Callable[[str], bool] = lambda name: False
 
 
 Handler = Callable[[dict, ToolContext], Awaitable[ToolResult]]
@@ -164,33 +159,59 @@ def bounded(args: dict, name: str, low: int, high: int | None, default: int) -> 
     return value
 
 
+BRIEF = "brief"
+TAB = "tab"
+BRIEF_FORM = "brief: what the report must hold, a text."
+BRIEF_PARAM = {
+    "type": "string",
+    "description": "What the report must hold, complete on its own: every name, id, date and value wanted, "
+    "to find and copy from the result",
+}
+TAB_PARAM = {"type": "integer", "description": "The browser tab the call uses, from 1; 1 if not given"}
+
+
+def with_params(schema: dict, **props: dict) -> dict:
+    required = [*schema.get("required", []), *(name for name in props if name == BRIEF)]
+    return {**schema, "properties": {**(schema.get("properties") or {}), **props}, "required": required}
+
+
 class Registry:
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
-        self._sides: dict[str, tuple[str, ...]] = {}
+        self._kinds: dict[str, str] = {}
         self._sources: dict[str, str] = {}
         self._browser: set[str] = set()
         self._whatsapp: set[str] = set()
 
-    def add(
-        self, tool: Tool, sides: str | tuple[str, ...], source: str = "", browser: bool = False, whatsapp: bool = False
-    ) -> None:
-        sides = (sides,) if isinstance(sides, str) else sides
-        assert set(sides) <= set(SIDES), sides
+    def add(self, tool: Tool, kind: str, source: str = "", browser: bool = False, whatsapp: bool = False) -> None:
+        assert kind in TOOL_KINDS, kind
         self._tools[tool.name] = tool
-        self._sides[tool.name] = sides
+        self._kinds[tool.name] = kind
         self._sources[tool.name] = source
         if browser:
             self._browser.add(tool.name)
         if whatsapp:
             self._whatsapp.add(tool.name)
 
-    def specs(self, side: str, without: Iterable[str] = (), extra: Iterable[str] = ()) -> list[dict]:
-        """A run's tool list (SPEC §4.2): its side's tools in name order, less `without`, then `extra` (tools kept
-        apart) in order."""
+    def fetches(self, name: str) -> bool:
+        return self._kinds.get(name) in FETCH
+
+    def private(self, name: str) -> bool:
+        return self._kinds.get(name) == PRIVATE_READ
+
+    def on_tab(self, name: str) -> bool:
+        return name in self._browser and name not in self._whatsapp
+
+    def spec(self, name: str) -> dict:
+        spec = self._tools[name].spec()
+        if self.fetches(name):
+            extra = {**({TAB: TAB_PARAM} if self._kinds[name] == WEB else {}), BRIEF: BRIEF_PARAM}
+            spec["function"]["parameters"] = with_params(spec["function"]["parameters"], **extra)
+        return spec
+
+    def specs(self, without: Iterable[str] = ()) -> list[dict]:
         gone = set(without)
-        common = [n for n in sorted(self._tools) if side in self._sides[n] and n not in gone]
-        return [self._tools[n].spec() for n in [*common, *(n for n in extra if n in self._tools)]]
+        return [self.spec(n) for n in sorted(self._tools) if n not in gone]
 
     def names(self) -> list[str]:
         return sorted(self._tools)
@@ -215,7 +236,7 @@ class Registry:
                 if name in self._browser and ctx.browser is not None:
                     await ctx.browser.hold()
                 result = await tool.handler(args, ctx)
-        except ModelUnavailable:  # the model went down inside a sub-task: the request's end, not a tool's
+        except ModelUnavailable:
             raise
         except Exception as e:  # a failing tool must not end the task; the model can adjust
             logs.failed(log, "tool %s failed", name)
@@ -223,7 +244,7 @@ class Registry:
         result.text = neutralise(result.text)  # no harness marker comes from outside (SPEC §9.3)
         if not result.error:
             # The one place that records shown addresses: from outside parts only (SPEC 5.2.27, 5.2.46-49)
-            seen = ctx.task.private_urls if set(PRIVATE) & set(self._sides[name]) else ctx.task.seen_urls
+            seen = ctx.task.private_urls if self.private(name) else ctx.task.seen_urls
             for part in result.outside:
                 addresses.remember(seen, part.text, base=part.base, source=self._sources[name])
             if line := " ".join(result.did.split()):

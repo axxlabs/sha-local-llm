@@ -20,8 +20,8 @@ from dataclasses import replace
 from urllib.parse import urlsplit
 
 from ..policy import chats
-from ..policy.browser import TYPING, classify, form_for, offered, open_action, opens, signed, texts_for_others
-from ..policy.gate import explain, for_others
+from ..policy.browser import TYPING, classify, form_for, offered, open_action, opens, signed
+from ..policy.gate import explain
 from ..policy.urls import check_url, site_of
 from . import chat_send, guard, human
 from .browser_page import (
@@ -36,7 +36,6 @@ from .browser_page import (
     run_code,
 )
 from .browser_pool import BrowserPool
-from .page_view import browser_read_more
 from .registry import NOT_A_PARAMETER, WEB, Registry, Tool, ToolContext, ToolResult, params
 
 log = logging.getLogger("sha.browser")
@@ -155,20 +154,6 @@ def labelled(name: str, args: dict, ctx: ToolContext) -> dict:
     return out
 
 
-def given(name: str, args: dict, labels: list[str], action, ctx: ToolContext) -> dict | ToolResult:
-    refused: list[ToolResult] = []
-
-    def text(said: str) -> str:
-        found = guard.given_text(ctx, said)
-        if isinstance(found, ToolResult):
-            refused.append(found)
-            return said
-        return found
-
-    out = texts_for_others(name, args, labels, text, every=action.kind == "type")
-    return refused[0] if refused else out
-
-
 def make_handler(name: str, schema: dict):
     async def handler(args: dict, ctx: ToolContext) -> ToolResult:
         if refused := misfit(args, schema):
@@ -198,10 +183,6 @@ def make_handler(name: str, schema: dict):
             site, host = place(url)
         labels = labels_of(name, args, ctx)
         action = replace(classify(name, args, site, labels), host=host)
-        if for_others(action):
-            args = given(name, args, labels, action, ctx)
-            if isinstance(args, ToolResult):
-                return args
         if action.kind == "send" and action.what == "post":  # everyone: a destination of its own
             action = replace(action, chat=chats.PUBLIC)
         elif action.kind == "send":  # who it goes to, from the page (chats.py)
@@ -333,13 +314,6 @@ async def browser_hand_to_the_user(args: dict, ctx: ToolContext) -> ToolResult:
     return page
 
 
-READ_MORE = Tool(
-    "browser_read_more",
-    "Read the next part of a long page: the page says when it has more parts. Read on before you say "
-    "something isn't on the page.",
-    params(["part"], part={"type": "integer", "description": "The part to read, e.g. 2"}),
-    browser_read_more,
-)
 HARNESS_TOOLS = (
     Tool(
         "browser_hand_to_the_user",
@@ -369,7 +343,6 @@ async def register(reg: Registry, pool: BrowserPool, wait: float = 60) -> int:
     if count:
         from . import whatsapp  # it uses this module's pieces
 
-        reg.add(READ_MORE, WEB)
         for tool in HARNESS_TOOLS:
             reg.add(tool, WEB, browser=True)
         for side, tool in whatsapp.TOOLS:

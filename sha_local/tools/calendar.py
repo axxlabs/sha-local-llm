@@ -179,17 +179,43 @@ async def which(ctx: ToolContext, args: dict) -> Cal | ToolResult:
     return ToolResult(f"No single calendar “{name}”. The calendars: {names}.", error=True)
 
 
-def free_time(busy: list[tuple[dt.datetime, dt.datetime]], start: dt.datetime, end: dt.datetime) -> list[str]:
+FREE_FORM = "free_from and free_to: times of day as HH:MM, free_from before free_to. free_minutes: 1 or more."
+
+
+def free_window(args: dict) -> tuple[dt.time, dt.time, int] | ToolResult | None:
+    given = [args.get(k) for k in ("free_from", "free_to", "free_minutes")]
+    if all(v is None for v in given):
+        return None
+    try:
+        opens = dt.time.fromisoformat(str(given[0] or "00:00"))
+        closes = dt.time.max if given[1] in (None, "24:00") else dt.time.fromisoformat(str(given[1]))
+        minutes = 1 if given[2] is None else int(given[2])
+    except (TypeError, ValueError):
+        return ToolResult(FREE_FORM, error=True)
+    return (opens, closes, minutes) if opens < closes and minutes >= 1 else ToolResult(FREE_FORM, error=True)
+
+
+def free_time(
+    busy: list[tuple[dt.datetime, dt.datetime]],
+    start: dt.datetime,
+    end: dt.datetime,
+    window: tuple[dt.time, dt.time, int] | None = None,
+) -> list[str]:
     out, day = [], start.replace(hour=0, minute=0, second=0, microsecond=0)
     while day < end:
         night = day + dt.timedelta(days=1)
         at, last, gaps = max(day, start), min(night, end), []
+        if window:
+            closes = night if window[1] == dt.time.max else day.replace(hour=window[1].hour, minute=window[1].minute)
+            at, last = max(at, day.replace(hour=window[0].hour, minute=window[0].minute)), min(last, closes)
         for begins, ends in sorted(b for b in busy if b[1] > at and b[0] < last):
             if begins > at:
                 gaps.append((at, begins))
             at = max(at, ends)
         if at < last:
             gaps.append((at, last))
+        if window:
+            gaps = [(a, b) for a, b in gaps if b - a >= dt.timedelta(minutes=window[2])]
         said = ", ".join(f"{a:%H:%M}-{'24:00' if b == night else format(b, '%H:%M')}" for a, b in gaps)
         out.append(f"Free {day:%a %Y-%m-%d}: {said or 'none'}")
         day = night
@@ -275,6 +301,9 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
     count = bounded(args, "max", 1, MAX_EVENTS, 25)
     if isinstance(count, ToolResult):
         return count
+    window = free_window(args)
+    if isinstance(window, ToolResult):
+        return window
     if end is None and words:  # a search: a year either side (one day found nothing for "natalia", 2026-11-29)
         start, end = start - SEARCH_SPAN, start + SEARCH_SPAN
     elif end is None:
@@ -323,7 +352,7 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
             f"“{dates.editable(end)}”, or a higher max."
         )
     if not words and end - start <= FREE_SPAN:
-        out += free_time(busy, start, end)
+        out += free_time(busy, start, end, window)
     return ToolResult("\n".join(out), outside=outside)
 
 
@@ -502,7 +531,8 @@ def register(reg: Registry) -> None:
             "calendar_list",
             "Events of the user's Google calendars from start to end (one day without end; with query and no end, a "
             "year either side of start). Each event has its id, account and calendar. Then each day's free time, "
-            "with its weekday.",
+            "with its weekday: with free_from, free_to and free_minutes, only the free ranges between the two times "
+            "of that length or more.",
             params(
                 ["start"],
                 start=string(WHEN),
@@ -511,6 +541,9 @@ def register(reg: Registry) -> None:
                 account=string("Optional: the account's address; all accounts if not given"),
                 calendar=string("Optional: the calendar's name; all calendars if not given"),
                 max=integer(f"Events per calendar, 1-{MAX_EVENTS:,}; 25 if not given"),
+                free_from=string("Optional: free time only from this time of day, HH:MM"),
+                free_to=string("Optional: free time only to this time of day, HH:MM"),
+                free_minutes=integer("Optional: free ranges of this many minutes or more"),
             ),
             calendar_list,
         ),

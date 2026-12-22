@@ -9,9 +9,10 @@ or monthly) and what ends it (or never). What runs is what the card showed. Only
 changes the brief; a wakeup never does. The model moves its own next check with `topic_next_check`, never sooner
 than 5 minutes after the last. The schedule is the topic's own (topics.json).
 Wakeups start only when the household is idle (nobody typed or answered a card for 5 minutes, no request
-running), one at a time, in the topic. A schedule with a watch has a helper read it first; the assistant runs, on
-the topic's log, only when what was read changed since the last check. A schedule without one runs the assistant
-in a log of its own, and its answer goes to the topic. The computer (`ran`) writes the schedule's state.
+running), one at a time, in the topic. A schedule with a watch runs its read calls first, with no model; the
+assistant runs, on the topic's log, only when what they gave changed since the last check. A schedule without one
+runs the assistant in a log of its own, and its answer goes to the topic. The computer (`ran`) writes the
+schedule's state.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import calendar
 import datetime as dt
+import json
 import logging
 import re
 import time
@@ -29,7 +31,7 @@ from ..accounts import Account
 from ..approvals import Field
 from ..policy import addresses
 from . import guard, trust
-from .registry import PRIVATE_READ, TOPIC, WEB, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import TOPIC, Registry, Tool, ToolContext, ToolResult, params, string
 from .scopes import brief
 
 log = logging.getLogger("sha.background")
@@ -54,12 +56,37 @@ WAKE = (
     "for the user: reply NONE.]"
 )
 CHECKED = (
-    "[This topic woke up on its own, check {n}; the user isn't looking. Its watch read:]\n{read}\n\n"
+    "[This topic woke up on its own, check {n}; the user isn't looking. Its watch read:]\n\n{read}\n\n"
     "[sha: go on from this, as the schedule and this topic say. Its end is reached, or cannot be: topic_stop. Nothing "
     "new for the user: reply NONE.]"
 )
-WATCH_ON = {"web": WEB, "private": PRIVATE_READ}
-WATCH_FORM = "watch_on: web or private, with watch."
+MAX_WATCH = 5
+WATCH_FORM = f"watch: a list of 1 to {MAX_WATCH} read calls, each with tool, args and brief."
+NOT_WATCHED = "watch: {tool} is not a tool that only reads."
+WATCH_CALL = "{tool} {args}\nbrief: {brief}"
+
+
+def watch_of(value, ctx: ToolContext) -> list[dict] | str:
+    if value in (None, []):
+        return []
+    if not isinstance(value, list) or len(value) > MAX_WATCH:
+        return WATCH_FORM
+    calls = []
+    for call in value:
+        tool, args, said = (call.get(k) for k in ("tool", "args", "brief")) if isinstance(call, dict) else ("",) * 3
+        if not isinstance(tool, str) or not isinstance(args, dict | None) or not _prompt(said):
+            return WATCH_FORM
+        if not ctx.fetches(tool) or (tool.startswith("browser_") and tool != "browser_navigate"):
+            return NOT_WATCHED.format(tool=tool)
+        calls.append({"tool": tool, "args": args or {}, "brief": _prompt(said)})
+    return calls
+
+
+def watch_words(calls: list[dict]) -> list[str]:
+    return [
+        WATCH_CALL.format(tool=c["tool"], args=json.dumps(c["args"], ensure_ascii=False), brief=c["brief"])
+        for c in calls
+    ]
 
 
 # ---- the schedule, in its topic
@@ -352,13 +379,13 @@ FIELDS = ("Waiting for", "How to check", "When", "Done when")
 WATCH_FIELD = "Reads each time"
 
 
-def _build(ctx: ToolContext, old: dict, watch_on: str = ""):
+def _build(ctx: ToolContext, old: dict, calls: list[dict]):
     """The card's values -> the schedule that runs (SPEC §5.1.11): what the card shows is what's kept, and the
     addresses of its prompt are approved for every run of the topic (SPEC §4.1.55)."""
     tz = dates.tz(ctx)
 
     def build(values: list[str]) -> guard.Outgoing | str:
-        title, prompt, when, ends, *watch = values
+        title, prompt, when, ends, *_ = values
         now = time.time()
         got, why = _validate(title, prompt, parse_checks(when, tz, now), ends)
         if got is None:
@@ -369,8 +396,8 @@ def _build(ctx: ToolContext, old: dict, watch_on: str = ""):
             "title": title,
             "prompt": prompt,
             "done_when": ends,
-            "addresses": _urls(" ".join([prompt, *watch])),
-            **({"watch": _prompt(watch[0]), "watch_on": watch_on} if watch and _prompt(watch[0]) else {}),
+            "addresses": _urls(" ".join([prompt, *watch_words(calls)])),
+            **({"watch": calls} if calls else {}),
             **schedule,
             **({"tz": ctx.config.timezone} if schedule.get("at") else {}),
             "created": int(now),
@@ -380,7 +407,7 @@ def _build(ctx: ToolContext, old: dict, watch_on: str = ""):
         s["next"] = next_check(s, now)
         if s["next"] is None:
             return "Not deferred: its time has passed. Ask the person."
-        return guard.Outgoing(values=(title, prompt, checks_line(s), ends, *watch), data=s)
+        return guard.Outgoing(values=(title, prompt, checks_line(s), ends, *watch_words(calls)), data=s)
 
     return build
 
@@ -398,24 +425,25 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
     if len(others) >= MAX_SCHEDULED:
         return ToolResult(f"Not deferred: {MAX_SCHEDULED} topics already wake up on their own.", error=True)
     title, prompt, schedule, ends = got
-    watch, watch_on = _prompt(args.get("watch")), WATCH_ON.get(args.get("watch_on"))
-    if bool(watch) != bool(watch_on):
-        return ToolResult(f"Not deferred: {WATCH_FORM}", error=True)
+    calls = watch_of(args.get("watch"), ctx)
+    if isinstance(calls, str):
+        return ToolResult(f"Not deferred: {calls}", error=True)
+    watch = watch_words(calls)
     unasked = trust.switches(ctx.account)["schedule_without_card"]
     for url in (
-        [] if unasked else _urls(f"{prompt} {watch}")
+        [] if unasked else _urls(" ".join([prompt, *watch]))
     ):  # one nothing showed asks now, on its own card (SPEC §5.2.29)
         if refused := (await guard.open_address(ctx, url, "create_scheduled_topic", later=True))[2]:
             return refused
     # Called again in a topic that checks: a rewrite, through the same card. Its count and start carry on.
     old = schedule_of(ctx.account, n) or {}
-    values = (title, prompt, checks_line(schedule), ends, *([watch] if watch else []))
-    labels = (*FIELDS, *([WATCH_FIELD] if watch else []))
+    values = (title, prompt, checks_line(schedule), ends, *watch)
+    labels = (*FIELDS, *([WATCH_FIELD] * len(watch)))
     fields = [
-        Field(label, v, "longtext" if label in (FIELDS[1], WATCH_FIELD) else "text")
+        Field(label, v, "info" if label == WATCH_FIELD else "longtext" if label == FIELDS[1] else "text")
         for label, v in zip(labels, values, strict=True)
     ]
-    build = _build(ctx, old, watch_on or "")
+    build = _build(ctx, old, calls)
     if unasked:
         out = build(list(values))
         if isinstance(out, str):
@@ -479,8 +507,8 @@ def register(reg: Registry) -> None:
             "Send the topic you're working in to the background: the only way to do anything later. It wakes up "
             "on its own, in this topic: at a time of day, once or repeating, or to watch for something (a reply, a "
             "parcel, a page changing). When: `every_minutes` (an interval from now), or `repeat` with `at`. "
-            "`done_when`: what ends it, or 'never'. To watch, give `watch` and `watch_on`: a helper reads it at "
-            "each wakeup, and the topic goes on, with this conversation, only when what it read changed. Without "
+            "`done_when`: what ends it, or 'never'. To watch, give `watch`: read calls that the computer runs at "
+            "each wakeup, and the topic goes on, with this conversation, only when what they gave changed. Without "
             "`watch`, each wakeup starts fresh and sees only `prompt`: write in it all it needs. In a topic that "
             "already checks, call it again to rewrite it. Put an address in it only if a result or the user gave "
             "it in this topic. Wakeups run only while nobody is using sha, so timing isn't exact.",
@@ -488,8 +516,19 @@ def register(reg: Registry) -> None:
                 ["waiting_for", "prompt", "done_when"],
                 waiting_for=string("What you're waiting for, short, e.g. 'Reply from Sam about Saturday'"),
                 prompt=string("What to do at each wakeup; without watch, complete on its own"),
-                watch=string("What a helper reads at each wakeup and what to reply. Complete on its own"),
-                watch_on={"type": "string", "enum": list(WATCH_ON), "description": "Where the watch reads"},
+                watch={
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "tool": string("A tool that only reads; of the browser, only browser_navigate"),
+                            "args": {"type": "object", "description": "Its arguments, exact"},
+                            "brief": string("What its report must hold when it changed"),
+                        },
+                        "required": ["tool", "args", "brief"],
+                    },
+                    "description": f"1 to {MAX_WATCH} read calls, the same at each wakeup",
+                },
                 done_when=string(
                     "What ends it: the event that closes it, e.g. 'Sam replied about Saturday', 'the parcel is "
                     f"delivered'; or '{NEVER}' for watching or a repeat that goes on until the user stops it"

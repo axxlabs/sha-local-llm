@@ -13,11 +13,9 @@ NOTHING_TO_STOP = "Nothing is running."
 MODEL_DOWN = "the model isn't running"
 MODEL_FAILED = "the model couldn't load on this computer. Choose another in Settings → Model"
 TOO_LONG = "this topic is full for this model. Start a new topic"
-SUB_TOO_LONG = "its context is full"
 STEP_LIMIT = "it ran out of steps"
 FAILED = "something went wrong on this computer"
-NO_RESULT = "it gave no result"  # a sub-task's empty answer
-SUB_STOPPED = "the user stopped it"
+STOPPED_BY_USER = "the user stopped it"
 RESTARTED = "sha restarted"  # a run left on a topic by a process that ended (SPEC §3.3.52)
 
 
@@ -105,8 +103,6 @@ TOOL_LABELS = {
     "browser_hand_to_the_user": "hand-over",
     "current_time": None,
     "message_user": None,
-    "work": "helpers",
-    "work_more": "helpers",
 }
 TOOL_GROUPS = (
     ("browser_", "browser"),
@@ -161,7 +157,6 @@ CALL_WORDS = {
     ),
     "browser_navigate_back": lambda a: "Went back a page",
     "browser_snapshot": lambda a: "Read the page",
-    "browser_read_more": lambda a: "Read more of the page",
     "browser_take_screenshot": lambda a: "Looked at the page",
     "browser_wait_for": lambda a: "Waited for the page",
     "browser_hover": lambda a: "Pointed at something on the page",
@@ -188,37 +183,15 @@ CALL_WORDS = {
     "topic_next_check": lambda a: f"Moved the next check to {a.get('at', '')}",
     "report": lambda a: "Wrote the check's report",
     "browser_hand_to_the_user": lambda a: "Handed you the browser",
-    "work": lambda a: f"Worked through {len(a.get('items') or [])} items",
-    "work_more": lambda a: f"Went on with {len(a.get('rows') or [])} rows",
 }
-
-
-WORKING = {"web": "Working online", "private_read": "Reading your accounts"}
-WORK_STOPPED = {
-    "web": "Online work stopped",
-    "private_read": "Accounts reading stopped",
-}
-WORK_ON = {"web": "web", "private": "private_read"}
-
-
-def work_line(side: str, ended: int, of: int, width: int) -> str:
-    return f"{WORKING[side]}: {ended} of {of} done" + (f", {width} at a time" if width > 1 else "")
-
-
-def work_stopped(side: str, ended: int, of: int) -> str:
-    return f"{WORK_STOPPED[side]} after {ended} of {of}"
 
 
 def checked(title: str) -> str:
     return f"Checked: {_brief(title)}"
 
 
-def row_asks(n: int, question: str) -> str:
-    return f"Row {n} asks: {_brief(question)}"
-
-
-def row_line(n: int, item: str) -> str:
-    return f"Row {n}: {_brief(item)}"
+def reading(line: str, pieces: int) -> str:
+    return f"{line}: reading {pieces} pieces"
 
 
 ONGOING = {
@@ -242,14 +215,9 @@ ONGOING = {
     "Handed": "Handing",
     "Used": "Using",
 }
-SUB_TASK_TOOLS = ("work", "work_more")
 
 
 def call_start(name: str, args: dict) -> str:
-    if name in SUB_TASK_TOOLS:
-        given = args.get("items" if name == "work" else "rows")
-        of = len(given) if isinstance(given, list) else 1
-        return work_line(WORK_ON.get(args.get("on"), "private_read"), 0, of, 1)
     verb, _, rest = call_line(name, args).partition(" ")
     return f"{ONGOING.get(verb, verb)} {rest}"
 

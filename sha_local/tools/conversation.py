@@ -9,7 +9,7 @@ import bisect
 import datetime as dt
 
 from .. import accounts, dates, markers, search, topics
-from .registry import SIDES, TOPIC, Registry, Tool, ToolContext, ToolResult, bounded, integer, params, string
+from .registry import TOPIC, Registry, Tool, ToolContext, ToolResult, bounded, integer, params, string
 
 MAX_FOUND = 100
 ENTRY_CHARS = 2_000  # of one entry's lines, so one long page doesn't fill it all
@@ -193,5 +193,5 @@ def register(reg: Registry) -> None:
         TOPIC,
     )
     reg.add(
-        Tool("current_time", "The current date and time in the household's timezone.", params(), current_time), SIDES
+        Tool("current_time", "The current date and time in the household's timezone.", params(), current_time), TOPIC
     )

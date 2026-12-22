@@ -3,10 +3,10 @@
 """The model's context (SPEC §4): every request is the head (the system prompt, with the run's tools) and a log.
 
 **A log** (`Log`) is what one model was sent and gave back, in order, without the head: its thinking, its tool
-calls with their arguments, each result whole, each image. One per topic, which every request and scheduled run in
-the topic continues, and one per sub-task. Kept on disk, encrypted, append-only (`Account.log_file`): nothing in it
-is ever removed, shortened or replaced, so a request's prompt is the one before it with more at its end, within a
-run and from one run to the next, and the model server reuses all it read before.
+calls with their arguments, each report whole, each image. One per topic, which every request and scheduled run in
+the topic continues, and one per run of a timed schedule. Kept on disk, encrypted, append-only
+(`Account.log_file`): nothing in it is ever removed, shortened or replaced, so a request's prompt is the one
+before it with more at its end, within a run and from one run to the next, and the model server reuses all it read before.
 
 Two things are applied as the log is sent, the same way every time: the person's texts for the run at the
 start of the first user message (`with_custom`), and, for a model that takes no images, a line for each image.
@@ -34,10 +34,9 @@ from pathlib import Path
 from . import dates, markers
 from .accounts import Account
 from .llm import REPLY_TOKENS
-from .tools.scopes import PRIVATE_READ, TOPIC, WEB
 
 PROMPTS = Path(__file__).parent / "prompts"
-PROMPT_FILES = {TOPIC: "system.md", WEB: "web.md", PRIVATE_READ: "private_read.md"}
+SYSTEM, READER = "system.md", "reader.md"
 CHARS_PER_TOKEN = 3.2
 IMAGE_TOKENS = 1200
 SCALE = (0.5, 3.0)  # real tokens per estimated one: what the server's counts may move the estimate to
@@ -49,20 +48,25 @@ class TooLong(Exception):
     """The prompt doesn't fit the model's window."""
 
 
-def system_prompt(tools: list[dict], side: str, steps: int) -> str:
-    """The side's prompt as written (`PROMPT_FILES`), with the side's skills and the run's
-    tools listed where it puts them (SPEC §3.5): each tool as "name: description", in name order. Nothing in it from
-    the time or the person, so it's the same for every run of one kind and every account."""
+def system_prompt(tools: list[dict]) -> str:
+    """The assistant's prompt as written, with the skills and the run's tools listed where it puts them: each tool
+    as "name: description", in name order. Nothing in it from the time or the person, so it's the same for every
+    run and every account."""
     fn = [t.get("function") or {} for t in tools]
-    return _system(tuple(sorted(f"{f.get('name', '')}: {f.get('description', '')}" for f in fn)), side, steps)
+    return _system(tuple(sorted(f"{f.get('name', '')}: {f.get('description', '')}" for f in fn)))
 
 
 @cache
-def _system(tools: tuple[str, ...], side: str, steps: int) -> str:
+def _system(tools: tuple[str, ...]) -> str:
     from . import skills
 
-    text = (PROMPTS / PROMPT_FILES[side]).read_text().strip().replace("{steps}", str(steps))
-    return _listed(_listed(text, "skills", skills.listing(side).splitlines()), "tools", list(tools))
+    text = (PROMPTS / SYSTEM).read_text().strip()
+    return _listed(_listed(text, "skills", skills.listing().splitlines()), "tools", list(tools))
+
+
+@cache
+def reader_prompt() -> str:
+    return (PROMPTS / READER).read_text().strip()
 
 
 def _listed(text: str, name: str, lines: list[str]) -> str:
@@ -143,19 +147,18 @@ def dated(message: dict, at: float, timezone: str) -> dict:
     return prefixed(message, date_line(at, timezone))
 
 
-def head(tools: list[dict], side: str, steps: int) -> list[dict]:
-    """What every prompt starts with: its side's system prompt, with the run's tools listed; a wakeup's without the
-    part for a user who is there."""
-    return [{"role": "system", "content": system_prompt(tools, side, steps)}]
+def head(tools: list[dict]) -> list[dict]:
+    """What every prompt of the assistant starts with: the system prompt, with the run's tools listed."""
+    return [{"role": "system", "content": system_prompt(tools)}]
 
 
-def preview(tools: list[dict], side: str, steps: int, firsts: list[tuple[str, str, str]], timezone: str) -> list[dict]:
-    """What the model receives, for one tab of the Prompt pane (SPEC §7.4): `head` with the side's `tools`, then each
-    `(label, own text, words)` of `firsts` as the run's first message, the run's own words as placeholders. Nothing
-    here calls the model."""
+def preview(head_text: str, firsts: list[tuple[str, str, str]], timezone: str) -> list[dict]:
+    """What a model receives, for one agent of the Prompt pane: its system prompt, then each
+    `(label, own text, words)` of `firsts` as a first message, the run's own words as placeholders. Nothing here
+    calls the model."""
     now = time.time()
     return [
-        {"label": "System prompt", "text": head(tools, side, steps)[0]["content"]},
+        {"label": "System prompt", "text": head_text},
         *(
             {
                 "label": label,

@@ -43,6 +43,7 @@ from . import (
     m0030_knowledge_tags,
     m0031_results_dropped,
     m0032_topic_logs,
+    m0033_sub_task_logs_dropped,
 )
 
 if TYPE_CHECKING:
@@ -91,6 +92,7 @@ MIGRATIONS: tuple[Migration, ...] = tuple(
         m0030_knowledge_tags,
         m0031_results_dropped,
         m0032_topic_logs,
+        m0033_sub_task_logs_dropped,
     )
 )
 LATEST = MIGRATIONS[-1].number if MIGRATIONS else BASELINE

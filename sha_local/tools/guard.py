@@ -16,7 +16,6 @@ a card in that topic from then on, its wakeups included. It's one of the topic's
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
@@ -32,7 +31,7 @@ from ..policy.chats import user_driven
 from ..policy.gate import Action, Facts, Verdict, decide, explain
 from ..policy.urls import check_url, host_of, private_host
 from . import trust
-from .registry import PRIVATE, ToolContext, ToolResult
+from .registry import ToolContext, ToolResult
 
 STOPPED = "This wasn't done: the user stopped it."
 USER_DECLINED = "The user declined this."
@@ -180,24 +179,6 @@ async def ask(
     return decision, (None if decision.approved else stopped(decision, then, declined))
 
 
-NO_TEXT = "Nothing typed: the mission gave no text. ask for it."
-NOT_GIVEN = "Nothing typed: “{said}” is not a given text. Its number: 1 to {of}."
-TEXT_NUMBER = re.compile(r"(?:text\s*)?(\d+)", re.I)
-
-
-def given_text(ctx: ToolContext, value) -> str | ToolResult:
-    texts = ctx.task.texts
-    if not texts:
-        return ToolResult(NO_TEXT, error=True)
-    said = str(value or "").strip()
-    number = TEXT_NUMBER.fullmatch(said)
-    if number and 0 < int(number[1]) <= len(texts):
-        return texts[int(number[1]) - 1]
-    if said in texts:
-        return said
-    return ToolResult(NOT_GIVEN.format(said=said[:40], of=len(texts)), error=True)
-
-
 NOT_READ = "Not read"
 
 
@@ -314,7 +295,7 @@ async def hand_over(ctx: ToolContext, host: str) -> ToolResult | None:
 
 
 def closed_here(ctx: ToolContext, url: str) -> bool:
-    return ctx.task.side not in PRIVATE and private_host(url)
+    return private_host(url)
 
 
 def opened(ctx: ToolContext, url: str) -> None:

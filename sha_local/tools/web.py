@@ -19,7 +19,6 @@ from .registry import TOPIC, WEB, Outside, Registry, Tool, ToolContext, ToolResu
 
 OPEN_RESULT = f"Open a result by its ref, {REF_FORM}, with fetch_url or browser_click"
 MAX_PAGE_BYTES = 5_000_000
-MAX_PAGE_CHARS = 12_000
 MAX_REDIRECTS = 5
 # Say what we are (SPEC §3.4): a client that claims to be Chrome without Chrome's TLS handshake is what bot
 # protection looks for, and gets refused where an honest one is let in.
@@ -195,7 +194,7 @@ async def read(url: str, ctx: ToolContext) -> ToolResult:
     html = body.decode("utf-8", errors="replace")
     if "html" not in ctype and "xml" not in ctype:
         return ToolResult(
-            f"{final_url} ({ctype or 'unknown type'}):\n{in_parts(ctx, html, final_url)}",
+            f"{final_url} ({ctype or 'unknown type'}):\n{html}",
             kind="page",
             outside=[*landed, Outside(html, base=final_url)],
         )
@@ -206,22 +205,10 @@ async def read(url: str, ctx: ToolContext) -> ToolResult:
     title = (meta.title if meta and meta.title else "") or final_url
     date = f"\nPage date: {meta.date}" if meta and meta.date else ""
     return ToolResult(
-        f"{title}\n{final_url}{date}\n\n{in_parts(ctx, text, final_url)}",
+        f"{title}\n{final_url}{date}\n\n{text}",
         kind="page",
         outside=[*landed, Outside(f"{meta.title if meta and meta.title else ''}\n{text}", base=final_url)],
     )
-
-
-def in_parts(ctx: ToolContext, text: str, url: str) -> str:
-    """A page's text, its first MAX_PAGE_CHARS; a longer one in parts that browser_read_more gives, never cut
-    (2026-12-04: a hearing's transcript was cut at 12,000 characters and the model couldn't read on)."""
-    from .page_view import more, split
-
-    parts = split(text, MAX_PAGE_CHARS)
-    if len(parts) < 2:
-        return text
-    ctx.task.page_parts, ctx.task.parts_url, ctx.task.parts_fence = parts, url, "text"
-    return parts[0] + more(1, len(parts))
 
 
 def register(reg: Registry) -> None:

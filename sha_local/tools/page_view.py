@@ -1,24 +1,21 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """The page as the model reads it (SPEC §3.4.70-71): Playwright's snapshot, its YAML as it is
-less the lines that say nothing, in parts when it's long.
+less the lines that say nothing, whole.
 
 The snapshot is the format models working through Playwright MCP were trained on: roles, names, references,
 `/url:` lines, nesting. sha's own view (words and `[label](ref)`, 2026-11 to 2026-12-04) was a quarter of the size
 but a format no model had seen, and it lost what nesting says (Google's result titles came apart from their
-links, and the model wrote addresses instead). A long page comes in parts it reads on with browser_read_more,
-never cut. The harness keeps the whole snapshot for its own checks (refs, labels)."""
+links, and the model wrote addresses instead). The harness keeps the whole snapshot for its own checks (refs,
+labels)."""
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 
-from ..context import CHARS_PER_TOKEN
-from .registry import Outside, ToolContext, ToolResult
+from .registry import ToolContext, ToolResult
 
-PART_TOKENS = 8_000  # one part of a long page
-PART_CHARS = int(PART_TOKENS * CHARS_PER_TOKEN)
 YAML = re.compile(r"```yaml\n(.*?)(?:```|\Z)", re.S)
 # Containers with no name, no text and nothing to click: their line says nothing, their children say it all
 WRAPPERS = {"generic", "group", "none", "presentation"}
@@ -126,18 +123,10 @@ def _prune(nodes: list[Node], names: list[str]) -> list[Node]:
     return out
 
 
-def view(text: str) -> tuple[str, list[str], str]:
-    """A browser result for the model: its snapshot pruned, the parts of a long page or text, and their fence."""
+def view(text: str) -> str:
+    """A browser result for the reader: its snapshot pruned, whole."""
     m = YAML.search(text)
-    if not m:
-        parts = split(text, PART_CHARS)
-        return (parts[0] + more(1, len(parts)), parts, "text") if len(parts) > 1 else (text, [], "text")
-    head, tail = text[: m.start()], text[m.end() :]
-    parts = split(prune(m.group(1)), PART_CHARS)
-    first = head + "```yaml\n" + parts[0] + "\n```" + tail
-    if len(parts) > 1:
-        first += more(1, len(parts))
-    return first, parts, "yaml"
+    return text[: m.start()] + "```yaml\n" + prune(m.group(1)) + "\n```" + text[m.end() :] if m else text
 
 
 def split(body: str, size: int) -> list[str]:
@@ -166,35 +155,6 @@ def _pieces(body: str, size: int):
         yield from (line[i : i + size] for i in range(0, len(line), size)) if line else [line]
 
 
-def more(shown: int, total: int) -> str:
-    return (
-        f"\n[Part {shown} of {total} of this page. The rest isn't shown yet: read it with browser_read_more "
-        f"(part {shown + 1}) before you say something isn't on the page.]"
-    )
-
-
 def for_model(ctx: ToolContext, result: ToolResult) -> None:
-    """After the harness read the whole page (refs, labels): what the model gets of it."""
-    text, parts, fence = view(result.text)
-    result.text = text
-    if parts:  # a short result with no snapshot leaves the parts of the last page as they were
-        ctx.task.page_parts, ctx.task.parts_url, ctx.task.parts_fence = parts, ctx.task.page_url, fence
-
-
-async def browser_read_more(args: dict, ctx: ToolContext) -> ToolResult:
-    parts = ctx.task.page_parts
-    try:
-        n = int(args.get("part", 2))
-    except (TypeError, ValueError):
-        n = 2
-    if len(parts) < 2:
-        return ToolResult("The latest page was shown whole: there's no more of it.", error=True)
-    if not 2 <= n <= len(parts):
-        return ToolResult(f"The latest page has parts 1 to {len(parts)}.", error=True)
-    tail = more(n, len(parts)) if n < len(parts) else f"\n[Part {n} of {n}: the end of this page.]"
-    url, fence = ctx.task.parts_url or ctx.task.page_url, ctx.task.parts_fence
-    return ToolResult(
-        f"- Page URL: {url}\n```{fence}\n{parts[n - 1]}\n```{tail}",
-        kind="page",
-        outside=[Outside(parts[n - 1], base=url)],
-    )
+    """After the harness read the whole page (refs, labels): what is read of it."""
+    result.text = view(result.text)

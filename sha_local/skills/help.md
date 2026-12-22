@@ -1,7 +1,6 @@
 ---
 name: help
 description: What sha can do: ideas and example requests, how topics and scheduled topics work, connecting accounts. For settings, privacy and set-up, read about-sha.
-side: topic
 ---
 # Helping the user use sha
 
