@@ -20,7 +20,8 @@ log = logging.getLogger("sha.llm")
 
 
 REPLY_TOKENS = 16384  # a reply's tokens, its thinking included: room every prompt leaves in the window (SPEC §4)
-HELPER_THINKING = 128
+ANSWER_TOKENS = 8192
+HELPER_REPLY_TOKENS = 16384 + ANSWER_TOKENS
 TIMINGS = ("prompt_n", "prompt_ms", "predicted_n", "predicted_ms", "cache_n")
 
 
@@ -174,7 +175,6 @@ class Model(Protocol):
         seat: Claim | None = None,
         tool_choice: str = "auto",
         thinking: bool = True,
-        helper: bool = False,
     ) -> Reply: ...
     async def context_tokens(self, cap: int) -> int: ...
 
@@ -246,7 +246,6 @@ class LLM:
         seat: Claim | None = None,
         tool_choice: str = "auto",
         thinking: bool = True,
-        helper: bool = False,
     ) -> Reply:
         body = {"model": self.served, "messages": messages, "max_tokens": max_tokens}
         if tools:
@@ -256,7 +255,7 @@ class LLM:
         # rendered as for any other call, so the cached prompt still matches (SPEC §3.2.36). The
         # template's own switch (`enable_thinking`) rewrites the start of the system prompt in some templates
         # (Qwen3.8's reasoning-effort line): seen, every title call read its whole prompt again (0% cached).
-        body["reasoning_budget_tokens"] = (HELPER_THINKING if helper else max_tokens // 2) if thinking else 0
+        body["reasoning_budget_tokens"] = max(max_tokens - ANSWER_TOKENS, 0) if thinking else 0
         await self._window()
         once = seat is None
         seat = seat or Claim()

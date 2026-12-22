@@ -34,7 +34,7 @@ from .approvals import ON_PAGE, Approvals
 from .config import Config
 from .items import Image
 from .live import call_numbers
-from .llm import ContextOverflow, ModelFailed, ModelUnavailable, Reply
+from .llm import HELPER_REPLY_TOKENS, REPLY_TOKENS, ContextOverflow, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
 from .remote import Backends, RemoteFailed
 from .tools import background, scopes, work
@@ -1021,13 +1021,14 @@ class Agent:
         try:
             prompt.window = await llm.context_tokens(self.config.context_tokens)
             prompt.images = llm.images
+            prompt.reply = HELPER_REPLY_TOKENS if helper and llm is self.llm.local else REPLY_TOKENS
             if not prompt.fits():
                 raise context.TooLong(f"{prompt.tokens()} tokens over {prompt.ceiling}")
             msgs = prompt.messages()
             if llm is self.llm.local:
                 await llm.seats.take(run.seat)
             async with self._thinking(run):
-                reply = await llm.chat(msgs, run.tools, seat=run.seat, helper=helper)
+                reply = await llm.chat(msgs, run.tools, max_tokens=prompt.reply, seat=run.seat)
         except ContextOverflow as e:
             if helper:
                 tree.budget.give()

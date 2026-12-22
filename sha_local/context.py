@@ -14,7 +14,7 @@ start of the first user message (`with_custom`), and, for a model that takes no 
 The person's messages and each run's first message start with a date line (`date_line`): the time of that message,
 so a message reads the same in every later prompt and no "now" is in the prompt.
 
-**One budget** covers the prompt and the reply (`Prompt.tokens` against the window less `REPLY_TOKENS`), counted from
+**One budget** covers the prompt and the reply (`Prompt.tokens` against the window less `Prompt.reply`), counted from
 the server's own `prompt_tokens` for what it has read, with an estimate only for what was added since. A prompt over
 it isn't sent: the run ends (`TooLong`), and the topic is full for this model.
 """
@@ -272,6 +272,7 @@ class Prompt:
     start: int = 0
     sent: int = 0
     sent_tokens: int = 0
+    reply: int = REPLY_TOKENS
 
     def messages(self) -> list[dict]:
         log = with_custom(self.rules, self.log.messages)
@@ -290,7 +291,7 @@ class Prompt:
 
     @property
     def ceiling(self) -> int:
-        return max(self.window - REPLY_TOKENS, 0)
+        return max(self.window - self.reply, 0)
 
     def tokens(self) -> int:
         msgs = self.messages()

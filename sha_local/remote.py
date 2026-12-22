@@ -117,7 +117,6 @@ class Remote:
         seat: Claim | None = None,
         tool_choice: str = "auto",
         thinking: bool = True,
-        helper: bool = False,
     ) -> Reply:
         provider = PROVIDERS[self.provider]
         key = self.hub.keys.get(self.provider)
