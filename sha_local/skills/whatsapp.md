@@ -1,6 +1,7 @@
 ---
 name: whatsapp
 description: Reading and sending the user's WhatsApp messages with WhatsApp Web.
+side: topic
 tools: whatsapp_
 ---
 # WhatsApp

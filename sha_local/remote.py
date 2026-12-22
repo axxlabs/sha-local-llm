@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -58,6 +59,9 @@ PROVIDERS = {
     ),
 }
 UNVERIFIED = "getting latest secret"
+OVERLOADED = (429, 503, 529)
+OVERLOAD_WAITS = (2, 4, 8, 16, 30)
+WEB_EFFORT = "low"
 THINKING_FIELD = {"reasoning_content": "reasoning"}
 
 
@@ -115,12 +119,13 @@ class Remote:
         seat: Claim | None = None,
         tool_choice: str = "auto",
         thinking: bool = True,
+        effort: str = "",
     ) -> Reply:
         provider = PROVIDERS[self.provider]
         key = self.hub.keys.get(self.provider)
         if not key:
             raise RemoteFailed(remote_failed(provider.name, 0))
-        effort = self.about.effort if thinking else "none" if self.about.thinking_off else ""
+        effort = (effort or self.about.effort) if thinking else "none" if self.about.thinking_off else ""
         body: dict = {
             "model": self.model,
             "messages": [{THINKING_FIELD.get(k, k): v for k, v in m.items()} for m in messages],
@@ -131,9 +136,15 @@ class Remote:
             body.update(tools=tools, tool_choice=tool_choice)
         start = time.monotonic()
         try:
-            r = await self.hub.client.post(
-                f"{provider.url}/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"}
-            )
+            for wait in (*OVERLOAD_WAITS, 0):
+                r = await self.hub.client.post(
+                    f"{provider.url}/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"}
+                )
+                if r.status_code not in OVERLOADED or not wait:
+                    break
+                self.hub.overloads += 1
+                log.warning("%s answered HTTP %d: again in %d s", provider.name, r.status_code, wait)
+                await asyncio.sleep(wait)
             data = r.json() if r.status_code < 400 else None
         except (httpx.HTTPError, ValueError) as e:
             log.warning("%s: %s", provider.name, type(e).__name__)
@@ -162,6 +173,7 @@ class Backends:
         self.client = httpx.AsyncClient(timeout=600)
         self.listed: dict[str, dict[str, Known]] = {}
         self.usage: dict[tuple[str, str], Usage] = {}
+        self.overloads = 0
         saved = (vault.read_json(self.choices_path, None) if self.choices_path.exists() else None) or {}
         named = {scopes.RENAMED_AGENTS.get(agent, agent): model for agent, model in saved.items()}
         self.agents = {agent: model for agent, model in named.items() if agent in scopes.AGENTS and self.valid(model)}

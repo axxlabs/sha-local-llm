@@ -35,6 +35,7 @@ from .tools import (
     mail,
     trust,
     web,
+    work,
 )
 from .tools.registry import Registry
 from .tunnel import Tunnel
@@ -54,7 +55,7 @@ def machine_facts() -> tuple[int, int] | None:
 
 
 # Every tool but the browser's (those come from its image: `browser.register`)
-TOOL_MODULES = (web, mail, calendar, drive, background, conversation, knowledge, computer, skills)
+TOOL_MODULES = (web, work, mail, calendar, drive, background, conversation, knowledge, computer, skills)
 
 
 class Service:

@@ -1,6 +1,7 @@
 ---
 name: calendar
 description: Reading and changing the user's calendar.
+side: topic
 tools: calendar_
 ---
 # Calendar

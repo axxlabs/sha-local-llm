@@ -1,6 +1,7 @@
 ---
 name: email
 description: Finding, reading and writing the user's email.
+side: topic
 tools: email_
 ---
 # Email

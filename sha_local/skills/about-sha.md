@@ -1,6 +1,7 @@
 ---
 name: about-sha
 description: sha itself: how it works, privacy, remote models, every setting, the computer popup, the best set-up for this computer's hardware, links into the app. For what it can do, read help.
+side: topic
 ---
 # About sha
 
@@ -14,18 +15,19 @@ Each step in the app: a Markdown link to its place, target `#sha/` and the place
 - Each person is an account: own topics, memory and Google accounts. A device joins only by the QR code of `sha pair <name>` on the computer.
 - Topic: one subject, numbered, with its own chat and many requests. Type in the open one; with all collapsed, a message starts a new one. The mark on a topic's line is the user's own, on all their devices.
 - "stop" (or "cancel") stops the topic's run. "help" lists what sha does and links the source.
-- Two agents. The Assistant answers in the topic and holds every tool: searches, pages, forms, bookings; reads, sends and changes in email, WhatsApp, Drive, calendar. The Reader reads each search, page, email, chat, file and event the Assistant calls for and reports what the Assistant asked. The Reader has no tools and sees nothing of the topic.
+- Three agents. The Assistant answers in the topic: plans, asks the user, writes; reads, sends and changes in email, WhatsApp, Drive, calendar. The Web agent does the web work the Assistant gives it: searches, pages, forms, bookings; it has only web tools and never sees the accounts or the topic. The Reader reads each search, page, email, chat, file and event the other two call for and reports what was asked. The Reader has no tools and sees nothing of the topic.
 - Online: searches and web pages. Gmail, Calendar and Drive: through Google's API, each person's own account only.
 - Memory: what sha learned about the user, in the [Memory pane](#sha/memory). Clear there.
-- Prompt: [Personality](#sha/prompt/personality) and [Writing style](#sha/prompt/writing-style) go with every request, scheduled run and scheduled check; [Topics only](#sha/prompt/topics-only) with requests and scheduled runs; [Wakeups only](#sha/prompt/wakeups-only) with scheduled checks. 2,000 characters each; the Reader gets none.
+- Prompt: [Personality](#sha/prompt/personality) and [Writing style](#sha/prompt/writing-style) go with every request, scheduled run and scheduled check; [Topics only](#sha/prompt/topics-only) with requests and scheduled runs; [Wakeups only](#sha/prompt/wakeups-only) with scheduled checks. 2,000 characters each; the Web agent and the Reader get none.
 
 ## Remote models and privacy
 
-- Default: both agents on Local; nothing the model reads leaves the computer.
-- Either agent can use a remote model instead ([Remote models](#sha/settings/model/remote)). The only provider is Privatemode; needs a Privatemode key.
+- Default: all three agents on Local; nothing the model reads leaves the computer.
+- Each agent can use a remote model instead ([Remote models](#sha/settings/model/remote)). The only provider is Privatemode; needs a Privatemode key.
 - An agent on a remote model sends Privatemode all it reads.
-  - Assistant: the user's messages, the topic, the Prompt texts, memory it searches, and every report of the Reader.
-  - Reader: what the Assistant asks of it, and each search result, page, screenshot, email, WhatsApp message, Drive file and event whole.
+  - Assistant: the user's messages, the topic, the Prompt texts, memory it searches, every report of the Web agent, and every report of the Reader on email, WhatsApp, Drive and calendar.
+  - Web agent: the web work the Assistant gives it, and every report of the Reader on searches and pages.
+  - Reader: what the other two ask of it, and each search result, page, screenshot, email, WhatsApp message, Drive file and event whole.
 - Never sent: the Privatemode key goes only to the Privatemode proxy on the computer; Google sign-ins, the browser's sign-ins and the history stay; an agent on Local sends nothing itself.
 - Why Privatemode is safer than a plain cloud model: requests leave only through the Privatemode proxy, a container on the computer. The proxy checks by remote attestation that it talks to Privatemode's verified confidential-computing deployment, and encrypts each request to it. If the check fails, the run ends: "the provider cannot be verified". No other way out, no fallback to another model.
 - Trust that remains: Privatemode's deployment and its attestation, the hardware it runs on, the proxy image (pinned by its digest), and whoever holds the key. That the deployment keeps and reads nothing is Privatemode's claim.
@@ -47,10 +49,10 @@ Changes to the model, Read images in RAM, Prompt cache and Requests at once wait
   - "May be slow on this computer" / "Probably won't fit this computer": the computer's own guess; any model can be tried, one that fails to load falls back.
 - [Read images in RAM](#sha/settings/model/vision): the image reader leaves VRAM (0.6 GB for the 9B, 0.9 GB for the others). Images read slower.
 - [Prompt cache](#sha/settings/model/cache): RAM that keeps each person's prompt, from 0 GB up to the RAM less 5 GB (that top is 2 GB at least, 16 GB at most). Larger: fewer long waits before a reply. Too large: the system runs out of RAM and stops the model. Model stops or crashes: lower it.
-- [Requests at once](#sha/settings/model/requests): 1–10, default 1. How many requests the local model serves together, and browser tabs per person. Each holds its own 128k context in VRAM: about 1.2 GB for the 9B, 2.45 GB for the 27B, about 3.3 GB for Qwen4 (one 16 GB card; the popup's Context VRAM is this computer's truth). Too many: layers move to RAM, replies slow.
+- [Requests at once](#sha/settings/model/requests): 1–10, default 1. How many requests the local model serves together, and web agents working side by side per person. Each holds its own 128k context in VRAM: about 1.2 GB for the 9B, 2.45 GB for the 27B, about 3.3 GB for Qwen4 (one 16 GB card; the popup's Context VRAM is this computer's truth). Too many: layers move to RAM, replies slow.
 - [Remote models](#sha/settings/model/remote): On while any agent uses one.
   - [Privatemode key](#sha/settings/model/remote/key): Save, Replace, Remove. Kept encrypted on the computer; the app never shows it.
-  - [Assistant](#sha/settings/model/remote/assistant), [Reader](#sha/settings/model/remote/reader): Local or a remote model. GLM-5.3 and gpt-oss-120b take no images (a Reader on one: no screenshots); GLM-5.3-Flash does.
+  - [Assistant](#sha/settings/model/remote/assistant), Web agent, [Reader](#sha/settings/model/remote/reader): Local or a remote model each. GLM-5.3 and gpt-oss-120b take no images (a Reader on one: no screenshots); GLM-5.3-Flash does.
   - [Context size](#sha/settings/model/remote/context): remote agents only, 32k to the model's window, default 128k. Larger: longer topics, each step costs more. Local is always 128k.
 - [Devices](#sha/settings/devices): this person's devices, last seen. Remove one; Unpair this one. New device: `sha pair <name>` on the computer.
 - [Computer](#sha/settings/computer): its name and fingerprint; the fingerprint matches `sha status` on the computer.
@@ -83,10 +85,10 @@ computer_state gives the popup's numbers and the model settings. Ask if privacy 
 - Measured on one 16 GB card: Bonsai 2 9B 8 requests at once fit whole, 9 put 4 of 33 layers in RAM.
 
 ### Fastest (the developer's recommendation; less private)
-- One or both agents on a Privatemode model, the rest on Bonsai 2 9B with many Requests at once.
+- One or more agents on a Privatemode model, the rest on Bonsai 2 9B with many Requests at once.
 - Why fast: a remote request takes no local slot and waits for none; they run in parallel. The 9B's context is small (about 1.2 GB per request), so many fit.
 - Steps: [Privatemode key](#sha/settings/model/remote/key); chosen agents to a remote model; [Bonsai 2 9B](#sha/settings/model) Use; [Requests at once](#sha/settings/model/requests) up while Layers in RAM stays 0.
-- Cost: each remote agent's reading goes to Privatemode (see Remote models and privacy). Remote Assistant: the whole topic, the Reader's reports too. Reader on Local keeps pages, email, WhatsApp, Drive and calendar whole on the computer; a remote Assistant still gets its reports.
+- Cost: each remote agent's reading goes to Privatemode (see Remote models and privacy). Remote Assistant: the whole topic, the Web agent's and the Reader's reports too. Remote Web agent: the web work and the Reader's reports on pages. Reader on Local keeps pages, email, WhatsApp, Drive and calendar whole on the computer; a remote Assistant or Web agent still gets its reports.
 
 ### Diagnose
 - Slow replies, Layers in RAM above 0: model plus Requests at once too big for the VRAM. Fewer requests at once, Read images in RAM On, or a smaller model.

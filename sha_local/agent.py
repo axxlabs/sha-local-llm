@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import dataclasses
 import hashlib
 import json
 import logging
@@ -33,9 +32,9 @@ from .items import Image
 from .live import call_numbers
 from .llm import READER_REPLY_TOKENS, ContextOverflow, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
-from .remote import Backends, RemoteFailed
+from .remote import WEB_EFFORT, Backends, RemoteFailed
 from .tools import background, scopes
-from .tools.registry import BRIEF, BRIEF_FORM, TAB, Registry, ToolContext, ToolResult
+from .tools.registry import BRIEF, BRIEF_FORM, Registry, ToolContext, ToolResult
 
 log = logging.getLogger("sha.agent")
 UNASKED: ContextVar[list | None] = ContextVar("sha_unasked", default=None)
@@ -198,7 +197,17 @@ NO_CALLS = "the reader calls of this request are used"
 NO_TEXT = "the reader gave no text"
 NO_ROOM = "the result does not fit the reader"
 NOT_READ = "Not read: {why}."
-TAB_FORM = "tab: a whole number from 1 to {of}."
+WEB_STEPS = 12
+WEB_AGENTS = 8
+WEB_STEP_BUDGET = 600
+ITEM = "[sha: the instruction. Do only this, for this one item. Reply with the report.]\n{do}\n\nItem: {item}"
+ITEM_SHOWN = 60
+NO_STEPS_LEFT = (
+    "[sha: no steps left. No tool calls now. Reply with the report: what was done, what was read, and what is left.]"
+)
+NO_WEB_STEPS = "the web steps of this request are used"
+NO_REPORT = "it gave no report"
+STEP_LIMIT_HIT = "it ran out of steps"
 NO_APPROVAL = "Not run: the schedule has no approval for “{title}”."
 WATCH_CALL = "Call {n}: {tool} {args}"
 RESTARTED = "Not read: sha restarted."
@@ -249,6 +258,9 @@ class Run:
     prompt: context.Prompt
     tools: list[dict]
     record: Callable[[dict], Awaitable[None]]  # a record of the run: to the transcript and its full record, live
+    agent: str = scopes.TOPIC
+    sub: dict | None = None
+    read: list[str] = field(default_factory=list)
     called: bool = False  # its first model call was made
     calls: int = 0  # its model calls so far: its steps
     bar: dict = field(default_factory=dict)  # the prompt of its latest call, for the context bar
@@ -854,7 +866,7 @@ class Agent:
             background check's too."""
             nonlocal steps_shown
             account.transcript(entry)
-            if steps is not None and entry.get("kind") != "reader":
+            if steps is not None and entry.get("kind") != "reader" and not entry.get("sub"):
                 steps.append(entry.get("kind", ""))
             if not steps_shown and not MUTED.get():
                 steps_shown = True
@@ -877,7 +889,7 @@ class Agent:
             scale=self.scale,
         )
         given: dict = {"root": kind, "topic": topic, "record": kept if kept is not None else [], "photos": photos_sent}
-        given.update(budget=scopes.Budget(READER_CALLS))
+        given.update(budget=scopes.Budget(READER_CALLS), steps=scopes.Budget(WEB_STEP_BUDGET))
         run = self._spawn(kind, account, prompt, record, **given)
         ctx = run.ctx
         if out is not None:
@@ -946,6 +958,11 @@ class Agent:
         ctx = ToolContext(account, approvals, self.config, state, browser, send, self.registry.fetches)
         run = Run(account, ctx, prompt, self.tool_list(), write, seat=seat)
         run.tabs[1] = Tab(ctx)
+
+        async def work(do: str, items: list[str]) -> ToolResult:
+            return await self._work(run, do, items)
+
+        ctx.work = work
         return run
 
     def _browser(self, account: Account, topic: int, rank: int, seat: pool.Claim):
@@ -961,14 +978,89 @@ class Agent:
 
         return self.browser.for_account(account.id, pool.Claim(account.address, rank, topic, waits))
 
-    def _tab(self, run: Run, number: int) -> Tab:
-        if number not in run.tabs:
-            ctx, topic = run.ctx, run.ctx.task.topic
-            browser = self._browser(run.account, topic, pool.EXTRA, run.seat)
-            task = scopes.on_page(ctx.task, browser.page if browser else scopes.Page())
-            approvals = ctx.approvals.lent(run.seat, browser)
-            run.tabs[number] = Tab(dataclasses.replace(ctx, approvals=approvals, task=task, browser=browser))
-        return run.tabs[number]
+    async def _work(self, parent: Run, do: str, items: list[str]) -> ToolResult:
+        """One web agent for each item, side by side, each in a tab of its own. Their reports, in the order of the
+        items."""
+        gate = asyncio.Semaphore(WEB_AGENTS)
+        account, topic = parent.account, parent.ctx.task.topic
+
+        async def one(n: int, item: str) -> str:
+            async with gate:
+                return await self._web(parent, n, len(items), do, item)
+
+        self._lend(parent)
+        self.run_lanes(account, topic, lanes=len(items) - 1)
+        try:
+            told = await gather_all(one(n, item) for n, item in enumerate(items, 1))
+        finally:
+            self.run_lanes(account, topic, lanes=1 - len(items))
+        return ToolResult("\n\n".join(told), error=all(": stopped: " in t.split("\n", 1)[0] for t in told))
+
+    async def _web(self, parent: Run, n: int, of: int, do: str, item: str) -> str:
+        """A web agent's run for one item: its own log, its own tab, only the web tools. Its report with the
+        computer's lines, or why it stopped."""
+        account, topic, tree = parent.account, parent.ctx.task.topic, parent.ctx.task.tree
+        tools = self.tool_list(scopes.WEB)
+        llm = self.llm.of(scopes.WEB)
+        sub = {"n": n, "of": of, "item": item[:120], "word": "item"}
+        prompt = context.Prompt(
+            context.head(tools, scopes.WEB),
+            context.log_of(account, topic, f"{TASK.get() or 'run'}-web-{secrets.token_hex(4)}"),
+            await llm.context_tokens(self.config.context_tokens),
+            images=llm.images,
+            tool_tokens=int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN),
+            scale=self.scale,
+        )
+        seat = pool.Claim(account.address, pool.EXTRA, topic)
+        browser = self._browser(account, topic, pool.EXTRA, seat)
+        state = scopes.spawn(
+            parent.kind,
+            page=getattr(browser, "page", None),
+            grants=parent.ctx.task.grants,
+            root=tree.root,
+            budget=tree.budget,
+            steps=tree.steps,
+            topic=topic,
+            side=scopes.WEB,
+        )
+        approvals = parent.ctx.approvals.lent(seat, browser)
+        ctx = ToolContext(account, approvals, self.config, state, browser, parent.ctx.send, self.registry.fetches)
+
+        async def record(entry: dict) -> None:
+            await parent.record({**entry, "sub": sub})
+
+        run = Run(account, ctx, prompt, tools, record, seat=seat, agent=scopes.WEB, sub=sub)
+        run.tabs[1] = Tab(ctx)
+        asked = scopes.brief(ITEM, do=do, item=item)
+        prompt.begin(context.dated({"role": "user", "content": asked}, time.time(), self.config.timezone))
+        text, why = "", ""
+        try:
+            for _ in range(WEB_STEPS):
+                reply, _ = await self._model(run)
+                if not reply.tool_calls:
+                    break
+                await self._tools(run, reply)
+            else:
+                prompt.add({"role": "user", "content": NO_STEPS_LEFT})
+                reply, _ = await self._model(run)
+                why = STEP_LIMIT_HIT
+            text = noted((reply.content or "").strip(), reply.cut, "\n\n")
+            why = why or ("" if text else NO_REPORT)
+        except asyncio.CancelledError:
+            raise
+        except OutOfCalls:
+            why = NO_WEB_STEPS
+        except Exception as e:
+            why = why_ended(e)
+        finally:
+            self.llm.local.seats.give(seat)
+            if browser is not None:
+                browser.release()
+            parent.ctx.task.record.extend(state.record)
+        head = f"{n}. {'stopped: ' + why + '.' if why else 'done'}: {item[:ITEM_SHOWN]}"
+        did = [f"Did: {d}" for d in action_lines(state.record)]
+        report = "\n".join(filter(None, [head, text, *did, *dict.fromkeys(run.read)]))
+        return scopes.brief("{report}", report=report)
 
     def preview(self, account: Account) -> list[dict]:
         """The Prompt pane's choice: one entry for each agent, its system prompt and its first message."""
@@ -985,14 +1077,23 @@ class Agent:
                 "parts": context.preview(context.system_prompt(self.tool_list()), firsts, zone),
             },
             {
+                "id": scopes.WEB,
+                "name": scopes.NAMES[scopes.WEB],
+                "parts": context.preview(
+                    context.system_prompt(self.tool_list(scopes.WEB), scopes.WEB),
+                    [("An item's first message", "", scopes.brief(ITEM, do="(the instruction)", item="(the item)"))],
+                    zone,
+                ),
+            },
+            {
                 "id": scopes.READER,
                 "name": scopes.NAMES[scopes.READER],
                 "parts": context.preview(context.reader_prompt(), [("A reader call's message", "", said)], zone),
             },
         ]
 
-    def tool_list(self) -> list[dict]:
-        return self.registry.specs([] if self.llm.of(scopes.READER).images else [SCREENSHOT])
+    def tool_list(self, agent: str = scopes.TOPIC) -> list[dict]:
+        return self.registry.specs(agent, [] if self.llm.of(scopes.READER).images else [SCREENSHOT])
 
     # ---- the steps every run shares (SPEC §3.3, §4)
 
@@ -1000,8 +1101,13 @@ class Agent:
         """One model call of a run, and the request it was given; the reply goes to the run's log. A prompt over the
         budget isn't sent, and one the server refuses as too long corrects the counts: either way the run ends
         (`context.TooLong`). Never "model down"."""
-        prompt = run.prompt
-        llm = self.llm.of(scopes.TOPIC)
+        prompt, web = run.prompt, run.agent == scopes.WEB
+        llm = self.llm.of(run.agent)
+        steps = run.ctx.task.steps
+        if web:
+            if steps.left <= 0:
+                raise OutOfCalls
+            steps.take()
         try:
             prompt.window = await llm.context_tokens(self.config.context_tokens)
             prompt.images = llm.images
@@ -1011,7 +1117,7 @@ class Agent:
             if llm is self.llm.local:
                 await llm.seats.take(run.seat)
             async with self._thinking(run):
-                reply = await llm.chat(msgs, run.tools, seat=run.seat)
+                reply = await llm.chat(msgs, run.tools, seat=run.seat, effort=WEB_EFFORT if web else "")
         except ContextOverflow as e:
             prompt.refused(e.prompt_tokens, e.window)
             self.scale = prompt.scale
@@ -1028,7 +1134,8 @@ class Agent:
         await run.record(model_record(llm.model, reply))
         if topic:
             spent.setdefault(topic, live.Spent()).add(llm.model, reply.usage)
-        await self._bar(run, reply, msgs)
+        if not web:
+            await self._bar(run, reply, msgs)
         return reply, msgs
 
     @contextlib.asynccontextmanager
@@ -1117,7 +1224,7 @@ class Agent:
         turns: dict[str, tuple[asyncio.Event | None, asyncio.Event]] = {}
         last: dict[int, asyncio.Event] = {}
         for call in fetches:
-            tab = tab_number(_args(call.arguments)) if self.registry.on_tab(call.name) else None
+            tab = 1 if self.registry.on_tab(call.name) else None
             turns[call.id] = (last.get(tab) if tab is not None else None, asyncio.Event())
             if tab is not None:
                 last[tab] = turns[call.id][1]
@@ -1164,6 +1271,8 @@ class Agent:
             else:
                 result = await self.registry.call(call.name, call.arguments, run.ctx)
             ctx = fetched.ctx if fetched else run.ctx
+            if fetched and fetched.address and not result.error:
+                run.read.append(f"Read: {fetched.address}")
             did = action_lines([f"{call.name}: {result.did}"] if result.did and not result.error else [])
             text = result.text or "(no output)"
             kept = {"result": text[:RECORD_RESULT_CHARS], **account.keep_full_result(text, RECORD_RESULT_CHARS)}
@@ -1217,18 +1326,15 @@ class Agent:
         try:
             if before is not None:
                 await before.wait()
-            args = {k: v for k, v in called.items() if k not in (BRIEF, TAB)}
+            args = {k: v for k, v in called.items() if k != BRIEF}
             if brief and not (isinstance(called.get(BRIEF), str) and called[BRIEF].strip()):
                 return Fetched(ToolResult(BRIEF_FORM, error=True), run.ctx)
-            number, of = tab_number(called), max(self.llm.local.seats.size(), 1)
-            if not 1 <= number <= of:
-                return Fetched(ToolResult(TAB_FORM.format(of=of), error=True), run.ctx)
             if not self.registry.on_tab(name):
-                ctx = run.tabs[number].ctx if number in run.tabs else run.ctx
+                ctx = run.ctx
                 result = await self.registry.call(name, args, ctx)
                 address = "" if self.registry.private(name) else result.url or str(args.get("url", ""))
                 return Fetched(result, ctx, 0, address)
-            tab = self._tab(run, number)
+            tab, number = run.tabs[1], 1
             result = await self.registry.call(name, args, tab.ctx)
             address = tab.ctx.task.page_url
             changes = "" if result.error else reading.changed(tab.seen, address, result.text)
@@ -1266,7 +1372,7 @@ class Agent:
             logs.failed(log, "reader call failed")
             said, cut = "", f"the reader failed ({type(e).__name__})"
         page = reading.page_lines(got.address, text, got.number, got.changes) if got.number else ""
-        outline = reading.outline(text) if said == reading.NOTHING and got.number else ""
+        outline = reading.outline(text) if said == reading.NOTHING and got.address else ""
         told = NOT_READ.format(why=cut) if cut else said
         read = reading.sources(name, arguments, text, got.address)
         report = "\n".join(filter(None, [page, *(f"Did: {d}" for d in did), told, outline, *read]))
@@ -1392,11 +1498,6 @@ async def gather_all(coroutines) -> list:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
-
-
-def tab_number(called: dict) -> int:
-    given = called.get(TAB, 1)
-    return int(given) if type(given) is int or (isinstance(given, str) and given.isdigit()) else 0
 
 
 def why_stopped(e: BaseException) -> str:

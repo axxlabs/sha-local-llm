@@ -1,6 +1,7 @@
 ---
 name: documents
 description: Finding, reading and organising the user's files and documents in Google Drive.
+side: topic
 tools: drive_
 ---
 # Documents (Google Drive)

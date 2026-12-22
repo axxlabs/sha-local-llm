@@ -16,6 +16,7 @@ PIECE_CHARS = 6_000
 MAX_PIECES = 64
 CHANGED_SHOWN = 20
 OUTLINE_LINES = 40
+LINE_SHOWN = 160
 NONE = "NONE"
 NOTHING = "Nothing for the brief."
 TOO_LARGE = "The result has {chars:,} characters: too large to read. Ask for less with the arguments."
@@ -118,7 +119,10 @@ def outline(text: str) -> str:
                     found.append(f'{role} "{name}" {where}'.replace('""', "").replace("  ", " "))
             walk(node.children)
 
-    walk(page_view.tree(snapshot(text)))
+    if page_view.YAML.search(text):
+        walk(page_view.tree(snapshot(text)))
+    else:
+        found = [line.strip()[:LINE_SHOWN] for line in text.splitlines() if line.strip()]
     if not found:
         return ""
     left = [f"({len(found) - OUTLINE_LINES} more lines left out.)"] if len(found) > OUTLINE_LINES else []

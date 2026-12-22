@@ -22,7 +22,7 @@ from ..items import Image
 from ..llm import ModelUnavailable
 from ..markers import neutralise
 from ..policy import addresses
-from .scopes import FETCH, PRIVATE_READ, TOOL_KINDS, TOPIC, WEB, TaskState
+from .scopes import FETCH, PRIVATE_READ, TOOL_KINDS, TOOLS_OF, TOPIC, WEB, TaskState
 
 __all__ = [
     "NOT_A_PARAMETER",
@@ -88,6 +88,7 @@ class ToolContext:
     browser: Any = None  # tools.browser.AccountBrowser: this account's own browser context, if available
     send: Callable[..., Awaitable[None]] | None = None  # message the person now (text, image=None), mid-task
     fetches: Callable[[str], bool] = lambda name: False
+    work: Callable[[str, list[str]], Awaitable[ToolResult]] | None = None
 
 
 Handler = Callable[[dict, ToolContext], Awaitable[ToolResult]]
@@ -160,16 +161,12 @@ def bounded(args: dict, name: str, low: int, high: int | None, default: int) -> 
 
 
 BRIEF = "brief"
-TAB = "tab"
+EVERY_AGENT = ("skill_read",)
 BRIEF_FORM = "brief: what the report must hold, a text."
 BRIEF_PARAM = {
     "type": "string",
     "description": "What the report must hold, complete on its own: every name, id, date and value wanted, "
     "to find and copy from the result",
-}
-TAB_PARAM = {
-    "type": "integer",
-    "description": "The browser tab the call uses, from 1; 1 if not given. Different tabs work at the same time",
 }
 
 
@@ -208,13 +205,13 @@ class Registry:
     def spec(self, name: str) -> dict:
         spec = self._tools[name].spec()
         if self.fetches(name):
-            extra = {**({TAB: TAB_PARAM} if self._kinds[name] == WEB else {}), BRIEF: BRIEF_PARAM}
-            spec["function"]["parameters"] = with_params(spec["function"]["parameters"], **extra)
+            spec["function"]["parameters"] = with_params(spec["function"]["parameters"], **{BRIEF: BRIEF_PARAM})
         return spec
 
-    def specs(self, without: Iterable[str] = ()) -> list[dict]:
-        gone = set(without)
-        return [self.spec(n) for n in sorted(self._tools) if n not in gone]
+    def specs(self, agent: str, without: Iterable[str] = ()) -> list[dict]:
+        gone, kinds = set(without), TOOLS_OF[agent]
+        mine = [n for n in sorted(self._tools) if self._kinds[n] in kinds or n in EVERY_AGENT]
+        return [self.spec(n) for n in mine if n not in gone]
 
     def names(self) -> list[str]:
         return sorted(self._tools)

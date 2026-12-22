@@ -97,6 +97,7 @@ class Tree:
     root: str = "request"  # the run at its top: request | scheduled
     photos: list[Image] = field(default_factory=list)  # photos the person sent in it, in order ("photo 1")
     budget: Budget = field(default_factory=Budget)
+    steps: Budget = field(default_factory=Budget)  # the steps its web agents have left
     browsed: bool = False  # it read the browser's page: only then is the page's site this run's (skills.py)
 
     @property
@@ -111,6 +112,7 @@ class Own:
 
     topic: int = 0  # the topic it works in (SPEC §4.1)
     kind: str = "request"  # request | scheduled
+    side: str = "topic"  # the agent of the run: topic | web
     skills: set[str] = field(default_factory=set)  # skills read or added in this run (sha_local/skills.py)
     # What it changed, one line per action that worked, set by the registry from each result's `did`: kept with
     # the request's answer, so a later request knows, even when this one stopped before saying so.
@@ -123,9 +125,10 @@ TOPIC, WEB, PRIVATE_READ = "topic", "web", "private_read"
 TOOL_KINDS = (TOPIC, WEB, PRIVATE_READ)
 FETCH = (WEB, PRIVATE_READ)
 READER = "reader"
-AGENTS = (TOPIC, READER)
-NAMES = {TOPIC: "Assistant", READER: "Reader"}
+AGENTS = (TOPIC, WEB, READER)
+NAMES = {TOPIC: "Assistant", WEB: "Web agent", READER: "Reader"}
 RENAMED_AGENTS = {PRIVATE_READ: READER}
+TOOLS_OF = {TOPIC: (TOPIC, PRIVATE_READ), WEB: (WEB,)}
 KINDS = ("request", "scheduled")
 
 TABLE: dict[str, str] = {
@@ -140,10 +143,12 @@ TABLE: dict[str, str] = {
     "opened_hosts": SHARED,
     "root": FRESH,
     "budget": FRESH,
+    "steps": FRESH,
     "photos": FRESH,
     "browsed": FRESH,
     "topic": FRESH,
     "kind": FRESH,
+    "side": FRESH,
     "skills": FRESH,
     "record": FRESH,
 }

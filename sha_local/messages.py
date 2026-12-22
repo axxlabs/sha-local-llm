@@ -183,6 +183,7 @@ CALL_WORDS = {
     "topic_next_check": lambda a: f"Moved the next check to {a.get('at', '')}",
     "report": lambda a: "Wrote the check's report",
     "browser_hand_to_the_user": lambda a: "Handed you the browser",
+    "work": lambda a: f"Worked on the web: {len(a.get('items') or [])} items",
 }
 
 

@@ -175,6 +175,7 @@ class Model(Protocol):
         seat: Claim | None = None,
         tool_choice: str = "auto",
         thinking: bool = True,
+        effort: str = "",
     ) -> Reply: ...
     async def context_tokens(self, cap: int) -> int: ...
 
@@ -246,6 +247,7 @@ class LLM:
         seat: Claim | None = None,
         tool_choice: str = "auto",
         thinking: bool = True,
+        effort: str = "",
     ) -> Reply:
         body = {"model": self.served, "messages": messages, "max_tokens": max_tokens}
         if tools:
