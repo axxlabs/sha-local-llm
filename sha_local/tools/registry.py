@@ -167,7 +167,10 @@ BRIEF_PARAM = {
     "description": "What the report must hold, complete on its own: every name, id, date and value wanted, "
     "to find and copy from the result",
 }
-TAB_PARAM = {"type": "integer", "description": "The browser tab the call uses, from 1; 1 if not given"}
+TAB_PARAM = {
+    "type": "integer",
+    "description": "The browser tab the call uses, from 1; 1 if not given. Different tabs work at the same time",
+}
 
 
 def with_params(schema: dict, **props: dict) -> dict:
