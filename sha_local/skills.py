@@ -12,6 +12,7 @@ how-to can't be skipped by forgetting to read it.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -21,6 +22,7 @@ from .tools.registry import SIDES, Registry, TaskState, Tool, ToolContext, ToolR
 
 DIR = Path(__file__).parent / "skills"
 ADDED = "[sha added the {name} skill for this step]"
+PART = re.compile(rf"^\[({'|'.join(SIDES)})\]$", re.M)
 
 
 @dataclass(frozen=True)
@@ -31,6 +33,11 @@ class Skill:
     sides: tuple[str, ...]
     sites: tuple[str, ...] = ()
     tools: str = ""
+
+    def text(self, side: str) -> str:
+        shared, *parts = PART.split(self.body)
+        mine = [part.strip() for of, part in zip(parts[::2], parts[1::2], strict=True) if of == side]
+        return "\n".join(filter(None, [shared.strip(), *mine]))
 
 
 def parse(text: str) -> Skill:
@@ -81,8 +88,8 @@ def due(task: TaskState, tool: str) -> list[Skill]:
     return out
 
 
-def added(skill: Skill) -> str:
-    return f"{ADDED.format(name=skill.name)}\n\n{skill.body}"
+def added(skill: Skill, side: str) -> str:
+    return f"{ADDED.format(name=skill.name)}\n\n{skill.text(side)}"
 
 
 async def skill_read(args: dict, ctx: ToolContext) -> ToolResult:
@@ -92,7 +99,7 @@ async def skill_read(args: dict, ctx: ToolContext) -> ToolResult:
     if skill is None:
         return ToolResult(f"There's no skill called “{name}”. Skills: {', '.join(mine)}.", error=True)
     ctx.task.skills.add(name)
-    return ToolResult(skill.body)
+    return ToolResult(skill.text(ctx.task.side))
 
 
 def register(reg: Registry) -> None:

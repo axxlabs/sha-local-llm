@@ -195,6 +195,7 @@ class CacheStats:
 
 STEP_LINE = "Step {n} of {aim}."
 ROW = "[sha: the mission. Do only this, for this one item. Reply with its result.]\n{do}\n\nItem: {item}"
+ALONE = "[sha: the mission. Do only this. Reply with its result.]\n{item}"
 PAGE = "\n\n[sha: the page, open now.]\n{page}"
 AGAIN = "\n\n[sha: its last result.]\n{said}\n\n[sha: now.]\n{say}"
 ADDRESS = re.compile(r"https?://[^\s<>\"']+")
@@ -1217,7 +1218,7 @@ class Agent:
         for said in changed[1:]:
             await self.out.act(account, said, under=under)
         due = skills.due(ctx.task, call.name)
-        skill = "\n\n".join(skills.added(k) for k in due)
+        skill = "\n\n".join(skills.added(k, ctx.task.side) for k in due)
         after = "\n\n".join(filter(None, [skill, after_last]))
         if not run.quiet:
             for k in due:
@@ -1307,7 +1308,7 @@ class Agent:
         said = messages.row_line(row.n, row.item)
         worker.line = f"{line}-{row.n}"
         await self.out.act(account, said, line=worker.line, under=line, running=True)
-        ask = scopes.brief(ROW, do=row.do, item=row.item)
+        ask = scopes.brief(ROW, do=row.do, item=row.item) if row.do else scopes.brief(ALONE, item=row.item)
         ask += given_texts(row.texts)
         first = ""
         if row.side == scopes.WEB:
@@ -1404,7 +1405,7 @@ class Agent:
 
     async def _check(self, parent: Run, schedule: dict) -> rows.Row:
         account, topic = parent.account, parent.ctx.task.topic
-        row = rows.new(account, topic, schedule["watch_on"], schedule["watch"], [schedule["title"]], ())[0]
+        row = rows.new(account, topic, schedule["watch_on"], "", [schedule["watch"]], ())[0]
         mine, muted = CALL.set({"line": f"check-{secrets.token_hex(6)}", "end": ""}), MUTED.set(True)
         try:
             await self._rows(parent, [row], {})

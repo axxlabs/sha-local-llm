@@ -1144,10 +1144,10 @@ ATTACHMENTS_ARG = {
         "properties": {
             "mailbox": string("Connected address of the email with the attachment"),
             "id": ID_ARG,
-            "name": string("Attachment name exactly as email_read lists it"),
+            "name": string("Attachment name exactly as the email, as read, lists it"),
             "number": integer("Only when several attachments share the name: which, from 1"),
             "drive": string(
-                "Instead: a Drive file id exactly as drive_search shows it; Docs, Sheets, Slides go as PDF"
+                "Instead: a Drive file id exactly as a Drive search shows it; Docs, Sheets, Slides go as PDF"
             ),
         },
     },
@@ -1167,7 +1167,7 @@ EMAIL_ARGS = dict(
         )
     },
 )
-DRAFT_ARG = string("Draft id from email_drafts")
+DRAFT_ARG = string("Draft id, as the list of drafts shows it")
 
 
 SOURCE = "email"
@@ -1258,8 +1258,8 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "email_change",
-            "Change emails of one mailbox by their ids from email_search: archive (out of the inbox), inbox, "
-            "read, unread, star, unstar, important, not_important, spam, not_spam, trash, untrash, label or unlabel "
+            "Change emails of one mailbox by their ids, as an email search shows them: archive (out of the inbox), "
+            "inbox, read, unread, star, unstar, important, not_important, spam, not_spam, trash, untrash, label or unlabel "
             "(with the label's name; a new name makes the label).",
             params(
                 ["mailbox", "ids", "change"],
@@ -1348,7 +1348,7 @@ def register(reg: Registry) -> None:
             params(
                 ["mailbox", "label", "change"],
                 mailbox=string("Connected address"),
-                label=string("Label name exactly as email_labels lists it"),
+                label=string("Label name exactly as the list of labels shows it"),
                 change=string("rename or delete"),
                 name=string("For rename: the new name"),
             ),

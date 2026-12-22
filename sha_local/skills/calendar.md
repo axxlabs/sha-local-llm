@@ -6,8 +6,13 @@ tools: calendar_
 ---
 # Calendar
 
-- calendar_list: what's on and free time. Reply each event with its id, start and end.
 - Times are local. Name each event's calendar.
-- calendar_add, calendar_update, calendar_delete are the assistant's. Change events with calendar_update, never by adding a copy.
+
+[private_read]
+- calendar_list: what's on and free time. Reply each event with its id, start and end.
+
+[topic]
+- Read the calendar with work on private: what's on, free time, each event with its id.
 - A time to propose or accept: only one the calendar, read in this topic, shows free.
+- calendar_add, calendar_update, calendar_delete. Change events with calendar_update, never by adding a copy.
 - Add guests only when asked.

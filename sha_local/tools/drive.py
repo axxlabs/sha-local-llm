@@ -122,7 +122,7 @@ async def call(ctx: ToolContext, method: str, url: str, conn: dict, **kw) -> htt
         return ToolResult(API_OFF.format(api=e.args[0]), error=True)
     except httpx.HTTPStatusError as e:
         if e.response.status_code == 404:
-            return ToolResult("There's no such file, or the user can't see it. Find it with drive_search.", error=True)
+            return ToolResult("There's no such file, or the user can't see it: search Drive for it.", error=True)
         return ToolResult(f"Google Drive answered HTTP {e.response.status_code}.", error=True)
 
 
@@ -176,7 +176,7 @@ async def get_ref(ctx: ToolContext, value) -> tuple[dict, dict] | ToolResult:
         return ToolResult(google.unavailable(ctx.account, google.DRIVE), error=True)
     places = refs(ctx.account, value)
     if not places:
-        return ToolResult("Give the file's id from drive_search or drive_list, exactly as shown.", error=True)
+        return ToolResult("Give the file's id, exactly as a Drive search or listing shows it.", error=True)
     for conn, fid in places:
         file = await get(ctx, conn, fid)
         if isinstance(file, dict):
@@ -283,8 +283,7 @@ async def folder(ctx: ToolContext, value, account: str = "") -> tuple[dict, dict
         return matches[0]
     if not matches:
         return ToolResult(
-            f"There's no folder “{value}”. Look with drive_list or drive_search(type='folder'), or make it with "
-            "drive_create(type='folder').",
+            f"There's no folder “{value}”: list or search Drive for folders, or make it.",
             error=True,
         )
     lines = [await Names(ctx, conn).line(f) for conn, f in matches]
@@ -855,7 +854,7 @@ async def _replace(ctx: ToolContext, conn: dict, file: dict, find: str, value: s
 
 
 ACCOUNT_ARG = string("Optional: which of the user's Google accounts, if they have several (an address or part of it)")
-ID_ARG = string("The file's id from drive_search or drive_list, exactly as shown")
+ID_ARG = string("The file's id, exactly as a Drive search or listing shows it")
 FOLDER_ARG = string(
     "Optional folder: its id from a listing, its name ('Bills'), or a path from My Drive ('Home/Bills'); My Drive "
     "if not given"
@@ -963,7 +962,7 @@ def register(reg: Registry) -> None:
                 ["id"],
                 id=ID_ARG,
                 append=string("Text to add at the end, or rows to add to a sheet (CSV lines)"),
-                find=string("Exact text to replace, copied from drive_read"),
+                find=string("Exact text to replace, copied from the file as read"),
                 replace=string("What replaces it (empty deletes it)"),
                 cells=string("A sheet's range, e.g. 'B4', 'A2:C5' or 'Bills!D7'"),
                 rows=string("The new values for those cells, as CSV lines"),

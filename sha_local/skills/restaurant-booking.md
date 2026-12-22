@@ -5,15 +5,13 @@ side: topic, web
 ---
 # Restaurant booking
 
-## Assistant: the work
-
+[topic]
 1. Choosing a place: one Google search. Ask for names, rating and price as Google shows them. Nothing else.
 2. The user narrows down first. Then details or availability, one place per item.
 3. Give the goal, not the route. No guessed addresses.
 4. To book: date, time, party size, name, contact. Missing: ask the user.
 
-## Web helper: the booking
-
+[web]
 1. Google first: its reserve or find-a-table control.
 2. Else the place's own booking page.
 3. Check branch, date, time and party size before booking. Not free: reply the nearest.

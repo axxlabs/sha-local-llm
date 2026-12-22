@@ -368,7 +368,7 @@ async def _event(ctx: ToolContext, args: dict) -> tuple[Cal, dict] | ToolResult:
     named got "not found", and the model added a copy instead)."""
     event_id = str(args.get("id", ""))
     if not re.fullmatch(r"[A-Za-z0-9_\-]{1,1024}", event_id):
-        return ToolResult("Give the event's id from calendar_list.", error=True)
+        return ToolResult("Give the event's id, as the calendar read shows it.", error=True)
     cal = await which(ctx, args)
     if isinstance(cal, ToolResult):
         return cal
@@ -459,8 +459,8 @@ async def calendar_delete(args: dict, ctx: ToolContext) -> ToolResult:
 WHEN = "Local time 'YYYY-MM-DD HH:MM', or 'YYYY-MM-DD' for a whole day"
 ACCOUNT_ARG = string("Optional: the account's address; the first account if not given")
 CALENDAR_ARG = string("Optional: the calendar's name; the account's own calendar if not given")
-EVENT_ACCOUNT = string("Optional: the event's account, from calendar_list")
-EVENT_CALENDAR = string("Optional: the event's calendar, from calendar_list")
+EVENT_ACCOUNT = string("Optional: the event's account, as the calendar read shows it")
+EVENT_CALENDAR = string("Optional: the event's calendar, as the calendar read shows it")
 
 
 SOURCE = "calendar"
@@ -509,7 +509,7 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "calendar_update",
-            "Change an event by its id from calendar_list; give only what changes.",
+            "Change an event by its id, as the calendar read shows it; give only what changes.",
             params(
                 ["id"],
                 id=string("The event's id"),
@@ -530,7 +530,7 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "calendar_delete",
-            "Delete an event by its id from calendar_list.",
+            "Delete an event by its id, as the calendar read shows it.",
             params(
                 ["id"],
                 id=string("The event's id"),
