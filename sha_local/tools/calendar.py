@@ -38,6 +38,7 @@ API = "https://www.googleapis.com/calendar/v3"
 OWN = {"", "primary", "main", "my calendar", "my own", "mine", "default", "your calendar", "personal"}
 MAX_EVENTS = 2500
 SEARCH_SPAN = dt.timedelta(days=365)  # a search with words and no end: this far either side of its start
+FREE_SPAN = dt.timedelta(days=31)
 NO_CALENDAR = (
     "The calendar isn't connected for this person yet: their Google connection was made before sha could use "
     "calendars. Tell them to connect again in the app (Settings → Accounts → Add) and allow the calendar "
@@ -178,6 +179,32 @@ async def which(ctx: ToolContext, args: dict) -> Cal | ToolResult:
     return ToolResult(f"No single calendar “{name}”. The calendars: {names}.", error=True)
 
 
+def free_time(busy: list[tuple[dt.datetime, dt.datetime]], start: dt.datetime, end: dt.datetime) -> list[str]:
+    out, day = [], start.replace(hour=0, minute=0, second=0, microsecond=0)
+    while day < end:
+        night = day + dt.timedelta(days=1)
+        at, last, gaps = max(day, start), min(night, end), []
+        for begins, ends in sorted(b for b in busy if b[1] > at and b[0] < last):
+            if begins > at:
+                gaps.append((at, begins))
+            at = max(at, ends)
+        if at < last:
+            gaps.append((at, last))
+        said = ", ".join(f"{a:%H:%M}-{'24:00' if b == night else format(b, '%H:%M')}" for a, b in gaps)
+        out.append(f"Free {day:%a %Y-%m-%d}: {said or 'none'}")
+        day = night
+    return out
+
+
+def timed(event: dict, tz) -> tuple[dt.datetime, dt.datetime] | None:
+    ends = [event.get(k, {}).get("dateTime") for k in ("start", "end")]
+    mine = next((a.get("responseStatus") for a in event.get("attendees", []) if a.get("self")), "")
+    if not all(ends) or mine == "declined":
+        return None
+    begins, over = (dt.datetime.fromisoformat(v.replace("Z", "+00:00")).astimezone(tz) for v in ends)
+    return begins, over
+
+
 def read_only() -> ToolResult:
     return ToolResult("That calendar is read-only for the user.", error=True)
 
@@ -266,7 +293,7 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
     if isinstance(cals, ToolResult):
         return cals
     cals = cals if isinstance(cals, list) else [cals]
-    rows, empty, failed, outside, cut = [], [], [], [], []
+    rows, empty, failed, outside, cut, busy = [], [], [], [], [], []
     for cal in cals:
         found = await call(ctx, "GET", cal.events, cal.conn, params=query)
         if isinstance(found, ToolResult):
@@ -278,6 +305,7 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
         for e in events:
             line = describe(e, tz)
             outside.append(Outside(line))  # the event as Google has it
+            busy += filter(None, [timed(e, tz)])
             rows.append((from_api(e.get("start", {}), tz), f"{line}, {cal.where}"))
         if not events:
             empty.append(cal.where)
@@ -294,6 +322,8 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
             f"More events in {'; '.join(w for _, w in cut)}: start “{min(t for t, _ in cut)}” and end "
             f"“{dates.editable(end)}”, or a higher max."
         )
+    if not words and end - start <= FREE_SPAN:
+        out += free_time(busy, start, end)
     return ToolResult("\n".join(out), outside=outside)
 
 
@@ -471,7 +501,8 @@ def register(reg: Registry) -> None:
         Tool(
             "calendar_list",
             "Events of the user's Google calendars from start to end (one day without end; with query and no end, a "
-            "year either side of start). Each event has its id, account and calendar.",
+            "year either side of start). Each event has its id, account and calendar. Then each day's free time, "
+            "with its weekday.",
             params(
                 ["start"],
                 start=string(WHEN),

@@ -202,6 +202,7 @@ ADDRESS = re.compile(r"https?://[^\s<>\"']+")
 OPEN = "browser_navigate"
 SNAPSHOT = "browser_snapshot"
 NOT_RUN = "Not run: the question went first."
+SAME = "The same as this call gave before: nothing changed. Use that result."
 NO_ROW = "Row {n}: there is no such row to continue."
 ROW_RUNS = "Row {n} runs now."
 NOT_EVIDENCE = ("skill_read", "current_time")
@@ -1193,8 +1194,10 @@ class Agent:
             raise
         finally:
             CALL.reset(mine)
-        text = result.text or "(no output)"
+        text = told = result.text or "(no output)"
         if run.parent is not None and call.name not in NOT_EVIDENCE:
+            if any((n, a, t) == (call.name, call.arguments, text) for n, a, _, t in run.evidence):
+                told = SAME
             run.evidence.append((call.name, call.arguments, result.url or ctx.task.page_url, text))
         did = action_lines(ctx.task.record[before:])
         await run.record(
@@ -1223,7 +1226,7 @@ class Agent:
         if not run.quiet:
             for k in due:
                 await self.out.act(account, messages.skill_line(k.name), under=under)
-        step.append({"role": "tool", "tool_call_id": call.id, "content": text + (f"\n\n{after}" if after else "")})
+        step.append({"role": "tool", "tool_call_id": call.id, "content": told + (f"\n\n{after}" if after else "")})
         step += [
             {"role": "user", "content": with_images(f"{IMAGE_RETURNED} {call.name}]", [image])}
             for image in result.images

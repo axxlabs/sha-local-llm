@@ -9,7 +9,7 @@ tools: calendar_
 - Times are local. Name each event's calendar.
 
 [private_read]
-- calendar_list: what's on and free time. Reply each event with its id, start and end.
+- calendar_list, one call for the whole range: the events, then each day's free time. Reply each event with its id, start and end.
 
 [topic]
 - Read the calendar with work on private: what's on, free time, each event with its id.

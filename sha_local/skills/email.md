@@ -9,7 +9,8 @@ tools: email_
 - Name each email: sender, date, mailbox.
 
 [private_read]
-- Their own things (bookings, orders, bills): email_search, then email_read.
+- email_search gives each email whole. Only one marked long: email_read.
+- New since a moment: after:YYYY-MM-DD HH:MM.
 - A conversation: email_thread. An attachment: email_attachment, by the name email_read lists.
 - Drafts: email_drafts. Labels: email_labels.
 - Not connected: reply what the tool says.
