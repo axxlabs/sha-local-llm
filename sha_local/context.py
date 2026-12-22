@@ -6,7 +6,8 @@
 calls with their arguments, each report whole, each image. One per topic, which every request and scheduled run in
 the topic continues, and one per run of a timed schedule. Kept on disk, encrypted, append-only
 (`Account.log_file`): nothing in it is ever removed, shortened or replaced, so a request's prompt is the one
-before it with more at its end, within a run and from one run to the next, and the model server reuses all it read before.
+before it with more at its end, within a run and from one run to the next, and the model server reuses all it read
+before.
 
 Two things are applied as the log is sent, the same way every time: the person's texts for the run at the
 start of the first user message (`with_custom`), and, for a model that takes no images, a line for each image.
