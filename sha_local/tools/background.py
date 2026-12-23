@@ -32,6 +32,7 @@ from ..approvals import Field
 from ..policy import addresses
 from . import guard, trust
 from .registry import (
+    OF,
     REPORT,
     REPORT_PARAMS,
     TOPIC,
@@ -535,7 +536,8 @@ def register(reg: Registry) -> None:
                         "properties": {
                             "tool": string("A tool that only reads; of the browser, only browser_navigate"),
                             "args": {"type": "object", "description": "Its arguments, exact"},
-                            **REPORT_PARAMS,
+                            OF: REPORT_PARAMS[OF],
+                            REPORT: REPORT_PARAMS[REPORT],
                         },
                         "required": ["tool", "args", REPORT],
                     },

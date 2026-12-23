@@ -34,7 +34,18 @@ from .llm import READER_REPLY_TOKENS, ContextOverflow, ModelFailed, ModelUnavail
 from .policy import addresses
 from .remote import WEB_EFFORT, Backends, RemoteFailed
 from .tools import background, scopes
-from .tools.registry import OF, REPORT, REPORT_FORM, REPORT_ORDER, Registry, ToolContext, ToolResult, brief_of, ordered
+from .tools.registry import (
+    OF,
+    ONLY,
+    REPORT,
+    REPORT_FORM,
+    REPORT_ORDER,
+    Registry,
+    ToolContext,
+    ToolResult,
+    brief_of,
+    ordered,
+)
 
 log = logging.getLogger("sha.agent")
 UNASKED: ContextVar[list | None] = ContextVar("sha_unasked", default=None)
@@ -1259,7 +1270,7 @@ class Agent:
     async def _call(self, run: Run, call, step: list[dict], turn: tuple | None = None) -> None:
         account = run.account
         called = _args(call.arguments)
-        shown = {k: v for k, v in called.items() if k not in (OF, REPORT)}
+        shown = {k: v for k, v in called.items() if k not in (OF, REPORT, ONLY)}
         line = f"call-{secrets.token_hex(6)}"
         fetched: Fetched | None = None
         await self.out.act(account, messages.call_start(call.name, shown), line=line, running=True)
@@ -1327,7 +1338,7 @@ class Agent:
         try:
             if before is not None:
                 await before.wait()
-            args = {k: v for k, v in called.items() if k not in (OF, REPORT)}
+            args = {k: v for k, v in called.items() if k not in (OF, REPORT, ONLY)}
             if brief and brief_of(called, not self.registry.acts(name)) is None:
                 return Fetched(ToolResult(REPORT_FORM, error=True), run.ctx)
             if brief and self.registry.acts(name) and ordered(called):
@@ -1359,7 +1370,11 @@ class Agent:
         """The report of a fetch call: the computer's lines around the reader's text."""
         text, cut = got.result.text or "", ""
         try:
-            parts = reading.pieces(text)
+            asked = _args(arguments)
+            wanted = str(asked.get(ONLY) or "").strip()
+            narrow, held = reading.entries(reading.only(text, str(asked.get(OF) or ""), reading.OF_ENTRIES), wanted)
+            parts = reading.pieces(narrow)
+            brief = "" if wanted and not held else brief
             if line and brief and len(parts) > 1:
                 await self.out.act_state(run.account, line, messages.reading(why, len(parts)), running=True)
             said = await self._read(run, parts, got.result.images, brief, got.changes) if text.strip() and brief else ""
@@ -1378,8 +1393,10 @@ class Agent:
         unread = said == reading.NOTHING or (not brief and not got.changes)
         outline = reading.outline(text) if unread and got.address else ""
         told = NOT_READ.format(why=cut) if cut else said
+        told = reading.NO_ENTRY.format(text=wanted) if text.strip() and wanted and not held and not cut else told
+        named = reading.checked(said, text) if got.number else ""
         read = reading.sources(name, arguments, text, got.address)
-        report = "\n".join(filter(None, [page, *(f"Did: {d}" for d in did), told, outline, *read]))
+        report = "\n".join(filter(None, [page, *(f"Did: {d}" for d in did), told, named, outline, *read]))
         return scopes.brief("{report}", report=report)
 
     async def _read(self, run: Run, parts: list[str], images: list[Image], brief: str, changes: str) -> str:
@@ -1395,30 +1412,33 @@ class Agent:
             msgs = reading.message(piece, n, len(parts), brief, changes, date)
             if images and n == 1:
                 msgs[1]["content"] = with_images(msgs[1]["content"], images)
-            async with run.gate:
-                if tree.budget.left <= 0:
-                    raise OutOfCalls
-                tree.budget.take()
-                seat = pool.Claim(account.address, pool.EXTRA, topic)
-                try:
-                    reply = await llm.chat(
-                        msgs, [reading.DONE], max_tokens=READER_REPLY_TOKENS, seat=seat, tool_choice="none"
-                    )
-                except BaseException:
-                    tree.budget.give()
-                    raise
-                finally:
-                    self.llm.local.seats.give(seat)
-            self.cache.add("reader", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
-            if topic:
-                self._spent(account).setdefault(topic, live.Spent()).add(llm.model, reply.usage)
-            said = (reply.content or "").strip()
-            await run.record(
-                {**model_record(llm.model, reply), "kind": "reader", "piece": n, "of": len(parts), "cut": reply.cut}
-            )
+            for last in (False, True):
+                async with run.gate:
+                    if tree.budget.left <= 0:
+                        raise OutOfCalls
+                    tree.budget.take()
+                    seat = pool.Claim(account.address, pool.EXTRA, topic)
+                    try:
+                        reply = await llm.chat(
+                            msgs, [reading.DONE], max_tokens=READER_REPLY_TOKENS, seat=seat, tool_choice="none"
+                        )
+                    except BaseException:
+                        tree.budget.give()
+                        raise
+                    finally:
+                        self.llm.local.seats.give(seat)
+                self.cache.add("reader", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
+                if topic:
+                    self._spent(account).setdefault(topic, live.Spent()).add(llm.model, reply.usage)
+                said = (reply.content or "").strip()
+                await run.record(
+                    {**model_record(llm.model, reply), "kind": "reader", "piece": n, "of": len(parts), "cut": reply.cut}
+                )
+                if last or not reading.echoes(said, brief):
+                    break
             if not said:
                 raise NoText
-            return noted(said, reply.cut)
+            return reading.NONE if reading.echoes(said, brief) else noted(said, reply.cut)
 
         try:
             return reading.joined(await gather_all(one(n, piece) for n, piece in enumerate(parts, 1)))

@@ -28,9 +28,9 @@ DATE = re.compile(r"\d{4}-\d\d-\d\d(?:[ T]\d\d:\d\d)?")
 SOURCE_KINDS = {"email": "email", "calendar": "event", "drive": "file", "whatsapp": "conversation"}
 PIECE = "[sha: piece {n} of {of} of the result. A piece that holds nothing of the brief: NONE.]\n"
 RESULT = (
-    "[sha: the result of the tool call.]\n{result}\n\n"
-    "[sha: the brief of that call. An action in it is done. The report holds what the brief asks, from the result.]\n"
-    "{brief}"
+    "[sha: the result of the tool call starts.]\n{result}\n[sha: the result ends.]\n\n"
+    "[sha: the brief of that call: what the report must hold, copied from the result. An action in it is done.]\n"
+    "Report: {brief}"
 )
 CHANGED = "[sha: the action is done. The result is the page after it. These lines are new on the page.]\n{lines}\n\n"
 IMAGE = "[sha: the result is the image.]\n\n[sha: the brief.]\n{brief}"
@@ -76,13 +76,101 @@ def cut(text: str, size: int = PIECE_CHARS) -> list[str]:
     return ["\n".join(part).strip("\n") for part in parts if "".join(part).strip()]
 
 
+ENTRY = re.compile(r"\s*- '?(listitem|row|article)\b")
+AROUND = re.compile(r"- '?(navigation|contentinfo|complementary)\b")
+HEADER_ROW = "- columnheader"
+LISTED_LINE = re.compile(r"\[[^\]\n]+\] |Free ")
+MAIL_BLOCK = "mailbox: "
+REF = re.compile(r"\b(?:f\d+)?e\d+\b")
+REF_LINE = re.compile(r"(?m)^\s*- (.*\[ref=((?:f\d+)?e\d+)\].*?):?$")
+STATUS = re.compile(r"(?m)^- HTTP status: (\d+)")
+SHORT_PAGE_LINES = 20
+OF_ENTRIES = 3
+
+
+def below(lines: list[str], i: int) -> int:
+    indent = len(lines[i]) - len(lines[i].lstrip())
+    j = i + 1
+    while j < len(lines) and (not lines[j].strip() or len(lines[j]) - len(lines[j].lstrip()) > indent):
+        j += 1
+    return j
+
+
+def without(body: str, gone) -> str:
+    lines, out, i = body.splitlines(), [], 0
+    while i < len(lines):
+        if gone(lines, i):
+            i = below(lines, i)
+        else:
+            out.append(lines[i])
+            i += 1
+    return "\n".join(out)
+
+
+NO_ENTRY = "No entry of the result holds “{text}”."
+
+
+def only(text: str, needle: str, most: int = 0) -> str:
+    """The result with only its entries that hold `needle`; whole when none holds it, or more than `most` do."""
+    found, kept = entries(text, needle)
+    return found if kept and not (most and kept > most) else text
+
+
+def entries(text: str, needle: str) -> tuple[str, int]:
+    wanted = needle.strip().lower()
+    if not wanted:
+        return text, 0
+    kept = 0
+
+    def held(entry: str) -> bool:
+        nonlocal kept
+        kept += wanted in entry.lower()
+        return wanted in entry.lower()
+
+    m = page_view.YAML.search(text)
+    if m:
+
+        def gone(lines: list[str], i: int) -> bool:
+            entry = "\n".join(lines[i : below(lines, i)])
+            return bool(ENTRY.match(lines[i])) and HEADER_ROW not in entry and not held(entry)
+
+        found = text[: m.start(1)] + without(m.group(1), gone) + "\n" + text[m.end(1) :]
+    elif MAIL_BLOCK in text:
+        head, *blocks = re.split(rf"(?m)^(?={MAIL_BLOCK})", text)
+        found = head + "".join(block for block in blocks if held(block))
+    else:
+        found = "\n".join(line for line in text.splitlines() if not LISTED_LINE.match(line) or held(line))
+    return found, kept
+
+
+def echoes(reply: str, brief: str) -> bool:
+    said, asked = (" ".join(re.sub(r"[`*\"']", "", t).lower().split()) for t in (reply, brief))
+    return bool(asked) and asked in said and len(said) < len(asked) + 40
+
+
+def narrowed(body: str) -> str:
+    return without(body, lambda lines, i: bool(AROUND.match(lines[i].lstrip())))
+
+
+def checked(said: str, text: str) -> str:
+    known = {ref: line.strip() for line, ref in REF_LINE.findall(text)}
+    named = list(dict.fromkeys(REF.findall(said)))
+    if not named or not known:
+        return ""
+    lines = (f"{ref}: {known.get(ref, 'not on the page')}" for ref in named)
+    return "\n".join(["Refs named, as the page has them:", *lines])
+
+
 def pieces(text: str) -> list[str]:
     m = page_view.YAML.search(text)
     if m:
         text = RAN_CODE.sub("", text)
         m = page_view.YAML.search(text)
         head, tail = text[: m.start()], text[m.end() :]
-        found = [f"{head}```yaml\n{part}\n```{tail}" for part in page_view.split(m.group(1), PIECE_CHARS * 5 // 6)]
+        size = PIECE_CHARS * 5 // 6
+        parts = page_view.split(m.group(1), size)
+        parts = page_view.split(narrowed(m.group(1)), size) if len(parts) > 1 else parts
+        found = [f"{head}```yaml\n{part}\n```{tail}" for part in parts]
     else:
         found = cut(text) or [text]
     if len(found) > MAX_PIECES:
@@ -110,18 +198,23 @@ def changed(tab: Tab, address: str, text: str) -> str:
 
 def page_lines(address: str, text: str, changes: str) -> str:
     title = TITLE.search(text)
+    status = STATUS.search(text)
     head = f"Page: {address or 'none open'}" + (f" “{title.group(1).strip()}”" if title else "")
+    head += f", HTTP status {status.group(1)}" if status else ""
     return head + (f"\nChanged:\n{changes}" if changes else "")
 
 
 def outline(text: str) -> str:
     found: list[str] = []
+    short = len(snapshot(text).splitlines()) <= SHORT_PAGE_LINES
 
     def walk(nodes: list[page_view.Node]) -> None:
         for node in nodes:
             p = node.parsed()
             if p is not None:
                 role, name, attrs, _, said = p
+                if (short or role in ("alert", "status")) and said and role not in page_view.ACTIONABLE | {"heading"}:
+                    found.append(f"{role}: {said}"[:LINE_SHOWN])
                 ref = re.search(r"\[ref=[^\]]+\]", attrs)
                 address = next((c.line[6:].strip() for c in node.children if c.line.startswith("/url:")), "")
                 if role == "heading" and (name or said):

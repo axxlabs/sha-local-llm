@@ -161,7 +161,7 @@ def bounded(args: dict, name: str, low: int, high: int | None, default: int) -> 
     return value
 
 
-OF, REPORT = "of", "report"
+OF, REPORT, ONLY = "of", "report", "only"
 REPORT_MAX = 8
 REPORT_FORM = f"report: 1 to {REPORT_MAX} names of things to copy from the result, a text each."
 REPORT_ORDER = "report and of: names of things to copy, never an action. The call itself is the action."
@@ -173,6 +173,11 @@ REPORT_PARAMS = {
         "type": "string",
         "description": "What the values belong to, as the result names it: one thing by its exact name, or each of "
         "a kind, with their number when known. Selection by date or time: with the other arguments",
+    },
+    ONLY: {
+        "type": "string",
+        "description": "Optional, an exact text: the reader gets only the entries of the result that hold it (a "
+        "date as printed, a name, a status)",
     },
     REPORT: {
         "type": "array",

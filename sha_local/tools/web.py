@@ -205,7 +205,7 @@ async def read(url: str, ctx: ToolContext) -> ToolResult:
     title = (meta.title if meta and meta.title else "") or final_url
     date = f"\nPage date: {meta.date}" if meta and meta.date else ""
     return ToolResult(
-        f"{title}\n{final_url}{date}\n\n{text}",
+        f"Title: {title}\n{final_url}{date}\n\n{text}",
         kind="page",
         outside=[*landed, Outside(f"{meta.title if meta and meta.title else ''}\n{text}", base=final_url)],
     )
