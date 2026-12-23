@@ -11,5 +11,5 @@ tools: drive_
 - "What I edited": drive_search with changed_by "me" or a name, and dates.
 - Brief: each file's id and folder; figures and dates as written; for a scan, what is unclear.
 - Long files: part by part; tell the user if the reading stopped early.
-- drive_create, drive_change and drive_edit: only what was asked. drive_edit find: the exact text, briefed for from drive_read.
+- drive_create, drive_change and drive_edit: only what was asked. drive_edit find: the exact text, asked for in the report of drive_read.
 - Use existing folders before making new ones.

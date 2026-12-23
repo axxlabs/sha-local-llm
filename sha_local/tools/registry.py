@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -160,18 +161,58 @@ def bounded(args: dict, name: str, low: int, high: int | None, default: int) -> 
     return value
 
 
-BRIEF = "brief"
-BRIEF_FORM = "brief: what the report must hold, a text."
-BRIEF_PARAM = {
-    "type": "string",
-    "description": "What the report must hold, complete on its own: every name, id, date and value wanted, "
-    "to find and copy from the result",
+OF, REPORT = "of", "report"
+REPORT_MAX = 8
+REPORT_FORM = f"report: 1 to {REPORT_MAX} names of things to copy from the result, a text each."
+REPORT_ORDER = "report and of: names of things to copy, never an action. The call itself is the action."
+ORDER = re.compile(
+    r"\s*(click|go to|navigate to|search for|type .* into|press (enter|the)|fill (in|out)|scroll (down|up|to))\b", re.I
+)
+REPORT_PARAMS = {
+    OF: {
+        "type": "string",
+        "description": "What the values belong to, as the result names it: one thing by its exact name, or each of "
+        "a kind, with their number when known. Selection by date or time: with the other arguments",
+    },
+    REPORT: {
+        "type": "array",
+        "items": {"type": "string"},
+        "maxItems": REPORT_MAX,
+        "description": "The values to copy, one name each, as the result prints them. An element reference: ref "
+        "of, then the element",
+    },
+}
+READS_PAGE = {
+    "browser_navigate",
+    "browser_navigate_back",
+    "browser_snapshot",
+    "browser_take_screenshot",
+    "browser_hand_to_the_user",
 }
 
 
-def with_params(schema: dict, **props: dict) -> dict:
-    required = [*schema.get("required", []), *(name for name in props if name == BRIEF)]
-    return {**schema, "properties": {**(schema.get("properties") or {}), **props}, "required": required}
+def brief_of(called: dict, needed: bool = True) -> str | None:
+    """The brief of a fetch call, from its `of` and `report`: "" when an action asks for no report, None when the
+    form is wrong."""
+    of, report = called.get(OF, ""), called.get(REPORT)
+    if report is None and not needed:
+        return ""
+    if not isinstance(of, str) or not isinstance(report, list) or not 1 <= len(report) <= REPORT_MAX:
+        return None
+    if not all(isinstance(item, str) and item.strip() for item in report):
+        return None
+    values = ", ".join(item.strip() for item in report)
+    return f"{of.strip()}: {values}" if of.strip() else values
+
+
+def ordered(called: dict) -> bool:
+    texts = [called.get(OF), *(called.get(REPORT) if isinstance(called.get(REPORT), list) else [])]
+    return any(isinstance(text, str) and ORDER.match(text) for text in texts)
+
+
+def with_params(schema: dict, required: bool = True, **props: dict) -> dict:
+    needed = [*schema.get("required", []), *([REPORT] if required and REPORT in props else [])]
+    return {**schema, "properties": {**(schema.get("properties") or {}), **props}, "required": needed}
 
 
 class Registry:
@@ -201,10 +242,15 @@ class Registry:
     def on_tab(self, name: str) -> bool:
         return name in self._browser and name not in self._whatsapp
 
+    def acts(self, name: str) -> bool:
+        return self.on_tab(name) and name not in READS_PAGE
+
     def spec(self, name: str) -> dict:
         spec = self._tools[name].spec()
         if self.fetches(name):
-            spec["function"]["parameters"] = with_params(spec["function"]["parameters"], **{BRIEF: BRIEF_PARAM})
+            spec["function"]["parameters"] = with_params(
+                spec["function"]["parameters"], not self.acts(name), **REPORT_PARAMS
+            )
         return spec
 
     def specs(self, agent: str, without: Iterable[str] = ()) -> list[dict]:

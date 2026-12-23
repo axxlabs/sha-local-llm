@@ -10,10 +10,10 @@ This browser is the user's, on this computer; it keeps sign-ins.
 Email, WhatsApp, Drive and calendar pages don't open here.
 
 - Each call reports the page it leaves: the reader's report, the page's address and title, the changed lines. Brief: what to read, and the refs and values the next call needs.
-- Name an element by its ref, copied exactly from the latest report. Same page, another brief: browser_snapshot.
+- Name an element by its ref, copied exactly from the latest report. Same page, another report: browser_snapshot.
 - The reader found nothing: an outline comes instead. Brief again from it.
 - browser_take_screenshot when layout matters. The user can watch this browser.
-- browser_mouse_click_xy only without a ref, from a fresh screenshot briefed for the coordinates.
+- browser_mouse_click_xy only without a ref, from a fresh screenshot whose report asks for the coordinates.
 - Check the page's address and the changed lines after each action. Never repeat one more than twice.
 - Reject cookie banners.
 - about:blank after a pause: reopen the page.

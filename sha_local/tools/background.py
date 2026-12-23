@@ -31,7 +31,18 @@ from ..accounts import Account
 from ..approvals import Field
 from ..policy import addresses
 from . import guard, trust
-from .registry import TOPIC, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import (
+    REPORT,
+    REPORT_PARAMS,
+    TOPIC,
+    Registry,
+    Tool,
+    ToolContext,
+    ToolResult,
+    brief_of,
+    params,
+    string,
+)
 from .scopes import brief
 
 log = logging.getLogger("sha.background")
@@ -61,7 +72,7 @@ CHECKED = (
     "new for the user: reply NONE.]"
 )
 MAX_WATCH = 5
-WATCH_FORM = f"watch: a list of 1 to {MAX_WATCH} read calls, each with tool, args and brief."
+WATCH_FORM = f"watch: a list of 1 to {MAX_WATCH} read calls, each with tool, args and report."
 NOT_WATCHED = "watch: {tool} is not a tool that only reads."
 WATCH_CALL = "{tool} {args}\nbrief: {brief}"
 
@@ -73,8 +84,9 @@ def watch_of(value, ctx: ToolContext) -> list[dict] | str:
         return WATCH_FORM
     calls = []
     for call in value:
-        tool, args, said = (call.get(k) for k in ("tool", "args", "brief")) if isinstance(call, dict) else ("",) * 3
-        if not isinstance(tool, str) or not isinstance(args, dict | None) or not _prompt(said):
+        tool, args = (call.get(k) for k in ("tool", "args")) if isinstance(call, dict) else ("", "")
+        said = brief_of(call) if isinstance(call, dict) else None
+        if not isinstance(tool, str) or not isinstance(args, dict | None) or not said:
             return WATCH_FORM
         if not ctx.fetches(tool) or (tool.startswith("browser_") and tool != "browser_navigate"):
             return NOT_WATCHED.format(tool=tool)
@@ -523,9 +535,9 @@ def register(reg: Registry) -> None:
                         "properties": {
                             "tool": string("A tool that only reads; of the browser, only browser_navigate"),
                             "args": {"type": "object", "description": "Its arguments, exact"},
-                            "brief": string("What its report must hold when it changed"),
+                            **REPORT_PARAMS,
                         },
-                        "required": ["tool", "args", "brief"],
+                        "required": ["tool", "args", REPORT],
                     },
                     "description": f"1 to {MAX_WATCH} read calls, the same at each wakeup",
                 },

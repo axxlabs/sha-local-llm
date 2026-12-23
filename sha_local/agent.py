@@ -34,7 +34,7 @@ from .llm import READER_REPLY_TOKENS, ContextOverflow, ModelFailed, ModelUnavail
 from .policy import addresses
 from .remote import WEB_EFFORT, Backends, RemoteFailed
 from .tools import background, scopes
-from .tools.registry import BRIEF, BRIEF_FORM, Registry, ToolContext, ToolResult
+from .tools.registry import OF, REPORT, REPORT_FORM, REPORT_ORDER, Registry, ToolContext, ToolResult, brief_of, ordered
 
 log = logging.getLogger("sha.agent")
 UNASKED: ContextVar[list | None] = ContextVar("sha_unasked", default=None)
@@ -1259,7 +1259,7 @@ class Agent:
     async def _call(self, run: Run, call, step: list[dict], turn: tuple | None = None) -> None:
         account = run.account
         called = _args(call.arguments)
-        shown = {k: v for k, v in called.items() if k != BRIEF}
+        shown = {k: v for k, v in called.items() if k not in (OF, REPORT)}
         line = f"call-{secrets.token_hex(6)}"
         fetched: Fetched | None = None
         await self.out.act(account, messages.call_start(call.name, shown), line=line, running=True)
@@ -1279,7 +1279,7 @@ class Agent:
             kept = {"result": text[:RECORD_RESULT_CHARS], **account.keep_full_result(text, RECORD_RESULT_CHARS)}
             if fetched and not result.error:
                 why = messages.call_line(call.name, shown)
-                brief = str(called.get(BRIEF, ""))
+                brief = brief_of(called, not self.registry.acts(call.name)) or ""
                 text = await self._report(run, call.name, call.arguments, fetched, brief, did, line, why) or text
                 kept = {
                     "result": text[:RECORD_RESULT_CHARS],
@@ -1327,9 +1327,11 @@ class Agent:
         try:
             if before is not None:
                 await before.wait()
-            args = {k: v for k, v in called.items() if k != BRIEF}
-            if brief and not (isinstance(called.get(BRIEF), str) and called[BRIEF].strip()):
-                return Fetched(ToolResult(BRIEF_FORM, error=True), run.ctx)
+            args = {k: v for k, v in called.items() if k not in (OF, REPORT)}
+            if brief and brief_of(called, not self.registry.acts(name)) is None:
+                return Fetched(ToolResult(REPORT_FORM, error=True), run.ctx)
+            if brief and self.registry.acts(name) and ordered(called):
+                return Fetched(ToolResult(REPORT_ORDER, error=True), run.ctx)
             if not self.registry.on_tab(name):
                 ctx = run.ctx
                 result = await self.registry.call(name, args, ctx)
@@ -1358,9 +1360,9 @@ class Agent:
         text, cut = got.result.text or "", ""
         try:
             parts = reading.pieces(text)
-            if line and len(parts) > 1:
+            if line and brief and len(parts) > 1:
                 await self.out.act_state(run.account, line, messages.reading(why, len(parts)), running=True)
-            said = await self._read(run, parts, got.result.images, brief, got.changes) if text.strip() else ""
+            said = await self._read(run, parts, got.result.images, brief, got.changes) if text.strip() and brief else ""
         except reading.TooLarge as e:
             return str(e)
         except OutOfCalls:
@@ -1373,7 +1375,8 @@ class Agent:
             logs.failed(log, "reader call failed")
             said, cut = "", f"the reader failed ({type(e).__name__})"
         page = reading.page_lines(got.address, text, got.changes) if got.number else ""
-        outline = reading.outline(text) if said == reading.NOTHING and got.address else ""
+        unread = said == reading.NOTHING or (not brief and not got.changes)
+        outline = reading.outline(text) if unread and got.address else ""
         told = NOT_READ.format(why=cut) if cut else said
         read = reading.sources(name, arguments, text, got.address)
         report = "\n".join(filter(None, [page, *(f"Did: {d}" for d in did), told, outline, *read]))
