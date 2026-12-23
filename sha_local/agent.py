@@ -1398,7 +1398,9 @@ class Agent:
                 tree.budget.take()
                 seat = pool.Claim(account.address, pool.EXTRA, topic)
                 try:
-                    reply = await llm.chat(msgs, max_tokens=READER_REPLY_TOKENS, seat=seat)
+                    reply = await llm.chat(
+                        msgs, [reading.DONE], max_tokens=READER_REPLY_TOKENS, seat=seat, tool_choice="none"
+                    )
                 except BaseException:
                     tree.budget.give()
                     raise

@@ -26,10 +26,22 @@ MAIL = re.compile(r"(?m)^\s*id: (\S+)\n(?:.*\n){0,6}?\s*Date: (.+)$")
 LISTED = re.compile(r"(?m)^(?:File )?\[([^\]\n]+)\]\s*(.*)$")
 DATE = re.compile(r"\d{4}-\d\d-\d\d(?:[ T]\d\d:\d\d)?")
 SOURCE_KINDS = {"email": "email", "calendar": "event", "drive": "file", "whatsapp": "conversation"}
-PIECE = "[sha: piece {n} of {of} of the result.]\n"
-RESULT = "[sha: the result.]\n{result}\n\n[sha: the brief.]\n{brief}"
-CHANGED = "[sha: changed on the page since the last action.]\n{lines}\n\n"
+PIECE = "[sha: piece {n} of {of} of the result. A piece that holds nothing of the brief: NONE.]\n"
+RESULT = (
+    "[sha: the result of the tool call.]\n{result}\n\n"
+    "[sha: the brief of that call. An action in it is done. The report holds what the brief asks, from the result.]\n"
+    "{brief}"
+)
+CHANGED = "[sha: the action is done. The result is the page after it. These lines are new on the page.]\n{lines}\n\n"
 IMAGE = "[sha: the result is the image.]\n\n[sha: the brief.]\n{brief}"
+DONE = {
+    "type": "function",
+    "function": {
+        "name": "done",
+        "description": "The tool call of the brief is done already: its result is in the message. Nothing to call.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+}
 
 
 class TooLarge(Exception):
