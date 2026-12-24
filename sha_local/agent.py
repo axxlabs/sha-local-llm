@@ -35,16 +35,13 @@ from .policy import addresses
 from .remote import WEB_EFFORT, Backends, RemoteFailed
 from .tools import background, scopes
 from .tools.registry import (
-    OF,
-    ONLY,
-    REPORT,
-    REPORT_FORM,
-    REPORT_ORDER,
+    EXTRACT_FORM,
+    FILTER,
+    FROM,
     Registry,
     ToolContext,
     ToolResult,
     brief_of,
-    ordered,
 )
 
 log = logging.getLogger("sha.agent")
@@ -201,7 +198,6 @@ class CacheStats:
 
 
 READER_CALLS = 600
-SCREENSHOT = "browser_take_screenshot"
 IMAGE_RETURNED = "[Image returned by"
 NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: nothing is posted
 NO_CALLS = "the reader calls of this request are used"
@@ -697,7 +693,7 @@ class Agent:
         if not self.llm.uses_local:
             return
         tools = self.tool_list()
-        msgs = [*context.head(tools), {"role": "user", "content": "."}]
+        msgs = [*context.head(), {"role": "user", "content": "."}]
         try:
             await self.llm.local.chat(msgs, tools, max_tokens=1)
             log.info("model %s ready", self.llm.local.model)
@@ -891,7 +887,7 @@ class Agent:
         if check is not None:
             check.update(own=timed, n=int(schedule.get("checks", 0)) + 1)
         prompt = context.Prompt(
-            context.head(tools),
+            context.head(),
             context.log_of(account, topic, f"{TASK.get() or 'run'}-wake" if timed else ""),
             await llm.context_tokens(self.config.context_tokens),
             rules=context.preferences(account.texts, "wakeups" if timed else "text"),
@@ -966,7 +962,7 @@ class Agent:
         schedule = (topics.get(account, topic) or {}).get("schedule") if topic else None
         addresses.remember(held.seen_urls, " ".join((schedule or {}).get("addresses") or []))
         state = scopes.spawn(kind, page=getattr(browser, "page", None), grants=held, **given)
-        ctx = ToolContext(account, approvals, self.config, state, browser, send, self.registry.fetches)
+        ctx = ToolContext(account, approvals, self.config, state, browser, send, self.registry.reading)
         run = Run(account, ctx, prompt, self.tool_list(), write, seat=seat)
         run.tabs[1] = Tab(ctx)
 
@@ -1015,7 +1011,7 @@ class Agent:
         llm = self.llm.of(scopes.WEB)
         sub = {"n": n, "of": of, "item": item[:120], "word": "item"}
         prompt = context.Prompt(
-            context.head(tools, scopes.WEB),
+            context.head(scopes.WEB),
             context.log_of(account, topic, f"{TASK.get() or 'run'}-web-{secrets.token_hex(4)}"),
             await llm.context_tokens(self.config.context_tokens),
             images=llm.images,
@@ -1036,7 +1032,7 @@ class Agent:
             skills=set(skills.of_side(scopes.WEB)),
         )
         approvals = parent.ctx.approvals.lent(seat, browser)
-        ctx = ToolContext(account, approvals, self.config, state, browser, parent.ctx.send, self.registry.fetches)
+        ctx = ToolContext(account, approvals, self.config, state, browser, parent.ctx.send, self.registry.reading)
 
         async def record(entry: dict) -> None:
             await parent.record({**entry, "sub": sub})
@@ -1086,13 +1082,13 @@ class Agent:
             {
                 "id": scopes.TOPIC,
                 "name": scopes.NAMES[scopes.TOPIC],
-                "parts": context.preview(context.system_prompt(self.tool_list()), firsts, zone),
+                "parts": context.preview(context.system_prompt(), firsts, zone),
             },
             {
                 "id": scopes.WEB,
                 "name": scopes.NAMES[scopes.WEB],
                 "parts": context.preview(
-                    context.system_prompt(self.tool_list(scopes.WEB), scopes.WEB),
+                    context.system_prompt(scopes.WEB),
                     [("An item's first message", "", scopes.brief(ITEM, do="(the instruction)", item="(the item)"))],
                     zone,
                 ),
@@ -1105,7 +1101,7 @@ class Agent:
         ]
 
     def tool_list(self, agent: str = scopes.TOPIC) -> list[dict]:
-        return self.registry.specs(agent, [] if self.llm.of(scopes.READER).images else [SCREENSHOT])
+        return self.registry.specs(agent)
 
     # ---- the steps every run shares (SPEC §3.3, §4)
 
@@ -1270,7 +1266,8 @@ class Agent:
     async def _call(self, run: Run, call, step: list[dict], turn: tuple | None = None) -> None:
         account = run.account
         called = _args(call.arguments)
-        shown = {k: v for k, v in called.items() if k not in (OF, REPORT, ONLY)}
+        reading_params = self.registry.reading(call.name)
+        shown = {k: v for k, v in called.items() if k not in reading_params}
         line = f"call-{secrets.token_hex(6)}"
         fetched: Fetched | None = None
         await self.out.act(account, messages.call_start(call.name, shown), line=line, running=True)
@@ -1290,7 +1287,7 @@ class Agent:
             kept = {"result": text[:RECORD_RESULT_CHARS], **account.keep_full_result(text, RECORD_RESULT_CHARS)}
             if fetched and not result.error:
                 why = messages.call_line(call.name, shown)
-                brief = brief_of(called, not self.registry.acts(call.name)) or ""
+                brief = (brief_of(called) or "") if reading_params else ""
                 text = await self._report(run, call.name, call.arguments, fetched, brief, did, line, why) or text
                 kept = {
                     "result": text[:RECORD_RESULT_CHARS],
@@ -1338,11 +1335,10 @@ class Agent:
         try:
             if before is not None:
                 await before.wait()
-            args = {k: v for k, v in called.items() if k not in (OF, REPORT, ONLY)}
-            if brief and brief_of(called, not self.registry.acts(name)) is None:
-                return Fetched(ToolResult(REPORT_FORM, error=True), run.ctx)
-            if brief and self.registry.acts(name) and ordered(called):
-                return Fetched(ToolResult(REPORT_ORDER, error=True), run.ctx)
+            reading_params = self.registry.reading(name)
+            args = {k: v for k, v in called.items() if k not in reading_params}
+            if brief and reading_params and brief_of(called) is None:
+                return Fetched(ToolResult(EXTRACT_FORM, error=True), run.ctx)
             if not self.registry.on_tab(name):
                 ctx = run.ctx
                 result = await self.registry.call(name, args, ctx)
@@ -1370,14 +1366,18 @@ class Agent:
         """The report of a fetch call: the computer's lines around the reader's text."""
         text, cut = got.result.text or "", ""
         try:
-            asked = _args(arguments)
-            wanted = str(asked.get(ONLY) or "").strip()
-            narrow, held = reading.entries(reading.only(text, str(asked.get(OF) or ""), reading.OF_ENTRIES), wanted)
+            asked = _args(arguments) if self.registry.reading(name) else {}
+            wanted = str(asked.get(FILTER) or "").strip()
+            of = str(asked.get(FROM) or "")
+            narrow, held = reading.entries(reading.only(text, of, reading.FROM_ENTRIES), wanted)
             parts = reading.pieces(narrow)
             brief = "" if wanted and not held else brief
             if line and brief and len(parts) > 1:
                 await self.out.act_state(run.account, line, messages.reading(why, len(parts)), running=True)
             said = await self._read(run, parts, got.result.images, brief, got.changes) if text.strip() and brief else ""
+            said = got.result.found or said
+            if got.result.found and len(said) / context.CHARS_PER_TOKEN > run.prompt.ceiling - run.prompt.tokens():
+                said = reading.ARTICLE_TOO_LARGE.format(chars=len(said))
         except reading.TooLarge as e:
             return str(e)
         except OutOfCalls:
@@ -1389,12 +1389,14 @@ class Agent:
         except Exception as e:
             logs.failed(log, "reader call failed")
             said, cut = "", f"the reader failed ({type(e).__name__})"
-        page = reading.page_lines(got.address, text, got.changes) if got.number else ""
-        unread = said == reading.NOTHING or (not brief and not got.changes)
+        found = bool(got.result.found)
+        changes = "" if found and got.changes == reading.UNCHANGED else got.changes
+        page = reading.page_lines(got.address, text, changes) if got.number else ""
+        unread = not found and (said == reading.NOTHING or (not brief and not got.changes))
         outline = reading.outline(text) if unread and got.address else ""
         told = NOT_READ.format(why=cut) if cut else said
         told = reading.NO_ENTRY.format(text=wanted) if text.strip() and wanted and not held and not cut else told
-        named = reading.checked(said, text) if got.number else ""
+        named = reading.checked(said, text) if got.number and not found else ""
         read = reading.sources(name, arguments, text, got.address)
         report = "\n".join(filter(None, [page, *(f"Did: {d}" for d in did), told, named, outline, *read]))
         return scopes.brief("{report}", report=report)

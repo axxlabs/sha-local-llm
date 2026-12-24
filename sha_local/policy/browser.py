@@ -18,7 +18,7 @@ from ..approvals import Field
 from .gate import Action
 from .urls import check_url, host_of
 
-# The Playwright tools the model gets (SPEC §3.4.4), and only these: a tool a newer image adds isn't offered until
+# The Playwright tools sha's web tools call (SPEC §3.4.4), and only these: a tool a newer image adds isn't used until
 # it's added here. Every other one is blocked (browser_run_code_unsafe is the harness's own, for its fixed code).
 OFFERED = {
     "browser_navigate",
@@ -32,18 +32,14 @@ OFFERED = {
     "browser_press_key",
     "browser_handle_dialog",
     "browser_wait_for",
-    "browser_take_screenshot",
-    "browser_mouse_click_xy",
     "browser_mouse_wheel",
 }
 AUTO = {
     "browser_click",
     "browser_hover",
     "browser_navigate_back",
-    "browser_mouse_click_xy",
     "browser_mouse_wheel",
     "browser_snapshot",
-    "browser_take_screenshot",
     "browser_wait_for",
 }
 SAFE_KEYS = {

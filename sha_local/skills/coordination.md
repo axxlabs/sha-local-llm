@@ -12,7 +12,7 @@ See it through until settled.
 2. Message on the channel named, or the usual one with that person: email_send, whatsapp_send, or work for a site's messages, with the text itself in do.
 3. Schedule this topic with create_scheduled_topic:
    - waiting_for: who and what ("Sam: dinner Friday").
-   - watch: the call that reads their reply: email_search with the mailbox and their address, whatsapp_read of the chat, or browser_navigate to the site's messages. Brief: each new message whole, with its id and time.
+   - watch: the call that reads their reply: email_search with the mailbox and their address, whatsapp_read of the chat, or web_open to the site's messages. extract: each new message whole, with its id and time.
    - prompt: goal and limits verbatim, what was sent and when, the date 3 days after the last message (DD/MM/YYYY).
    - every_minutes: 15.
    - done_when: agreed and confirmed to the user.

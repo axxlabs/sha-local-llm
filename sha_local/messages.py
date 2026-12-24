@@ -95,17 +95,16 @@ def signed(text: str, name: str = "", medium: str = "email") -> str:
 # a message it sends mid-task, which shows itself).
 TOOL_LABELS = {
     "web_search": "web search",
-    "fetch_url": "web page",
     "skill_read": "skill",
     "create_scheduled_topic": "schedule",
     "topic_next_check": "schedule",
     "show_image": "image",
-    "browser_hand_to_the_user": "hand-over",
+    "web_hand_to_user": "hand-over",
     "current_time": None,
     "message_user": None,
 }
 TOOL_GROUPS = (
-    ("browser_", "browser"),
+    ("web_", "browser"),
     ("email_", "email"),
     ("calendar_", "calendar"),
     ("topic_", "topics"),
@@ -144,10 +143,22 @@ def skill_line(name: str) -> str:
     return f"Read skill {name}.md"
 
 
+ACT_WORDS = {
+    "click": "Clicked on the page",
+    "type": "Typed on the page",
+    "type_enter": "Typed on the page",
+    "select": "Chose on the page",
+    "hover": "Pointed at something on the page",
+    "press": "Pressed {value}",
+    "scroll": "Scrolled the page",
+    "back": "Went back a page",
+    "wait": "Waited for the page",
+    "accept": "Answered the page's pop-up",
+    "dismiss": "Closed the page's pop-up",
+}
 CALL_WORDS = {
     "web_search": lambda a: f"Searched Google for “{a.get('query', '')}”",
-    "fetch_url": lambda a: f"Read {_host(a.get('url', ''))}",
-    "browser_navigate": lambda a: f"Opened {_host(a.get('url', ''))}",
+    "web_open": lambda a: f"Opened {_host(a.get('url', ''))}",
     "whatsapp_chats": lambda a: "Looked at your WhatsApp chat list",
     "whatsapp_archived_chats": lambda a: "Looked at your archived WhatsApp chats",
     "whatsapp_read": lambda a: (
@@ -155,14 +166,11 @@ CALL_WORDS = {
         if isinstance(c := a.get("chat"), list)
         else f"Read the WhatsApp chat “{c or ''}”"
     ),
-    "browser_navigate_back": lambda a: "Went back a page",
-    "browser_snapshot": lambda a: "Read the page",
-    "browser_take_screenshot": lambda a: "Looked at the page",
-    "browser_wait_for": lambda a: "Waited for the page",
-    "browser_hover": lambda a: "Pointed at something on the page",
-    "browser_mouse_wheel": lambda a: "Scrolled the page",
-    "browser_mouse_click_xy": lambda a: "Clicked on the page",
-    "browser_press_key": lambda a: f"Pressed {a.get('key', 'a key')}",
+    "web_page": lambda a: "Read the page",
+    "web_article_text": lambda a: "Read the page's article",
+    "web_find": lambda a: f"Looked for “{a.get('text', '')}” on the page",
+    "web_act": lambda a: ACT_WORDS.get(a.get("action"), "Used the page").format(value=a.get("value") or "a key"),
+    "web_fill": lambda a: "Filled in a form",
     "show_image": lambda a: f"Sent you an image from {_host(a.get('url', ''))}",
     "email_search": lambda a: "Searched your email",
     "email_read": lambda a: "Read an email",
@@ -182,7 +190,7 @@ CALL_WORDS = {
     "topic_stop": lambda a: "Stopped this topic checking on its own",
     "topic_next_check": lambda a: f"Moved the next check to {a.get('at', '')}",
     "report": lambda a: "Wrote the check's report",
-    "browser_hand_to_the_user": lambda a: "Handed you the browser",
+    "web_hand_to_user": lambda a: "Handed you the browser",
     "work": lambda a: f"Worked on the web: {len(a.get('items') or [])} items",
 }
 
@@ -206,6 +214,11 @@ ONGOING = {
     "Scrolled": "Scrolling",
     "Clicked": "Clicking",
     "Pressed": "Pressing",
+    "Typed": "Typing",
+    "Chose": "Choosing",
+    "Filled": "Filling",
+    "Answered": "Answering",
+    "Closed": "Closing",
     "Sent": "Sending",
     "Checked": "Checking",
     "Renamed": "Renaming",

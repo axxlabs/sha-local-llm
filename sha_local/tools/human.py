@@ -16,7 +16,7 @@ import re
 import mcp.types as mt
 
 REF = re.compile(r"(?:f[0-9]+)?e[0-9]+")
-REF_FORM = "the id after ref= in the page's snapshot"
+REF_FORM = "the id after ref="
 
 
 def is_ref(value) -> bool:

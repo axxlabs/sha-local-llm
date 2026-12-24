@@ -10,8 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
-import re
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -23,9 +22,10 @@ from ..items import Image
 from ..llm import ModelUnavailable
 from ..markers import neutralise
 from ..policy import addresses
-from .scopes import FETCH, PRIVATE_READ, TOOL_KINDS, TOOLS_OF, TOPIC, WEB, TaskState
+from .scopes import FETCH, INNER, PRIVATE_READ, TOOL_KINDS, TOOLS_OF, TOPIC, WEB, TaskState
 
 __all__ = [
+    "INNER",
     "NOT_A_PARAMETER",
     "PRIVATE_READ",
     "TOPIC",
@@ -74,9 +74,10 @@ class ToolResult:
     # Why it didn't work, when its text alone doesn't say it in a few words (a block, a declined card): its line's
     # tip (messages.failure_why). Empty: taken from its text.
     why: str = ""
+    found: str = ""
 
 
-NOT_A_PARAMETER = "{param}: not a parameter."
+NOT_A_PARAMETER = "{param}: this tool has no such argument."
 MAX_DID = 300  # characters of one line of a request's record
 
 
@@ -88,7 +89,7 @@ class ToolContext:
     task: TaskState
     browser: Any = None  # tools.browser.AccountBrowser: this account's own browser context, if available
     send: Callable[..., Awaitable[None]] | None = None  # message the person now (text, image=None), mid-task
-    fetches: Callable[[str], bool] = lambda name: False
+    reading: Callable[[str], dict] = lambda name: {}
     work: Callable[[str, list[str]], Awaitable[ToolResult]] | None = None
 
 
@@ -161,63 +162,25 @@ def bounded(args: dict, name: str, low: int, high: int | None, default: int) -> 
     return value
 
 
-OF, REPORT, ONLY = "of", "report", "only"
-REPORT_MAX = 8
-REPORT_FORM = f"report: 1 to {REPORT_MAX} names of things to copy from the result, a text each."
-REPORT_ORDER = "report and of: names of things to copy, never an action. The call itself is the action."
-ORDER = re.compile(
-    r"\s*(click|go to|navigate to|search for|type .* into|press (enter|the)|fill (in|out)|scroll (down|up|to))\b", re.I
-)
-REPORT_PARAMS = {
-    OF: {
-        "type": "string",
-        "description": "What the values belong to, as the result names it: one thing by its exact name, or each of "
-        "a kind, with their number when known. Selection by date or time: with the other arguments",
-    },
-    ONLY: {
-        "type": "string",
-        "description": "Optional, an exact text: the reader gets only the entries of the result that hold it (a "
-        "date as printed, a name, a status)",
-    },
-    REPORT: {
-        "type": "array",
-        "items": {"type": "string"},
-        "maxItems": REPORT_MAX,
-        "description": "The values to copy, one name each, as the result prints them. An element reference: ref "
-        "of, then the element",
-    },
+EXTRACT, FROM, FILTER = "extract", "from", "filter"
+EXTRACT_MAX = 8
+EXTRACT_FORM = f"{EXTRACT}: 1 to {EXTRACT_MAX} names of values to pull from the result, a text each."
+READING_PARAMS = {
+    EXTRACT: {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    FROM: {"type": "string"},
 }
-READS_PAGE = {
-    "browser_navigate",
-    "browser_navigate_back",
-    "browser_snapshot",
-    "browser_take_screenshot",
-    "browser_hand_to_the_user",
-}
+FILTER_PARAM = {FILTER: {"type": "string"}}
 
 
-def brief_of(called: dict, needed: bool = True) -> str | None:
-    """The brief of a fetch call, from its `of` and `report`: "" when an action asks for no report, None when the
-    form is wrong."""
-    of, report = called.get(OF, ""), called.get(REPORT)
-    if report is None and not needed:
-        return ""
-    if not isinstance(of, str) or not isinstance(report, list) or not 1 <= len(report) <= REPORT_MAX:
+def brief_of(called: dict) -> str | None:
+    """The brief of a reading call, from its `from` and `extract`; None when the form is wrong."""
+    of, values = called.get(FROM, ""), called.get(EXTRACT)
+    if not isinstance(of, str) or not isinstance(values, list) or not 1 <= len(values) <= EXTRACT_MAX:
         return None
-    if not all(isinstance(item, str) and item.strip() for item in report):
+    if not all(isinstance(item, str) and item.strip() for item in values):
         return None
-    values = ", ".join(item.strip() for item in report)
-    return f"{of.strip()}: {values}" if of.strip() else values
-
-
-def ordered(called: dict) -> bool:
-    texts = [called.get(OF), *(called.get(REPORT) if isinstance(called.get(REPORT), list) else [])]
-    return any(isinstance(text, str) and ORDER.match(text) for text in texts)
-
-
-def with_params(schema: dict, required: bool = True, **props: dict) -> dict:
-    needed = [*schema.get("required", []), *([REPORT] if required and REPORT in props else [])]
-    return {**schema, "properties": {**(schema.get("properties") or {}), **props}, "required": needed}
+    listed = ", ".join(item.strip() for item in values)
+    return f"{of.strip()}: {listed}" if of.strip() else listed
 
 
 class Registry:
@@ -227,12 +190,23 @@ class Registry:
         self._sources: dict[str, str] = {}
         self._browser: set[str] = set()
         self._whatsapp: set[str] = set()
+        self._reads: set[str] = set()
 
-    def add(self, tool: Tool, kind: str, source: str = "", browser: bool = False, whatsapp: bool = False) -> None:
+    def add(
+        self,
+        tool: Tool,
+        kind: str,
+        source: str = "",
+        browser: bool = False,
+        whatsapp: bool = False,
+        reads: bool = False,
+    ) -> None:
         assert kind in TOOL_KINDS, kind
         self._tools[tool.name] = tool
         self._kinds[tool.name] = kind
         self._sources[tool.name] = source
+        if reads or kind == PRIVATE_READ:
+            self._reads.add(tool.name)
         if browser:
             self._browser.add(tool.name)
         if whatsapp:
@@ -247,20 +221,28 @@ class Registry:
     def on_tab(self, name: str) -> bool:
         return name in self._browser and name not in self._whatsapp
 
-    def acts(self, name: str) -> bool:
-        return self.on_tab(name) and name not in READS_PAGE
+    def reading(self, name: str) -> dict:
+        """The reading parameters of a tool whose result a reader reads; none for the other tools."""
+        if name not in self._reads:
+            return {}
+        return {**READING_PARAMS, **(FILTER_PARAM if self.private(name) else {})}
 
     def spec(self, name: str) -> dict:
         spec = self._tools[name].spec()
-        if self.fetches(name):
-            spec["function"]["parameters"] = with_params(
-                spec["function"]["parameters"], not self.acts(name), **REPORT_PARAMS
-            )
+        if reading := self.reading(name):
+            schema = spec["function"]["parameters"]
+            spec["function"]["parameters"] = {
+                **schema,
+                "properties": {**(schema.get("properties") or {}), **reading},
+                "required": [*schema.get("required", []), EXTRACT],
+            }
         return spec
 
-    def specs(self, agent: str, without: Iterable[str] = ()) -> list[dict]:
-        gone, kinds = set(without), TOOLS_OF[agent]
-        return [self.spec(n) for n in sorted(self._tools) if self._kinds[n] in kinds and n not in gone]
+    async def inner(self, name: str, args: dict, ctx: ToolContext) -> ToolResult:
+        return await self._tools[name].handler(args, ctx)
+
+    def specs(self, agent: str) -> list[dict]:
+        return [self.spec(n) for n in sorted(self._tools) if self._kinds[n] in TOOLS_OF[agent]]
 
     def names(self) -> list[str]:
         return sorted(self._tools)

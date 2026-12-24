@@ -12,7 +12,7 @@ import contextlib
 import json
 import logging
 import re
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 import mcp.types as mt
 
@@ -311,26 +311,6 @@ async def close_cookie_banner(session, ctx: ToolContext, result: ToolResult) -> 
 
 REF_IN_LINE = re.compile(r"\[ref=((?:f\d+)?e\d+)\]")
 REF = re.compile(r"^\W*(?:ref\W*)?((?:f\d+)?e\d+)\W*$")
-
-
-def link_address(ctx: ToolContext, ref: str) -> str | None:
-    """The address of the link `ref` on the page in view, as the page has it (its `/url:`), resolved on the page;
-    None when there's no such link. fetch_url opens a link by its reference, so the model never writes its address
-    (Google's results hold only redirects to them, `/goto?url=<token>`, and a breadcrumb)."""
-    from ..policy.addresses import SNAPSHOT_LINK
-
-    lines = ctx.task.last_snapshot.splitlines()
-    for n, line in enumerate(lines):
-        if f"[ref={ref}]" not in line or not line.lstrip().startswith("- link"):
-            continue
-        depth = len(line) - len(line.lstrip())
-        for below in lines[n + 1 :]:
-            if len(below) - len(below.lstrip()) <= depth:
-                return None
-            if m := SNAPSHOT_LINK.match(below.strip().removeprefix("- ")):
-                return urljoin(ctx.task.page_url, m.group(1))
-        return None
-    return None
 
 
 def remember_refs(ctx: ToolContext, text: str) -> None:

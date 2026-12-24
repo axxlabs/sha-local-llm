@@ -244,7 +244,7 @@ async def send(
 async def open_address(
     ctx: ToolContext, url: str, tool: str, later: bool = False
 ) -> tuple[str, Verdict, ToolResult | None]:
-    """Opening an address, in the browser or by fetch_url, through the gate (SPEC §5.2.24-32): the gate's verdict,
+    """Opening an address, in the browser, through the gate (SPEC §5.2.24-32): the gate's verdict,
     and the result to return instead when it doesn't open. `later`: an address written now for a later run (a
     schedule's prompt): only one nothing showed asks now; a home page asks when it opens."""
     if closed_here(ctx, url):

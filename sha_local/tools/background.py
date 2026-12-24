@@ -32,9 +32,8 @@ from ..approvals import Field
 from ..policy import addresses
 from . import guard, trust
 from .registry import (
-    OF,
-    REPORT,
-    REPORT_PARAMS,
+    EXTRACT,
+    READING_PARAMS,
     TOPIC,
     Registry,
     Tool,
@@ -73,7 +72,8 @@ CHECKED = (
     "new for the user: reply NONE.]"
 )
 MAX_WATCH = 5
-WATCH_FORM = f"watch: a list of 1 to {MAX_WATCH} read calls, each with tool, args and report."
+WATCH_FORM = f"watch: a list of 1 to {MAX_WATCH} read calls, each with tool, args and {EXTRACT}."
+WATCHED_WEB = ("web_search", "web_open")
 NOT_WATCHED = "watch: {tool} is not a tool that only reads."
 WATCH_CALL = "{tool} {args}\nbrief: {brief}"
 
@@ -89,7 +89,7 @@ def watch_of(value, ctx: ToolContext) -> list[dict] | str:
         said = brief_of(call) if isinstance(call, dict) else None
         if not isinstance(tool, str) or not isinstance(args, dict | None) or not said:
             return WATCH_FORM
-        if not ctx.fetches(tool) or (tool.startswith("browser_") and tool != "browser_navigate"):
+        if not ctx.reading(tool) or (tool.startswith("web_") and tool not in WATCHED_WEB):
             return NOT_WATCHED.format(tool=tool)
         calls.append({"tool": tool, "args": args or {}, "brief": _prompt(said)})
     return calls
@@ -534,12 +534,11 @@ def register(reg: Registry) -> None:
                     "items": {
                         "type": "object",
                         "properties": {
-                            "tool": string("A tool that only reads; of the browser, only browser_navigate"),
+                            "tool": string("A read tool here, or " + ", ".join(WATCHED_WEB)),
                             "args": {"type": "object", "description": "Its arguments, exact"},
-                            OF: REPORT_PARAMS[OF],
-                            REPORT: REPORT_PARAMS[REPORT],
+                            **READING_PARAMS,
                         },
-                        "required": ["tool", "args", REPORT],
+                        "required": ["tool", "args", EXTRACT],
                     },
                     "description": f"1 to {MAX_WATCH} read calls, the same at each wakeup",
                 },

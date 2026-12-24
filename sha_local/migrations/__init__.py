@@ -44,6 +44,7 @@ from . import (
     m0031_results_dropped,
     m0032_topic_logs,
     m0033_sub_task_logs_dropped,
+    m0034_watch_web_tool_names,
 )
 
 if TYPE_CHECKING:
@@ -93,6 +94,7 @@ MIGRATIONS: tuple[Migration, ...] = tuple(
         m0031_results_dropped,
         m0032_topic_logs,
         m0033_sub_task_logs_dropped,
+        m0034_watch_web_tool_names,
     )
 )
 LATEST = MIGRATIONS[-1].number if MIGRATIONS else BASELINE

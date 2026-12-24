@@ -18,8 +18,10 @@ CHANGED_SHOWN = 20
 OUTLINE_LINES = 40
 LINE_SHOWN = 160
 NONE = "NONE"
-NOTHING = "Nothing for the brief."
-TOO_LARGE = "The result has {chars:,} characters: too large to read. Ask for less with the arguments."
+UNCHANGED = "Nothing changed on the page."
+NOTHING = "Nothing found for extract."
+TOO_LARGE = "The result has {chars:,} characters: too large for the reader. Get a smaller part of it."
+ARTICLE_TOO_LARGE = "The article has {chars:,} characters: too large to return whole. Use web_page with extract."
 RAN_CODE = re.compile(r"### Ran Playwright code\n```js\n.*?```\n?", re.S)
 TITLE = re.compile(r"(?m)^- Page Title: (.*)$")
 MAIL = re.compile(r"(?m)^\s*id: (\S+)\n(?:.*\n){0,6}?\s*Date: (.+)$")
@@ -85,7 +87,11 @@ REF = re.compile(r"\b(?:f\d+)?e\d+\b")
 REF_LINE = re.compile(r"(?m)^\s*- (.*\[ref=((?:f\d+)?e\d+)\].*?):?$")
 STATUS = re.compile(r"(?m)^- HTTP status: (\d+)")
 SHORT_PAGE_LINES = 20
-OF_ENTRIES = 3
+FROM_ENTRIES = 3
+FOUND_CHARS = 6_000
+ENTRY_LINES = 25
+NOT_FOUND = "No line of the page holds “{text}”."
+FOUND_MORE = "({more} more entries hold it. A longer text narrows.)"
 
 
 def below(lines: list[str], i: int) -> int:
@@ -143,6 +149,56 @@ def entries(text: str, needle: str) -> tuple[str, int]:
     return found, kept
 
 
+def indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def above(lines: list[str], i: int, wanted) -> int | None:
+    """The nearest line that holds line `i` (itself first) and that `wanted` takes."""
+    depth = indent(lines[i]) + 1
+    for j in range(i, -1, -1):
+        if lines[j].strip() and indent(lines[j]) < depth:
+            depth = indent(lines[j])
+            if wanted(lines[j]):
+                return j
+    return None
+
+
+def entry(lines: list[str], i: int) -> str:
+    """The entry of the page that holds line `i`, whole; outside an entry, the line after the nearest element with
+    a reference."""
+    start = above(lines, i, ENTRY.match)
+    if start is None:
+        held = above(lines, i, lambda line: "[ref=" in line)
+        own = lines[i].strip()[:LINE_SHOWN]
+        return own if held in (None, i) else f"{lines[held].strip()[:LINE_SHOWN]}\n  {own}"
+    block = [line[indent(lines[start]) :] for line in lines[start : below(lines, start)] if line.strip()]
+    left = [f"  ({len(block) - ENTRY_LINES} more lines in this entry.)"] if len(block) > ENTRY_LINES else []
+    return "\n".join([*block[:ENTRY_LINES], *left])
+
+
+def found(text: str, needle: str) -> str:
+    """The entries of a page that hold `needle`, whole, with their element references, as the page has them."""
+    lines = snapshot(text).splitlines()
+    wanted = " ".join(needle.lower().split())
+
+    def holding(test) -> list[int]:
+        said = (line.strip().removeprefix("- ").partition(" ")[2] for line in lines)
+        return [i for i, text in enumerate(said) if test(" ".join(text.lower().split()))]
+
+    at = holding(lambda line: wanted in line) or holding(lambda line: all(word in line for word in wanted.split()))
+    held = list(dict.fromkeys(entry(lines, i) for i in at))
+    if not held:
+        return "\n".join(filter(None, [NOT_FOUND.format(text=needle.strip()), outline(text)]))
+    shown: list[str] = []
+    for block in held:
+        if shown and sum(map(len, shown)) + len(block) > FOUND_CHARS:
+            break
+        shown.append(block)
+    more = [FOUND_MORE.format(more=len(held) - len(shown))] if len(held) > len(shown) else []
+    return "\n".join([*shown, *more])
+
+
 def echoes(reply: str, brief: str) -> bool:
     said, asked = (" ".join(re.sub(r"[`*\"']", "", t).lower().split()) for t in (reply, brief))
     return bool(asked) and asked in said and not re.search(r"\w", said.replace(asked, "").replace("report", ""))
@@ -158,7 +214,7 @@ def checked(said: str, text: str) -> str:
     if not named or not known:
         return ""
     lines = (f"{ref}: {known.get(ref, 'not on the page')}" for ref in named)
-    return "\n".join(["Refs named, as the page has them:", *lines])
+    return "\n".join(["The refs in this result, as the page has them:", *lines])
 
 
 def pieces(text: str) -> list[str]:
@@ -189,7 +245,7 @@ def changed(tab: Tab, address: str, text: str) -> str:
     new = [line for line in lines if line not in old]
     gone = sum(line not in now for line in before)
     if not new and not gone:
-        return "Nothing changed on the page."
+        return UNCHANGED
     shown = new[:CHANGED_SHOWN]
     more = [f"({len(new) - len(shown)} more new lines.)"] if len(new) > len(shown) else []
     return "\n".join([*shown, *more, f"({gone} lines are gone.)"] if gone else [*shown, *more])

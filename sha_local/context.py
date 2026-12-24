@@ -39,7 +39,6 @@ from .llm import REPLY_TOKENS
 PROMPTS = Path(__file__).parent / "prompts"
 PROMPT_FILES = {"topic": "system.md", "web": "web.md"}
 READER = "reader.md"
-WHOLE_SKILLS = ("web",)
 CHARS_PER_TOKEN = 3.2
 IMAGE_TOKENS = 1200
 SCALE = (0.5, 3.0)  # real tokens per estimated one: what the server's counts may move the estimate to
@@ -51,21 +50,14 @@ class TooLong(Exception):
     """The prompt doesn't fit the model's window."""
 
 
-def system_prompt(tools: list[dict], side: str = "topic") -> str:
-    """The agent's prompt as written, with its skills and the run's tools listed where it puts them: each tool as
-    "name: description", in name order. Nothing in it from the time or the person, so it's the same for every run
-    of one kind and every account."""
-    fn = [t.get("function") or {} for t in tools]
-    return _system(tuple(sorted(f"{f.get('name', '')}: {f.get('description', '')}" for f in fn)), side)
-
-
 @cache
-def _system(tools: tuple[str, ...], side: str) -> str:
+def system_prompt(side: str = "topic") -> str:
+    """The agent's prompt as written, with its skills where it puts them. Nothing in it from the time or the person,
+    so it's the same for every run of one kind and every account. The tools are in the request's definitions only."""
     from . import skills
 
     text = (PROMPTS / PROMPT_FILES[side]).read_text().strip()
-    listed = skills.whole(side) if side in WHOLE_SKILLS else skills.listing(side)
-    return _listed(_listed(text, "skills", listed.splitlines()), "tools", list(tools))
+    return _listed(text, "skills", skills.listing(side).splitlines())
 
 
 @cache
@@ -151,9 +143,9 @@ def dated(message: dict, at: float, timezone: str) -> dict:
     return prefixed(message, date_line(at, timezone))
 
 
-def head(tools: list[dict], side: str = "topic") -> list[dict]:
-    """What every prompt of an agent starts with: its system prompt, with the run's tools listed."""
-    return [{"role": "system", "content": system_prompt(tools, side)}]
+def head(side: str = "topic") -> list[dict]:
+    """What every prompt of an agent starts with: its system prompt."""
+    return [{"role": "system", "content": system_prompt(side)}]
 
 
 def preview(head_text: str, firsts: list[tuple[str, str, str]], timezone: str) -> list[dict]:

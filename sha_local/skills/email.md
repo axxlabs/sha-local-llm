@@ -8,7 +8,7 @@ tools: email_
 
 - Name each email: sender, date, mailbox.
 - email_search gives each email whole. Only one marked long: email_read.
-- Brief: each email's id, mailbox, sender and date, with what is wanted from it.
+- extract: each email's id, mailbox, sender and date, with what is wanted from it.
 - New since a moment: after:YYYY-MM-DD HH:MM.
 - A conversation: email_thread. An attachment: email_attachment, by the name email_read lists.
 - Drafts: email_drafts. Labels: email_labels.

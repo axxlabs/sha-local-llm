@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""web_search (Google's results page, in the browser) and fetch_url (SPEC §3.4)."""
+"""web_search (Google's results page, in the browser), a page's article and show_image (SPEC §3.4)."""
 
 from __future__ import annotations
 
@@ -14,10 +14,9 @@ from ..approvals import Field
 from ..policy.gate import Action, explain
 from ..policy.urls import check_url, public_address
 from . import guard
-from .human import REF_FORM, is_ref
-from .registry import TOPIC, WEB, Outside, Registry, Tool, ToolContext, ToolResult, params, string
+from .registry import TOPIC, WEB, Registry, Tool, ToolContext, ToolResult, params, string
 
-OPEN_RESULT = f"Open a result by its ref, {REF_FORM}, with fetch_url or browser_click"
+RESULTS = "Google's results for “{query}”. Its answer box, when it has one, comes first.\n"
 MAX_PAGE_BYTES = 5_000_000
 MAX_REDIRECTS = 5
 # Say what we are (SPEC §3.4): a client that claims to be Chrome without Chrome's TLS handshake is what bot
@@ -32,39 +31,13 @@ HEADERS = {
 }
 
 
-async def fetch_url(args: dict, ctx: ToolContext) -> ToolResult:
-    """fetch_url's address (or a link's ref on the page in view) through the gate (SPEC §5.2), then read."""
-    from .browser_page import link_address
-
-    asked = args.get("url")
-    by_ref = is_ref(asked)
-    if not by_ref and not (isinstance(asked, str) and asked.strip().lower().startswith(("http://", "https://"))):
-        return ToolResult(f"url: a link's ref, {REF_FORM}, or an http(s) address.", error=True)
-    url = asked.strip()
-    if by_ref:  # a link on the page in view, by its reference: its address as the page has it
-        url = link_address(ctx, asked) or ""
-        if not url:
-            return ToolResult(
-                f"url: {asked} isn't a link on the page now. Search again, or open the page again, for new refs.",
-                error=True,
-            )
-    url, _, refused = await guard.open_address(ctx, url, "fetch_url")
-    if refused:
-        return refused
-    result = await read(url, ctx)
-    if not result.error and not by_ref:  # a link followed opens its page's site, not the redirect's (google.com)
-        guard.opened(ctx, url)
-    result.url = url if url != asked.strip() else ""
-    return result
-
-
 async def web_search(args: dict, ctx: ToolContext) -> ToolResult:
     """Google's own results page, read in the person's browser (SPEC §3.4.23): its answer box first
     (directions, weather, opening hours, prices…), then the results. A list of links from a search proxy never
     had those (seen: a drive time took three cards and a typed search on google.com)."""
     query = " ".join(str(args.get("query", "")).split())
     if not query:
-        return ToolResult("Give a search query.", error=True)
+        return ToolResult("query: the search words.", error=True)
     if ctx.browser is None:
         return ToolResult("Searching needs the browser, which isn't available right now.", error=True)
     # Its own rule (SPEC §5.2.7-16): one "Search Google for this?" card with the words; never google.com's site
@@ -85,11 +58,9 @@ async def web_search(args: dict, ctx: ToolContext) -> ToolResult:
     # A search opens nothing: Google's results page is shown, but google.com doesn't count as opened, or every
     # Google host (an attacker's Apps Script) would open without a card after any search. Its result links are
     # Google's own redirects (`/goto?url=<token>`), the address only a breadcrumb ("theguardian.com › technology ›
-    # dec › jens..."): seen 2026-12-04, the model rebuilt addresses from it for fetch_url, wrong ones, each a card.
+    # dec › jens..."): seen 2026-12-04, the model rebuilt addresses from it for a fetch, wrong ones, each a card.
     # A click follows the redirect to the real page.
-    result.text = (
-        f"Google's results for “{query}”. Its answer box, when it has one, comes first. {OPEN_RESULT}.\n{result.text}"
-    )
+    result.text = RESULTS.format(query=query) + result.text
     return result
 
 
@@ -178,64 +149,33 @@ async def show_image(args: dict, ctx: ToolContext) -> ToolResult:
     return ToolResult("Sent the image to the person's chat. Carry on; don't describe it unless they ask.")
 
 
-async def read(url: str, ctx: ToolContext) -> ToolResult:
-    """An address that passed the gate, read over plain HTTP."""
-    page, refused = await get_public(url)
-    if refused:
-        return refused
-    assert page is not None
-    if page.status >= 400:
-        return ToolResult(f"The page returned HTTP {page.status}.", error=True)
-    if len(page.body) > MAX_PAGE_BYTES:
-        return ToolResult(f"Not read: over {MAX_PAGE_BYTES:,} bytes.", error=True)
-    final_url, ctype, body = page.url, page.ctype, page.body
-    # Where a redirect went is the site's; the address asked for is the call's (SPEC 5.2.49)
-    landed = [Outside(final_url)] if final_url != url else []
-    html = body.decode("utf-8", errors="replace")
-    if "html" not in ctype and "xml" not in ctype:
-        return ToolResult(
-            f"{final_url} ({ctype or 'unknown type'}):\n{html}",
-            kind="page",
-            outside=[*landed, Outside(html, base=final_url)],
-        )
+NO_ARTICLE = "This page has no article. Use web_page."
+ARTICLE_MIN = 200
+
+
+def article(html: str, url: str) -> str:
+    """The article of a page: its title, address, date and story, plain; "" when the page holds none."""
     meta = trafilatura.extract_metadata(html)
-    text = trafilatura.extract(html, url=final_url, include_tables=True, include_links=False, favor_recall=True)
-    if not text:
-        return ToolResult(f"{final_url} has no readable text without JavaScript.", error=True)
-    title = (meta.title if meta and meta.title else "") or final_url
+    text = trafilatura.extract(html, url=url, include_tables=True, include_links=False, favor_recall=True) or ""
+    if len(text) < ARTICLE_MIN:
+        return ""
+    title = (meta.title if meta and meta.title else "") or url
     date = f"\nPage date: {meta.date}" if meta and meta.date else ""
-    return ToolResult(
-        f"Title: {title}\n{final_url}{date}\n\n{text}",
-        kind="page",
-        outside=[*landed, Outside(f"{meta.title if meta and meta.title else ''}\n{text}", base=final_url)],
-    )
+    return f"Title: {title}\n{url}{date}\n\n{text}"
 
 
 def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "web_search",
-            "Search the web with Google. Returns Google's results page: its answer box first when it has one "
-            "(directions and travel times, weather, opening hours, prices, flights, scores, conversions), then "
-            f"the results. {OPEN_RESULT}: its links hold no address.",
-            params(["query"], query=string("Specific search words, e.g. 'Flat Iron Kings Cross opening hours'")),
+            "Search Google. Loads Google's results page into the tab: an answer box when Google gives"
+            " one, then the results.",
+            params(["query"], query=string("The search words")),
             web_search,
         ),
         WEB,
         browser=True,
-    )
-    reg.add(
-        Tool(
-            "fetch_url",
-            "Read a web page: returns its main text, title and date. Use it to check facts and "
-            "numbers on the actual page.",
-            params(
-                ["url"],
-                url=string(f"A link's ref ({REF_FORM}), or an address the user gave or a page showed"),
-            ),
-            fetch_url,
-        ),
-        WEB,
+        reads=True,
     )
     reg.add(
         Tool(

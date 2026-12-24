@@ -8,15 +8,17 @@ between people. The browser keeps everything itself, so nothing is exported or p
 its own account's browser, through `ctx.browser`; the model can't name another. A connection opens on the
 account's first browser call and keeps its page between tasks; Clear browser and `sha delete` delete the profile.
 
-Each browser tool the model sees is wrapped: the policy decides auto, approval or block from the real
-arguments; approvals are answered only by the person (approvals.py).
+The model gets sha's own web tools (`web_tools`), never the browser's: each makes the browser's calls in code,
+and each of those is wrapped: the policy decides auto, approval or block from the real arguments; approvals are
+answered only by the person (approvals.py).
 """
 
 from __future__ import annotations
 
 import json
 import logging
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from urllib.parse import urlsplit
 
 from ..policy import chats
@@ -36,18 +38,17 @@ from .browser_page import (
     run_code,
 )
 from .browser_pool import BrowserPool
-from .registry import NOT_A_PARAMETER, WEB, Registry, Tool, ToolContext, ToolResult, params
+from .registry import INNER, NOT_A_PARAMETER, WEB, Outside, Registry, Tool, ToolContext, ToolResult, params, string
 
 log = logging.getLogger("sha.browser")
 
 
-TARGET = f"The element's ref: {human.REF_FORM}"
 TARGET_KEYS = {"target", "startTarget", "endTarget"}
 ELEMENT_KEYS = {"element", "startElement", "endElement"}
 NEW_TAB_KEYS = {"button", "modifiers"}
 DROPPED_KEYS = ELEMENT_KEYS | NEW_TAB_KEYS | {"slowly"}
-NOT_A_REF = "{param}: the element's ref, " + human.REF_FORM + "."
-NOT_ON_PAGE = "{param}: {ref} isn't on the page now. Take a snapshot and use a ref from it."
+NOT_A_REF = "{param}: a ref as a result gave it, " + human.REF_FORM + "."
+NOT_ON_PAGE = "{ref} is not on the page now. web_find returns the refs of the page."
 
 
 def owned(schema):
@@ -55,11 +56,7 @@ def owned(schema):
         return schema
     out = dict(schema)
     if isinstance(props := schema.get("properties"), dict):
-        out["properties"] = {
-            key: {**owned(value), "description": TARGET} if key in TARGET_KEYS else owned(value)
-            for key, value in props.items()
-            if key not in DROPPED_KEYS
-        }
+        out["properties"] = {key: owned(value) for key, value in props.items() if key not in DROPPED_KEYS}
         out["required"] = [key for key in schema.get("required", []) if key not in DROPPED_KEYS]
     if isinstance(schema.get("items"), dict):
         out["items"] = owned(schema["items"])
@@ -93,19 +90,18 @@ def element_args(args: dict, where: str = ""):
 
 
 def check_targets(name: str, args: dict, ctx: ToolContext) -> ToolResult | None:
-    for param, ref in element_args(args):
+    for _, ref in element_args(args):
         if ref not in ctx.task.ref_lines:
-            return ToolResult(NOT_ON_PAGE.format(param=param, ref=ref), error=True)
+            return ToolResult(NOT_ON_PAGE.format(ref=ref), error=True)
         label = element_label(ctx.task.ref_lines[ref], ref)
         if name in TYPING and SECRET_FIELD.search(label):
-            return ToolResult(f"“{label}” is a sign-in field. Call browser_hand_to_the_user.", error=True)
+            return ToolResult(f"“{label}” is a sign-in field. Call web_hand_to_user.", error=True)
     return None
 
 
 NO_CHAT = (
     "Not typed: no chat is open on {site}, or which one couldn't be read from the page (its name at the top and "
-    "the message box must agree). Open the person's chat first, check its name at the top, take a snapshot, then "
-    "type the message."
+    "the message box must agree). Open the person's chat first, check its name at the top, then type the message."
 )
 
 
@@ -195,7 +191,7 @@ def make_handler(name: str, schema: dict):
             if chat:  # elsewhere, unread: the card names the site only, and nothing trusts it
                 action = replace(action, chat=chat)
         if chat_message(action) and name != "browser_type":  # one way in for a chat message: no keys (SPEC §3.4)
-            return ToolResult(f"On {action.site}, put a message in with browser_type.", error=True)
+            return ToolResult(f"On {action.site}, a message goes in with web_act type.", error=True)
         if action.kind == "send":  # signed in code, with or without its card (SPEC §3.4)
             args = signed(name, args, labels, ctx.account.label)
         verdict = guard.check(ctx, action, name)  # SPEC §5.2: the one place that decides
@@ -291,10 +287,7 @@ def entered(name: str, args: dict, ctx: ToolContext) -> str:
     return spec.entered(args, labels_of(name, args, ctx)) if spec else ""
 
 
-HANDED = "The user is done. The page now:\n\n"
-
-
-async def browser_hand_to_the_user(args: dict, ctx: ToolContext) -> ToolResult:
+async def web_hand_to_user(args: dict, ctx: ToolContext) -> ToolResult:
     """The person operates their browser in the Browser panel, on a card (SPEC §5.8): the run waits on it, so no
     action of the model reaches the page meanwhile. The model gets only the page after."""
     session = ctx.browser
@@ -302,26 +295,247 @@ async def browser_hand_to_the_user(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult("The browser isn't available right now.", error=True)
     url = await read_page(session, ctx) if session.is_open() else ""
     if not url.startswith("http"):
-        return ToolResult("No page is open in the browser: open one with browser_navigate first.", error=True)
+        return ToolResult(NO_PAGE, error=True)
     site, why = check_url(url)
     if why or not site:
         return guard.blocked(why)
     host = (urlsplit(url).hostname or site).lower().removeprefix("www.")  # the exact host (SPEC 5.8.3)
     if refused := await guard.hand_over(ctx, host):
         return refused
-    page = await call_with_snapshot(session, "browser_snapshot", {}, ctx)
-    page.text = HANDED + page.text
-    return page
+    return await call_with_snapshot(session, "browser_snapshot", {}, ctx)
 
 
-HARNESS_TOOLS = (
-    Tool(
-        "browser_hand_to_the_user",
-        "Hand the browser to the user: sign-ins, human checks, or when stuck. Returns the page after.",
-        params(),
-        browser_hand_to_the_user,
+NO_PAGE = "No page is open in the tab: web_open first."
+PAGE_HTML = "async (page) => page.content()"
+SCREEN = 800
+MAX_WAIT = 30
+FOUND_NOTHING = "text: the text to find on the page."
+ACT_FORM = "action: one of {actions}."
+ACT_NEEDS = "{action} needs {param}."
+WAIT_FORM = f"wait: value is 1 to {MAX_WAIT} seconds, or the text to wait for."
+FIELDS_FORM = "fields: a list of fields, each with ref and value."
+FIELD_KINDS = {
+    "checkbox": "checkbox",
+    "radio": "radio",
+    "combobox": "combobox",
+    "listbox": "combobox",
+    "slider": "slider",
+}
+
+
+def waited(ref: str, value: str) -> dict:
+    return {"time": int(value)} if value.isdigit() else {"text": value}
+
+
+@dataclass(frozen=True)
+class Act:
+    tool: str
+    args: Callable[[str, str], dict]
+    ref: bool = False
+    value: bool = False
+
+
+ACTS: dict[str, Act] = {
+    "click": Act("browser_click", lambda ref, value: {"target": ref}, ref=True),
+    "type": Act("browser_type", lambda ref, value: {"target": ref, "text": value}, ref=True, value=True),
+    "type_enter": Act(
+        "browser_type", lambda ref, value: {"target": ref, "text": value, "submit": True}, ref=True, value=True
     ),
-)
+    "select": Act("browser_select_option", lambda ref, value: {"target": ref, "values": [value]}, ref=True, value=True),
+    "hover": Act("browser_hover", lambda ref, value: {"target": ref}, ref=True),
+    "press": Act("browser_press_key", lambda ref, value: {"key": value}, value=True),
+    "scroll": Act(
+        "browser_mouse_wheel", lambda ref, value: {"deltaX": 0, "deltaY": -SCREEN if value.lower() == "up" else SCREEN}
+    ),
+    "back": Act("browser_navigate_back", lambda ref, value: {}),
+    "wait": Act("browser_wait_for", waited, value=True),
+    "accept": Act("browser_handle_dialog", lambda ref, value: {"accept": True}),
+    "dismiss": Act("browser_handle_dialog", lambda ref, value: {"accept": False}),
+}
+
+
+def unknown(args: dict, tool: Tool) -> ToolResult | None:
+    extra = next((key for key in args if key not in tool.parameters["properties"]), None)
+    return ToolResult(NOT_A_PARAMETER.format(param=extra), error=True) if extra else None
+
+
+def field_kind(line: str) -> str:
+    return FIELD_KINDS.get(line.strip().removeprefix("- ").split(" ", 1)[0].strip("'\":"), "textbox")
+
+
+def web_tools(reg: Registry) -> list[tuple[Tool, bool]]:
+    """sha's web tools on a tab, each with whether a reader reads its result."""
+
+    async def web_open(args: dict, ctx: ToolContext) -> ToolResult:
+        return await reg.inner("browser_navigate", {"url": str(args.get("url", ""))}, ctx)
+
+    async def web_page(args: dict, ctx: ToolContext) -> ToolResult:
+        return await reg.inner("browser_snapshot", {}, ctx)
+
+    async def web_article_text(args: dict, ctx: ToolContext) -> ToolResult:
+        from . import web
+
+        session = ctx.browser
+        if session is None or not session.is_open():
+            return ToolResult(NO_PAGE, error=True)
+        url = await read_page(session, ctx)
+        if refused := await landed_privately(session, url, ctx):
+            return refused
+        try:
+            html = code_result(await session.call("browser_run_code_unsafe", {"code": PAGE_HTML}))
+        except Exception:
+            return ToolResult(NO_FACTS, error=True)
+        text = web.article(str(html), url)
+        return ToolResult(text, kind="page", found=text or web.NO_ARTICLE, outside=[Outside(text, base=url)])
+
+    async def web_find(args: dict, ctx: ToolContext) -> ToolResult:
+        from .. import reading
+
+        text = args.get("text")
+        if not isinstance(text, str) or not text.strip():
+            return ToolResult(FOUND_NOTHING, error=True)
+        page = await reg.inner("browser_snapshot", {}, ctx)
+        if not page.error:
+            page.found = reading.found(page.text, text)
+        return page
+
+    async def web_act(args: dict, ctx: ToolContext) -> ToolResult:
+        action, ref, typed = (str(args.get(key) or "") for key in ("action", "ref", "value"))
+        action, ref, value = action.strip(), ref.strip(), typed.strip()
+        act = ACTS.get(action)
+        if act is None:
+            return ToolResult(ACT_FORM.format(actions=", ".join(ACTS)), error=True)
+        if act.ref and not human.is_ref(ref):
+            return ToolResult(NOT_A_REF.format(param="ref"), error=True)
+        if act.value and not value:
+            return ToolResult(ACT_NEEDS.format(action=action, param="value"), error=True)
+        if action == "wait" and value.isdigit() and not 1 <= int(value) <= MAX_WAIT:
+            return ToolResult(WAIT_FORM, error=True)
+        return await reg.inner(act.tool, act.args(ref, typed if act.tool == "browser_type" else value), ctx)
+
+    async def web_fill(args: dict, ctx: ToolContext) -> ToolResult:
+        fields = args.get("fields")
+        if not isinstance(fields, list) or not fields or not all(isinstance(f, dict) for f in fields):
+            return ToolResult(FIELDS_FORM, error=True)
+        filled = []
+        for f in fields:
+            ref, value = f.get("ref"), f.get("value")
+            if not human.is_ref(ref):
+                return ToolResult(NOT_A_REF.format(param="fields.ref"), error=True)
+            if not isinstance(value, str):
+                return ToolResult(FIELDS_FORM, error=True)
+            line = ctx.task.ref_lines.get(ref)
+            if line is None:
+                return ToolResult(NOT_ON_PAGE.format(ref=ref), error=True)
+            name = element_label(line, ref) or "field"
+            filled.append({"target": ref, "name": name, "type": field_kind(line), "value": value})
+        return await reg.inner("browser_fill_form", {"fields": filled}, ctx)
+
+    field = params(
+        ["ref", "value"],
+        ref=string("The field"),
+        value=string("The text. A checkbox: true or false. A list: its option."),
+    )
+    tools = [
+        (
+            Tool(
+                "web_open",
+                "Load an address into the tab.",
+                params(["url"], url=string("A whole http or https address")),
+                web_open,
+            ),
+            True,
+        ),
+        (Tool("web_page", "Read the page in the tab again, for other values.", params(), web_page), True),
+        (
+            Tool(
+                "web_article_text",
+                "Return the article of the page in the tab: title, date and text, whole. No refs.",
+                params(),
+                web_article_text,
+            ),
+            False,
+        ),
+        (
+            Tool(
+                "web_find",
+                "Find the entries of the page in the tab that hold a text. Returns each entry whole, "
+                "with its refs. Done by code, exact.",
+                params(["text"], text=string("The text, exactly as the page prints it")),
+                web_find,
+            ),
+            False,
+        ),
+        (
+            Tool(
+                "web_act",
+                "Do one action on the page in the tab. Returns what changed on the page.",
+                params(
+                    ["action"],
+                    action={
+                        **string(
+                            "click, type, type_enter (type, then press Enter), select, hover: on the element of ref. "
+                            "press: a key. scroll: one screen. back: the page before. wait: for the page. "
+                            "accept, dismiss: a dialog of the page."
+                        ),
+                        "enum": list(ACTS),
+                    },
+                    ref=string("The element, for click, type, type_enter, select and hover"),
+                    value=string(
+                        "type, type_enter: the text. select: the option. press: the key. scroll: up or down. "
+                        "wait: seconds from 1 to 30, or a text to wait for."
+                    ),
+                ),
+                web_act,
+            ),
+            False,
+        ),
+        (
+            Tool(
+                "web_fill",
+                "Fill several fields of one form on the page in the tab.",
+                params(["fields"], fields={"type": "array", "items": field}),
+                web_fill,
+            ),
+            False,
+        ),
+        (
+            Tool(
+                "web_hand_to_user",
+                "Hand the tab to the user for a sign-in, a human check, or a page that blocks every "
+                "way on. Returns the page after.",
+                params(),
+                web_hand_to_user,
+            ),
+            False,
+        ),
+    ]
+
+    def checked(tool: Tool) -> Tool:
+        async def handler(args: dict, ctx: ToolContext) -> ToolResult:
+            return unknown(args, tool) or await tool.handler(args, ctx)
+
+        return replace(tool, handler=handler)
+
+    return [(checked(tool), reads) for tool, reads in tools]
+
+
+def add_tools(reg: Registry, tools) -> int:
+    count = 0
+    for t in tools:
+        if not offered(t.name):
+            continue
+        schema = owned(t.inputSchema)
+        reg.add(Tool(t.name, "", schema, make_handler(t.name, schema)), INNER, browser=True)
+        count += 1
+    if count:
+        from . import whatsapp  # it uses this module's pieces
+
+        for tool, reads in web_tools(reg):
+            reg.add(tool, WEB, browser=True, reads=reads)
+        for side, tool in whatsapp.TOOLS:
+            reg.add(tool, side, whatsapp.SOURCE, whatsapp=True)
+    return count
 
 
 async def register(reg: Registry, pool: BrowserPool, wait: float = 60) -> int:
@@ -333,19 +547,6 @@ async def register(reg: Registry, pool: BrowserPool, wait: float = 60) -> int:
             break
         except TimeoutError:
             log.warning("browser not reachable; browsing is unavailable until it is")
-    count = 0
-    for t in tools:
-        if not offered(t.name):
-            continue
-        schema = owned(t.inputSchema)
-        reg.add(Tool(t.name, t.description or "", schema, make_handler(t.name, schema)), WEB, browser=True)
-        count += 1
-    if count:
-        from . import whatsapp  # it uses this module's pieces
-
-        for tool in HARNESS_TOOLS:
-            reg.add(tool, WEB, browser=True)
-        for side, tool in whatsapp.TOOLS:
-            reg.add(tool, side, whatsapp.SOURCE, whatsapp=True)
+    count = add_tools(reg, tools)
     log.info("browser: %d tools, one context per account", count)
     return count

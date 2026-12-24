@@ -63,12 +63,6 @@ def listing(side: str) -> str:
     return "\n".join(f"- {s.name}: {s.description}" for s in of_side(side).values())
 
 
-def whole(side: str) -> str:
-    """For an agent whose prompt holds its skills whole: one prompt start for each of its runs, which a provider
-    caches once."""
-    return "\n\n".join(s.body for s in of_side(side).values())
-
-
 def _host(url: str) -> str:
     return (urlsplit(url).hostname or "").lower()
 
