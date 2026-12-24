@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from . import context
 from .tools import page_view, scopes
 
-PIECE_CHARS = 6_000
+PIECE_CHARS = 24_000
 MAX_PIECES = 64
 CHANGED_SHOWN = 20
 OUTLINE_LINES = 40
@@ -167,9 +167,8 @@ def pieces(text: str) -> list[str]:
         text = RAN_CODE.sub("", text)
         m = page_view.YAML.search(text)
         head, tail = text[: m.start()], text[m.end() :]
-        size = PIECE_CHARS * 5 // 6
-        parts = page_view.split(m.group(1), size)
-        parts = page_view.split(narrowed(m.group(1)), size) if len(parts) > 1 else parts
+        parts = page_view.split(m.group(1), PIECE_CHARS)
+        parts = page_view.split(narrowed(m.group(1)), PIECE_CHARS) if len(parts) > 1 else parts
         found = [f"{head}```yaml\n{part}\n```{tail}" for part in parts]
     else:
         found = cut(text) or [text]
