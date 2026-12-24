@@ -145,7 +145,7 @@ def entries(text: str, needle: str) -> tuple[str, int]:
 
 def echoes(reply: str, brief: str) -> bool:
     said, asked = (" ".join(re.sub(r"[`*\"']", "", t).lower().split()) for t in (reply, brief))
-    return bool(asked) and asked in said and len(said) < len(asked) + 40
+    return bool(asked) and asked in said and not re.search(r"\w", said.replace(asked, "").replace("report", ""))
 
 
 def narrowed(body: str) -> str:

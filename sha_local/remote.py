@@ -120,6 +120,7 @@ class Remote:
         tool_choice: str = "auto",
         thinking: bool = True,
         effort: str = "",
+        sampling: dict | None = None,
     ) -> Reply:
         provider = PROVIDERS[self.provider]
         key = self.hub.keys.get(self.provider)

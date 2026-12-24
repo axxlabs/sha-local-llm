@@ -30,7 +30,7 @@ from .approvals import ON_PAGE, Approvals, Decision
 from .config import Config
 from .items import Image
 from .live import call_numbers
-from .llm import READER_REPLY_TOKENS, ContextOverflow, ModelFailed, ModelUnavailable, Reply
+from .llm import READER_REPLY_TOKENS, READER_SAMPLING, ContextOverflow, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
 from .remote import WEB_EFFORT, Backends, RemoteFailed
 from .tools import background, scopes
@@ -1420,7 +1420,12 @@ class Agent:
                     seat = pool.Claim(account.address, pool.EXTRA, topic)
                     try:
                         reply = await llm.chat(
-                            msgs, [reading.DONE], max_tokens=READER_REPLY_TOKENS, seat=seat, tool_choice="none"
+                            msgs,
+                            [reading.DONE],
+                            max_tokens=READER_REPLY_TOKENS,
+                            seat=seat,
+                            tool_choice="none",
+                            sampling=READER_SAMPLING,
                         )
                     except BaseException:
                         tree.budget.give()

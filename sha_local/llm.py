@@ -22,6 +22,7 @@ log = logging.getLogger("sha.llm")
 REPLY_TOKENS = 16384  # a reply's tokens, its thinking included: room every prompt leaves in the window (SPEC §4)
 ANSWER_TOKENS = 8192
 READER_REPLY_TOKENS = 16384 + ANSWER_TOKENS
+READER_SAMPLING = {"presence_penalty": 0, "temperature": 0.3}
 TIMINGS = ("prompt_n", "prompt_ms", "predicted_n", "predicted_ms", "cache_n")
 
 
@@ -176,6 +177,7 @@ class Model(Protocol):
         tool_choice: str = "auto",
         thinking: bool = True,
         effort: str = "",
+        sampling: dict | None = None,
     ) -> Reply: ...
     async def context_tokens(self, cap: int) -> int: ...
 
@@ -248,8 +250,9 @@ class LLM:
         tool_choice: str = "auto",
         thinking: bool = True,
         effort: str = "",
+        sampling: dict | None = None,
     ) -> Reply:
-        body = {"model": self.served, "messages": messages, "max_tokens": max_tokens}
+        body = {"model": self.served, "messages": messages, "max_tokens": max_tokens, **(sampling or {})}
         if tools:
             body["tools"] = tools
             body["tool_choice"] = tool_choice
