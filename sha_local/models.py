@@ -163,6 +163,7 @@ def household_cache(data_dir: Path, most: int | None) -> int | None:
 
 
 SLOT_TOKENS = 131072
+SLOT_TOKENS_OF = {"bonsai-2-9b-ptq1": 65536}
 MAX_SLOTS = 10
 SLOTS = tuple(str(n) for n in range(1, MAX_SLOTS + 1))
 VISION_RAM = "mmproj-offload = off"
@@ -173,10 +174,10 @@ OPTIONS = {
 DEFAULTS = {key: next(iter(values)) for key, values in OPTIONS.items()}
 
 
-def preset_settings(chosen: dict[str, str]) -> list[str]:
+def preset_settings(model: str, chosen: dict[str, str]) -> list[str]:
     slots = int(chosen["slots"])
     vision = [VISION_RAM] if chosen["vision"] == "ram" else []
-    return [f"c = {SLOT_TOKENS * slots}", f"parallel = {slots}", *vision]
+    return [f"c = {SLOT_TOKENS_OF.get(model, SLOT_TOKENS) * slots}", f"parallel = {slots}", *vision]
 
 
 def variants() -> list[dict[str, str]]:
