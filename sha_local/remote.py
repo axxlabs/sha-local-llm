@@ -21,11 +21,10 @@ from .vault import Vault
 log = logging.getLogger("sha.remote")
 
 LOCAL = "local"
-CHOICES_FILE = "agent-models.json"
 KEYS_FILE = Path("keys") / "providers.json"
 KEY_CHARS = 200
 K = 1024
-CONTEXT_K = (32, 128)
+CONTEXT_K = 128
 MODEL_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 
 
@@ -51,13 +50,11 @@ PROVIDERS = {
     PRIVATEMODE: Provider(
         "Privatemode",
         "http://sha-privatemode:8080/v1",
-        {
-            "glm-5.3": Known("GLM-5.3", 1_048_576, False, True, LOWER_EFFORT),
-            "glm-5.3-flash": Known("GLM-5.3-Flash", 1_048_576, True, True, LOWER_EFFORT),
-            "gpt-oss-120b": Known("gpt-oss-120b", 131_072, False, False),
-        },
+        {"glm-5.3-flash": Known("GLM-5.3-Flash", 1_048_576, True, True, LOWER_EFFORT)},
     ),
 }
+REMOTE_MODEL = f"{PRIVATEMODE}/glm-5.3-flash"
+AGENT_MODELS = {scopes.TOPIC: REMOTE_MODEL, scopes.WEB: REMOTE_MODEL, scopes.READER: LOCAL}
 UNVERIFIED = "getting latest secret"
 OVERLOADED = (429, 503, 529)
 OVERLOAD_WAITS = (2, 4, 8, 16, 30)
@@ -170,18 +167,12 @@ class Remote:
 class Backends:
     def __init__(self, local: LLM, vault: Vault, data_dir: Path) -> None:
         self.local, self.vault = local, vault
-        self.choices_path, self.keys_path = data_dir / CHOICES_FILE, data_dir / KEYS_FILE
+        self.keys_path = data_dir / KEYS_FILE
         self.client = httpx.AsyncClient(timeout=600)
         self.listed: dict[str, dict[str, Known]] = {}
         self.usage: dict[tuple[str, str], Usage] = {}
         self.overloads = 0
-        saved = (vault.read_json(self.choices_path, None) if self.choices_path.exists() else None) or {}
-        named = {scopes.RENAMED_AGENTS.get(agent, agent): model for agent, model in saved.items()}
-        self.agents = {agent: model for agent, model in named.items() if agent in scopes.AGENTS and self.valid(model)}
-        context = saved.get("context")
-        self.context_k = context if type(context) is int and self.context_fits(context) else CONTEXT_K[1]
-        if saved and saved != self._saved():
-            self._save()
+        self.context_k = CONTEXT_K
         keys = (vault.read_json(self.keys_path, None) if self.keys_path.exists() else None) or {}
         self.keys: dict[str, str] = {p: k for p, k in keys.items() if p in PROVIDERS and isinstance(k, str)}
         if keys != self.keys:
@@ -190,15 +181,8 @@ class Backends:
     def models_of(self, provider: str) -> dict[str, Known]:
         return self.listed.get(provider) or PROVIDERS[provider].models
 
-    @staticmethod
-    def valid(model: object) -> bool:
-        if model == LOCAL:
-            return True
-        provider, _, name = str(model).partition("/")
-        return provider in PROVIDERS and bool(MODEL_ID.fullmatch(name))
-
     def choice(self, side: str) -> str:
-        return self.agents.get(side, LOCAL)
+        return AGENT_MODELS[side]
 
     def of(self, side: str):
         chosen = self.choice(side)
@@ -209,37 +193,7 @@ class Backends:
 
     @property
     def uses_local(self) -> bool:
-        return any(self.choice(side) == LOCAL for side in scopes.AGENTS)
-
-    @property
-    def context_max(self) -> int:
-        return max((m.window for p in PROVIDERS for m in self.models_of(p).values()), default=0) // K or K
-
-    def context_fits(self, k: int) -> bool:
-        return CONTEXT_K[0] <= k <= self.context_max
-
-    def choose(self, side: str, model: str) -> bool:
-        provider, _, name = model.partition("/")
-        listed = model == LOCAL or (provider in PROVIDERS and name in self.models_of(provider))
-        if side not in scopes.AGENTS or not listed:
-            return False
-        self.agents[side] = model
-        self._save()
-        return True
-
-    def set_context(self, k: object) -> bool:
-        if type(k) is not int or not self.context_fits(k):
-            return False
-        self.context_k = k
-        self._save()
-        return True
-
-    def _saved(self) -> dict:
-        agents = {s: m for s, m in self.agents.items() if m != LOCAL}
-        return {**agents, "context": self.context_k}
-
-    def _save(self) -> None:
-        self.vault.write_json(self.choices_path, self._saved())
+        return LOCAL in AGENT_MODELS.values()
 
     async def set_key(self, provider: str, key: str) -> None:
         if key:
@@ -275,21 +229,9 @@ class Backends:
             }
 
     def listing(self) -> dict:
-        providers = [
-            {
-                "id": p,
-                "name": provider.name,
-                "key": p in self.keys,
-                "models": [
-                    {"id": m, "name": about.name, "images": about.images, "window": about.window}
-                    for m, about in self.models_of(p).items()
-                ],
-            }
-            for p, provider in PROVIDERS.items()
-        ]
+        providers = [{"id": p, "name": provider.name, "key": p in self.keys} for p, provider in PROVIDERS.items()]
         agents = [{"id": s, "name": scopes.NAMES[s], "model": self.choice(s)} for s in scopes.AGENTS]
-        context = {"value": self.context_k, "min": CONTEXT_K[0], "max": self.context_max}
-        return {"providers": providers, "agents": agents, "context": context}
+        return {"providers": providers, "agents": agents}
 
     def stats(self) -> list[dict]:
         out: dict[str, dict] = {}

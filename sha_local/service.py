@@ -238,18 +238,6 @@ class Service:
                 "uptime": int(time.time() - self.started),
                 "cache": self.agent.cache.summary(),
             }
-        if cmd == "model_set":  # `sha models use`: as Settings → Model, tried first (SPEC §3.2)
-            model = str(req.get("model", ""))
-            if not await self.models.choosable(model):
-                return {"ok": False, "error": f"{model!r} isn't ready here (listed by the model server, files checked)"}
-            if model == self.models.current:
-                return {"ok": True, "message": f"Already on {model}."}
-            outcome = await self.channel.try_model(None, model)
-            if outcome == "loaded":
-                return {"ok": True, "message": f"Now on {model}."}
-            if outcome in ("busy", "cancelled"):
-                return {"ok": False, "error": "Another model is being tried." if outcome == "busy" else "Cancelled."}
-            return {"ok": False, "error": messages.load_failed(model, self.models.current)}
         if cmd == "pair":
             name = str(req.get("name", "")).strip()
             if not name:

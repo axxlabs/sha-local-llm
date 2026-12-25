@@ -127,7 +127,6 @@ FETCH = (WEB, PRIVATE_READ)
 READER = "reader"
 AGENTS = (TOPIC, WEB, READER)
 NAMES = {TOPIC: "Assistant", WEB: "Web agent", READER: "Reader"}
-RENAMED_AGENTS = {PRIVATE_READ: READER}
 TOOLS_OF = {TOPIC: (TOPIC, PRIVATE_READ), WEB: (WEB,)}
 KINDS = ("request", "scheduled")
 

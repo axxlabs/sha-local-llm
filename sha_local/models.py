@@ -28,7 +28,6 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import RELEASE_NUMBER
-from .config import RENAMED
 from .vault import Vault
 
 log = logging.getLogger("sha.models")
@@ -37,40 +36,18 @@ FILE = "model.json"
 
 # Model files at a fixed revision of their repository, never a moving branch, and checked against these hashes
 # after download: the release that names them is signed, so the files are as good as signed too.
-QWEN4 = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/400b9113d44de8dfb8541a690aebbeaf8f597d3b"
-QWEN4_PARTS = tuple(f"Qwen4-35B-A3B-UD-IQ2_XXS-{i:05d}-of-00002.gguf" for i in (1, 2))  # the model, its n-gram table
-BONSAI25 = (
-    "https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/28a7093cc25bc151cc2b284c5570f12ce343fdcf"
-)
 BONSAI2 = "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/82265ccc78ddaac4700286a35e9badcc32376dd9"
+LOCAL_MODEL = "bonsai-2-9b-ptq1"
 FILE_SHA256 = {
-    "Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf": "a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b",
-    "Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
-    "Qwen4-35B-A3B-mmproj-F16.gguf": "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6",
-    "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
-    "Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf": "e287342d92332fa3577ed1d42e921dac9370c08da58ba9337fa450f6cc76cfd7",
     "Ternary-Bonsai-2-9B-PTQ1_0.gguf": "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b",
     "Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf": "e0cb6f6988cea323ef798cd77d019bbb819af75582f034eaab0e7232314953db",
 }
-FILE_SIZE = {  # bytes, at the same revisions: progress, and the disk check before a download
-    "Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf": 11_876_524_128,
-    "Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf": 11_520_258_240,
-    "Qwen4-35B-A3B-mmproj-F16.gguf": 899_283_200,
-    "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": 5_993_834_848,
-    "Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf": 931_145_856,
+FILE_SIZE = {  # bytes, at the same revision: progress, and the disk check before a download
     "Ternary-Bonsai-2-9B-PTQ1_0.gguf": 1_997_486_976,
     "Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf": 624_229_664,
 }
-MODEL_FILES = {  # per model (the ids of MODELS): the model, then its vision projector (SPEC §3.2)
-    "qwen4-35b": {  # a split file: llama.cpp reads the second part (the n-gram table) from beside the first
-        **{name: f"{QWEN4}/UD-IQ2_XXS/{name}" for name in QWEN4_PARTS},
-        "Qwen4-35B-A3B-mmproj-F16.gguf": f"{QWEN4}/mmproj-F16.gguf",
-    },
-    "bonsai-2.5-27b-ptq1": {  # ternary weights: a file type only Prism ML's llama.cpp reads (deploy/llm)
-        "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": f"{BONSAI25}/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
-        "Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf": f"{BONSAI25}/Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf",
-    },
-    "bonsai-2-9b-ptq1": {
+MODEL_FILES = {  # the model, then its vision projector: ternary weights, which only Prism ML's llama.cpp reads
+    LOCAL_MODEL: {
         "Ternary-Bonsai-2-9B-PTQ1_0.gguf": f"{BONSAI2}/Ternary-Bonsai-2-9B-PTQ1_0.gguf",
         "Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf": f"{BONSAI2}/Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf",
     },
@@ -84,19 +61,11 @@ class Needs:
     disk: int  # GB free for its files
 
 
-# The least each model needs of the machine (SPEC §3.2, §3.9 `sha preflight`); `--fit` uses a bigger card. Worked
-# out from the files' sizes: RAM holds the experts that don't fit on the card, the prompt cache and ~4 GB for the
-# system, the browser and the agent.
-MODEL_NEEDS = {
-    # The n-gram table (11.5 GB) stays in RAM, read from the file on demand; the rest fits a 16 GB card.
-    "qwen4-35b": Needs(16, 16, 26),
-    # Fast all on the card: 9.95 GB once loaded, 12.3 GB at most while decoding (measured on a 16 GB card, 64k
-    # context, 8-bit KV); `fit` leaves what a smaller card doesn't hold in RAM.
-    "bonsai-2.5-27b-ptq1": Needs(12, 16, 8),
-    "bonsai-2-9b-ptq1": Needs(8, 8, 3),
-}
+# What the one line needs of the machine: 8 requests at once of 65,536 tokens with an 8-bit KV cache hold 11.4 GB of
+# the card once loaded and 13.3 GB while decoding (measured on a 16 GB card). Fewer requests at once fit a smaller card.
+MODEL_NEEDS = {LOCAL_MODEL: Needs(16, 16, 3)}
 # What preflight and init pick: the first that fits. The others are offered in the app.
-TIERS = ("bonsai-2.5-27b-ptq1",)
+TIERS = (LOCAL_MODEL,)
 
 
 def fits(model: str, vram: int, ram: int) -> tuple[bool, bool]:
@@ -162,8 +131,7 @@ def household_cache(data_dir: Path, most: int | None) -> int | None:
     return min(int(text), most) if most is not None and re.fullmatch(r"[0-9]{1,6}", text) else None
 
 
-SLOT_TOKENS = 131072
-SLOT_TOKENS_OF = {"bonsai-2-9b-ptq1": 65536}
+SLOT_TOKENS = 65536
 MAX_SLOTS = 10
 SLOTS = tuple(str(n) for n in range(1, MAX_SLOTS + 1))
 VISION_RAM = "mmproj-offload = off"
@@ -171,13 +139,13 @@ OPTIONS = {
     "vision": {"card": "", "ram": "-vision-ram"},
     "slots": {s: "" if s == "1" else f"-{s}-slots" for s in SLOTS},
 }
-DEFAULTS = {key: next(iter(values)) for key, values in OPTIONS.items()}
+DEFAULTS = {"vision": "ram", "slots": "8"}
 
 
 def preset_settings(model: str, chosen: dict[str, str]) -> list[str]:
     slots = int(chosen["slots"])
     vision = [VISION_RAM] if chosen["vision"] == "ram" else []
-    return [f"c = {SLOT_TOKENS_OF.get(model, SLOT_TOKENS) * slots}", f"parallel = {slots}", *vision]
+    return [f"c = {SLOT_TOKENS * slots}", f"parallel = {slots}", *vision]
 
 
 def variants() -> list[dict[str, str]]:
@@ -244,11 +212,7 @@ class Model:
 
 
 # In the order the app shows them, most capable first; the ids are the presets of deploy/models.ini (SPEC §3.2).
-MODELS: dict[str, Model] = {
-    "qwen4-35b": Model("Qwen4 35B", "Most capable. Slow. 16 GB of VRAM."),
-    "bonsai-2.5-27b-ptq1": Model("Bonsai 2.5 27B", "Recommended. 12 GB of VRAM, faster with 16 GB."),
-    "bonsai-2-9b-ptq1": Model("Bonsai 2 9B", "Small. 8 GB of VRAM."),
-}
+MODELS: dict[str, Model] = {LOCAL_MODEL: Model("Bonsai 2 9B", "The local model of the reader. 16 GB of VRAM.")}
 
 
 LISTED_FOR = 5  # seconds a /models answer is reused: progress goes out every second, the listing with it
@@ -339,9 +303,8 @@ def saved_choice(vault: Vault, data_dir: Path) -> dict:
 
 
 def saved_model(saved: dict) -> str | None:
-    """The saved model's id, under its new id when renamed (RENAMED)."""
     chosen = saved.get("model")
-    return RENAMED.get(chosen, chosen) if isinstance(chosen, str) else None
+    return chosen if isinstance(chosen, str) else None
 
 
 def household_model(saved: dict, default: str) -> str:
@@ -380,9 +343,7 @@ class ModelChoice:
         self.downloads = None  # downloads.Downloads, set by the service
         self._listed: tuple[float, set[str]] = (0.0, set())
         self.listed_by: dict[str, list[dict]] = {}  # each model server's listing (`/models`), by its address
-        self.trying: str | None = None  # the model being loaded on trial
-        self.notice: dict | None = None  # the last trial that failed: {"model", "back"}, until the next one
-        self._trial: asyncio.Task | None = None
+        self.notice: dict | None = None  # the model that did not load at start: {"model"}
         # Hot-staging only: presets the model server lists that no release names (`models.local.ini`), {id: name}.
         self.local: dict[str, str] = {}
         saved = saved_choice(vault, data_dir)
@@ -486,61 +447,15 @@ class ModelChoice:
             out["remote"] = self.backends.listing()
         if self.downloads is not None and (state := self.downloads.status()):
             out["download"] = state
-        if self.trying:
-            out["load"] = {"model": self.trying, "state": "loading"}
-        elif self.notice:
+        if self.notice:
             out["load"] = {**self.notice, "state": "failed"}
         return out
-
-    async def choosable(self, model: str) -> bool:
-        return model in self.models and model in await self.available() and self.files_here(model)
-
-    async def trial(self, model: str) -> str:
-        """Load the model, and make it the household's only once it loaded (SPEC §3.2.23-27): `loaded`,
-        or `failed`/`timeout` (back on the model before), `cancelled`, or `busy` while another is tried."""
-        if self._trial is not None:
-            return "busy"
-        self.trying, self.notice = model, None
-        self._trial = asyncio.create_task(self._try(model))
-        try:
-            await asyncio.wait([self._trial])
-            return self._trial.result()
-        finally:
-            self._trial, self.trying = None, None
-
-    async def cancel(self) -> bool:
-        """Stop the trial: the model before stays."""
-        if self._trial is None:
-            return False
-        self._trial.cancel()
-        return True
-
-    async def _try(self, model: str) -> str:
-        previous, before = self.llm.model, self.llm.served
-        preset = self._preset(model, self.options)
-        try:
-            async with self.llm.seats.exclusive():
-                try:
-                    failed = await self.load(preset)
-                except asyncio.CancelledError:
-                    await self._back(preset, before)
-                    log.info("trying %s cancelled; back on %s", model, previous)
-                    return "cancelled"
-                if failed:
-                    await self._back(preset, before)
-                    self.notice = {"model": model, "back": previous}
-                    log.warning("model %s didn't load (%s); back on %s", model, failed, previous)
-                    return failed
-                self._use(model, preset)
-                return "loaded"
-        except asyncio.CancelledError:  # still waiting for a task to end
-            return "cancelled"
 
     def _preset(self, model: str, options: dict[str, str]) -> str:
         return model if model in self.local else preset_id(model, options)
 
     def changing(self) -> bool:
-        return any(task is not None for task in (self._trial, self._changing, self._caching))
+        return any(task is not None for task in (self._changing, self._caching))
 
     def _use(self, model: str, preset: str) -> None:
         self.llm.model, self.llm.preset, self.saved = model, preset, model
@@ -562,7 +477,7 @@ class ModelChoice:
         changed: list[str] = []
         try:
             while self.want:
-                if self.busy() or self._trial is not None:
+                if self.busy():
                     await asyncio.sleep(IDLE_POLL)
                     continue
                 async with self.llm.seats.exclusive():
@@ -607,7 +522,7 @@ class ModelChoice:
         applied = None
         try:
             while self.cache_want is not None:
-                if self.busy() or self._trial is not None:
+                if self.busy():
                     await asyncio.sleep(IDLE_POLL)
                     continue
                 async with self.llm.seats.exclusive():
@@ -780,8 +695,5 @@ class ModelChoice:
         if failed:
             self.notice = {"model": chosen}
             log.warning("model %s didn't load (%s); the household picks another", preset, failed)
-        elif self.saved not in (None, chosen):
-            self.notice = {"model": self.saved, "back": chosen}
-            log.warning("saved model %s isn't here; on %s", self.saved, chosen)
         else:
             self.notice = None

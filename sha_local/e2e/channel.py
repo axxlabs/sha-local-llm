@@ -775,38 +775,10 @@ class Channel:
         await self.history_changed(r.account)
 
     async def _model(self, r: Request) -> None:
-        """Settings → Model (SPEC §3.2): one choice for the household. A new one is tried first ("Trying…" on every
-        device, with Cancel) and becomes the household's only once it loaded."""
         if self.models is None:
             await r.reply({"t": "error", "code": "unknown_type"})
             return
-        t = r.msg.get("t")
-        if t == "model_set_cancel":
-            await self.models.cancel()  # the trial sends the listing when it ends
-            return
-        if t == "model_set":
-            model = clean_text(r.msg.get("model"), 64) or ""
-            if not await self.models.choosable(model):
-                await r.reply({"t": "error", "code": "bad_model"})
-                return
-            if model != self.models.current and not self.models.trying:
-                self._spawn(self.try_model(r.account, model))
-                await asyncio.sleep(0)  # the trial starts: the listing says "Trying…"
-                await self.to_household(await self.models.listing())
-                return
-        listing = await self.models.listing()
-        await (self.to_household(listing) if t == "model_set" else r.reply(listing))
-
-    async def try_model(self, account, model: str) -> str:
-        """Load the model on trial; the household hears how it went (SPEC §3.2.23-27)."""
-        outcome = await self.models.trial(model)
-        if outcome == "loaded":
-            if account is not None:
-                account.audit({"model_set": model, "via": "settings"})
-            self._spawn(self.settle())
-        if outcome != "busy":
-            await self.to_household(await self.models.listing())
-        return outcome
+        await r.reply(await self.models.listing())
 
     async def _model_option(self, r: Request) -> None:
         if self.models is None:
@@ -859,25 +831,12 @@ class Channel:
         if backends is None:
             await r.reply({"t": "error", "code": "unknown_type"})
             return
-        if r.msg.get("t") == "model_key":
-            provider, key = clean_text(r.msg.get("provider"), 32) or "", r.msg.get("key")
-            if provider not in remote.PROVIDERS or not isinstance(key, str) or len(key) > remote.KEY_CHARS:
-                await r.reply({"t": "error", "code": "bad_key"})
-                return
-            await backends.set_key(provider, key.strip())
-            r.account.audit({"provider_key": provider, "set": bool(key.strip()), "via": "settings"})
-        elif r.msg.get("t") == "model_remote_context":
-            if not backends.set_context(r.msg.get("context")):
-                await r.reply({"t": "error", "code": "bad_remote_context"})
-                return
-            r.account.audit({"remote_context": backends.context_k, "via": "settings"})
-        else:
-            agent, model = clean_text(r.msg.get("agent"), 32) or "", clean_text(r.msg.get("model"), 100) or ""
-            if not backends.choose(agent, model):
-                await r.reply({"t": "error", "code": "bad_agent_model"})
-                return
-            r.account.audit({"agent_model": agent, "model": model, "via": "settings"})
-            self._spawn(self.settle(load=True))
+        provider, key = clean_text(r.msg.get("provider"), 32) or "", r.msg.get("key")
+        if provider not in remote.PROVIDERS or not isinstance(key, str) or len(key) > remote.KEY_CHARS:
+            await r.reply({"t": "error", "code": "bad_key"})
+            return
+        await backends.set_key(provider, key.strip())
+        r.account.audit({"provider_key": provider, "set": bool(key.strip()), "via": "settings"})
         await self.to_household(await self.models.listing(fresh=False))
 
     async def _model_download(self, r: Request) -> None:
@@ -1287,15 +1246,11 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "history_settings_set": Channel._history_settings_set,
     "history_clear": Channel._history_clear,
     "model_request": Channel._model,
-    "model_set": Channel._model,
     "model_vision": Channel._model_option,
     "model_slots": Channel._model_option,
     "model_cache": Channel._model_cache,
-    "model_set_cancel": Channel._model,
     "model_download": Channel._model_download,
-    "model_agent": Channel._model_remote,
     "model_key": Channel._model_remote,
-    "model_remote_context": Channel._model_remote,
     "model_download_cancel": Channel._model_download,
     "trace_request": Channel._trace,
     "full_result_request": Channel._full_result,

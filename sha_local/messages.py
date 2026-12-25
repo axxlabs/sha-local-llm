@@ -11,7 +11,7 @@ NOTHING_TO_STOP = "Nothing is running."
 # Why a run didn't complete (SPEC §3.3.1): one text, kept with the run and said in its topic (`not_done`), in a
 # check's message (`check_failed`) and to the run above a sub-task
 MODEL_DOWN = "the model isn't running"
-MODEL_FAILED = "the model couldn't load on this computer. Choose another in Settings → Model"
+MODEL_FAILED = "the local model couldn't load on this computer. Lower Requests at once in Settings"
 TOO_LONG = "this topic is full for this model. Start a new topic"
 STEP_LIMIT = "it ran out of steps"
 FAILED = "something went wrong on this computer"
@@ -28,8 +28,8 @@ def remote_failed(provider: str, status: int | str | None) -> str:
     known = {
         None: f"{provider} can't be reached",
         "unverified": f"{provider} couldn't be verified",
-        0: f"no {provider} API key. Add it in Settings → Model",
-        401: f"{provider} refused the API key. Check it in Settings → Model",
+        0: f"no {provider} API key. Add it in Settings",
+        401: f"{provider} refused the API key. Check it in Settings",
         402: f"the {provider} account has no credit",
         429: f"{provider} is limiting requests. Try again later",
     }
@@ -37,10 +37,6 @@ def remote_failed(provider: str, status: int | str | None) -> str:
         return known[status]
     return f"{provider} is down" if status >= 500 else f"{provider} refused the request (HTTP {status})"
 
-
-def load_failed(model: str, back: str) -> str:
-    """A model tried from Settings → Model didn't load (SPEC §3.2); the app says the same in its own words."""
-    return f"{model} couldn't load on this computer. Back on {back}."
 
 
 RESTARTING = (

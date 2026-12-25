@@ -23,15 +23,15 @@ Ask the user, don't guess:
   (`version` at https://stable.gateway.sha.axxlabs.ai/.well-known/sha-gateway.json), not the newest: a newer
   install serves nothing until stable reaches it;
 - the household's name and timezone;
-- where the model files may go (~7 GB), if not in sha's own folder (`/var/lib/sha/sha-models`), and whether
+- where the model files may go (~3 GB), if not in sha's own folder (`/var/lib/sha/sha-models`), and whether
   they're already downloaded somewhere;
 - updates: keep sha on the same release as its gateway by itself, when nobody is using sha (`auto`,
   suggested), or only when someone runs `sha update` (`off`).
 
 Steps:
-1. **Check the machine.** `uv run sha preflight` from the release folder. Its `model` line names the model for
-   this card and RAM (at least a 12 GB card and 16 GB RAM); `sha init` picks the same. No line may be `FAIL`; each says what to install. A `warn` about the
-   card or the RAM means the model may be slow or not load: it's tried before it's used and falls back. Installing packages or generating the GPU's CDI spec needs `sudo`: show the person the
+1. **Check the machine.** `uv run sha preflight` from the release folder. Its `model` line names the local model
+   (a 16 GB card and 16 GB RAM). No line may be `FAIL`; each says what to install. A `warn` about the
+   card or the RAM means the model may be slow: Requests at once in the app's Settings can go lower. Installing packages or generating the GPU's CDI spec needs `sudo`: show the person the
    command and let them run it.
 2. **Make the `sha` user.** Show the person this command, from the release folder:
    `sudo deploy/setup-sha-user.sh`, with `--share <folder>` if the models are kept in a folder of theirs (sha
@@ -50,9 +50,9 @@ Steps:
    it in their password manager now. With models kept elsewhere, add `--models <folder>`. If another sha install on
    this computer already uses the GPU (one model fills the card), add `--device cpu`: slower replies, and it
    can change later (`[models] device` in the config, then `sha install` and `sha restart`).
-4. **Models.** `sha models download` (~7 GB; tell the user it takes a while). Other
-   models this machine runs can be downloaded later from the app (Settings → Model), with no restart. That needs
-   the models folder writable by sha: a folder shared read-only with `--share` can't take them.
+4. **Model.** `sha models download` (~3 GB; tell the user it takes a while). The user also needs a Privatemode
+   API key (https://www.privatemode.ai): they add it in the app, Settings → Model, after pairing. Without it sha
+   doesn't answer.
 5. **Install and start.** `sha install`, then `sha start`. `sha doctor` must show every line `ok`;
    `sha status` must show the services `active` and the tunnel `connected`.
 6. **Pair each person's devices.** `sha pair <name>` (e.g. `sha pair Ana`) shows a QR code; the person scans

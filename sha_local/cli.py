@@ -361,7 +361,7 @@ FIT_WORDS = {"slow": "may be slow on this computer", "wont_fit": "probably won't
 def cmd_init(a) -> None:
     if HOME_CONFIG.exists() and not a.force:
         die(f"{HOME_CONFIG} already exists (use --force to replace it).")
-    model = a.model or pick_model(*machine()) or TIERS[0]
+    model = TIERS[0]
     pin = a.pin or fetch_pin(a.gateway)
     print(f"Gateway key fingerprint: {fingerprint(pin)}")
     print("Check it matches the one your gateway operator publishes. It's pinned now; sha refuses any other key.")
@@ -376,7 +376,6 @@ def cmd_init(a) -> None:
             language=language_tag(a.language) if a.language else host_language(),
             models_dir=Path(a.models).expanduser(),
             device=a.device,
-            model=model,
             settings=settings_toml(UPDATES[a.updates]),
         )
     )
@@ -387,7 +386,7 @@ def cmd_init(a) -> None:
     HOME_DATA.chmod(0o700)
     print(f"Wrote {HOME_CONFIG} (model {model}).")
     if (label := fit(model, *machine(), a.device)) != "fits":
-        print(f"warn {model}: {FIT_WORDS[label]}; if it doesn't load, choose another in the app's Settings → Model")
+        print(f"warn {model}: {FIT_WORDS[label]}; with a smaller card, lower Requests at once in the app's Settings")
     ensure_data_key()
     print("Next: `sha install`.")
 
@@ -720,7 +719,7 @@ def stale_services() -> list[str]:
 
 def install() -> None:
     config = Config.load(HOME_CONFIG)
-    missing = [f for f in model_files(config, household_model(config)) if not f.exists()]
+    missing = [f for f in model_files(config) if not f.exists()]
     if missing:
         die(f"Model not found: {missing[0]}\nDownload the model and its vision file with:\n  sha models download")
     if not shutil.which("podman"):
@@ -1059,7 +1058,6 @@ def google_sign_in(client: dict, services: list[str], login_hint: str = ""):
 
 
 def cmd_mail(a) -> None:
-
     if a.action == "setup":
         if not a.client:
             die("Give the OAuth client file you downloaded from Google Cloud: sha mail setup --client <file>")
@@ -1246,11 +1244,6 @@ def machine() -> tuple[int, int]:
     return vram, ram
 
 
-def pick_model(vram: int, ram: int) -> str | None:
-    """The best preset this machine runs (TIERS), or None."""
-    return next((m for m in TIERS if all(fits(m, vram, ram))), None)
-
-
 def usable_by_all(path: str) -> bool:
     """Whether any user can run the file: it is readable and executable by others, and every folder above it
     can be entered by others."""
@@ -1268,11 +1261,10 @@ def usable_by_all(path: str) -> bool:
         return False
 
 
-def preflight_checks(models: Path, model: str | None = None, device: str = "gpu") -> list[tuple[str, bool, str, bool]]:
+def preflight_checks(models: Path, device: str = "gpu") -> list[tuple[str, bool, str, bool]]:
     """What the machine needs before sha is installed (SPEC §3.9 `sha preflight`): label, ok, how to fix, and
-    whether it blocks. Without a model, the best one the machine runs; the card's and the RAM's size only warn (any
-    model may be tried, and one that doesn't load falls back), but below the smallest model only a named one goes
-    on. No NVIDIA card blocks, unless the model runs on the CPU."""
+    whether it blocks. The card's and the RAM's size only warn: fewer requests at once fit a smaller card.
+    No NVIDIA card blocks, unless the model runs on the CPU."""
     out: list[tuple[str, bool, str, bool]] = []
     out.append(("systemd-creds", bool(shutil.which("systemd-creds")), "a Linux with systemd 255 or later", True))
     rootless = (
@@ -1289,18 +1281,8 @@ def preflight_checks(models: Path, model: str | None = None, device: str = "gpu"
         )
     )
     vram, ram = machine()
-    picked = model or pick_model(vram, ram)
-    smallest = TIERS[-1]
-    out.append(
-        (
-            f"model {picked}" if picked else "a model that fits",
-            picked is not None,
-            f"at least an NVIDIA GPU with {MODEL_NEEDS[smallest].vram} GB and {MODEL_NEEDS[smallest].ram} GB of RAM; "
-            f"to try anyway: --model {smallest}",
-            True,
-        )
-    )
-    model = picked or smallest
+    model = TIERS[0]
+    out.append((f"model {model}", True, "", True))
     need = MODEL_NEEDS[model]
     card_ok, ram_ok = fits(model, vram, ram)
     if device == "gpu":
@@ -1374,7 +1356,7 @@ def preflight_checks(models: Path, model: str | None = None, device: str = "gpu"
 
 
 def cmd_preflight(a) -> None:
-    checks = preflight_checks(Path(a.models).expanduser(), a.model, getattr(a, "device", "gpu"))
+    checks = preflight_checks(Path(a.models).expanduser(), getattr(a, "device", "gpu"))
     for label, ok, fix, hard in checks:
         print(f"{'ok  ' if ok else 'FAIL' if hard else 'warn'} {label}" + (f"\n     {fix}" if not ok else ""))
     tpm = subprocess.run(["systemd-analyze", "has-tpm2", "-q"], capture_output=True).returncode == 0
@@ -1458,23 +1440,6 @@ def cmd_doctor(a) -> None:
     raise SystemExit(0 if all(checks) else 1)
 
 
-def household_model(config: Config) -> str:
-    """The model the agent loads at start (`models.household_model`): the saved choice, else the config's."""
-    from .models import FILE, household_model, saved_choice
-    from .vault import RestError, Vault
-
-    if not (HOME_DATA / FILE).exists():
-        return config.llm_model
-    key = unseal_data_key()
-    if key is None:
-        die(f"No data key in {KEY_RUN} (`sudo systemctl start sha-key`), so the household's model can't be read.")
-    try:
-        saved = saved_choice(Vault(HOME_DATA, key), HOME_DATA)
-    except (RestError, ValueError) as e:
-        die(f"The household's model can't be read: {e}")
-    return household_model(saved, config.llm_model)
-
-
 def model_files(config: Config, model: str | None = None) -> dict[Path, str]:
     """Where each file of a model (the default one, unless named) is kept on this computer → its address."""
     model = model or config.llm_model
@@ -1488,16 +1453,8 @@ def cmd_models(a) -> None:
 
     from . import downloads
 
-    if a.action == "use":
-        if not a.model:
-            die("Name the model: sha models use <model>")
-        reply = admin({"cmd": "model_set", "model": a.model}, timeout=LOAD_WAIT)
-        if not reply.get("ok"):
-            die(reply.get("error", "failed"))
-        print(reply["message"])
-        return
     config = Config.load(HOME_CONFIG)
-    model = a.model or household_model(config)
+    model = config.llm_model
     config.models_dir.mkdir(parents=True, exist_ok=True)
     targets = model_files(config, model)
 
@@ -1533,9 +1490,6 @@ def cmd_models(a) -> None:
         print("Then `sha install` and `sha restart`: the model server offers it after that.")
 
 
-LOAD_WAIT = 900  # seconds `sha models use` waits: a task ending first, then the load
-
-
 def cmd_run(a) -> None:
     from .service import main
 
@@ -1555,9 +1509,6 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--models", default="~/sha-models")
     s.add_argument(
         "--device", choices=["gpu", "cpu"], default="gpu", help="where the model runs: the GPU, or RAM (slower)"
-    )
-    s.add_argument(
-        "--model", choices=list(MODEL_FILES), help="the model to start on (default: the best this machine runs)"
     )
     s.add_argument("--app", default="https://app.sha.axxlabs.ai", help="where pairing links open the sha app")
     s.add_argument(
@@ -1618,9 +1569,6 @@ def main(argv: list[str] | None = None) -> None:
     s.set_defaults(fn=cmd_rename)
     s = sub.add_parser("preflight", help="check this computer before installing sha")
     s.add_argument("--models", default="~/sha-models", help="where the model files will go")
-    s.add_argument(
-        "--model", choices=list(MODEL_FILES), help="the model it will run (default: the best this machine runs)"
-    )
     s.add_argument("--device", choices=["gpu", "cpu"], default="gpu", help="where the model will run")
     s.set_defaults(fn=cmd_preflight)
     s = sub.add_parser("update", help="update to the gateway's release, or the one named (release installs)")
@@ -1665,9 +1613,8 @@ Then each person: Settings → Accounts → Add in the app, or sha mail connect 
     s = sub.add_parser("restore", help="seal a recovery code (from stdin) to this computer")
     s.add_argument("--force", action="store_true", help="replace a working key")
     s.set_defaults(fn=cmd_restore)
-    s = sub.add_parser("models", help="download a model's files (the household's model's, unless one is named)")
-    s.add_argument("action", choices=["download", "use"], help="use: try the model and switch to it once it loads")
-    s.add_argument("model", nargs="?", help="e.g. bonsai-2.5-27b-ptq1")
+    s = sub.add_parser("models", help="download the files of the local model")
+    s.add_argument("action", choices=["download"])
     s.set_defaults(fn=cmd_models)
     sub.add_parser("run", help="run the agent (used inside its container)").set_defaults(fn=cmd_run)
 
