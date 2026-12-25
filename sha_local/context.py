@@ -43,7 +43,7 @@ CHARS_PER_TOKEN = 3.2
 IMAGE_TOKENS = 1200
 SCALE = (0.5, 3.0)  # real tokens per estimated one: what the server's counts may move the estimate to
 IMAGE_NOT_SHOWN = "[image not shown]"
-NO_RESULT = "[sha: no result, the run ended]"
+NO_RESULT = "[sha: this call has no result, because the run ended.]"
 
 
 class TooLong(Exception):

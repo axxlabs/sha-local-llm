@@ -58,14 +58,16 @@ SEARCH_WAIT_MS = 3000
 SEARCH_QUIET_MS = 600
 TIMEOUT = 120  # seconds for one piece of harness code
 
-NOT_LINKED = "WhatsApp Web isn't linked in this browser."
-NOT_LOADED = "WhatsApp Web didn't load its chats in 45 seconds. Try again."
-FAILED = "WhatsApp Web didn't do what was expected ({what})."
+NOT_LINKED = "WhatsApp Web is not linked in this browser."
+NOT_LOADED = "WhatsApp Web did not load its chats in 45 seconds. Call the tool again."
+FAILED = "WhatsApp Web did not do what the code expects ({what})."
 CHANGED = "WhatsApp Web changed: {what}. Nothing was {done}."
-NOT_CONFIRMED = "Tool failed: clicked “{title}” but {seen}, so the chat isn't confirmed. Calling again won't help."
+NOT_CONFIRMED = (
+    "Tool failed: the code clicked “{title}” but {seen}, so the chat is not confirmed. Do not call the tool again."
+)
 SEEN = {
     "unread": "WhatsApp showed no chat name",
-    "disagree": "the chat's header and message box name different chats",
+    "disagree": "the header and the message box of the chat name different chats",
     "other": "WhatsApp shows “{shown}”",
 }
 
@@ -494,7 +496,7 @@ async def loaded(ctx: ToolContext, tool: str) -> tuple[object, dict] | ToolResul
     """WhatsApp Web open with its chat list: the session, and WhatsApp's words in the page's language."""
     session = ctx.browser  # this account's own context (SPEC §3.4)
     if session is None:
-        return ToolResult("The browser isn't available right now.", error=True)
+        return ToolResult("The browser is not available at this time.", error=True)
     if place(await page_url(session))[0] != SITE:  # the page's address (SPEC 5.2.50-52)
         _, _, refused = await guard.open_address(ctx, HOME, tool)  # a home page (SPEC §5.2.24-32)
         if refused:
@@ -502,7 +504,7 @@ async def loaded(ctx: ToolContext, tool: str) -> tuple[object, dict] | ToolResul
         await session.call("browser_navigate", {"url": HOME})
         guard.opened(ctx, HOME)
         if place(await page_url(session))[0] != SITE:
-            return ToolResult(FAILED.format(what="the browser isn't on it"), error=True)
+            return ToolResult(FAILED.format(what="the browser is not on WhatsApp Web"), error=True)
     found = json.loads(await _run(session, LOAD))
     if found.get("state") == "qr":
         if refused := await guard.hand_over(ctx, host_of(HOME)):
@@ -530,7 +532,7 @@ def stopped(e: Exception) -> ToolResult:
     if isinstance(e, Unusable):
         return e.result
     log.warning("whatsapp: %s", type(e).__name__)
-    return ToolResult(FAILED.format(what="its page didn't answer"), error=True)
+    return ToolResult(FAILED.format(what="the page did not answer"), error=True)
 
 
 async def find_open(session, name: str, page_words: dict) -> str | ToolResult:
@@ -546,9 +548,11 @@ async def find_open(session, name: str, page_words: dict) -> str | ToolResult:
     if not found.get("title"):
         titles = ", ".join(f"“{t}”" for t in dict.fromkeys(chats.clean(t) for t in found.get("titles") or []) if t)
         if found.get("hits"):
-            return ToolResult(f"{found['hits']} chats are called “{name}”: ask the user which one.", error=True)
-        seen = f"Search results: {titles}." if titles else "Search found no chats."
-        return ToolResult(f"No chat called “{name}”. {seen}", error=True)
+            return ToolResult(
+                f"{found['hits']} chats have the name “{name}”. Ask the user which chat to use.", error=True
+            )
+        seen = f"The search results are {titles}." if titles else "The search found no chats."
+        return ToolResult(f"No chat has the name “{name}”. {seen}", error=True)
     outcome, now, facts = await opened(session, name, page_words)
     if outcome != "ok":
         log.warning("whatsapp open-check %s: %s", outcome, facts)
@@ -562,7 +566,7 @@ async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str
     language)."""
     name = chats.clean(chat)
     if not name:
-        return ToolResult("Give the chat's name as WhatsApp shows it.", error=True)
+        return ToolResult("The argument `chat` is empty. Give the name of the chat as WhatsApp shows it.", error=True)
     try:
         ready = await loaded(ctx, tool)
         if isinstance(ready, ToolResult):
@@ -715,21 +719,24 @@ def chat_result(name: str, rows: list[dict], top: bool, count: int, not_before: 
     shown = sum(1 for k in kept if k["kind"] == "message")
     span = f" from {not_before} on" if dated else ""
     if not shown and low:
-        return ToolResult(f"No messages in “{name}”{span}.")
+        return ToolResult(f"The chat “{name}” has no messages{span}.")
     if not shown:
-        return ToolResult(f"No messages shown in “{name}”.")
+        return ToolResult(f"The chat “{name}” shows no messages.")
     complete = not more and (low or top)
     head = f"WhatsApp chat “{name}”, its {'' if complete else 'latest '}{shown} messages{span}, oldest first:"
     tail = [
-        f"Earlier messages{span} exist."
+        f"The chat has earlier messages{span}."
         if more
         else ""
         if low
-        else "WhatsApp showed nothing older."
+        else "WhatsApp shows no older message."
         if top
-        else f"Read back to {next(m['when'] for m in kept if m['kind'] == 'message')}: older messages weren't read.",
-        "Their days couldn't be read, so none was left out by day." if not_before and not dated else "",
-        f"Dates read month or day first: messages were left out only when before {not_before} either way."
+        else f"The code read back to {next(m['when'] for m in kept if m['kind'] == 'message')} and no further.",
+        "The code did not read the days of the messages, so not_before left out no message."
+        if not_before and not dated
+        else "",
+        f"The dates read with the month first or with the day first. The code left out a message only when the "
+        f"message is before {not_before} in both readings."
         if dated and len(orders) > 1
         else "",
     ]
@@ -747,9 +754,13 @@ def _day(args: dict, field: str, today: dt.date) -> str | ToolResult:
     except ValueError:
         day = None
     if day is None:
-        return ToolResult(f"{field}: a day, YYYY-MM-DD.", error=True)
+        return ToolResult(f"The argument `{field}` is not valid. Give a day as YYYY-MM-DD.", error=True)
     if day > today:
-        return ToolResult(f"{field}: {value} is after today, {today.isoformat()}.", error=True)
+        return ToolResult(
+            f"The argument `{field}` is {value}, which is after today, {today.isoformat()}. "
+            "Give today or an earlier day.",
+            error=True,
+        )
     return value
 
 
@@ -757,9 +768,13 @@ async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
     chat = args.get("chat")
     given = [chat] if isinstance(chat, str) else chat
     if not isinstance(given, list) or not given or not all(isinstance(c, str) and chats.clean(c) for c in given):
-        return ToolResult("chat: a chat's name, or a list of names.", error=True)
+        return ToolResult("The argument `chat` is not valid. Give the name of a chat, or a list of names.", error=True)
     if len(given) > MAX_CHATS:
-        return ToolResult(f"{len(given)} chats: {MAX_CHATS} at most a call. Call again for the rest.", error=True)
+        return ToolResult(
+            f"The argument `chat` has {len(given)} names. Give a maximum of {MAX_CHATS} names in one call, and call "
+            "again for the other names.",
+            error=True,
+        )
     today = dates.now(ctx.config).date()
     not_before = _day(args, "not_before", today)
     if isinstance(not_before, ToolResult):
@@ -792,7 +807,7 @@ async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
     parts = [f"“{chats.clean(c)}”: {r.text}" if r.error else r.text for c, r in zip(given, results, strict=False)]
     if stop:
         left = ", ".join(f"“{chats.clean(c)}”" for c in given[len(results) :])
-        parts.append(f"{stop.text.replace(' Nothing was done.', '')} Not read: {left}.")
+        parts.append(f"{stop.text.replace(' Nothing was done.', '')} These chats were not read: {left}.")
     outside = [o for r in results if not r.error for o in r.outside]
     return ToolResult("\n\n".join([head, *parts]), error=not ok, outside=outside)
 
@@ -800,10 +815,11 @@ async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
 async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
     text = str(args.get("text") or "").strip()
     if not text:
-        return ToolResult("Nothing sent: text is missing.", error=True)
+        return ToolResult("The argument `text` is empty, so nothing was sent. Give the message.", error=True)
     if len(text) > MAX_TEXT:
         return ToolResult(
-            f"That message is too long for one WhatsApp message here ({MAX_TEXT} characters).", error=True
+            f"The argument `text` is too long for one WhatsApp message. Give a maximum of {MAX_TEXT} characters.",
+            error=True,
         )
     opened = await open_chat(ctx, str(args.get("chat", "")), "whatsapp_send")
     if isinstance(opened, ToolResult):
@@ -813,12 +829,14 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
         footer = json.loads(await _run(session, FOOTER))
     except Exception as e:
         log.warning("whatsapp footer: %s", type(e).__name__)
-        return ToolResult(FAILED.format(what="its page didn't answer"), error=True)
+        return ToolResult(FAILED.format(what="the page did not answer"), error=True)
     if not footer.get("box") and not footer.get("blocked"):
         return changed("the chat has neither a message box nor a notice in its place", "sent")
     if not footer.get("box"):
         return ToolResult(
-            f"Can't write in “{name}”: WhatsApp shows “{_line(footer.get('shown'))}”. Nothing was sent.", error=True
+            f"The chat “{name}” has no message box, and WhatsApp shows “{_line(footer.get('shown'))}” in its place. "
+            "Nothing was sent.",
+            error=True,
         )
     action = Action("send", SITE, chat=name)  # the chat the page named, never the model's words (SPEC §5.2)
     verdict = guard.check(ctx, action, "whatsapp_send")
@@ -842,7 +860,11 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
         sent = json.loads(await _run(session, send_code(name, signed, page_words)))
     except Exception as e:
         log.warning("whatsapp send: %s", type(e).__name__)
-        return ToolResult(FAILED.format(what="the message couldn't be typed") + " Check the chat first.", error=True)
+        return ToolResult(
+            FAILED.format(what="the message was not written")
+            + " Read the chat with whatsapp_read before another whatsapp_send call.",
+            error=True,
+        )
     if sent.get("error") == "no send button":
         return changed("no Send button next to the message box", "sent", chat_send.had(sent))
     if sent.get("error"):
@@ -850,7 +872,7 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
     short = " ".join(signed.split())
     short = short if len(short) <= 160 else short[:160] + "…"
     return ToolResult(
-        f"Send clicked in “{name}” on WhatsApp: “{signed}”.",
+        f"The code clicked Send in the chat “{name}” on WhatsApp with the text “{signed}”.",
         did=f"Clicked Send on a WhatsApp message to {name}: “{short}”",
     )
 
@@ -878,9 +900,13 @@ def _listed(got: dict, count: int, archived: bool) -> ToolResult:
     lines = [chat_line(rows[i]) for i in range(shown)]
     unread = str(got.get("archived") or "").strip()
     tail = [
-        f"There are only {total} chats." if total is not None and count > total else "",
-        "WhatsApp didn't draw the chats after these: not read." if shown < min(count, total or count) else "",
-        f"Archived: {unread} unread (whatsapp_archived_chats)." if unread and not archived else "",
+        f"The list has only {total} chats." if total is not None and count > total else "",
+        "WhatsApp did not draw the chats after these chats, so the code did not read them."
+        if shown < min(count, total or count)
+        else "",
+        f"The archived chats show {unread} unread. whatsapp_archived_chats lists the archived chats."
+        if unread and not archived
+        else "",
     ]
     if archived:
         counted = f" of {total}" if total is not None else "; the total wasn't counted"
@@ -891,7 +917,9 @@ def _listed(got: dict, count: int, archived: bool) -> ToolResult:
 
 
 async def _list(args: dict, ctx: ToolContext, archived: bool) -> ToolResult:
-    count = bounded(args, "count", 1, MAX_COUNT, 0) or ToolResult(f"count: a whole number, 1-{MAX_COUNT}.", error=True)
+    count = bounded(args, "count", 1, MAX_COUNT, 0) or ToolResult(
+        f"The argument `count` is not valid. Give a whole number from 1 to {MAX_COUNT}.", error=True
+    )
     if isinstance(count, ToolResult):
         return count
     tool = "whatsapp_archived_chats" if archived else "whatsapp_chats"
@@ -903,7 +931,7 @@ async def _list(args: dict, ctx: ToolContext, archived: bool) -> ToolResult:
         got = json.loads(await _run(session, list_code(count, page_words, archived)))
     except Exception as e:
         log.warning("%s: %s", tool, type(e).__name__)
-        return ToolResult(FAILED.format(what="its chat list couldn't be read"), error=True)
+        return ToolResult(FAILED.format(what="the code did not read the chat list"), error=True)
     return _listed(got, count, archived)
 
 
@@ -920,9 +948,10 @@ TOOLS = [
         PRIVATE_READ,
         Tool(
             "whatsapp_chats",
-            "List the user's WhatsApp chats as WhatsApp Web's chat list shows them, top first: name, time, unread, "
-            "pinned, muted, last message. Opens no chat. Archived chats: whatsapp_archived_chats.",
-            params(["count"], count=integer(f"Chats from the top, 1-{MAX_COUNT}")),
+            "List the WhatsApp chats of the user as the chat list of WhatsApp Web shows them, top first, each with "
+            "its name, its time, its unread count, its pinned and muted marks and its last message. The tool opens "
+            "no chat. whatsapp_archived_chats lists the archived chats.",
+            params(["count"], count=integer(f"The number of chats from the top, 1 to {MAX_COUNT}")),
             whatsapp_chats,
         ),
     ),
@@ -930,8 +959,9 @@ TOOLS = [
         PRIVATE_READ,
         Tool(
             "whatsapp_archived_chats",
-            "List the user's archived WhatsApp chats, top first, as whatsapp_chats lists the others. Opens no chat.",
-            params(["count"], count=integer(f"Chats from the top, 1-{MAX_COUNT}")),
+            "List the archived WhatsApp chats of the user, top first, as whatsapp_chats lists the other chats. The "
+            "tool opens no chat.",
+            params(["count"], count=integer(f"The number of chats from the top, 1 to {MAX_COUNT}")),
             whatsapp_archived_chats,
         ),
     ),
@@ -939,18 +969,24 @@ TOOLS = [
         PRIVATE_READ,
         Tool(
             "whatsapp_read",
-            "Read WhatsApp chats of the user's (WhatsApp Web in their browser): opens each chat by its exact name and "
-            "gives its latest messages, oldest first, with day lines, time, sender (the user's own as The user), "
-            "kind of media and the message a reply quotes. Media aren't opened.",
+            "Read WhatsApp chats of the user with WhatsApp Web in the browser of the user. The tool opens each chat "
+            "by its exact name. The result gives the latest messages of each chat, oldest first, with day lines, the "
+            "time, the sender (“The user” for a message of the user), the kind of media and the message that a "
+            "reply quotes. The tool does not open media.",
             params(
                 ["chat"],
                 chat={
                     "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
-                    "description": "The chat's exact name as WhatsApp shows it, a person's or a group's; a list reads "
-                    f"each in one call. At most {MAX_CHATS}",
+                    "description": "The exact name of the chat as WhatsApp shows it, of a contact or of a group, or "
+                    f"a list of a maximum of {MAX_CHATS} names to read in one call",
                 },
-                count=integer(f"Messages per chat at most, the latest, 1-{MAX_COUNT}; {DEFAULT_COUNT} if not given"),
-                not_before=string("YYYY-MM-DD: no messages from before this day"),
+                count=integer(
+                    f"The maximum number of the latest messages for each chat, 1 to {MAX_COUNT}. "
+                    f"The default is {DEFAULT_COUNT}"
+                ),
+                not_before=string(
+                    "The first day to read, as YYYY-MM-DD. The result has no message from before this day"
+                ),
             ),
             whatsapp_read,
         ),
@@ -959,12 +995,12 @@ TOOLS = [
         TOPIC,
         Tool(
             "whatsapp_send",
-            "Send a WhatsApp message to one chat of the user's. "
-            "Opens the chat by its exact name, types the message and sends it.",
+            "Send a WhatsApp message to one chat of the user. The tool opens the chat by its exact name, writes the "
+            "message and sends it.",
             params(
                 ["chat", "text"],
-                chat=string("The chat's exact name as WhatsApp shows it"),
-                text=string("The message, whole, as it goes out"),
+                chat=string("The exact name of the chat as WhatsApp shows it"),
+                text=string("The whole text of the message, without a signature. The code adds the signature"),
             ),
             whatsapp_send,
         ),

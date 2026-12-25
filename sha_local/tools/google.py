@@ -56,9 +56,9 @@ def scopes_for(services: list[str]) -> list[str]:
 TRANSPORT: httpx.AsyncBaseTransport | None = None  # tests put a fake Google here
 
 NOT_GRANTED = (
-    "This person connected Google without letting sha {what}, so this can't be done. Say so in plain words: to "
-    "allow it, they connect again in the app (Settings → Accounts → Add) with {service} ticked, and tick "
-    "that box on Google's page. Don't suggest any other way."
+    "The user connected Google without the permission to {what}, so this call cannot run. Tell the user in plain "
+    "words to connect again in the app (Settings → Accounts → Add) with {service} ticked, and to tick that box on "
+    "the page of Google. Do not suggest another way."
 )
 
 
@@ -72,11 +72,12 @@ def unavailable(account, scope: str) -> str:
 
 
 NOT_CONNECTED = (
-    "Email isn't connected for this person yet. Explain it in plain words: they connect it in the app (Settings → "
-    "Accounts → Add) and sign in with Google. Once per household first, whoever set up sha on the computer "
-    "sets up a free Google Cloud app there (about 15 minutes; the steps are in `sha mail --help` and the Email "
-    "section of the README at https://github.com/axxlabs/sha-local-llm#email-gmail). Their mail stays between "
-    "Google and this computer. Don't suggest any other way to connect."
+    "No Google account is connected for the user. Tell the user in plain words to connect one in the app (Settings → "
+    "Accounts → Add) and to sign in with Google. One time for the household, before the first connection, the "
+    "person who set up sha on the computer sets up a free Google Cloud app there (about 15 minutes; the steps are in "
+    "`sha mail --help` and in the Email section of the README at "
+    "https://github.com/axxlabs/sha-local-llm#email-gmail). The mail of the user stays between Google and this "
+    "computer. Do not suggest another way to connect."
 )
 
 _tokens: dict[tuple[str, str], tuple[str, float]] = {}  # (account id, address) -> (access token, expiry), in memory

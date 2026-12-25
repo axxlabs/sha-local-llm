@@ -9,8 +9,8 @@ from .registry import TOPIC, Registry, Tool, ToolContext, ToolResult, params, st
 
 NAME = "work"
 MAX_ITEMS = 100
-DO_MISSING = "do: what to do with one item and what to report."
-ITEMS_FORM = f"items: a list of 1 to {MAX_ITEMS} texts, one thing each."
+DO_MISSING = "The argument `do` is empty. Give what to do with one item and what to report."
+ITEMS_FORM = f"The argument `items` is not valid. Give a list of 1 to {MAX_ITEMS} texts, one thing in each text."
 
 
 async def work(args: dict, ctx: ToolContext) -> ToolResult:
@@ -28,22 +28,23 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             NAME,
-            "Do work on the web: search, read pages, fill forms, shop, book. One web agent for each item, all side "
-            "by side, each in its own browser tab with the same sign-ins and the same state on a site. A web agent "
-            "sees only `do` and its item, decides its own steps, and reports. Returns for each item its number, "
-            "how it ended (done, stopped), its report, and what it did and read, as the computer saw it.",
+            "Search the web, read pages, fill forms, shop and book. One web agent works on each item, all at the "
+            "same time, each in its own tab with the same sign-ins and the same state on a site. A web agent sees "
+            "only `do` and its item, decides its own steps, and writes a report. The result gives for each item its "
+            "number, how it ended (done or stopped), its report, and what the web agent did and read, as the code "
+            "saw it.",
             params(
                 ["do", "items"],
                 do=string(
-                    "The one instruction for every item: what to do with it, what to report, when to stop, with "
-                    "every choice already made. Complete on its own"
+                    "The one instruction for every item, which says what to do with the item, what to report and "
+                    "when to stop, with every choice made. The instruction is complete without other text"
                 ),
                 items={
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "One thing each: one address, search, product, place or page, with what is "
-                    "its own (a quantity, a choice). Many things: as many items, never a batch in one. "
-                    f"1 to {MAX_ITEMS}",
+                    "description": f"The things to work on, a list of 1 to {MAX_ITEMS} texts. Each item is one "
+                    "address, search, product, place or page, with what belongs only to that item (a quantity, a "
+                    "choice). For many things, give one item for each thing, never several things in one item",
                 },
             ),
             work,

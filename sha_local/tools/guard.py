@@ -33,9 +33,9 @@ from ..policy.urls import check_url, host_of, private_host
 from . import trust
 from .registry import ToolContext, ToolResult
 
-STOPPED = "This wasn't done: the user stopped it."
-USER_DECLINED = "The user declined this."
-NO_RETRY = "Do not retry: find another path, or abort."
+STOPPED = "The user stopped this call, and the call did nothing."
+USER_DECLINED = "The user declined this call."
+NO_RETRY = "Do not make the same call again. Find another way, or stop."
 PRIVATE_LINK = "private_link"
 ACCOUNTS = "your accounts"
 PRIVATE_HOST = "{host} opens only on the private side"
@@ -137,7 +137,7 @@ def trust_people(account: Account, action: Action) -> None:
 
 def blocked(why: str) -> ToolResult:
     """An action the policy blocks: the same words wherever it's blocked."""
-    return ToolResult(f"Blocked by sha's safety policy: {why}.", error=True, why=f"Blocked: {why}")
+    return ToolResult(f"The safety policy of the code blocks this call: {why}.", error=True, why=f"Blocked: {why}")
 
 
 def stopped(decision: Decision, then: str = "", declined: str = "") -> ToolResult:
@@ -283,8 +283,8 @@ async def open_address(
     return url, verdict, None
 
 
-SEARCH_INSTEAD = "Not opened: that's a search engine's results page. Search with web_search instead."
-TOO_LONG = f"Not opened: address over {MAX_VALUE:,} characters."
+SEARCH_INSTEAD = "The address is not opened, because it is the results page of a search engine. Search with web_search."
+TOO_LONG = f"The address is not opened, because it has more than {MAX_VALUE:,} characters."
 THIS_ADDRESS = "this address"
 
 

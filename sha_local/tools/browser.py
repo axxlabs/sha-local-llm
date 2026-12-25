@@ -95,7 +95,9 @@ def check_targets(name: str, args: dict, ctx: ToolContext) -> ToolResult | None:
             return ToolResult(NOT_ON_PAGE.format(ref=ref), error=True)
         label = element_label(ctx.task.ref_lines[ref], ref)
         if name in TYPING and SECRET_FIELD.search(label):
-            return ToolResult(f"“{label}” is a sign-in field. Call web_hand_to_user.", error=True)
+            return ToolResult(
+                f"“{label}” is a sign-in field. Only the user types in it. Call web_hand_to_user.", error=True
+            )
     return None
 
 
@@ -156,7 +158,7 @@ def make_handler(name: str, schema: dict):
             return refused
         session = ctx.browser  # this account's own context, never another's (SPEC §3.4)
         if session is None:
-            return ToolResult("The browser isn't available right now.", error=True)
+            return ToolResult("The browser is not available at this time.", error=True)
         now = await read_page(session, ctx) if session.is_open() else ""
         if guard.closed_here(ctx, now) and (refused := await landed_privately(session, now, ctx)) and not opens(name):
             return refused
@@ -191,7 +193,7 @@ def make_handler(name: str, schema: dict):
             if chat:  # elsewhere, unread: the card names the site only, and nothing trusts it
                 action = replace(action, chat=chat)
         if chat_message(action) and name != "browser_type":  # one way in for a chat message: no keys (SPEC §3.4)
-            return ToolResult(f"On {action.site}, a message goes in with web_act type.", error=True)
+            return ToolResult(f"On {action.site}, type a message with web_act and the action type.", error=True)
         if action.kind == "send":  # signed in code, with or without its card (SPEC §3.4)
             args = signed(name, args, labels, ctx.account.label)
         verdict = guard.check(ctx, action, name)  # SPEC §5.2: the one place that decides
@@ -292,7 +294,7 @@ async def web_hand_to_user(args: dict, ctx: ToolContext) -> ToolResult:
     action of the model reaches the page meanwhile. The model gets only the page after."""
     session = ctx.browser
     if session is None:
-        return ToolResult("The browser isn't available right now.", error=True)
+        return ToolResult("The browser is not available at this time.", error=True)
     url = await read_page(session, ctx) if session.is_open() else ""
     if not url.startswith("http"):
         return ToolResult(NO_PAGE, error=True)
@@ -305,15 +307,15 @@ async def web_hand_to_user(args: dict, ctx: ToolContext) -> ToolResult:
     return await call_with_snapshot(session, "browser_snapshot", {}, ctx)
 
 
-NO_PAGE = "No page is open in the tab: web_open first."
+NO_PAGE = "The tab holds no page. Call web_open first."
 PAGE_HTML = "async (page) => page.content()"
 SCREEN = 800
 MAX_WAIT = 30
 FOUND_NOTHING = "text: the text to find on the page."
 ACT_FORM = "action: one of {actions}."
-ACT_NEEDS = "{action} needs {param}."
-WAIT_FORM = f"wait: value is 1 to {MAX_WAIT} seconds, or the text to wait for."
-FIELDS_FORM = "fields: a list of fields, each with ref and value."
+ACT_NEEDS = "The action {action} needs {param}."
+WAIT_FORM = f"The action wait needs value: 1 to {MAX_WAIT} seconds, or a text to wait for."
+FIELDS_FORM = "fields: a list of fields. Each field has ref and value, and value is a text."
 FIELD_KINDS = {
     "checkbox": "checkbox",
     "radio": "radio",

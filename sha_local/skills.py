@@ -90,7 +90,7 @@ async def skill_read(args: dict, ctx: ToolContext) -> ToolResult:
     mine = of_side(ctx.task.side)
     skill = mine.get(name)
     if skill is None:
-        return ToolResult(f"There's no skill called “{name}”. Skills: {', '.join(mine)}.", error=True)
+        return ToolResult(f"No skill has the name “{name}”. The skills are {', '.join(mine)}.", error=True)
     ctx.task.skills.add(name)
     return ToolResult(skill.body)
 
@@ -99,8 +99,9 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "skill_read",
-            "Read a skill: the how-to for a kind of work (the list is in your instructions). Read it before you start.",
-            params(["name"], name=string("The skill's name")),
+            "Read a skill, which is the how-to for one kind of work. The instructions list the skills. Read the skill "
+            "before the work starts.",
+            params(["name"], name=string("The name of the skill")),
             skill_read,
         ),
         TOPIC,

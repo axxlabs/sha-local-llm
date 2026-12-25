@@ -1,19 +1,19 @@
 ---
 name: scheduled-topic
-description: Reminders, things at a time, and waiting for something to happen (a reply, a parcel, a price).
+description: The work at a later time: reminders, work at a set time, and waiting for something (a reply, a parcel, a price).
 side: topic
 ---
-# Checking later
+# Work at a later time
 
-create_scheduled_topic is the only way to act later: this topic wakes up in itself. Use it without asking for reminders, repeats and waiting on anything.
+create_scheduled_topic is the only way to do work at a later time: this topic then wakes up on its own. Call it, without a question to the user, for a reminder, for a repeat and to wait for something.
 
-- Waiting on something (a reply, a parcel, a page): give watch, 1 to 5 read calls, each with tool, args and extract. The computer runs them itself at each wakeup; the topic goes on here, with this conversation and their reports, only when a result changed.
-- watch takes the private read tools and, only there, web_search and web_open. Each call complete on its own: the address or the mailbox, names, codes, ids.
-- prompt: what the wait is for, and what to do on a change. More on the web then: work.
-- At set times (reminders, repeats): no watch. Each wakeup starts fresh with prompt alone: write in it all it needs.
-- every_minutes for watching; repeat and at for set times.
-- topic_next_check moves the next check when a better time is known.
-- done_when: what ends it, or never. Done, or it cannot be done: topic_stop.
-- Later messages in the topic change what it does.
-- Wakeups wait until sha is idle: times may run late.
-- Coordinating with people: read coordination.
+- To wait for something (a reply, a parcel, a page), give watch: 1 to 5 read calls, each with tool, args and extract. The code runs these calls at each wakeup. The topic continues, with this conversation and the results of the calls, only when a result changed.
+- watch takes the read tools of the assistant and, only in a watch, web_search and web_open. Make each call complete: the address or the mailbox, the names, the codes and the ids.
+- In prompt, say what the topic waits for and what to do when a result changes. For more web work at that time, say to call work.
+- For work at set times (a reminder, a repeat), give no watch. Each wakeup then starts with only prompt, so write in prompt all that the wakeup needs.
+- Give every_minutes for a watch. Give repeat and at for set times.
+- topic_next_check moves the next wakeup when a better time is known.
+- done_when says what ends the schedule, or never. When the work is done or cannot be done, call topic_stop.
+- A later message in the topic changes what the schedule does.
+- A wakeup waits until no user uses sha, so it can be late.
+- To arrange something with people, read the coordination skill.

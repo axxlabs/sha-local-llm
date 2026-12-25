@@ -61,20 +61,21 @@ DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 SPAN = {"once": 1440, "daily": 1440, "weekly": 7 * 1440, "monthly": 30 * 1440}  # minutes, for "later than planned"
 NEVER = "never"
 WAKE = (
-    "[This topic woke up on its own{late}; the user isn't looking]\n"
+    "[This topic woke up on its own{late}. The user does not see this run.]\n"
     "Waiting for: {title}\n\nWhat to do: {prompt}\n\nDone when: {done_when}\n\n"
-    "[sha: do it now, from the sources, never from memory. Its end is reached, or cannot be: topic_stop. Nothing new "
-    "for the user: reply NONE.]"
+    "[sha: do the work in this run, from the sources and never from memory. When the end of the schedule is reached "
+    "or cannot be reached, call topic_stop. When there is nothing new for the user, answer NONE.]"
 )
 CHECKED = (
-    "[This topic woke up on its own, check {n}; the user isn't looking. Its watch read:]\n\n{read}\n\n"
-    "[sha: go on from this, as the schedule and this topic say. Its end is reached, or cannot be: topic_stop. Nothing "
-    "new for the user: reply NONE.]"
+    "[This topic woke up on its own, check {n}. The user does not see this run. The calls of the watch gave these "
+    "results:]\n\n{read}\n\n"
+    "[sha: continue from these results, as the schedule and this topic say. When the end of the schedule is reached "
+    "or cannot be reached, call topic_stop. When there is nothing new for the user, answer NONE.]"
 )
 MAX_WATCH = 5
 WATCH_FORM = f"watch: a list of 1 to {MAX_WATCH} read calls, each with tool, args and {EXTRACT}."
 WATCHED_WEB = ("web_search", "web_open")
-NOT_WATCHED = "watch: {tool} is not a tool that only reads."
+NOT_WATCHED = "watch: {tool} is not a read tool. A watch takes only read tools."
 WATCH_CALL = "{tool} {args}\nbrief: {brief}"
 
 
@@ -428,19 +429,21 @@ def _build(ctx: ToolContext, old: dict, calls: list[dict]):
 async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
     n = ctx.task.topic
     if not n or topics.get(ctx.account, n) is None:
-        return ToolResult("There's no topic to defer here.", error=True)
+        return ToolResult("This run has no topic to give a schedule to.", error=True)
     tz, now = dates.tz(ctx), time.time()
     when = _schedule(args.get("every_minutes"), args.get("repeat"), args.get("at"), tz, now)
     got, why = _validate(args.get("waiting_for"), args.get("prompt"), when, args.get("done_when"))
     if got is None:
-        return ToolResult(f"Not deferred: {why}.", error=True)
+        return ToolResult(f"No schedule made: {why}.", error=True)
     others = [e for e in topics.all_topics(ctx.account) if e.get("schedule") and e["n"] != n]
     if len(others) >= MAX_SCHEDULED:
-        return ToolResult(f"Not deferred: {MAX_SCHEDULED} topics already wake up on their own.", error=True)
+        return ToolResult(
+            f"No schedule made: {MAX_SCHEDULED} topics have a schedule, which is the maximum.", error=True
+        )
     title, prompt, schedule, ends = got
     calls = watch_of(args.get("watch"), ctx)
     if isinstance(calls, str):
-        return ToolResult(f"Not deferred: {calls}", error=True)
+        return ToolResult(f"No schedule made: {calls}", error=True)
     watch = watch_words(calls)
     unasked = trust.switches(ctx.account)["schedule_without_card"]
     for url in (
@@ -488,7 +491,7 @@ async def topic_stop(args: dict, ctx: ToolContext) -> ToolResult:
     n = ctx.task.topic
     entry = topics.get(ctx.account, n) if n else None
     if not entry or not entry.get("schedule"):
-        return ToolResult("This topic doesn't check on its own.", error=True)
+        return ToolResult("This topic has no schedule.", error=True)
     stop(ctx.account, n)
     return ToolResult("Stopped.", did=f"Stopped topic {n} checking on its own ({entry['schedule']['title']})")
 
@@ -499,7 +502,7 @@ async def topic_next_check(args: dict, ctx: ToolContext) -> ToolResult:
     n = ctx.task.topic
     s = schedule_of(ctx.account, n) if n else None
     if s is None:
-        return ToolResult("This topic doesn't check on its own: use create_scheduled_topic.", error=True)
+        return ToolResult("This topic has no schedule. Call create_scheduled_topic.", error=True)
     tz, now = dates.tz(ctx), time.time()
     times, why = _when("once", [args.get("at")], tz, now)
     if times is None:
@@ -517,50 +520,51 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "create_scheduled_topic",
-            "Send the topic you're working in to the background: the only way to do anything later. It wakes up "
-            "on its own, in this topic: at a time of day, once or repeating, or to watch for something (a reply, a "
-            "parcel, a page changing). When: `every_minutes` (an interval from now), or `repeat` with `at`. "
-            "`done_when`: what ends it, or 'never'. To watch, give `watch`: read calls that the computer runs at "
-            "each wakeup, and the topic goes on, with this conversation, only when what they gave changed. Without "
-            "`watch`, each wakeup starts fresh and sees only `prompt`: write in it all it needs. In a topic that "
-            "already checks, call it again to rewrite it. Put an address in it only if a result or the user gave "
-            "it in this topic. Wakeups run only while nobody is using sha, so timing isn't exact.",
+            "Give this topic a schedule. This is the only way to do work at a later time. The topic then wakes up "
+            "on its own: at a time of day, one time or again and again, or to watch for something (a reply, a "
+            "parcel, a change of a page). Give `every_minutes` for an interval from now, or `repeat` with `at`. "
+            "With `watch`, the code runs the read calls of the watch at each wakeup, and the topic continues, with "
+            "this conversation, only when their results changed. Without `watch`, each wakeup starts with only "
+            "`prompt`, so `prompt` must hold all that the wakeup needs. A second call in a topic that has a "
+            "schedule replaces the schedule. Put an address in a schedule only when a result or the user gave it "
+            "in this topic. A wakeup runs only while no user uses sha, so its time is not exact.",
             params(
                 ["waiting_for", "prompt", "done_when"],
-                waiting_for=string("What you're waiting for, short, e.g. 'Reply from Sam about Saturday'"),
-                prompt=string("What to do at each wakeup; without watch, complete on its own"),
+                waiting_for=string("The thing that the topic waits for, in a few words"),
+                prompt=string("The work of each wakeup. Without watch, all that the wakeup needs"),
                 watch={
                     "type": "array",
                     "items": {
                         "type": "object",
                         "properties": {
-                            "tool": string("A read tool here, or " + ", ".join(WATCHED_WEB)),
-                            "args": {"type": "object", "description": "Its arguments, exact"},
+                            "tool": string("The name of a read tool of the assistant, or " + " or ".join(WATCHED_WEB)),
+                            "args": {"type": "object", "description": "The exact arguments of that tool"},
                             **READING_PARAMS,
                         },
                         "required": ["tool", "args", EXTRACT],
                     },
-                    "description": f"1 to {MAX_WATCH} read calls, the same at each wakeup",
+                    "description": f"1 to {MAX_WATCH} read calls. The code runs the same calls at each wakeup",
                 },
                 done_when=string(
-                    "What ends it: the event that closes it, e.g. 'Sam replied about Saturday', 'the parcel is "
-                    f"delivered'; or '{NEVER}' for watching or a repeat that goes on until the user stops it"
+                    "The event that ends the schedule, "
+                    f"or '{NEVER}' for a schedule that continues until the user stops it"
                 ),
                 every_minutes={
                     "type": "integer",
                     "minimum": MIN_EVERY,
-                    "description": f"How often to check, in minutes (at least {MIN_EVERY}), from now: as often as "
-                    "it can change and matters, e.g. 15 for a reply, 240 for a delivery, 1440 for a price. Or `at`",
+                    "description": f"The minutes between two wakeups, from now, a minimum of {MIN_EVERY}. "
+                    "Give this or `repeat` with `at`",
                 },
                 repeat={
                     "type": "string",
                     "enum": list(REPEATS),
-                    "description": "Instead of every_minutes: once, or daily, weekly or monthly from the times in `at`",
+                    "description": "In place of every_minutes: one time, or each day, week or month, at the times "
+                    "of `at`",
                 },
                 at={
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "With repeat: local times, YYYY-MM-DD HH:MM; the first one for a repeat",
+                    "description": "With repeat: the local times, each YYYY-MM-DD HH:MM. For a repeat, the first time",
                 },
             ),
             create_scheduled_topic,
@@ -570,7 +574,7 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "topic_stop",
-            "Stop this topic from checking on its own.",
+            "Stop the schedule of this topic.",
             params(),
             topic_stop,
         ),
@@ -579,9 +583,8 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "topic_next_check",
-            "Move this topic's next check to another time, when you learn when to look (a reply due Friday, a sale "
-            "opening at 10:00). Its schedule goes on from there.",
-            params(["at"], at=string("Local time, YYYY-MM-DD HH:MM")),
+            "Move the next wakeup of this topic to a different time. The schedule continues from that time.",
+            params(["at"], at=string("The local time, YYYY-MM-DD HH:MM")),
             topic_next_check,
         ),
         TOPIC,

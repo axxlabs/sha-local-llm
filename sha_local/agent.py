@@ -200,20 +200,24 @@ class CacheStats:
 READER_CALLS = 600
 IMAGE_RETURNED = "[Image returned by"
 NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: nothing is posted
-NO_CALLS = "the reader calls of this request are used"
+NO_CALLS = "this request has no reader calls left"
 NO_TEXT = "the reader gave no text"
-NO_ROOM = "the result does not fit the reader"
+NO_ROOM = "the result is too large for the reader"
 NOT_READ = "Not read: {why}."
 WEB_STEPS = 12
 WEB_AGENTS = 8
 WEB_STEP_BUDGET = 600
-ITEM = "[sha: the instruction. Do only this, for this one item. Reply with the report.]\n{do}\n\nItem: {item}"
+ITEM = (
+    "[sha: the next lines are the instruction and the item. Do only the instruction, for this item only. "
+    "Reply with the report.]\n{do}\n\nItem: {item}"
+)
 ITEM_SHOWN = 60
 NO_STEPS_LEFT = (
-    "[sha: no steps left. No tool calls now. Reply with the report: what was done, what was read, and what is left.]"
+    "[sha: no calls are left. Make no tool call. Reply with the report: what was done, what was read and what is "
+    "not done.]"
 )
-NO_WEB_STEPS = "the web steps of this request are used"
-NO_REPORT = "it gave no report"
+NO_WEB_STEPS = "the web agents of this request have no calls left"
+NO_REPORT = "the web agent gave no report"
 STEP_LIMIT_HIT = "it ran out of steps"
 NO_APPROVAL = "Not run: the schedule has no approval for “{title}”."
 WATCH_CALL = "Call {n}: {tool} {args}"
@@ -1273,7 +1277,7 @@ class Agent:
         await self.out.act(account, messages.call_start(call.name, shown), line=line, running=True)
         try:
             if call.name not in run.names:
-                result = ToolResult(f"There is no tool called {call.name}.", error=True)
+                result = ToolResult(f"No tool has the name {call.name}.", error=True)
             elif turn is not None:
                 fetched = await self._fetch(run, call.name, called, turn)
                 result = fetched.result

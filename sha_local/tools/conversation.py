@@ -92,10 +92,14 @@ async def topic_search(args: dict, ctx: ToolContext) -> ToolResult:
     try:
         n = int(str(args.get("number", 0) or 0).strip().lstrip("#"))
     except ValueError:
-        return ToolResult("number: a topic's number, or 0 for all.", error=True)
+        return ToolResult(
+            "The argument `number` is not valid. Give the number of a topic, or 0 for all topics.", error=True
+        )
     text = str(args.get("text", ""))
     if len(text) > search.MAX_QUERY:
-        return ToolResult(f"text: at most {search.MAX_QUERY:,} characters.", error=True)
+        return ToolResult(
+            f"The argument `text` is too long. Give a maximum of {search.MAX_QUERY:,} characters.", error=True
+        )
     count = bounded(args, "max", 1, MAX_FOUND, 10)
     if isinstance(count, ToolResult):
         return count
@@ -104,10 +108,10 @@ async def topic_search(args: dict, ctx: ToolContext) -> ToolResult:
         return skip
     pattern = search.phrase_re(search.phrase_of(text))
     if pattern is None:
-        return ToolResult("text: what to search for.", error=True)
+        return ToolResult("The argument `text` is empty. Give the text to find.", error=True)
     live = {e["n"] for e in topics.all_topics(ctx.account)}
     if n and n not in live:
-        return ToolResult(f"There's no topic {n}.", error=True)
+        return ToolResult(f"No topic has the number {n}. Give the number of a topic, or 0 for all topics.", error=True)
     tz = dates.tz(ctx.config) if ctx.config else None
     found = [
         (when, t, kind, lines)
@@ -116,7 +120,7 @@ async def topic_search(args: dict, ctx: ToolContext) -> ToolResult:
     ]
     found.sort(key=lambda f: -f[0])
     if not found:
-        return ToolResult(f"Nothing in {f'topic {n}' if n else 'the topics'} has that text.")
+        return ToolResult(f"No entry of {f'topic {n}' if n else 'the topics'} holds the text.")
     out = []
     for when, t, kind, lines in found[skip : skip + count]:
         body = markers.neutralise("\n".join(lines))
@@ -125,9 +129,12 @@ async def topic_search(args: dict, ctx: ToolContext) -> ToolResult:
         stamp = dt.datetime.fromtimestamp(when, tz).strftime("%d/%m/%Y %H:%M") if when else "?"
         out.append(f"[topic {t}, {kind}, {stamp}]\n{body}")
     if skip + count < len(found):
-        out.append(f"(Entries {skip + 1}-{skip + len(out)} of {len(found)}; skip={skip + count} for the next.)")
+        out.append(
+            f"(The result holds entries {skip + 1} to {skip + len(out)} of {len(found)}. "
+            f"Call again with skip {skip + count} for the next entries.)"
+        )
     elif not out:
-        return ToolResult(f"skip: 0-{len(found) - 1}.", error=True)
+        return ToolResult(f"The argument `skip` is past the last entry. Give 0 to {len(found) - 1}.", error=True)
     return ToolResult("\n\n".join(out))
 
 
@@ -137,20 +144,23 @@ async def topic_rename(args: dict, ctx: ToolContext) -> ToolResult:
 
     title = clean(" ".join(str(args.get("title", "")).split()))
     if not title:
-        return ToolResult(f"Give a short title, at most {topics.MAX_TITLE} characters.", error=True)
+        return ToolResult(
+            f"The argument `title` is empty. Give a short title of a maximum of {topics.MAX_TITLE} characters.",
+            error=True,
+        )
     if topics.set_title(ctx.account, ctx.task.topic, title, named=True) is None:
-        return ToolResult("There's no topic to rename here.", error=True)
-    return ToolResult(f"Renamed the topic to “{title}”.")
+        return ToolResult("This request has no topic to rename.", error=True)
+    return ToolResult(f"The topic is renamed to “{title}”.")
 
 
 async def message_user(args: dict, ctx: ToolContext) -> ToolResult:
     text = str(args.get("text", "")).strip()
     if not text:
-        return ToolResult("Give the text to send.", error=True)
+        return ToolResult("The argument `text` is empty. Give the message to send.", error=True)
     if ctx.send is None:
-        return ToolResult("Can't send messages right now.", error=True)
+        return ToolResult("The code cannot send a message to the user at this time.", error=True)
     await ctx.send(text)
-    return ToolResult("Sent. Carry on with the task.")
+    return ToolResult("The message is sent. Continue the request.")
 
 
 async def current_time(args: dict, ctx: ToolContext) -> ToolResult:
@@ -162,13 +172,14 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "topic_search",
-            "Search topics for a text: messages, thinking, tool calls and results.",
+            "Search the topics of the user for a text in the messages, the thinking, the tool calls and the tool "
+            "results.",
             params(
                 ["number", "text"],
-                number={"type": "integer", "description": "The topic's number; 0: all topics"},
+                number={"type": "integer", "description": "The number of the topic, or 0 for all topics"},
                 text=string("The text to find"),
-                max=integer(f"Entries, newest first, 1-{MAX_FOUND}; 10 if not given"),
-                skip=integer("Entries to pass over first; 0 if not given"),
+                max=integer(f"The maximum number of entries, newest first, 1 to {MAX_FOUND}. The default is 10"),
+                skip=integer("The number of entries to pass over first. The default is 0"),
             ),
             topic_search,
         ),
@@ -177,8 +188,8 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "topic_rename",
-            "Rename the topic you're working in, when the user asks.",
-            params(["title"], title=string("The new title")),
+            "Rename the topic of this request. Call only when the user asks for a new name.",
+            params(["title"], title=string("The new title of the topic")),
             topic_rename,
         ),
         TOPIC,
@@ -186,12 +197,18 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "message_user",
-            "Send the user a short message now and keep working. Your final answer still ends the task.",
-            params(["text"], text=string("The message, one or two sentences")),
+            "Send a short message to the user and continue the request. Only the answer ends the request.",
+            params(["text"], text=string("The message, 1 or 2 sentences")),
             message_user,
         ),
         TOPIC,
     )
     reg.add(
-        Tool("current_time", "The current date and time in the household's timezone.", params(), current_time), TOPIC
+        Tool(
+            "current_time",
+            "Read the current date and time in the timezone of the household.",
+            params(),
+            current_time,
+        ),
+        TOPIC,
     )

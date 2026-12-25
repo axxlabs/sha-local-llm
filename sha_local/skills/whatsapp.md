@@ -1,19 +1,19 @@
 ---
 name: whatsapp
-description: Reading and sending the user's WhatsApp messages with WhatsApp Web.
+description: The work with the WhatsApp messages of the user, in WhatsApp Web: to read and to send.
 side: topic
 tools: whatsapp_
 ---
 # WhatsApp
 
-Only what was asked, at a person's pace.
+Do only what the user asked, at the speed of a person.
 
-- whatsapp_read by the chat's exact name. No exact name: whatsapp_chats first.
-- Not found: tell the user the listed names. Several fit: ask the user which. Never open a listed name that isn't the wanted person.
-- Several chats: one whatsapp_read with all their names. Recent days: not_before.
-- Read only as far back as needed; tell the user what was skipped.
-- Never open media or files: mention them and their caption.
-- extract: each message with its sender and time. Quote as "Sam, 18:40: …".
-- whatsapp_send: the text itself, to the chat's exact name, to whom the user named. No forwarding, no bulk, groups only when named.
-- A signature is added: write none.
-- "Tool failed": no new call; tell the user its error.
+- Call whatsapp_read with the exact name of the chat. Without an exact name, call whatsapp_chats first.
+- When the chat is not found, tell the user the names that the list gave. When several names fit, ask the user which one. Never open a chat that is not of the wanted person.
+- For several chats, make one whatsapp_read call with all the names. For the last days, give not_before.
+- Read only as far back as the request needs. Tell the user what was not read.
+- Never open media or files. Name them, with their caption.
+- In extract, name each message with its sender and its time. Quote a message as "Sam, 18:40: …".
+- With whatsapp_send, give the text itself and the exact name of the chat, only to the people that the user named. Do not forward. Do not send to many chats. Send to a group only when the user named it.
+- Do not write a signature: the code adds one.
+- When a result says "Tool failed", make no new call, and tell the user the error.

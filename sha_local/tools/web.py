@@ -16,7 +16,7 @@ from ..policy.urls import check_url, public_address
 from . import guard
 from .registry import TOPIC, WEB, Registry, Tool, ToolContext, ToolResult, params, string
 
-RESULTS = "Google's results for “{query}”. Its answer box, when it has one, comes first.\n"
+RESULTS = "The results of Google for “{query}”. When Google gives an answer box, it is first.\n"
 MAX_PAGE_BYTES = 5_000_000
 MAX_REDIRECTS = 5
 # Say what we are (SPEC §3.4): a client that claims to be Chrome without Chrome's TLS handshake is what bot
@@ -39,7 +39,7 @@ async def web_search(args: dict, ctx: ToolContext) -> ToolResult:
     if not query:
         return ToolResult("query: the search words.", error=True)
     if ctx.browser is None:
-        return ToolResult("Searching needs the browser, which isn't available right now.", error=True)
+        return ToolResult("The browser is not available at this time, and a search needs it.", error=True)
     # Its own rule (SPEC §5.2.7-16): one "Search Google for this?" card with the words; never google.com's site
     # cards, and trusting google.com doesn't skip it.
     verdict = guard.check(ctx, Action("search"), "web_search")
@@ -149,7 +149,7 @@ async def show_image(args: dict, ctx: ToolContext) -> ToolResult:
     return ToolResult("Sent the image to the person's chat. Carry on; don't describe it unless they ask.")
 
 
-NO_ARTICLE = "This page has no article. Use web_page."
+NO_ARTICLE = "This page has no article. Call web_page."
 ARTICLE_MIN = 200
 
 
@@ -168,8 +168,8 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "web_search",
-            "Search Google. Loads Google's results page into the tab: an answer box when Google gives"
-            " one, then the results.",
+            "Search Google. Loads the results page of Google into the tab: an answer box when Google gives one, "
+            "then the results.",
             params(["query"], query=string("The search words")),
             web_search,
         ),

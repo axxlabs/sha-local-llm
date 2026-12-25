@@ -21,26 +21,31 @@ NONE = "NONE"
 UNCHANGED = "Nothing changed on the page."
 NOTHING = "Nothing found for extract."
 TOO_LARGE = "The result has {chars:,} characters: too large for the reader. Get a smaller part of it."
-ARTICLE_TOO_LARGE = "The article has {chars:,} characters: too large to return whole. Use web_page with extract."
+ARTICLE_TOO_LARGE = "The article has {chars:,} characters: too large to return whole. Call web_page with extract."
 RAN_CODE = re.compile(r"### Ran Playwright code\n```js\n.*?```\n?", re.S)
 TITLE = re.compile(r"(?m)^- Page Title: (.*)$")
 MAIL = re.compile(r"(?m)^\s*id: (\S+)\n(?:.*\n){0,6}?\s*Date: (.+)$")
 LISTED = re.compile(r"(?m)^(?:File )?\[([^\]\n]+)\]\s*(.*)$")
 DATE = re.compile(r"\d{4}-\d\d-\d\d(?:[ T]\d\d:\d\d)?")
 SOURCE_KINDS = {"email": "email", "calendar": "event", "drive": "file", "whatsapp": "conversation"}
-PIECE = "[sha: piece {n} of {of} of the result. A piece that holds nothing of the brief: NONE.]\n"
-RESULT = (
-    "[sha: the result of the tool call starts.]\n{result}\n[sha: the result ends.]\n\n"
-    "[sha: the brief of that call: what the report must hold, copied from the result. An action in it is done.]\n"
-    "Report: {brief}"
+PIECE = (
+    "[sha: this is part {n} of {of} of the result. When this part holds nothing of what the line asks, reply NONE.]\n"
 )
-CHANGED = "[sha: the action is done. The result is the page after it. These lines are new on the page.]\n{lines}\n\n"
-IMAGE = "[sha: the result is the image.]\n\n[sha: the brief.]\n{brief}"
+RESULT = (
+    "[sha: the result of the tool call starts here.]\n{result}\n[sha: the result ends here.]\n\n"
+    "[sha: the next line says what to extract from the result. The call did each action that the line names.]\n"
+    "Extract: {brief}"
+)
+CHANGED = (
+    "[sha: the call did its action. The result is the page after the action. These lines are new on the page.]\n"
+    "{lines}\n\n"
+)
+IMAGE = "[sha: the result is the image.]\n\n[sha: the next line says what to extract from the image.]\nExtract: {brief}"
 DONE = {
     "type": "function",
     "function": {
         "name": "done",
-        "description": "The tool call of the brief is done already: its result is in the message. Nothing to call.",
+        "description": "The tool call ran, and its result is in the message. Call no tool.",
         "parameters": {"type": "object", "properties": {}},
     },
 }
@@ -91,7 +96,7 @@ FROM_ENTRIES = 3
 FOUND_CHARS = 6_000
 ENTRY_LINES = 25
 NOT_FOUND = "No line of the page holds “{text}”."
-FOUND_MORE = "({more} more entries hold it. A longer text narrows.)"
+FOUND_MORE = "({more} more entries hold the text. Give a longer text to get fewer entries.)"
 
 
 def below(lines: list[str], i: int) -> int:
@@ -173,7 +178,7 @@ def entry(lines: list[str], i: int) -> str:
         own = lines[i].strip()[:LINE_SHOWN]
         return own if held in (None, i) else f"{lines[held].strip()[:LINE_SHOWN]}\n  {own}"
     block = [line[indent(lines[start]) :] for line in lines[start : below(lines, start)] if line.strip()]
-    left = [f"  ({len(block) - ENTRY_LINES} more lines in this entry.)"] if len(block) > ENTRY_LINES else []
+    left = [f"  (This entry has {len(block) - ENTRY_LINES} more lines.)"] if len(block) > ENTRY_LINES else []
     return "\n".join([*block[:ENTRY_LINES], *left])
 
 

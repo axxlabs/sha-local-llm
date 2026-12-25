@@ -164,7 +164,7 @@ def bounded(args: dict, name: str, low: int, high: int | None, default: int) -> 
 
 EXTRACT, FROM, FILTER = "extract", "from", "filter"
 EXTRACT_MAX = 8
-EXTRACT_FORM = f"{EXTRACT}: 1 to {EXTRACT_MAX} names of values to pull from the result, a text each."
+EXTRACT_FORM = f"{EXTRACT}: a list of 1 to {EXTRACT_MAX} texts. Each text names one value that the result must hold."
 READING_PARAMS = {
     EXTRACT: {"type": "array", "items": {"type": "string"}, "minItems": 1},
     FROM: {"type": "string"},
@@ -250,7 +250,7 @@ class Registry:
     async def call(self, name: str, raw_args: str | dict, ctx: ToolContext) -> ToolResult:
         tool = self._tools.get(name)
         if tool is None:
-            return ToolResult(f"There is no tool called {name}.", error=True)
+            return ToolResult(f"No tool has the name {name}.", error=True)
         try:
             args: Any = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
             if args is None:
@@ -258,7 +258,7 @@ class Registry:
             if not isinstance(args, dict):
                 raise ValueError("arguments must be an object")
         except (json.JSONDecodeError, ValueError) as e:
-            return ToolResult(f"The arguments for {name} weren't valid JSON ({e}).", error=True)
+            return ToolResult(f"The arguments of {name} are not valid JSON ({e}).", error=True)
         try:
             if name in self._whatsapp and ctx.browser is not None:
                 async with ctx.browser.whatsapp() as phone:

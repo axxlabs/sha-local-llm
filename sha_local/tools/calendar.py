@@ -40,9 +40,9 @@ MAX_EVENTS = 2500
 SEARCH_SPAN = dt.timedelta(days=365)  # a search with words and no end: this far either side of its start
 FREE_SPAN = dt.timedelta(days=31)
 NO_CALENDAR = (
-    "The calendar isn't connected for this person yet: their Google connection was made before sha could use "
-    "calendars. Tell them to connect again in the app (Settings → Accounts → Add) and allow the calendar "
-    "on Google's page. Don't suggest any other way."
+    "The Google account of the user was connected before the calendar was available, so the connection does not "
+    "allow the calendar. Tell the user to connect the account again in the app (Settings → Accounts → Add) and to "
+    "allow the calendar on the page of Google. Do not suggest another way."
 )
 
 
@@ -116,7 +116,11 @@ def accounts(ctx: ToolContext, account) -> list[dict] | ToolResult:
         return conns
     conn = google.pick(ctx.account, wanted, google.EVENTS)
     if conn is None:
-        return ToolResult(f"No account “{wanted}”. The accounts: {', '.join(c['email'] for c in conns)}.", error=True)
+        return ToolResult(
+            f"account “{wanted}” matches no connected account. The connected accounts are "
+            f"{', '.join(c['email'] for c in conns)}.",
+            error=True,
+        )
     return [conn]
 
 
@@ -176,10 +180,13 @@ async def which(ctx: ToolContext, args: dict) -> Cal | ToolResult:
         if len(match) == 1:
             return match[0]
     names = "; ".join(c.where for c in cals) or "none"
-    return ToolResult(f"No single calendar “{name}”. The calendars: {names}.", error=True)
+    return ToolResult(f"calendar “{name}” does not name exactly one calendar. The calendars are: {names}.", error=True)
 
 
-FREE_FORM = "free_from and free_to: times of day as HH:MM, free_from before free_to. free_minutes: 1 or more."
+FREE_FORM = (
+    "free_from, free_to or free_minutes has a wrong form. free_from and free_to are times of day as HH:MM, with "
+    "free_from before free_to. free_minutes is 1 or more."
+)
 
 
 def free_window(args: dict) -> tuple[dt.time, dt.time, int] | ToolResult | None:
@@ -232,7 +239,7 @@ def timed(event: dict, tz) -> tuple[dt.datetime, dt.datetime] | None:
 
 
 def read_only() -> ToolResult:
-    return ToolResult("That calendar is read-only for the user.", error=True)
+    return ToolResult("The calendar is read-only for the user.", error=True)
 
 
 # ---- times
@@ -293,7 +300,10 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
     tz = dates.tz(ctx)
     start = dates.when_of(args.get("start"), tz)
     if start is None:
-        return ToolResult("Give start as 'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM' (local time).", error=True)
+        return ToolResult(
+            "start is not a date or a time. Give start as 'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM', in local time.",
+            error=True,
+        )
     end = dates.when_of(args.get("end"), tz) if args.get("end") else None
     if isinstance(start, dt.date) and not isinstance(start, dt.datetime):
         start = dt.datetime.combine(start, dt.time(), tz)
@@ -343,13 +353,13 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
     out = [line for _, line in sorted(rows, key=lambda r: r[0])]
     span = f"from {dates.editable(start)} to {dates.editable(end)}"
     if empty:
-        out.append(f"No events {span} in: " + "; ".join(empty) + ".")
+        out.append(f"These calendars have no events {span}: " + "; ".join(empty) + ".")
     if failed:
-        out.append("Couldn't read: " + "; ".join(failed) + ".")
+        out.append("The call did not read these calendars: " + "; ".join(failed) + ".")
     if cut:
         out.append(
-            f"More events in {'; '.join(w for _, w in cut)}: start “{min(t for t, _ in cut)}” and end "
-            f"“{dates.editable(end)}”, or a higher max."
+            f"The result does not hold all events of {'; '.join(w for _, w in cut)}. For the other events, give start "
+            f"“{min(t for t, _ in cut)}” and end “{dates.editable(end)}”, or a higher max."
         )
     if not words and end - start <= FREE_SPAN:
         out += free_time(busy, start, end, window)
@@ -375,11 +385,11 @@ def event_body(values: list[str], tz, invited: tuple[str, ...]) -> dict | str:
     title, start_s, end_s, where, notes = (v.strip() for v in values[:5])
     start, end = dates.when_of(start_s, tz), dates.when_of(end_s, tz) if end_s else None
     if not title or start is None:
-        return "the event needs a title and a start ('YYYY-MM-DD HH:MM', or 'YYYY-MM-DD' for a whole day)"
+        return "the event has no title, or no start as 'YYYY-MM-DD HH:MM', or 'YYYY-MM-DD' for a whole day"
     if end is None:
         end = start + (dt.timedelta(hours=1) if isinstance(start, dt.datetime) else dt.timedelta(days=1))
     if type(end) is not type(start) or end <= start:
-        return "the end must be after the start, and both times or both whole days"
+        return "the end is not after the start, or one of the two is a time and the other is a whole day"
     body = {"summary": title, "start": to_api(start, tz), "end": to_api(end, tz)}
     body |= {"location": where, "description": notes}
     body["attendees"] = [{"email": g} for g in invited]
@@ -390,7 +400,11 @@ async def calendar_add(args: dict, ctx: ToolContext) -> ToolResult:
     tz = dates.tz(ctx)
     start = dates.when_of(args.get("start"), tz)
     if start is None:
-        return ToolResult("Give start as 'YYYY-MM-DD HH:MM' (local time), or 'YYYY-MM-DD' for a whole day.", error=True)
+        return ToolResult(
+            "start is not a time or a date. Give start as 'YYYY-MM-DD HH:MM' in local time, or 'YYYY-MM-DD' for a "
+            "whole day.",
+            error=True,
+        )
     end = dates.when_of(args.get("end"), tz) if args.get("end") else None
     cal = await which(ctx, args)
     if isinstance(cal, ToolResult):
@@ -412,13 +426,16 @@ async def calendar_add(args: dict, ctx: ToolContext) -> ToolResult:
         return refused
     body = event_body(decision.values, tz, decision.built)
     if isinstance(body, str):
-        return ToolResult(f"Not added: {body}. Ask the user.", error=True)
+        return ToolResult(f"The call added no event: {body}. Ask the user.", error=True)
     sends = "all" if body["attendees"] else "none"
     made = await call(ctx, "POST", cal.events, cal.conn, params={"sendUpdates": sends}, json=body)
     if isinstance(made, ToolResult):
         return made
     told = "; invitations sent." if sends == "all" else "."
-    return ToolResult(f"Added: [{made.get('id', '')}]{told}", did=f"Added: {describe(made, tz)}, {cal.where}{told}")
+    return ToolResult(
+        f"The call added the event with the id [{made.get('id', '')}]{told}",
+        did=f"Added: {describe(made, tz)}, {cal.where}{told}",
+    )
 
 
 async def _event(ctx: ToolContext, args: dict) -> tuple[Cal, dict] | ToolResult:
@@ -427,7 +444,9 @@ async def _event(ctx: ToolContext, args: dict) -> tuple[Cal, dict] | ToolResult:
     named got "not found", and the model added a copy instead)."""
     event_id = str(args.get("id", ""))
     if not re.fullmatch(r"[A-Za-z0-9_\-]{1,1024}", event_id):
-        return ToolResult("Give the event's id, as the calendar read shows it.", error=True)
+        return ToolResult(
+            "id is not the id of an event. Give the id exactly as a result of calendar_list gives it.", error=True
+        )
     cal = await which(ctx, args)
     if isinstance(cal, ToolResult):
         return cal
@@ -445,7 +464,7 @@ async def _event(ctx: ToolContext, args: dict) -> tuple[Cal, dict] | ToolResult:
     if isinstance(event, ToolResult):
         if "HTTP 404" in event.text:
             return ToolResult(
-                "No event has that id in any of the user's calendars; don't add a new one.",
+                "No calendar of the user has an event with this id. Do not add a new event.",
                 error=True,
             )
         return event
@@ -469,7 +488,11 @@ async def calendar_update(args: dict, ctx: ToolContext) -> ToolResult:
     start = dates.when_of(args.get("start"), tz) if args.get("start") else None
     end = dates.when_of(args.get("end"), tz) if args.get("end") else None
     if (args.get("start") and start is None) or (args.get("end") and end is None):
-        return ToolResult("Give times as 'YYYY-MM-DD HH:MM' (local time), or 'YYYY-MM-DD' for a whole day.", error=True)
+        return ToolResult(
+            "start or end is not a time or a date. Give start and end as 'YYYY-MM-DD HH:MM' in local time, or "
+            "'YYYY-MM-DD' for a whole day.",
+            error=True,
+        )
     fields = event_fields(
         new("title", event.get("summary", "")),
         dates.editable(start) if start else from_api(event.get("start", {}), tz),
@@ -485,13 +508,13 @@ async def calendar_update(args: dict, ctx: ToolContext) -> ToolResult:
         return refused
     body = event_body(decision.values, tz, decision.built)
     if isinstance(body, str):
-        return ToolResult(f"Not changed: {body}. Ask the user.", error=True)
+        return ToolResult(f"The call changed no event: {body}. Ask the user.", error=True)
     sends = "all" if body["attendees"] or current_guests else "none"
     done = await call(ctx, "PATCH", f"{cal.events}/{event['id']}", cal.conn, params={"sendUpdates": sends}, json=body)
     if isinstance(done, ToolResult):
         return done
     told = "; guests were told." if sends == "all" else "."
-    return ToolResult(f"Changed{told}", did=f"Changed: {describe(done, tz)}, {cal.where}{told}")
+    return ToolResult(f"The call changed the event{told}", did=f"Changed: {describe(done, tz)}, {cal.where}{told}")
 
 
 async def calendar_delete(args: dict, ctx: ToolContext) -> ToolResult:
@@ -512,14 +535,14 @@ async def calendar_delete(args: dict, ctx: ToolContext) -> ToolResult:
     )
     if isinstance(done, ToolResult):
         return done
-    return ToolResult("Deleted.", did=f"Deleted “{event.get('summary', '')}”, {cal.where}.")
+    return ToolResult("The call deleted the event.", did=f"Deleted “{event.get('summary', '')}”, {cal.where}.")
 
 
-WHEN = "Local time 'YYYY-MM-DD HH:MM', or 'YYYY-MM-DD' for a whole day"
-ACCOUNT_ARG = string("Optional: the account's address; the first account if not given")
-CALENDAR_ARG = string("Optional: the calendar's name; the account's own calendar if not given")
-EVENT_ACCOUNT = string("Optional: the event's account, as the calendar read shows it")
-EVENT_CALENDAR = string("Optional: the event's calendar, as the calendar read shows it")
+WHEN = "local time 'YYYY-MM-DD HH:MM', or 'YYYY-MM-DD' for a whole day"
+ACCOUNT_ARG = string("The address of the account; the first account when not given")
+CALENDAR_ARG = string("The name of the calendar; the primary calendar of the account when not given")
+EVENT_ACCOUNT = string("The account of the event, as a result of calendar_list gives it")
+EVENT_CALENDAR = string("The calendar of the event, as a result of calendar_list gives it")
 
 
 SOURCE = "calendar"
@@ -529,21 +552,23 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "calendar_list",
-            "Events of the user's Google calendars from start to end (one day without end; with query and no end, a "
-            "year either side of start). Each event has its id, account and calendar. Then each day's free time, "
-            "with its weekday: with free_from, free_to and free_minutes, only the free ranges between the two times "
-            "of that length or more.",
+            "List the events of the Google calendars of the user from start to end. Without end, the range is 1 day. "
+            "With query and without end, the range is 1 year before and 1 year after start. The result gives each "
+            "event with its id, account and calendar. Without query and for a range of a maximum of 31 days, the "
+            "result then gives the free time of each day, with the weekday. With free_from, free_to and "
+            "free_minutes, the free time is only the free ranges between the two times of day that are that long or "
+            "longer.",
             params(
                 ["start"],
-                start=string(WHEN),
-                end=string("Optional, the same format; a date means through the end of that day"),
-                query=string("Optional words to match"),
-                account=string("Optional: the account's address; all accounts if not given"),
-                calendar=string("Optional: the calendar's name; all calendars if not given"),
-                max=integer(f"Events per calendar, 1-{MAX_EVENTS:,}; 25 if not given"),
-                free_from=string("Optional: free time only from this time of day, HH:MM"),
-                free_to=string("Optional: free time only to this time of day, HH:MM"),
-                free_minutes=integer("Optional: free ranges of this many minutes or more"),
+                start=string("The start, as " + WHEN),
+                end=string("The end, in the form of start; a date includes the whole day"),
+                query=string("The words to find in the events"),
+                account=string("The address of the account; all accounts when not given"),
+                calendar=string("The name of the calendar; all calendars when not given"),
+                max=integer(f"The maximum number of events for each calendar, 1 to {MAX_EVENTS:,}; 25 when not given"),
+                free_from=string("The time of day from which free time counts, HH:MM"),
+                free_to=string("The time of day to which free time counts, HH:MM"),
+                free_minutes=integer("The minimum length of a free range, in minutes"),
             ),
             calendar_list,
         ),
@@ -553,15 +578,17 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "calendar_add",
-            "Add an event to a calendar of the user. Guests get an invitation from the account's address.",
+            "Add an event to a calendar of the user. Each guest gets an invitation from the address of the account.",
             params(
                 ["title", "start"],
-                title=string("What it is"),
-                start=string(WHEN),
-                end=string("Optional; an hour after the start (or one day) if not given"),
-                location=string("Optional place or address"),
-                notes=string("Optional details"),
-                guests=string("Optional guests' email addresses, comma-separated"),
+                title=string("The title of the event"),
+                start=string("The start, as " + WHEN),
+                end=string(
+                    "The end, in the form of start; when not given, 1 hour after start, or 1 day for a whole day"
+                ),
+                location=string("The place or address"),
+                notes=string("The details of the event"),
+                guests=string("The email addresses of the guests, separated by commas"),
                 account=ACCOUNT_ARG,
                 calendar=CALENDAR_ARG,
             ),
@@ -573,16 +600,16 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "calendar_update",
-            "Change an event by its id, as the calendar read shows it; give only what changes.",
+            "Change one event by its id, as a result of calendar_list gives it. Give only the arguments that change.",
             params(
                 ["id"],
-                id=string("The event's id"),
-                title=string("Optional new title"),
-                start=string("Optional new start, " + WHEN),
-                end=string("Optional new end"),
-                location=string("Optional new place"),
-                notes=string("Optional new details"),
-                guests=string("Optional: the full new guest list, comma-separated"),
+                id=string("The id of the event"),
+                title=string("The new title"),
+                start=string("The new start, as " + WHEN),
+                end=string("The new end"),
+                location=string("The new place"),
+                notes=string("The new details"),
+                guests=string("The whole new list of guests, separated by commas"),
                 account=EVENT_ACCOUNT,
                 calendar=EVENT_CALENDAR,
             ),
@@ -594,10 +621,10 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "calendar_delete",
-            "Delete an event by its id, as the calendar read shows it.",
+            "Delete one event by its id, as a result of calendar_list gives it.",
             params(
                 ["id"],
-                id=string("The event's id"),
+                id=string("The id of the event"),
                 account=EVENT_ACCOUNT,
                 calendar=EVENT_CALENDAR,
             ),

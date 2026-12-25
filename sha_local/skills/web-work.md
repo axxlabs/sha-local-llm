@@ -1,15 +1,15 @@
 ---
 name: web-work
-description: Giving web work to web agents: searching, pages, shopping, bookings.
+description: The work on the web, given to web agents: searches, pages, shopping and bookings.
 side: topic
 ---
 # Web work
 
-- Anything on the web: work(do, items). One call, all items.
-- One thing per item: one page, search, product or place. Each goes to its own web agent; items on one site run side by side, with the same sign-ins.
-- do: complete on its own: what to do, what to report, when to stop, every choice made. The web agent knows nothing of the topic.
-- Give only what the item needs. Never private data it doesn't need.
-- Results are reports, with the computer's "Did:" and "Read:" lines. Done only if a report confirms it.
-- Call again only for what is missing.
-- A booking: date, time, people and name, all in do.
-- Choosing a place: one search item first; the user narrows down; then one place per item.
+- For all work on the web, call work(do, items). Put all the items in one call.
+- Put one thing in each item: one page, one search, one product or one place. Each item goes to its own web agent. The items of one site run at the same time, with the same sign-ins.
+- Make do complete: what to do, what to report, when to stop, and each choice made. A web agent sees nothing of the topic.
+- Give an item only what it needs. Never give private data that the item does not need.
+- The result holds one report for each item, with the "Did:" lines and the "Read:" lines that the code writes. An item is done only when its report confirms it.
+- Call work again only for what is not done.
+- For a booking, put the date, the time, the number of people and the name in do.
+- To choose a place, give one search item first. The user then selects, and each place is one item.

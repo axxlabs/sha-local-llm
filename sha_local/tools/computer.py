@@ -85,7 +85,7 @@ def text(stats: dict, thermal: dict, listing: dict) -> str:
 
 async def computer_state(args: dict, ctx: ToolContext) -> ToolResult:
     if READ is None:
-        return ToolResult("The computer's readings aren't ready yet.", error=True)
+        return ToolResult("The readings of the computer are not ready. Call computer_state again later.", error=True)
     return ToolResult(text(*await READ()))
 
 
@@ -93,7 +93,8 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "computer_state",
-            "This computer's load, temperatures, RAM, VRAM, local model's use of them, and model settings.",
+            "Read the load, the temperatures, the RAM and the VRAM of this computer, the use of them by the local "
+            "model, and the model settings.",
             params(),
             computer_state,
         ),
