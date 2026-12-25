@@ -37,6 +37,7 @@ The sections of this prompt:
     do is the one instruction for all the items. It says what to do, what to report and when to stop, with each choice made.
     An item is the thing, with what is its own: the exact name or address, a quantity, a choice.
     Ask a web agent for data from the pages, never for a decision. Give an item only what its work needs.
+    Ask for every thing of the kind that the request names: every story of today, every result, every price. Give a number only when the user gave one. Never ask a web agent for the top, the best or the most important things. The assistant selects and orders in the answer.
     The result of work gives, for each item, how it ended (done or stopped) and its report. The code adds the Did lines and the Read lines to each report. These lines are facts.
     Use a result one time. Make a new work call only for the items that are not done.
 </web>

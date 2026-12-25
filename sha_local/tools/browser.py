@@ -485,7 +485,8 @@ def web_tools(reg: Registry) -> list[tuple[Tool, bool]]:
                     ref=string("The element, for click, type, type_enter, select and hover"),
                     value=string(
                         "type, type_enter: the text. select: the option. press: the key. scroll: up or down. "
-                        "wait: seconds from 1 to 30, or a text to wait for."
+                        "wait: seconds from 1 to 30, or a text to wait for. "
+                        "A key is a name such as Enter, Escape, Tab or ArrowDown."
                     ),
                 ),
                 web_act,

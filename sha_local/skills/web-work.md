@@ -11,5 +11,7 @@ side: topic
 - Give an item only what it needs. Never give private data that the item does not need.
 - The result holds one report for each item, with the "Did:" lines and the "Read:" lines that the code writes. An item is done only when its report confirms it.
 - Call work again only for what is not done.
+- Ask for every thing of the kind, with no limit of number, unless the user gave a number. For the news of a source, ask for every story of today, with its headline, its date and its first sentence.
+- In the answer for several sources, give one short line for each new thing of each source, the most important first. Name each source that has nothing new and each source that failed.
 - For a booking, put the date, the time, the number of people and the name in do.
 - To choose a place, give one search item first. The user then selects, and each place is one item.
