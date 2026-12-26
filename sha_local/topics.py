@@ -145,7 +145,7 @@ def set_title(account, n: int, title: str, named: bool = False) -> dict | None:
 
 
 def set_prompt(
-    account, n: int, parts: list[list], window: int, cache: dict | None = None, history: list | None = None
+    account, n: int, parts: list[list], window: int, cache: dict | None, history: list | None, scale: float
 ) -> dict | None:
     """What the topic's latest request's last model call held, by part, the window it fits in, and its prompt
     tokens cached and read anew (`cache`: `cached`, `new`), for the bar's tip after a restart (SPEC §7.4.40-42,
@@ -157,7 +157,8 @@ def set_prompt(
             prompt[k] = v
     if history:
         prompt["history"] = [list(p) for p in history]
-    return update(account, n, lambda e: {**{k: v for k, v in e.items() if k != "used"}, "prompt": prompt})
+    kept = {"prompt": prompt, "scale": scale}
+    return update(account, n, lambda e: {**{k: v for k, v in e.items() if k != "used"}, **kept})
 
 
 def mark(account, n: int, marked: bool) -> dict | None:

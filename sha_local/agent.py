@@ -808,7 +808,8 @@ class Agent:
             if topic and last and last.tokens:
                 parts = context.prompt_parts(last.prompt, last.start, self.tool_list(), last.tokens)
                 window = await self.llm.of(scopes.TOPIC).context_tokens(self.config.context_tokens)
-                topics.set_prompt(account, topic, parts, window, last.cache, self._history(account, topic))
+                history = self._history(account, topic)
+                topics.set_prompt(account, topic, parts, window, last.cache, history, runs[0].prompt.scale)
             # The task's last request, still in the prompt cache: the topic's title is asked at its end, so it
             # costs only its own words (SPEC §3.2.36-38, §5.4, §7.4).
             if answer and topic and last:
@@ -905,7 +906,7 @@ class Agent:
             rules=context.preferences(account.texts, "wakeups" if timed else "text"),
             images=llm.images,
             tool_tokens=int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN),
-            scale=self.scale,
+            scale=(topics.get(account, topic) or {}).get("scale") or self.scale,
         )
         given: dict = {"root": kind, "topic": topic, "record": kept if kept is not None else [], "photos": photos_sent}
         given.update(budget=scopes.Budget(READER_CALLS), steps=scopes.Budget(WEB_STEP_BUDGET))
@@ -1071,6 +1072,9 @@ class Agent:
             raise
         except OutOfCalls:
             why = NO_WEB_STEPS
+        except context.TooLong as e:
+            why = messages.ITEM_TOO_LONG
+            log.error("web agent ended: %s: %s", why, e)
         except Exception as e:
             why = why_ended(e)
         finally:
