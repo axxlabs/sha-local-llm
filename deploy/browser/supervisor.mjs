@@ -320,7 +320,7 @@ class Screen {
     }
   }
 
-  event(e, send, live) {
+  async event(e, send, live) {
     const [kind, , x, y] = e;
     const mouse = (type, more) => send("Input.dispatchMouseEvent", { type, x, y, ...more });
     const key = (type, more) => send("Input.dispatchKeyEvent", { type, ...more });
@@ -338,14 +338,14 @@ class Screen {
       return mouse("mouseReleased", { button: "left", buttons: 0, clickCount });
     }
     if (kind === "w") return mouse("mouseWheel", { deltaX: e[4], deltaY: e[5] });
-    if (kind === "k") return this.key(e[2], e[3], key);
+    if (kind === "k") return this.stroke(e[2], e[3], key);
     if (kind === "t") return this.type(e[2], key, send, live);
     if (kind === "b" || kind === "f") return this.go(kind === "b" ? -1 : 1, send);
     if (kind === "n") return send("Page.navigate", { url: e[1], transitionType: "typed" });
     if (kind === "j") return send("Page.handleJavaScriptDialog", { accept: e[1], promptText: e[2] ?? "" });
   }
 
-  async key(name, modifiers, key) {
+  async stroke(name, modifiers, key) {
     const named = KEYS[name];
     const k = named
       ? { key: name === "Space" ? " " : name, code: name, windowsVirtualKeyCode: named[0], modifiers }
@@ -498,7 +498,7 @@ async function screenInput(id, ev, target) {
   if (!screen) throw Object.assign(new Error("no stream"), { code: 410 });
   if (!screen.valid(ev)) throw Object.assign(new Error("bad event"), { code: 400 });
   const done = screen.input.then(() => screen.act(ev));
-  screen.input = done;
+  screen.input = done.catch(() => {});
   await done;
 }
 
