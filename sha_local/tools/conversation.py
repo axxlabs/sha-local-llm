@@ -179,7 +179,7 @@ def register(reg: Registry) -> None:
                 number={"type": "integer", "description": "The number of the topic, or 0 for all topics"},
                 text=string("The text to find"),
                 max=integer(f"The maximum number of entries, newest first, 1 to {MAX_FOUND}. The default is 10"),
-                skip=integer("The number of entries to pass over first. The default is 0"),
+                skip=integer("The entries to pass over first"),
             ),
             topic_search,
         ),

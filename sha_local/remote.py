@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import re
 import time
 from dataclasses import dataclass
@@ -57,7 +58,9 @@ REMOTE_MODEL = f"{PRIVATEMODE}/glm-5.3-flash"
 AGENT_MODELS = {scopes.TOPIC: REMOTE_MODEL, scopes.WEB: REMOTE_MODEL, scopes.READER: LOCAL}
 UNVERIFIED = "getting latest secret"
 OVERLOADED = (429, 503, 529)
-OVERLOAD_WAITS = (2, 4, 8, 16, 30)
+OVERLOAD_WAIT = (2, 60)
+OVERLOAD_GAP = (1, 8)
+OVERLOAD_PATIENCE = 600
 WEB_EFFORT = "low"
 THINKING_FIELD = {"reasoning_content": "reasoning"}
 
@@ -85,6 +88,41 @@ def listed_model(entry: dict, known: Known | None) -> Known:
         takes("none") if isinstance(levels.get("none"), dict) else bool(known and known.thinking_off),
         lower if controls else known.effort if known else "",
     )
+
+
+class Pace:
+    """When the calls of one provider may start. After a refusal for load, every call waits the same time, and the
+    calls then start one after the other with a gap that shrinks with each answer."""
+
+    def __init__(self) -> None:
+        self.at = self.gap = self.held = 0.0
+        self.refusals = 0
+
+    async def turn(self) -> None:
+        while (wait := self.at - time.monotonic()) > 0:
+            await asyncio.sleep(wait + random.uniform(0, max(self.gap, 0.2)))
+        self.at = time.monotonic() + self.gap
+
+    def refused(self, sent: float, asked: float | None) -> float:
+        now = time.monotonic()
+        if sent >= self.held:
+            least, most = OVERLOAD_WAIT
+            wait = asked if asked is not None else min(least * 2**self.refusals, most)
+            self.refusals += 1
+            self.gap = min(max(self.gap * 2, OVERLOAD_GAP[0]), OVERLOAD_GAP[1])
+            self.at = self.held = now + wait
+        return self.at - now
+
+    def answered(self) -> None:
+        self.refusals = 0
+        self.gap = self.gap * 0.75 if self.gap > 0.1 else 0.0
+
+
+def retry_after(r: httpx.Response) -> float | None:
+    try:
+        return min(max(float(r.headers.get("retry-after", "")), 0.0), OVERLOAD_PATIENCE)
+    except ValueError:
+        return None
 
 
 @dataclass
@@ -134,15 +172,22 @@ class Remote:
             body.update(tools=tools, tool_choice=tool_choice)
         start = time.monotonic()
         try:
-            for wait in (*OVERLOAD_WAITS, 0):
+            pace = self.hub.pace
+            while True:
+                await pace.turn()
+                sent = time.monotonic()
                 r = await self.hub.client.post(
                     f"{provider.url}/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"}
                 )
-                if r.status_code not in OVERLOADED or not wait:
+                if r.status_code not in OVERLOADED:
+                    pace.answered()
+                    break
+                wait = pace.refused(sent, retry_after(r))
+                if time.monotonic() + wait - start > OVERLOAD_PATIENCE:
                     break
                 self.hub.overloads += 1
-                log.warning("%s answered HTTP %d: again in %d s", provider.name, r.status_code, wait)
-                await asyncio.sleep(wait)
+                self.hub.overload_s += wait
+                log.warning("%s answered HTTP %d: again in %.0f s", provider.name, r.status_code, wait)
             data = r.json() if r.status_code < 400 else None
         except (httpx.HTTPError, ValueError) as e:
             log.warning("%s: %s", provider.name, type(e).__name__)
@@ -172,6 +217,8 @@ class Backends:
         self.listed: dict[str, dict[str, Known]] = {}
         self.usage: dict[tuple[str, str], Usage] = {}
         self.overloads = 0
+        self.overload_s = 0.0
+        self.pace = Pace()
         self.context_k = CONTEXT_K
         keys = (vault.read_json(self.keys_path, None) if self.keys_path.exists() else None) or {}
         self.keys: dict[str, str] = {p: k for p, k in keys.items() if p in PROVIDERS and isinstance(k, str)}

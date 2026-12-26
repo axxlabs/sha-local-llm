@@ -51,7 +51,6 @@ MAX_RESULTS = 500
 SEARCH_TEXT = 6_000
 MOMENT = re.compile(r"\b(after|before):(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?")
 LONG = "(The email is long. email_read gives the whole text.)"
-MAX_PART = 100_000
 log = logging.getLogger("sha.mail")
 
 
@@ -372,10 +371,7 @@ async def reading(ctx: ToolContext, args: dict) -> tuple[dict, str, int, int] | 
     number = bounded(args, "part", 1, None, 1)
     if isinstance(number, ToolResult):
         return number
-    size = bounded(args, "part_size", 1_000, MAX_PART, documents.MAX_TEXT)
-    if isinstance(size, ToolResult):
-        return size
-    return conn, mid, number, size
+    return conn, mid, number, documents.MAX_TEXT
 
 
 def where(part: documents.Part) -> str:
@@ -1193,41 +1189,36 @@ async def email_label_change(args: dict, ctx: ToolContext) -> ToolResult:
     return ToolResult(done, did=done)
 
 
-MAILBOX_ARG = string("The mailbox that holds the email")
-ID_ARG = string("The id of the email")
-PART_ARG = integer("The number of the part, from 1; 1 when not given")
-PART_SIZE_ARG = integer(
-    f"The number of characters of each part, 1,000 to {MAX_PART:,}; {documents.MAX_TEXT:,} when not given"
-)
+MAILBOX_ARG = string()
+ID_ARG = string("The id of the email, as a result gives it")
+PART_ARG = integer("The part, from 1")
 ATTACHMENTS_ARG = {
     "type": "array",
-    "description": "The files to attach, each an attachment of an email or a Drive file",
+    "description": "The files to attach. Each is an attachment of an email, by mailbox, id and name, or a Drive file, "
+    "by drive. number is only for attachments with the same name. A Doc, a Sheet or a Slides file goes as PDF",
     "items": {
         "type": "object",
         "properties": {
-            "mailbox": string("The mailbox that holds the email with the attachment"),
-            "id": ID_ARG,
-            "name": string("The name of the attachment, exactly as the result that gave the email lists it"),
-            "number": integer("The number of the attachment, from 1, only when several attachments share the name"),
-            "drive": string(
-                "The id of a Drive file, exactly as a Drive search gives it, in place of mailbox, id and name; a Doc, "
-                "a Sheet or a Slides file goes as PDF"
-            ),
+            "mailbox": string(),
+            "id": string(),
+            "name": string(),
+            "number": integer(),
+            "drive": string(),
         },
     },
 }
 EMAIL_ARGS = dict(
     to=string("The recipients, each as name <address>, separated by commas"),
-    subject=string("The whole subject; a reply without subject gets the subject of the original email after “Re: ”"),
+    subject=string("The whole subject; a reply without subject keeps the subject of the email"),
     body=string("The whole message, as it goes out"),
-    cc=string("The Cc recipients"),
-    bcc=string("The Bcc recipients"),
+    cc=string(),
+    bcc=string(),
     attachments=ATTACHMENTS_ARG,
-    reply_to=string("The id of the email that this email replies to, in the mailbox of “from”"),
+    reply_to=string("The id of the email that this email answers, in the mailbox of “from”"),
     **{
         "from": string(
-            "The connected mailbox, or one alias of it, that the email is from; the first mailbox when not given; "
-            "required with reply_to and draft"
+            "The mailbox, or one alias of it, that the email is from; the first mailbox when not given; required "
+            "with reply_to and draft"
         )
     },
 )
@@ -1242,15 +1233,15 @@ def register(reg: Registry) -> None:
         Tool(
             "email_search",
             "Search the mailboxes of the user: all mailboxes, or the one that mailbox names. The query uses Gmail "
-            "syntax: words, from:, to:, subject:, after: and before: (YYYY-MM-DD or YYYY-MM-DD HH:MM, local time), "
-            "has:attachment, is:unread, in:sent. The result gives each email whole, with its id, sender, date and "
-            "subject. The result gives a long email in short, and email_read reads it.",
+            "syntax: words, OR, from:, to:, subject:, after: and before: (YYYY-MM-DD or YYYY-MM-DD HH:MM, local "
+            "time), has:attachment, is:unread, in:sent. The result gives each email whole, with its id, sender, date "
+            "and subject. The result gives a long email in short, and email_read reads it.",
             params(
                 ["query"],
-                query=string("The search query, in Gmail syntax"),
+                query=string(),
                 max=integer(f"The maximum number of emails of each mailbox, 1 to {MAX_RESULTS}; 10 when not given"),
-                mailbox=string("The one mailbox to search; all mailboxes when not given"),
-                page=string("The page token that a result gave, for the next emails"),
+                mailbox=string(),
+                page=string("The page token of a result, for the next emails"),
             ),
             email_search,
         ),
@@ -1261,7 +1252,7 @@ def register(reg: Registry) -> None:
         Tool(
             "email_read",
             "Read an email by its mailbox and its id from email_search, one part for each call.",
-            params(["mailbox", "id"], mailbox=MAILBOX_ARG, id=ID_ARG, part=PART_ARG, part_size=PART_SIZE_ARG),
+            params(["mailbox", "id"], mailbox=MAILBOX_ARG, id=ID_ARG, part=PART_ARG),
             email_read,
         ),
         PRIVATE_READ,
@@ -1272,7 +1263,7 @@ def register(reg: Registry) -> None:
             "email_thread",
             "Read the whole conversation of an email by the mailbox and the id of the email, oldest email first, one "
             "part for each call.",
-            params(["mailbox", "id"], mailbox=MAILBOX_ARG, id=ID_ARG, part=PART_ARG, part_size=PART_SIZE_ARG),
+            params(["mailbox", "id"], mailbox=MAILBOX_ARG, id=ID_ARG, part=PART_ARG),
             email_thread,
         ),
         PRIVATE_READ,
@@ -1288,9 +1279,8 @@ def register(reg: Registry) -> None:
                 mailbox=MAILBOX_ARG,
                 id=ID_ARG,
                 name=string("The name of the attachment, exactly as email_read lists it"),
-                number=integer("The number of the attachment, from 1, only when several attachments share the name"),
+                number=integer("Only when several attachments share the name: which one, from 1"),
                 part=PART_ARG,
-                part_size=PART_SIZE_ARG,
             ),
             email_attachment,
         ),
@@ -1300,12 +1290,12 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "email_drafts",
-            "List the drafts of a mailbox, with the draft id, the email id, the recipients and the subject of each.",
+            "List the drafts of a mailbox, each with its draft id, recipients and subject.",
             params(
                 ["mailbox"],
-                mailbox=string("The mailbox that holds the drafts"),
+                mailbox=string(),
                 max=integer(f"The maximum number of drafts, 1 to {MAX_RESULTS}; 10 when not given"),
-                page=string("The page token that a result gave, for the next drafts"),
+                page=string("The page token of a result, for the next drafts"),
             ),
             email_drafts,
         ),
@@ -1316,7 +1306,7 @@ def register(reg: Registry) -> None:
         Tool(
             "email_labels",
             "List the names of the labels that the user made in a mailbox.",
-            params(["mailbox"], mailbox=string("The mailbox that holds the labels")),
+            params(["mailbox"], mailbox=string()),
             email_labels,
         ),
         PRIVATE_READ,
@@ -1325,19 +1315,15 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "email_change",
-            "Change emails of one mailbox by their ids, as a result of email_search gives them. The changes are "
-            "archive (out of the inbox), inbox, read, unread, star, unstar, important, not_important, spam, "
-            "not_spam, trash, untrash, label and unlabel. label and unlabel take the name of the label, and label "
-            "with a new name makes the label.",
+            "Change emails of one mailbox by their ids, as a result of email_search gives them. archive takes an "
+            "email out of the inbox. label and unlabel take the name of the label, and label with a new name makes "
+            "the label.",
             params(
                 ["mailbox", "ids", "change"],
-                mailbox=string("The mailbox that holds the emails"),
+                mailbox=string(),
                 ids=string("The ids of the emails, separated by commas, a maximum of 50"),
-                change=string(
-                    "The change, one of archive, inbox, read, unread, star, unstar, important, not_important, spam, "
-                    "not_spam, trash, untrash, label and unlabel"
-                ),
-                label=string("The name of the label, for the changes label and unlabel"),
+                change={"type": "string", "enum": list(CHANGES)},
+                label=string(),
             ),
             email_change,
         ),
@@ -1367,8 +1353,7 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "email_forward",
-            "Forward an email by its mailbox and id. The subject gets “Fwd: ”, the note of body goes first and the "
-            "original email goes below the note.",
+            "Forward an email by its mailbox and id. The note of body goes above the original email.",
             params(
                 ["mailbox", "id", "to"],
                 mailbox=MAILBOX_ARG,
@@ -1376,13 +1361,13 @@ def register(reg: Registry) -> None:
                 to=EMAIL_ARGS["to"],
                 cc=EMAIL_ARGS["cc"],
                 bcc=EMAIL_ARGS["bcc"],
-                body=string("The whole note above the original email"),
+                body=string(),
                 attachments=ATTACHMENTS_ARG
                 | {"description": "The files to attach; all attachments of the email when not given, none when empty"},
                 **{
                     "from": string(
-                        "The connected mailbox, or one alias of it, that the email is from; the mailbox of the "
-                        "email when not given"
+                        "The mailbox, or one alias of it, that the email is from; the mailbox of the email when "
+                        "not given"
                     )
                 },
             ),
@@ -1395,7 +1380,7 @@ def register(reg: Registry) -> None:
         Tool(
             "email_draft_send",
             "Send a draft as it is in the mailbox.",
-            params(["mailbox", "draft"], mailbox=string("The mailbox that holds the draft"), draft=DRAFT_ARG),
+            params(["mailbox", "draft"], mailbox=string(), draft=DRAFT_ARG),
             email_draft_send,
         ),
         TOPIC,
@@ -1405,7 +1390,7 @@ def register(reg: Registry) -> None:
         Tool(
             "email_draft_delete",
             "Delete a draft permanently.",
-            params(["mailbox", "draft"], mailbox=string("The mailbox that holds the draft"), draft=DRAFT_ARG),
+            params(["mailbox", "draft"], mailbox=string(), draft=DRAFT_ARG),
             email_draft_delete,
         ),
         TOPIC,
@@ -1417,7 +1402,7 @@ def register(reg: Registry) -> None:
             "Rename or delete a label that the user made. The emails keep their other labels.",
             params(
                 ["mailbox", "label", "change"],
-                mailbox=string("The mailbox that holds the label"),
+                mailbox=string(),
                 label=string("The name of the label, exactly as the result of email_labels lists it"),
                 change=string("The change, rename or delete"),
                 name=string("The new name of the label, for the change rename"),

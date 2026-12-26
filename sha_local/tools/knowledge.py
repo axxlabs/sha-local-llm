@@ -130,10 +130,8 @@ def register(reg: Registry) -> None:
             params(
                 ["text"],
                 text=string("The words to find"),
-                max=integer(
-                    f"The maximum number of entries, best matches first, 1 to {MAX_FOUND}. The default is {MAX_FOUND}"
-                ),
-                skip=integer("The number of entries to pass over first. The default is 0"),
+                max=integer(f"The maximum number of entries, best matches first, 1 to {MAX_FOUND}"),
+                skip=integer("The entries to pass over first"),
             ),
             knowledge_search,
         ),

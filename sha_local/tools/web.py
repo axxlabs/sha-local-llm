@@ -180,9 +180,8 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "show_image",
-            "Send the user an image from the web in the chat, by the image's own address (a product, a place, a "
-            "photo found while browsing).",
-            params(["url"], url=string("The image's full http(s) address"), caption=string("A short caption")),
+            "Show the user an image from the web in the chat, by the address of the image.",
+            params(["url"], url=string("The whole address of the image"), caption=string()),
             show_image,
         ),
         TOPIC,

@@ -29,22 +29,17 @@ def register(reg: Registry) -> None:
         Tool(
             NAME,
             "Search the web, read pages, fill forms, shop and book. One web agent works on each item, all at the "
-            "same time, each in its own tab with the same sign-ins and the same state on a site. A web agent sees "
-            "only `do` and its item, decides its own steps, and writes a report. The result gives for each item its "
-            "number, how it ended (done or stopped), its report, and what the web agent did and read, as the code "
-            "saw it.",
+            "same time. The result gives for each item its number, how it ended (done or stopped) and its report.",
             params(
                 ["do", "items"],
                 do=string(
-                    "The one instruction for every item, which says what to do with the item, what to report and "
-                    "when to stop, with every choice made. The instruction is complete without other text"
+                    "The one instruction for every item: what to do with the item, what to report and when to stop"
                 ),
                 items={
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": f"The things to work on, a list of 1 to {MAX_ITEMS} texts. Each item is one "
-                    "address, search, product, place or page, with what belongs only to that item (a quantity, a "
-                    "choice). For many things, give one item for each thing, never several things in one item",
+                    "description": f"A list of 1 to {MAX_ITEMS} texts. Each item is one thing: one address, search, "
+                    "product, place or page, with what belongs only to it",
                 },
             ),
             work,

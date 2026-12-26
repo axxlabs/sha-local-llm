@@ -479,8 +479,8 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
         lambda e: {**e, "schedule": s, "state": "" if e.get("state") in ("done", "failed") else e["state"]},
     )
     return ToolResult(
-        f"Deferred: {describe(n, s, tz)} Wakeups run when the household is idle, so timing isn't exact. Tell the "
-        "person briefly what you'll watch for.",
+        f"The schedule is made: {describe(n, s, tz)} A wakeup runs only while no user uses sha, so its time is not "
+        "exact.",
         did=f"{f'Rewrote how topic {n} checks' if old else f'Set topic {n} to check on its own'}: "
         f"{schedule_words(s)}, waiting for {s['title']}",
     )
@@ -521,13 +521,11 @@ def register(reg: Registry) -> None:
         Tool(
             "create_scheduled_topic",
             "Give this topic a schedule. This is the only way to do work at a later time. The topic then wakes up "
-            "on its own: at a time of day, one time or again and again, or to watch for something (a reply, a "
-            "parcel, a change of a page). Give `every_minutes` for an interval from now, or `repeat` with `at`. "
-            "With `watch`, the code runs the read calls of the watch at each wakeup, and the topic continues, with "
-            "this conversation, only when their results changed. Without `watch`, each wakeup starts with only "
-            "`prompt`, so `prompt` must hold all that the wakeup needs. A second call in a topic that has a "
-            "schedule replaces the schedule. Put an address in a schedule only when a result or the user gave it "
-            "in this topic. A wakeup runs only while no user uses sha, so its time is not exact.",
+            "on its own. Give either `every_minutes`, or `repeat` with `at`, never both. With `watch`, the code "
+            "runs the read calls of the watch at each wakeup, and the topic continues, with this conversation, only "
+            "when their results changed. Without `watch`, each wakeup starts with only `prompt`. A second call "
+            "replaces the schedule. Put an address in a schedule only when a result or the user gave it in this "
+            "topic.",
             params(
                 ["waiting_for", "prompt", "done_when"],
                 waiting_for=string("The thing that the topic waits for, in a few words"),
@@ -552,14 +550,12 @@ def register(reg: Registry) -> None:
                 every_minutes={
                     "type": "integer",
                     "minimum": MIN_EVERY,
-                    "description": f"The minutes between two wakeups, from now, a minimum of {MIN_EVERY}. "
-                    "Give this or `repeat` with `at`",
+                    "description": "The minutes between two wakeups, from now",
                 },
                 repeat={
                     "type": "string",
                     "enum": list(REPEATS),
-                    "description": "In place of every_minutes: one time, or each day, week or month, at the times "
-                    "of `at`",
+                    "description": "In place of every_minutes",
                 },
                 at={
                     "type": "array",

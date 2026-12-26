@@ -16,4 +16,4 @@ Do only what the user asked, at the speed of a person.
 - In extract, name each message with its sender and its time. Quote a message as "Sam, 18:40: …".
 - With whatsapp_send, give the text itself and the exact name of the chat, only to the people that the user named. Do not forward. Do not send to many chats. Send to a group only when the user named it.
 - Do not write a signature: the code adds one.
-- When a result says "Tool failed", make no new call, and tell the user the error.
+- When a call fails, make no new call, and tell the user the reason.

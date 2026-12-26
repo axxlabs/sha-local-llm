@@ -948,9 +948,8 @@ TOOLS = [
         PRIVATE_READ,
         Tool(
             "whatsapp_chats",
-            "List the WhatsApp chats of the user as the chat list of WhatsApp Web shows them, top first, each with "
-            "its name, its time, its unread count, its pinned and muted marks and its last message. The tool opens "
-            "no chat. whatsapp_archived_chats lists the archived chats.",
+            "List the WhatsApp chats of the user, top first, each with its name, its time, its unread count and its "
+            "last message. The tool opens no chat.",
             params(["count"], count=integer(f"The number of chats from the top, 1 to {MAX_COUNT}")),
             whatsapp_chats,
         ),
@@ -959,8 +958,7 @@ TOOLS = [
         PRIVATE_READ,
         Tool(
             "whatsapp_archived_chats",
-            "List the archived WhatsApp chats of the user, top first, as whatsapp_chats lists the other chats. The "
-            "tool opens no chat.",
+            "List the archived WhatsApp chats of the user, as whatsapp_chats lists the other chats.",
             params(["count"], count=integer(f"The number of chats from the top, 1 to {MAX_COUNT}")),
             whatsapp_archived_chats,
         ),
@@ -969,10 +967,9 @@ TOOLS = [
         PRIVATE_READ,
         Tool(
             "whatsapp_read",
-            "Read WhatsApp chats of the user with WhatsApp Web in the browser of the user. The tool opens each chat "
-            "by its exact name. The result gives the latest messages of each chat, oldest first, with day lines, the "
-            "time, the sender (“The user” for a message of the user), the kind of media and the message that a "
-            "reply quotes. The tool does not open media.",
+            "Read WhatsApp chats of the user by their exact names. The result gives the latest messages of each chat, "
+            "oldest first, with day lines, the time and the sender (“The user” for a message of the user). The tool "
+            "does not open media.",
             params(
                 ["chat"],
                 chat={
@@ -984,9 +981,7 @@ TOOLS = [
                     f"The maximum number of the latest messages for each chat, 1 to {MAX_COUNT}. "
                     f"The default is {DEFAULT_COUNT}"
                 ),
-                not_before=string(
-                    "The first day to read, as YYYY-MM-DD. The result has no message from before this day"
-                ),
+                not_before=string("The first day to read, as YYYY-MM-DD"),
             ),
             whatsapp_read,
         ),

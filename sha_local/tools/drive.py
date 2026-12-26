@@ -505,9 +505,7 @@ async def drive_read(args: dict, ctx: ToolContext) -> ToolResult:
     number = bounded(args, "part", 1, None, 1)
     if isinstance(number, ToolResult):
         return number
-    size = bounded(args, "part_size", 1_000, MAX_PART, documents.MAX_TEXT)
-    if isinstance(size, ToolResult):
-        return size
+    size = documents.MAX_TEXT
     text = await text_of(ctx, conn, file)
     if isinstance(text, ToolResult):
         return text
@@ -886,23 +884,14 @@ async def _replace(ctx: ToolContext, conn: dict, file: dict, find: str, value: s
     return await _upload_text(ctx, conn, file, r.content.decode("utf-8", errors="replace").replace(find, value))
 
 
-ACCOUNT_ARG = string(
-    "The address, or a part of the address, of one Google account of the user, when the user has several accounts"
-)
-ID_ARG = string("The id of the file, exactly as a result of drive_search or drive_list gives it")
-FOLDER_ARG = string(
-    "The folder, as its id from a result, its name ('Bills') or its path from My Drive ('Home/Bills'); My Drive when "
-    "not given"
-)
+ACCOUNT_ARG = string("The address of one Google account of the user, when the user has several accounts")
+ID_ARG = string("The id of the file, as a result gives it")
+FOLDER_ARG = string("The folder, as its id, name or path from My Drive ('Home/Bills'); My Drive when not given")
 
 
-MAX_PART = 100_000
 MAX_ARG = integer(f"The maximum number of files for each account, 1 to {MAX_PAGE:,}; 20 when not given")
 LIST_MAX_ARG = integer(f"The maximum number of files, 1 to {MAX_PAGE:,}; 100 when not given")
-PAGE_ARG = string("The page token that a result gave, for the next files")
-PART_SIZE_ARG = integer(
-    f"The number of characters of one part, 1,000 to {MAX_PART:,}; {documents.MAX_TEXT:,} when not given"
-)
+PAGE_ARG = string("The page token of a result, for the next files")
 SOURCE = "Drive"
 
 
@@ -911,16 +900,13 @@ def register(reg: Registry) -> None:
         Tool(
             "drive_search",
             "Search the Google Drive of the user in the names and the text of files, PDFs and scans included. "
-            "Without query, the result gives the files that changed latest. The result gives the id, name, kind, date "
-            "of the last change, last changer and folder of each file.",
+            "Without query, the result gives the files that changed latest. The result gives the id, name, kind, "
+            "last change and folder of each file.",
             params(
                 [],
-                query=string("The words to find in the names and the text of files"),
+                query=string("The words to find"),
                 type=string("The kind of file: folder, doc, sheet, slides, pdf or image"),
-                changed_by=string(
-                    "'me' for the files that the user changed, or the name or email address of someone else for the "
-                    "files that this one changed last"
-                ),
+                changed_by=string("'me', or the name or email address of the one who changed the files last"),
                 after=string("The first day of change, YYYY-MM-DD"),
                 before=string("The last day of change, YYYY-MM-DD"),
                 account=ACCOUNT_ARG,
@@ -952,8 +938,7 @@ def register(reg: Registry) -> None:
             params(
                 ["id"],
                 id=ID_ARG,
-                part=integer("The number of the part, from 1; 1 when not given"),
-                part_size=PART_SIZE_ARG,
+                part=integer("The part, from 1"),
             ),
             drive_read,
         ),
@@ -967,7 +952,7 @@ def register(reg: Registry) -> None:
             "photo that the user sent in the request.",
             params(
                 ["name"],
-                name=string("The name of the new file or folder"),
+                name=string(),
                 type=string("The kind to make: doc, sheet, folder, text or photo; doc when not given"),
                 content=string(
                     "The text of a doc or text file, or the rows of a sheet as CSV lines with the headings in the "
@@ -993,11 +978,11 @@ def register(reg: Registry) -> None:
             params(
                 ["id"],
                 id=ID_ARG,
-                name=string("The new name"),
+                name=string(),
                 folder=string("The folder to move to, as its id, name or path"),
                 trash={
                     "type": "boolean",
-                    "description": "Whether to move the file or folder to the trash, where Drive keeps it for 30 days",
+                    "description": "Move it to the trash, where Drive keeps it for 30 days",
                 },
             ),
             drive_change,
@@ -1009,9 +994,7 @@ def register(reg: Registry) -> None:
         Tool(
             "drive_edit",
             "Change the content of a Google Doc, Google Sheet or text file of the Google Drive of the user. Each "
-            "call makes one change. append adds text at the end, or rows as CSV lines to a sheet. find and replace "
-            "change an exact text of a doc or text file. cells and rows set a range of a sheet to new values as CSV "
-            "lines.",
+            "call makes one change: append, find with replace, or cells with rows.",
             params(
                 ["id"],
                 id=ID_ARG,

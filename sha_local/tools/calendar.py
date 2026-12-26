@@ -541,8 +541,8 @@ async def calendar_delete(args: dict, ctx: ToolContext) -> ToolResult:
 WHEN = "local time 'YYYY-MM-DD HH:MM', or 'YYYY-MM-DD' for a whole day"
 ACCOUNT_ARG = string("The address of the account; the first account when not given")
 CALENDAR_ARG = string("The name of the calendar; the primary calendar of the account when not given")
-EVENT_ACCOUNT = string("The account of the event, as a result of calendar_list gives it")
-EVENT_CALENDAR = string("The calendar of the event, as a result of calendar_list gives it")
+EVENT_ACCOUNT = string("As calendar_list gives it")
+EVENT_CALENDAR = string("As calendar_list gives it")
 
 
 SOURCE = "calendar"
@@ -552,23 +552,22 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "calendar_list",
-            "List the events of the Google calendars of the user from start to end. Without end, the range is 1 day. "
-            "With query and without end, the range is 1 year before and 1 year after start. The result gives each "
-            "event with its id, account and calendar. Without query and for a range of a maximum of 31 days, the "
-            "result then gives the free time of each day, with the weekday. With free_from, free_to and "
-            "free_minutes, the free time is only the free ranges between the two times of day that are that long or "
-            "longer.",
+            "List the events of the calendars of the user from start to end, each with its id, account and calendar. "
+            "Without end, the range is 1 day. With query and without end, the range is 1 year before and 1 year "
+            "after start. Without query and for a maximum of 31 days, the result also gives the free time of each "
+            "day, with the weekday. free_from, free_to and free_minutes limit the free time to the ranges between "
+            "the two times of day that are that long or longer.",
             params(
                 ["start"],
                 start=string("The start, as " + WHEN),
                 end=string("The end, in the form of start; a date includes the whole day"),
-                query=string("The words to find in the events"),
+                query=string("The words to find"),
                 account=string("The address of the account; all accounts when not given"),
                 calendar=string("The name of the calendar; all calendars when not given"),
                 max=integer(f"The maximum number of events for each calendar, 1 to {MAX_EVENTS:,}; 25 when not given"),
-                free_from=string("The time of day from which free time counts, HH:MM"),
-                free_to=string("The time of day to which free time counts, HH:MM"),
-                free_minutes=integer("The minimum length of a free range, in minutes"),
+                free_from=string("HH:MM"),
+                free_to=string("HH:MM"),
+                free_minutes=integer(),
             ),
             calendar_list,
         ),
@@ -581,13 +580,13 @@ def register(reg: Registry) -> None:
             "Add an event to a calendar of the user. Each guest gets an invitation from the address of the account.",
             params(
                 ["title", "start"],
-                title=string("The title of the event"),
+                title=string(),
                 start=string("The start, as " + WHEN),
                 end=string(
                     "The end, in the form of start; when not given, 1 hour after start, or 1 day for a whole day"
                 ),
-                location=string("The place or address"),
-                notes=string("The details of the event"),
+                location=string(),
+                notes=string(),
                 guests=string("The email addresses of the guests, separated by commas"),
                 account=ACCOUNT_ARG,
                 calendar=CALENDAR_ARG,
@@ -603,12 +602,12 @@ def register(reg: Registry) -> None:
             "Change one event by its id, as a result of calendar_list gives it. Give only the arguments that change.",
             params(
                 ["id"],
-                id=string("The id of the event"),
-                title=string("The new title"),
+                id=string(),
+                title=string(),
                 start=string("The new start, as " + WHEN),
-                end=string("The new end"),
-                location=string("The new place"),
-                notes=string("The new details"),
+                end=string(),
+                location=string(),
+                notes=string(),
                 guests=string("The whole new list of guests, separated by commas"),
                 account=EVENT_ACCOUNT,
                 calendar=EVENT_CALENDAR,
@@ -624,7 +623,7 @@ def register(reg: Registry) -> None:
             "Delete one event by its id, as a result of calendar_list gives it.",
             params(
                 ["id"],
-                id=string("The id of the event"),
+                id=string(),
                 account=EVENT_ACCOUNT,
                 calendar=EVENT_CALENDAR,
             ),

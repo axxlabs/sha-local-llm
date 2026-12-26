@@ -21,7 +21,16 @@ log = logging.getLogger("sha.llm")
 
 REPLY_TOKENS = 16384  # a reply's tokens, its thinking included: room every prompt leaves in the window (SPEC §4)
 ANSWER_TOKENS = 8192
-READER_REPLY_TOKENS = 16384 + ANSWER_TOKENS
+READER_THINKING = (4096, 16384)
+
+
+def reader_tokens(piece: str) -> int:
+    """The tokens of one reader call: the reply, and thinking that grows with the piece (seen: no right call of 1,586
+    thought past this, and a call that thinks to the end on a small piece takes a minute)."""
+    least, most = READER_THINKING
+    return min(least + len(piece) // 2, most) + ANSWER_TOKENS
+
+
 READER_SAMPLING = {"presence_penalty": 0, "temperature": 0.3}
 TIMINGS = ("prompt_n", "prompt_ms", "predicted_n", "predicted_ms", "cache_n")
 

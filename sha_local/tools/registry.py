@@ -144,12 +144,12 @@ def params(required: list[str] | None = None, **props: dict) -> dict:
     return {"type": "object", "properties": props, "required": required or []}
 
 
-def string(description: str) -> dict:
-    return {"type": "string", "description": description}
+def string(description: str = "") -> dict:
+    return {"type": "string", **({"description": description} if description else {})}
 
 
-def integer(description: str) -> dict:
-    return {"type": "integer", "description": description}
+def integer(description: str = "") -> dict:
+    return {"type": "integer", **({"description": description} if description else {})}
 
 
 def bounded(args: dict, name: str, low: int, high: int | None, default: int) -> int | ToolResult:
@@ -164,7 +164,11 @@ def bounded(args: dict, name: str, low: int, high: int | None, default: int) -> 
 
 EXTRACT, FROM, FILTER = "extract", "from", "filter"
 EXTRACT_MAX = 8
-EXTRACT_FORM = f"{EXTRACT}: a list of 1 to {EXTRACT_MAX} texts. Each text names one value that the result must hold."
+EXTRACT_FORM = (
+    f"Give {EXTRACT} as a list of 1 to {EXTRACT_MAX} texts, and {FROM} as one text. "
+    f"Each text of {EXTRACT} names one value that the result must hold."
+)
+FAILED = "The call failed and returned no result. This is not an empty result. The reason: "
 READING_PARAMS = {
     EXTRACT: {"type": "array", "items": {"type": "string"}, "minItems": 1},
     FROM: {"type": "string"},
@@ -173,8 +177,10 @@ FILTER_PARAM = {FILTER: {"type": "string"}}
 
 
 def brief_of(called: dict) -> str | None:
-    """The brief of a reading call, from its `from` and `extract`; None when the form is wrong."""
+    """The brief of a reading call, from its `from` and `extract`; None when the form is wrong. A text in place of the
+    list counts as the list of its parts between commas."""
     of, values = called.get(FROM, ""), called.get(EXTRACT)
+    values = [part for part in values.split(",") if part.strip()] if isinstance(values, str) else values
     if not isinstance(of, str) or not isinstance(values, list) or not 1 <= len(values) <= EXTRACT_MAX:
         return None
     if not all(isinstance(item, str) and item.strip() for item in values):

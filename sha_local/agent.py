@@ -30,12 +30,13 @@ from .approvals import ON_PAGE, Approvals, Decision
 from .config import Config
 from .items import Image
 from .live import call_numbers
-from .llm import READER_REPLY_TOKENS, READER_SAMPLING, ContextOverflow, ModelFailed, ModelUnavailable, Reply
+from .llm import READER_SAMPLING, REPLY_TOKENS, ContextOverflow, ModelFailed, ModelUnavailable, Reply, reader_tokens
 from .policy import addresses
 from .remote import WEB_EFFORT, Backends, RemoteFailed
 from .tools import background, scopes
 from .tools.registry import (
     EXTRACT_FORM,
+    FAILED,
     FILTER,
     FROM,
     Registry,
@@ -205,6 +206,7 @@ NO_TEXT = "the reader gave no text"
 NO_ROOM = "the result is too large for the reader"
 NOT_READ = "Not read: {why}."
 WEB_STEPS = 12
+WEB_REPLY_TOKENS = 4096
 WEB_AGENTS = 8
 WEB_STEP_BUDGET = 600
 ITEM = (
@@ -1129,7 +1131,8 @@ class Agent:
             if llm is self.llm.local:
                 await llm.seats.take(run.seat)
             async with self._thinking(run):
-                reply = await llm.chat(msgs, run.tools, seat=run.seat, effort=WEB_EFFORT if web else "")
+                tokens = WEB_REPLY_TOKENS if web else REPLY_TOKENS
+                reply = await llm.chat(msgs, run.tools, tokens, seat=run.seat, effort=WEB_EFFORT if web else "")
         except ContextOverflow as e:
             prompt.refused(e.prompt_tokens, e.window)
             self.scale = prompt.scale
@@ -1326,7 +1329,8 @@ class Agent:
         if not run.quiet:
             for k in due:
                 await self.out.act(account, messages.skill_line(k.name))
-        step.append({"role": "tool", "tool_call_id": call.id, "content": text + (f"\n\n{after}" if after else "")})
+        told = f"{FAILED}{text}" if result.error else text
+        step.append({"role": "tool", "tool_call_id": call.id, "content": told + (f"\n\n{after}" if after else "")})
         if not fetched:
             step += [
                 {"role": "user", "content": with_images(f"{IMAGE_RETURNED} {call.name}]", [image])}
@@ -1428,7 +1432,7 @@ class Agent:
                         reply = await llm.chat(
                             msgs,
                             [reading.DONE],
-                            max_tokens=READER_REPLY_TOKENS,
+                            max_tokens=reader_tokens(piece),
                             seat=seat,
                             tool_choice="none",
                             sampling=READER_SAMPLING,
