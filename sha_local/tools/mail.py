@@ -1189,7 +1189,7 @@ async def email_label_change(args: dict, ctx: ToolContext) -> ToolResult:
     return ToolResult(done, did=done)
 
 
-MAILBOX_ARG = string()
+MAILBOX_ARG = string("The address of a mailbox of the user")
 ID_ARG = string("The id of the email, as a result gives it")
 PART_ARG = integer("The part, from 1")
 ATTACHMENTS_ARG = {
@@ -1240,7 +1240,7 @@ def register(reg: Registry) -> None:
                 ["query"],
                 query=string(),
                 max=integer(f"The maximum number of emails of each mailbox, 1 to {MAX_RESULTS}; 10 when not given"),
-                mailbox=string(),
+                mailbox=MAILBOX_ARG,
                 page=string("The page token of a result, for the next emails"),
             ),
             email_search,
@@ -1293,7 +1293,7 @@ def register(reg: Registry) -> None:
             "List the drafts of a mailbox, each with its draft id, recipients and subject.",
             params(
                 ["mailbox"],
-                mailbox=string(),
+                mailbox=MAILBOX_ARG,
                 max=integer(f"The maximum number of drafts, 1 to {MAX_RESULTS}; 10 when not given"),
                 page=string("The page token of a result, for the next drafts"),
             ),
@@ -1306,7 +1306,7 @@ def register(reg: Registry) -> None:
         Tool(
             "email_labels",
             "List the names of the labels that the user made in a mailbox.",
-            params(["mailbox"], mailbox=string()),
+            params(["mailbox"], mailbox=MAILBOX_ARG),
             email_labels,
         ),
         PRIVATE_READ,
@@ -1320,7 +1320,7 @@ def register(reg: Registry) -> None:
             "the label.",
             params(
                 ["mailbox", "ids", "change"],
-                mailbox=string(),
+                mailbox=MAILBOX_ARG,
                 ids=string("The ids of the emails, separated by commas, a maximum of 50"),
                 change={"type": "string", "enum": list(CHANGES)},
                 label=string(),
@@ -1333,7 +1333,8 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "email_send",
-            "Send an email from a mailbox of the user or from an alias of the mailbox.",
+            "Send an email from a mailbox of the user or from an alias of the mailbox. Call it only after the user "
+            "saw this text in an answer and agreed, or gave the exact words, or said to send without a review.",
             params(["to", "body"], **EMAIL_ARGS),
             email_send,
         ),
@@ -1380,7 +1381,7 @@ def register(reg: Registry) -> None:
         Tool(
             "email_draft_send",
             "Send a draft as it is in the mailbox.",
-            params(["mailbox", "draft"], mailbox=string(), draft=DRAFT_ARG),
+            params(["mailbox", "draft"], mailbox=MAILBOX_ARG, draft=DRAFT_ARG),
             email_draft_send,
         ),
         TOPIC,
@@ -1390,7 +1391,7 @@ def register(reg: Registry) -> None:
         Tool(
             "email_draft_delete",
             "Delete a draft permanently.",
-            params(["mailbox", "draft"], mailbox=string(), draft=DRAFT_ARG),
+            params(["mailbox", "draft"], mailbox=MAILBOX_ARG, draft=DRAFT_ARG),
             email_draft_delete,
         ),
         TOPIC,
@@ -1402,7 +1403,7 @@ def register(reg: Registry) -> None:
             "Rename or delete a label that the user made. The emails keep their other labels.",
             params(
                 ["mailbox", "label", "change"],
-                mailbox=string(),
+                mailbox=MAILBOX_ARG,
                 label=string("The name of the label, exactly as the result of email_labels lists it"),
                 change=string("The change, rename or delete"),
                 name=string("The new name of the label, for the change rename"),

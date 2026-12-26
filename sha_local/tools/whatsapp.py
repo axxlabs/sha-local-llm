@@ -990,8 +990,8 @@ TOOLS = [
         TOPIC,
         Tool(
             "whatsapp_send",
-            "Send a WhatsApp message to one chat of the user. The tool opens the chat by its exact name, writes the "
-            "message and sends it.",
+            "Send a WhatsApp message to one chat of the user, by the exact name of the chat. Call it only after the "
+            "user saw this text in an answer and agreed, or gave the exact words, or said to send without a review.",
             params(
                 ["chat", "text"],
                 chat=string("The exact name of the chat as WhatsApp shows it"),

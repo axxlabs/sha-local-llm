@@ -8,6 +8,7 @@ import logging
 import random
 import re
 import time
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -59,8 +60,12 @@ AGENT_MODELS = {scopes.TOPIC: REMOTE_MODEL, scopes.WEB: REMOTE_MODEL, scopes.REA
 UNVERIFIED = "getting latest secret"
 OVERLOADED = (429, 503, 529)
 OVERLOAD_WAIT = (2, 60)
-OVERLOAD_GAP = (1, 8)
 OVERLOAD_PATIENCE = 600
+MINUTE = 60.0
+LIMITS = {"requests": 100, "cached prompt tokens": 500_000}
+LIMIT_SAID = re.compile(r"rate limit of ([\d,]+) (requests|cached prompt tokens) per minute")
+LIMIT_SHARE = 0.95
+BURST = 20
 WEB_EFFORT = "low"
 THINKING_FIELD = {"reasoning_content": "reasoning"}
 
@@ -90,32 +95,64 @@ def listed_model(entry: dict, known: Known | None) -> Known:
     )
 
 
-class Pace:
-    """When the calls of one provider may start. After a refusal for load, every call waits the same time, and the
-    calls then start one after the other with a gap that shrinks with each answer."""
+class Limiter:
+    """When a call to one provider may start, for all the agents of the install: under the limits that the provider
+    states for one minute, spread over the minute after a first burst, with the calls of the assistant before the
+    calls of the web agents."""
 
     def __init__(self) -> None:
-        self.at = self.gap = self.held = 0.0
-        self.refusals = 0
+        self.limits = dict(LIMITS)
+        self.sent: deque[list[float]] = deque()
+        self.credit, self.stamp = float(BURST), time.monotonic()
+        self.held, self.refusals, self.first = 0.0, 0, 0
 
-    async def turn(self) -> None:
-        while (wait := self.at - time.monotonic()) > 0:
-            await asyncio.sleep(wait + random.uniform(0, max(self.gap, 0.2)))
-        self.at = time.monotonic() + self.gap
-
-    def refused(self, sent: float, asked: float | None) -> float:
+    def _wait(self, first: bool) -> float:
         now = time.monotonic()
-        if sent >= self.held:
+        if now < self.held:
+            return self.held - now
+        if self.first and not first:
+            return 0.2
+        while self.sent and self.sent[0][0] <= now - MINUTE:
+            self.sent.popleft()
+        most = LIMIT_SHARE * self.limits["requests"]
+        rate = (most - BURST) / MINUTE
+        self.credit, self.stamp = min(BURST, self.credit + (now - self.stamp) * rate), now
+        if self.credit < 1:
+            return (1 - self.credit) / rate
+        cached = sum(entry[1] for entry in self.sent)
+        full = (
+            len(self.sent) >= most
+            or cached + cached / max(len(self.sent), 1) > LIMIT_SHARE * self.limits["cached prompt tokens"]
+        )
+        return self.sent[0][0] + MINUTE - now if full else 0.0
+
+    async def turn(self, first: bool) -> list[float]:
+        self.first += first
+        try:
+            while (wait := self._wait(first)) > 0:
+                await asyncio.sleep(wait + random.uniform(0, 0.05))
+        finally:
+            self.first -= first
+        self.credit -= 1
+        known = [entry[1] for entry in self.sent if entry[1]]
+        entry = [time.monotonic(), sum(known) / len(known) if known else 0.0]
+        self.sent.append(entry)
+        return entry
+
+    def refused(self, entry: list[float], asked: float | None, said: str) -> float:
+        for count, what in LIMIT_SAID.findall(said):
+            self.limits[what] = int(count.replace(",", ""))
+        now = time.monotonic()
+        if entry[0] >= self.held:
             least, most = OVERLOAD_WAIT
             wait = asked if asked is not None else min(least * 2**self.refusals, most)
             self.refusals += 1
-            self.gap = min(max(self.gap * 2, OVERLOAD_GAP[0]), OVERLOAD_GAP[1])
-            self.at = self.held = now + wait
-        return self.at - now
+            self.held = now + wait
+        return max(self.held - now, 0.0)
 
-    def answered(self) -> None:
+    def answered(self, entry: list[float], cached: int) -> None:
         self.refusals = 0
-        self.gap = self.gap * 0.75 if self.gap > 0.1 else 0.0
+        entry[1] = float(cached)
 
 
 def retry_after(r: httpx.Response) -> float | None:
@@ -172,17 +209,15 @@ class Remote:
             body.update(tools=tools, tool_choice=tool_choice)
         start = time.monotonic()
         try:
-            pace = self.hub.pace
+            limiter = self.hub.limiter
             while True:
-                await pace.turn()
-                sent = time.monotonic()
+                entry = await limiter.turn(effort != WEB_EFFORT)
                 r = await self.hub.client.post(
                     f"{provider.url}/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"}
                 )
                 if r.status_code not in OVERLOADED:
-                    pace.answered()
                     break
-                wait = pace.refused(sent, retry_after(r))
+                wait = limiter.refused(entry, retry_after(r), r.text)
                 if time.monotonic() + wait - start > OVERLOAD_PATIENCE:
                     break
                 self.hub.overloads += 1
@@ -200,6 +235,7 @@ class Remote:
             unverified = r.status_code == 500 and UNVERIFIED in r.text
             raise RemoteFailed(remote_failed(provider.name, "unverified" if unverified else r.status_code))
         reply = reply_of(data, ms)
+        limiter.answered(entry, reply.cached_tokens)
         out = reply.usage.get("out", 0)
         reply.timings = {"predicted_n": out, "predicted_ms": ms} if out else {}
         used = self.hub.usage.setdefault((self.provider, self.model), Usage())
@@ -218,7 +254,7 @@ class Backends:
         self.usage: dict[tuple[str, str], Usage] = {}
         self.overloads = 0
         self.overload_s = 0.0
-        self.pace = Pace()
+        self.limiter = Limiter()
         self.context_k = CONTEXT_K
         keys = (vault.read_json(self.keys_path, None) if self.keys_path.exists() else None) or {}
         self.keys: dict[str, str] = {p: k for p, k in keys.items() if p in PROVIDERS and isinstance(k, str)}

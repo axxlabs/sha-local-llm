@@ -5,12 +5,19 @@
 
 from __future__ import annotations
 
+import re
+
 from .registry import TOPIC, Registry, Tool, ToolContext, ToolResult, params, string
 
 NAME = "work"
 MAX_ITEMS = 100
 DO_MISSING = "The argument `do` is empty. Give what to do with one item and what to report."
 ITEMS_FORM = f"The argument `items` is not valid. Give a list of 1 to {MAX_ITEMS} texts, one thing in each text."
+SECRET = re.compile(r"\bpass ?(?:word|code)\b\s*(?:is\b|:|=)", re.I)
+SECRET_GIVEN = (
+    "The call holds a password. A web agent never types a password: it hands the sign-in to the user in the tab. "
+    "Take the password out of the call."
+)
 
 
 async def work(args: dict, ctx: ToolContext) -> ToolResult:
@@ -21,6 +28,8 @@ async def work(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult(ITEMS_FORM, error=True)
     if not all(isinstance(i, str) and i.strip() for i in items):
         return ToolResult(ITEMS_FORM, error=True)
+    if any(SECRET.search(text) for text in (do, *items)):
+        return ToolResult(SECRET_GIVEN, error=True)
     return await ctx.work(do.strip(), [" ".join(i.split()) for i in items])
 
 

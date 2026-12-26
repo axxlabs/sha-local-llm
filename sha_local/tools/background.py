@@ -524,8 +524,8 @@ def register(reg: Registry) -> None:
             "on its own. Give either `every_minutes`, or `repeat` with `at`, never both. With `watch`, the code "
             "runs the read calls of the watch at each wakeup, and the topic continues, with this conversation, only "
             "when their results changed. Without `watch`, each wakeup starts with only `prompt`. A second call "
-            "replaces the schedule. Put an address in a schedule only when a result or the user gave it in this "
-            "topic.",
+            "replaces the schedule. The call does none of the work of the schedule. Put an address in a schedule "
+            "only when a result or the user gave it in this topic.",
             params(
                 ["waiting_for", "prompt", "done_when"],
                 waiting_for=string("The thing that the topic waits for, in a few words"),

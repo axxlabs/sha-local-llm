@@ -218,6 +218,12 @@ NO_STEPS_LEFT = (
     "[sha: no calls are left. Make no tool call. Reply with the report: what was done, what was read and what is "
     "not done.]"
 )
+WORK_ANSWER = (
+    "The rules for the answer from these reports: Give every thing that the reports give, one line for each thing, "
+    "with its source. Never put several things in one line, and never leave a thing out to make the answer short. "
+    "Say only what a report says: where a report says that the page does not state a thing, say that, and add no "
+    "guess. Where a report gives options, ask the user to select: never select for the user."
+)
 NO_WEB_STEPS = "the web agents of this request have no calls left"
 NO_REPORT = "the web agent gave no report"
 STEP_LIMIT_HIT = "it ran out of steps"
@@ -1007,7 +1013,8 @@ class Agent:
             told = await gather_all(one(n, item) for n, item in enumerate(items, 1))
         finally:
             self.run_lanes(account, topic, lanes=1 - len(items))
-        return ToolResult("\n\n".join(told), error=all(": stopped: " in t.split("\n", 1)[0] for t in told))
+        failed = all(": stopped: " in t.split("\n", 1)[0] for t in told)
+        return ToolResult("\n\n".join(told if failed else [*told, WORK_ANSWER]), error=failed)
 
     async def _web(self, parent: Run, n: int, of: int, do: str, item: str) -> str:
         """A web agent's run for one item: its own log, its own tab, only the web tools. Its report with the

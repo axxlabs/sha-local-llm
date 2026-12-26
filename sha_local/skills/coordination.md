@@ -18,6 +18,6 @@ Continue until the people agree.
    - done_when: the people agreed and the user has the confirmation.
 4. When the topic wakes up with the results of the watch:
    - When there is nothing new from the people, answer NONE. When there is nothing 3 days after the last message, tell the user, name the person, and call topic_stop.
-   - When there is a reply, answer it from what this topic has (the calendar, the knowledge). Show the draft to the user and wait. When the reply is outside the limits or the goal, ask the user, with the words of the reply.
+   - When there is a reply, answer it from what this topic has (the calendar, the knowledge). When the reply asks a question, call knowledge_search for its answer before a question to the user. Show the draft to the user and wait. When the reply is outside the limits or the goal, ask the user, with the words of the reply.
    - When the people agreed and confirmed, call calendar_add, or work for a booking. Tell the user the details, and call topic_stop.
 5. Send messages only to those people, only on that channel.
