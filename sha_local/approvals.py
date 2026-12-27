@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Approvals (SPEC §5.1, §5.3).
+"""Approvals.
 
 A tool call that needs approval becomes an approval card in the app. The task waits on a future that only the
 person's reply can resolve: the model has no tool, message or argument that reaches this module. Declines,
@@ -8,7 +8,7 @@ expiry, `stop` and errors never run the action (default deny), and what the pers
 runs. A card has two answers: approve or decline.
 
 Each card's state is a record on disk (cards.py): open, then closed once, before anything else happens. The app
-draws a topic's open card from that record, never from what it finds in its cache (SPEC §5.3.10-15).
+draws a topic's open card from that record, never from what it finds in its cache.
 """
 
 from __future__ import annotations
@@ -39,8 +39,8 @@ class Decision:
     approved: bool
     values: list[str] = field(default_factory=list)
     reason: str = ""  # declined | stopped
-    card: str = ""  # the card it answered (a topic's schedule keeps the one that set it up, SPEC §4.1)
-    always: bool = False  # "Always allow for this topic" was ticked (SPEC §5.3)
+    card: str = ""  # the card it answered (a topic's schedule keeps the one that set it up)
+    always: bool = False  # "Always allow for this topic" was ticked
     built: object = None  # the value the action uses, built from the final values (tools.guard.send)
 
 
@@ -70,7 +70,7 @@ class Out(Protocol):
 @dataclass(frozen=True)
 class Kind:
     """One kind of card, all it needs in one place: its icon, its buttons (yes, no), and why it's shown when the
-    caller doesn't say more (the (i) on the card, SPEC §7.4). Cards of the browser and of opening addresses take
+    caller doesn't say more (the (i) on the card). Cards of the browser and of opening addresses take
     their reason from the gate's rule instead (policy.gate.WHY)."""
 
     icon: str
@@ -162,7 +162,7 @@ def card(p: Pending) -> dict:
         out["image"] = p.image.to_dict()
     if why := p.why or kind.why:
         out["why"] = why
-    if p.always:  # the tick's words are the app's: "Always allow for this topic" (SPEC §5.3)
+    if p.always:  # the tick's words are the app's: "Always allow for this topic"
         out["always"] = True
         if p.always_for:
             out["always_for"] = p.always_for
@@ -217,7 +217,7 @@ class Approvals:
         state = "stopped"
         try:
             await self.out.card(account, card(p))
-            # A card waits until it's answered: the person answers when they check in (SPEC §5.3).
+            # A card waits until it's answered: the person answers when they check in.
             decision = await asyncio.shield(p.future)
             state = "approved" if decision.approved else "declined"
         except asyncio.CancelledError:
@@ -245,8 +245,8 @@ class Approvals:
         decision: str,
         always: bool = False,
     ) -> None:
-        """A tap on a card: approve or decline. A tap on a card that isn't open gets its state again, in its own topic
-        (SPEC §5.3)."""
+        """A tap on a card: approve or decline. A tap on a card that isn't open gets its state again, in its own
+        topic."""
         p = self._pending.get(approval_id)
         if p is None or p.account.address != account.address:
             await self._stale(account, approval_id)

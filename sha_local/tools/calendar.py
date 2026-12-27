@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Google Calendar through its REST API (SPEC §3.4.49-51, §3.4.132-133).
+"""Google Calendar through its REST API.
 
 The same Google connection as email (tools/google.py): one OAuth client per computer, one token per person, looked
 up from the account running the task. Reading is `read`; adding,
@@ -78,7 +78,7 @@ class Cal:
     id: str
     name: str
     writable: bool = True
-    conn: dict = field(default_factory=dict, compare=False)  # the connected account it's in (SPEC §3.4)
+    conn: dict = field(default_factory=dict, compare=False)  # the connected account it's in
 
     @property
     def events(self) -> str:
@@ -97,7 +97,7 @@ class Cal:
 
     @property
     def where(self) -> str:
-        """For the model: the calendar's name and its account (SPEC §3.4.132)."""
+        """For the model: the calendar's name and its account."""
         return f"calendar “{self.name}”, account {self.account}"
 
 
@@ -107,7 +107,7 @@ def own(conn: dict) -> Cal:
 
 
 def accounts(ctx: ToolContext, account) -> list[dict] | ToolResult:
-    """The connections with the calendar (SPEC §3.4.46-48): all of them, or the one whose address the model gave."""
+    """The connections with the calendar: all of them, or the one whose address the model gave."""
     conns = google.connections(ctx.account, google.EVENTS)
     if not conns:
         return ToolResult(google.unavailable(ctx.account, google.EVENTS), error=True)
@@ -161,7 +161,7 @@ async def calendars(ctx: ToolContext, conns: list[dict]) -> list[Cal] | ToolResu
 
 
 async def which(ctx: ToolContext, args: dict) -> Cal | ToolResult:
-    """The calendar of the `account` and `calendar` arguments (SPEC §3.4.133): without a name, the account's own
+    """The calendar of the `account` and `calendar` arguments: without a name, the account's own
     calendar; without an account, the first one's."""
     conns = accounts(ctx, args.get("account"))
     if isinstance(conns, ToolResult):
@@ -287,7 +287,7 @@ GUESTS = 5  # the Guests field of event_fields
 
 
 def guests(values: list[str]) -> guard.Outgoing:
-    """The one value of an event's guests: read once, as an email's recipients are (SPEC §5.5.9)."""
+    """The one value of an event's guests: read once, as an email's recipients are."""
     found = recipients.read({"Guests": values[GUESTS]})
     shown = [*values[:GUESTS], recipients.render(found.found), *values[GUESTS + 1 :]]
     return guard.Outgoing(to=found.addresses, unread=found.unread, values=tuple(shown), data=found.addresses)
@@ -327,7 +327,7 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
     conns = accounts(ctx, args.get("account"))
     if isinstance(conns, ToolResult):
         return conns
-    # Every calendar of every account unless one is named (SPEC §3.4.50)
+    # Every calendar of every account unless one is named
     cals = await (which(ctx, args) if args.get("calendar") else calendars(ctx, conns))
     if isinstance(cals, ToolResult):
         return cals
@@ -366,7 +366,7 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
     return ToolResult("\n".join(out), outside=outside)
 
 
-# ---- changing (a send: always a card, SPEC §5.2)
+# ---- changing (a send: always a card)
 
 
 def event_fields(title, start, end, where, notes, guests) -> list[Field]:

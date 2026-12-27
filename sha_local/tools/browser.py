@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The browser: Playwright MCP behind the policy (SPEC §3.4, §5.2).
+"""The browser: Playwright MCP behind the policy.
 
-One browser per person, each with its own profile folder in the encrypted mount (SPEC §3.4.64-68),
+One browser per person, each with its own profile folder in the encrypted mount,
 started by sha-browser's supervisor; one MCP connection to each of its tabs: cookies, storage and logins never cross
 between people. The browser keeps everything itself, so nothing is exported or put back. A task only ever reaches
 its own account's browser, through `ctx.browser`; the model can't name another. A connection opens on the
@@ -156,7 +156,7 @@ def make_handler(name: str, schema: dict):
     async def handler(args: dict, ctx: ToolContext) -> ToolResult:
         if refused := misfit(args, schema):
             return refused
-        session = ctx.browser  # this account's own context, never another's (SPEC §3.4)
+        session = ctx.browser  # this account's own context, never another's
         if session is None:
             return ToolResult("The browser is not available at this time.", error=True)
         now = await read_page(session, ctx) if session.is_open() else ""
@@ -164,7 +164,7 @@ def make_handler(name: str, schema: dict):
             return refused
         if refused := check_targets(name, args, ctx):  # before any card: a call that would fail never asks
             return refused
-        if opens(name):  # the same rules as fetch_url (SPEC §5.2 rules 5–7)
+        if opens(name):  # the same rules as fetch_url
             asked = str(args.get("url", ""))
             url, _, refused = await guard.open_address(ctx, asked, name)
             if refused:
@@ -192,18 +192,18 @@ def make_handler(name: str, schema: dict):
                 return ToolResult(NO_CHAT.format(site=action.site), error=True)
             if chat:  # elsewhere, unread: the card names the site only, and nothing trusts it
                 action = replace(action, chat=chat)
-        if chat_message(action) and name != "browser_type":  # one way in for a chat message: no keys (SPEC §3.4)
+        if chat_message(action) and name != "browser_type":  # one way in for a chat message: no keys
             return ToolResult(f"On {action.site}, type a message with web_act and the action type.", error=True)
-        if action.kind == "send":  # signed in code, with or without its card (SPEC §3.4)
+        if action.kind == "send":  # signed in code, with or without its card
             args = signed(name, args, labels, ctx.account.label)
-        verdict = guard.check(ctx, action, name)  # SPEC §5.2: the one place that decides
+        verdict = guard.check(ctx, action, name)  # The one place that decides
         if verdict.outcome == "block":
             return guard.blocked(verdict.why)
         if verdict.outcome == "run":
             if action.kind == "read":
                 clicked = clicked_on(args, ctx) if name == "browser_click" else ""  # before the page changes
                 if name == "browser_click" and human.is_ref(args.get("target")):
-                    await run_code(session, human.move_code(args["target"]))  # the mouse gets there first (§3.4)
+                    await run_code(session, human.move_code(args["target"]))  # the mouse gets there first
                 result = await call_with_snapshot(session, name, args, ctx)
                 if clicked and not result.error:
                     result.did = clicked
@@ -227,7 +227,7 @@ def make_handler(name: str, schema: dict):
 
 async def ran(session, name: str, args: dict, action, ctx: ToolContext) -> ToolResult:
     """Run an action that may go out (it passed the gate, with or without a card), and say what went, in the same
-    words either way (SPEC §5.1)."""
+    words either way."""
     if name == "browser_type" and chat_message(action):
         return await send_chat(session, args, action, ctx)
     what = entered(name, args, ctx)  # before the page changes: its labels are this page's
@@ -238,7 +238,7 @@ async def ran(session, name: str, args: dict, action, ctx: ToolContext) -> ToolR
         return result
     if what:
         result.text = what + "\n\n" + result.text
-    if not result.error:  # the request's record (SPEC §4.2.25-29)
+    if not result.error:  # the request's record
         result.did = (what or name.removeprefix("browser_")) + (f" (on {action.site})" if action.site else "")
     return result
 
@@ -274,7 +274,7 @@ async def send_chat(session, args: dict, action, ctx: ToolContext) -> ToolResult
 
 
 def clicked_on(args: dict, ctx: ToolContext) -> str:
-    """A click for the request's record (SPEC §4): the page's own label of what it clicks, and the site. A click
+    """A click for the request's record: the page's own label of what it clicks, and the site. A click
     may change things (a basket, a booking), so a later request must know it happened."""
     ref = str(args.get("target", ""))
     label = element_label(ctx.task.ref_lines.get(ref, ""), ref)
@@ -290,7 +290,7 @@ def entered(name: str, args: dict, ctx: ToolContext) -> str:
 
 
 async def web_hand_to_user(args: dict, ctx: ToolContext) -> ToolResult:
-    """The person operates their browser in the Browser panel, on a card (SPEC §5.8): the run waits on it, so no
+    """The person operates their browser in the Browser panel, on a card: the run waits on it, so no
     action of the model reaches the page meanwhile. The model gets only the page after."""
     session = ctx.browser
     if session is None:
@@ -301,7 +301,7 @@ async def web_hand_to_user(args: dict, ctx: ToolContext) -> ToolResult:
     site, why = check_url(url)
     if why or not site:
         return guard.blocked(why)
-    host = (urlsplit(url).hostname or site).lower().removeprefix("www.")  # the exact host (SPEC 5.8.3)
+    host = (urlsplit(url).hostname or site).lower().removeprefix("www.")  # the exact host
     if refused := await guard.hand_over(ctx, host):
         return refused
     return await call_with_snapshot(session, "browser_snapshot", {}, ctx)
@@ -542,7 +542,7 @@ def add_tools(reg: Registry, tools) -> int:
 
 
 async def register(reg: Registry, pool: BrowserPool, wait: float = 60) -> int:
-    """The browser's tools, as its image defines them: the image is pinned by digest (SPEC §9.2), so a change is a
+    """The browser's tools, as its image defines them: the image is pinned by digest, so a change is a
     reviewed commit."""
     while True:
         try:

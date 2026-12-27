@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""A chat message sent in one piece (SPEC §3.4.93-100): the whole text pasted into the message box, then the site's
+"""A chat message sent in one piece: the whole text pasted into the message box, then the site's
 Send button clicked. No Enter key, for a new line or to send: on WhatsApp Web Enter sends or makes a new line by the
 person's own setting, so a message typed key by key went as one message per line (seen 2026-12-08).
 

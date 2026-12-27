@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The data folder's versions (SPEC §3.8.32-37), like a database's migrations.
+"""The data folder's versions, like a database's migrations.
 
 Every folder starts at BASELINE. Every change to what's stored after it is one numbered script here,
 `mNNNN_<what>.py`, with:

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 Axxlabs Limited
-// One browser per person, each with a real profile of its own (SPEC §3.4.64-69).
+// One browser per person, each with a real profile of its own.
 //
 // A browser keeps everything a site stores (cookies, IndexedDB with its WebCrypto keys, service workers, caches)
 // only in its profile folder: an exported copy loses what can't be exported (seen: WhatsApp Web unlinked after
@@ -13,7 +13,7 @@
 //   POST /stop   {"id": ...}                 → {}            stops it; the profile stays
 //   POST /forget {"id": ...}                 → {}            stops it and deletes the whole profile (Clear browser)
 //
-// The screen (SPEC §3.4 "Browser view"): what the Browser panel shows, and the person's input, over each Chromium's
+// The screen: what the Browser panel shows, and the person's input, over each Chromium's
 // own debugging port (inside this container only), never through Playwright MCP, which would serialise it with
 // the model's calls and wait at least 0.5 s after each.
 //   POST /screen/start {"id": ..., "target": T} → {}          streams the page of target T; one stream per target
@@ -288,7 +288,7 @@ class Screen {
     this.wake();
   }
 
-  // The person's events (SPEC §6.5 "Browser frames"), checked whole first: one bad event refuses the batch.
+  // The person's events, checked whole first: one bad event refuses the batch.
   valid(ev) {
     const { w, h } = this.frame ?? { w: 0, h: 0 };
     const at = (e) => int(e[1], 0, 500) && int(e[2], 0, w - 1) && int(e[3], 0, h - 1);

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Connecting a person's Google account (SPEC §3.4.42-45): installed-app OAuth with PKCE and a loopback
+"""Connecting a person's Google account: installed-app OAuth with PKCE and a loopback
 redirect, one sign-in for both `sha mail connect` on the computer and Connect in the app.
 
 `begin` makes the verifier, the state and the sign-in link; `finish` takes the address Google redirected to

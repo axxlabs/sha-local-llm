@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Live diagnostics for the app's header (SPEC §7.4.43): the computer's CPU load and
+"""Live diagnostics for the app's header: the computer's CPU load and
 temperature, memory, and the GPU's load, temperature and memory, read every few seconds while someone has the app
 open. Read from the host's own counters: /proc and /sys (the container sees the host's), and NVIDIA's library
 (NVML) for an NVIDIA GPU (the agent has the GPU device for that, as the model server does). The GPU's load is the
 average of every sample since the last reading: nvidia-smi's one figure covers only the last moment, and the
 model works in bursts, so it read 0% almost always (2026-11-26). Whatever can't be read is left out: a computer
 without an NVIDIA GPU shows the CPU and memory only. Each reading also says what the model server holds
-(SPEC §7.4.129-135, `models.ModelChoice.load_info`)."""
+(`models.ModelChoice.load_info`)."""
 
 from __future__ import annotations
 

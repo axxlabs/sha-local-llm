@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The computer's side of the tunnel (SPEC §6.2): outbound only, mutual key authentication, reconnects.
+"""The computer's side of the tunnel: outbound only, mutual key authentication, reconnects.
 
 Everything after the handshake is routing: end-to-end boxes and pairing messages go to the channel, which is
 the only part that decides what to trust.
@@ -74,7 +74,7 @@ class Tunnel:
         on_gateway_release=None,
     ) -> None:
         self.url, self.pin, self.key = url, pin, key
-        # Told the version the gateway runs, "" for a gateway that doesn't say (SPEC §3.9). It may return a
+        # Told the version the gateway runs, "" for a gateway that doesn't say. It may return a
         # coroutine: what follows from it (wrong-version mode) runs beside the read loop.
         self.on_gateway_release = on_gateway_release
         self.instance = public_b64(key)
@@ -171,7 +171,7 @@ class Tunnel:
                 self._gateway_said(frame.version)
             case Ping():
                 await self.send(Pong())
-            case Pong() | None:  # None: a frame type this version doesn't know (SPEC §6.5)
+            case Pong() | None:  # None: a frame type this version doesn't know
                 pass
 
     def _oldest_code_waiter(self) -> asyncio.Future | None:

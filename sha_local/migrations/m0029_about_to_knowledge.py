@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""About me is gone (SPEC §3.8): each account's text (`about` in `rules.json`) goes into its knowledge database
+"""About me is gone: each account's text (`about` in `rules.json`) goes into its knowledge database
 (`knowledge.json`, tools/knowledge.py), one entry a non-empty line, the line as the value, after the entries there and
 not twice; then `about` leaves `rules.json`, and the file goes when nothing is left in it."""
 

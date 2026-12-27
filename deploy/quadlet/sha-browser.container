@@ -1,14 +1,14 @@
 # The browser (Playwright MCP, Chromium). Run headed in a virtual display (Xvfb, inside the container) with the
-# household's language and timezone, as Chrome on an Android phone (SPEC §3.4.77-81).
+# household's language and timezone, as Chrome on an Android phone.
 # Each person's browser keeps its own profile in a gocryptfs folder that this container mounts itself, so the
-# decrypted files exist only in its own mount namespace (SPEC §3.4.64-69).
+# decrypted files exist only in its own mount namespace.
 # The other sha services are blocked at the browser level, and the agent blocks private addresses in code.
 [Unit]
 Description=sha browser (one Playwright MCP per person, each with its own profile)
 
 [Container]
 ContainerName=sha-browser
-# Pinned (SPEC §3.4): @playwright/mcp 0.0.86 with Chromium 159.
+# Pinned: @playwright/mcp 0.0.86 with Chromium 159.
 Image=@BROWSER_IMAGE@
 Network=sha-egress.network
 SecurityLabelDisable=true

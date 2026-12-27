@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Encryption at rest for the data folder (SPEC §3.8.17-31).
+"""Encryption at rest for the data folder.
 
 One 256-bit data key per computer, unsealed by root from a TPM-bound credential and handed to the agent as a
 read-only file. Each file has its own key, HKDF(data key, its path in the data folder), so files can't be
@@ -37,7 +37,7 @@ NONCE = 24
 KEY_BYTES = 32
 FORMAT_FILE = "format.json"
 DAMAGED = ".damaged"
-# Not encrypted (SPEC §3.8.17-31): the format marker, the socket, exports (the person's own plaintext copy),
+# Not encrypted: the format marker, the socket, exports (the person's own plaintext copy),
 # temporary files.
 
 
@@ -78,7 +78,7 @@ class Vault:
 
     @classmethod
     def open(cls, root: Path, key_file: Path) -> Vault:
-        """The vault for the data folder, brought to today's storage version first (SPEC §3.8.32-37): the migrations
+        """The vault for the data folder, brought to today's storage version first: the migrations
         run before anything reads it."""
         if not key_file.exists():
             raise RestError(
@@ -222,7 +222,7 @@ class Vault:
         return [record for _, record in self.numbered(path)]
 
     def rewrite(self, path: Path, records: list[bytes]) -> None:
-        """Replace a log with these records, sealed again at their new positions (SPEC §3.8.16)."""
+        """Replace a log with these records, sealed again at their new positions."""
         if not records:
             path.unlink(missing_ok=True)
             self._logs.pop(path, None)
@@ -261,7 +261,7 @@ class Vault:
 
 
 def load_or_create_instance_key(vault: Vault, path: Path):
-    """The computer's Ed25519 instance key (SPEC §6.4), encrypted at rest. Lives here, not in certs.py, because
+    """The computer's Ed25519 instance key, encrypted at rest. Lives here, not in certs.py, because
     certs.py is shared byte-for-byte with the gateway."""
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Which URLs the browser and fetch_url may open (SPEC §5.2). Decided from the URL itself, in code."""
+"""Which URLs the browser and fetch_url may open. Decided from the URL itself, in code."""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def site_of(host: str) -> str:
 
 
 def host_of(url: str) -> str:
-    """The page's own host, "www." left off, for Security (SPEC §5.7): each subdomain its own row
+    """The page's own host, "www." left off, for Security: each subdomain its own row
     (2026-12-01, the person's call): web.whatsapp.com, mail.google.com."""
     try:
         host = (urlsplit(url.strip()).hostname or "").lower().rstrip(".")

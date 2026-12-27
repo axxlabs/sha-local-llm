@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Security (SPEC §5.7): where sha's cards go (a site, a person, Google search, Drive…), how often each asked, and
+"""Security: where sha's cards go (a site, a person, Google search, Drive…), how often each asked, and
 the trust the person chose for it from a list: a site "always ask", "read" (open it), "write" (also type on it,
 privately: forms, searches) or "post" (also post publicly there); a person "always ask" or "message"
 (chats and emails to them); anything else "always ask" or "allow".
@@ -107,7 +107,7 @@ def _save(account: Account, found: dict, **changed: bool) -> None:
 
 
 def opens_any(account: Account) -> bool:
-    """Security's "Open websites to read without asking" (SPEC §5.7, 2026-12-03): no "Open site?" card for a
+    """Security's "Open websites to read without asking" (2026-12-03): no "Open site?" card for a
     site's plain home page sha typed (links it read never ask). A path or extra host labels sha wrote still ask:
     they can carry data."""
     return switches(account)["open_any"]
@@ -182,7 +182,7 @@ def set_level(account: Account, dest: str, new: str) -> bool:
 
 
 def link(account: Account, dest: str, to: str) -> bool:
-    """The person says this chat or address is the same person as another (SPEC §5.7.7): one row, one
+    """The person says this chat or address is the same person as another: one row, one
     trust. Both must be people a card went to. What was linked to `dest` follows it. The trust is the lower of the
     two, so linking never trusts more than either did."""
     found = _load(account)

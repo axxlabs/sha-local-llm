@@ -6,7 +6,7 @@ on. People usually arrive from https://axxlabs.ai/sha/install.md, which gets and
 first; if you came straight here, do that page's steps 1–3 before these.
 
 A **release install** runs as its own system user, `sha`, so nothing else running under the person's login can
-read sha's data (SPEC §3.6). `/usr/local/bin/sha` runs each command as `sha` through `sudo`, so the person
+read sha's data. `/usr/local/bin/sha` runs each command as `sha` through `sudo`, so the person
 types their password for it. Commands that need `sudo` for anything else are shown to the person to run
 themselves; never run `sudo` with a password you were given.
 

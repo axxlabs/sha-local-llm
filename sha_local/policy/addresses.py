@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Addresses for the gate (SPEC §5.2.24-32): which were shown to the task, and what one carries.
+"""Addresses for the gate: which were shown to the task, and what one carries.
 
 Opening an address sends it: `https://x.example/?d=<anything>` hands the text to that site without any typing.
 An address shown to the task (a link on a page, a search result, a link the person sent) is the page's or the
@@ -26,7 +26,7 @@ SEARCH_PATHS = {"/", "/search", "/html", "/sp/search", "/do/search"}
 
 
 def is_search(url: str) -> bool:
-    """A search engine's own results page: opening it is a search, not an open (SPEC §5.2). Only with words to
+    """A search engine's own results page: opening it is a search, not an open. Only with words to
     search for: its home page sends nothing, so it's an open (seen 2026-11-26: opening google.com asked "Search
     google.com for this?" with nothing to search)."""
     k = key(url)

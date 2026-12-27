@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The browser connections (SPEC §3.4.64-69): one Playwright MCP per person, started by
+"""The browser connections: one Playwright MCP per person, started by
 sha-browser's supervisor, reached only through that person's own `AccountBrowser`."""
 
 from __future__ import annotations
@@ -89,7 +89,7 @@ def closed(result: mt.CallToolResult) -> bool:
 
 class BrowserSession:
     """One MCP connection, owned by a background task so its page survives between calls. It lasts as long as the
-    connection (SPEC §3.4.107-110): when its browser goes, it ends, fails what waits on it and calls `on_lost`."""
+    connection: when its browser goes, it ends, fails what waits on it and calls `on_lost`."""
 
     def __init__(self, url: str | Callable[[], Awaitable[str]]) -> None:
         self.url = url  # the browser's address, or how to get it (started on demand by the supervisor)
@@ -107,7 +107,7 @@ class BrowserSession:
         self._task = asyncio.create_task(self._run())
 
     async def stop(self, timeout: float = 5) -> None:
-        """Close the connection. The person's browser and its profile stay (SPEC §3.4.64-69)."""
+        """Close the connection. The person's browser and its profile stay."""
         self._closing = True
         if not self._task or self._task.done():
             return
@@ -202,7 +202,7 @@ class BrowserSession:
 
 
 class BrowserPool:
-    """One browser per person, each with a real profile of its own (SPEC §3.4.64-69), started by the
+    """One browser per person, each with a real profile of its own, started by the
     browser container's supervisor; one MCP connection to each of its tabs. The profile is the browser's own folder, in
     the encrypted mount: nothing is exported or put back, so a site keeps everything it stores (seen: WhatsApp Web's
     keys lost by an exported copy, and its link with them)."""
@@ -332,7 +332,7 @@ class BrowserPool:
         task.add_done_callback(stopping.discard)
 
     def _lost(self, account_id: str, s: BrowserSession) -> None:
-        """A connection died with its browser (SPEC §3.4.108-110): every tab's connection goes, and what was known of
+        """A connection died with its browser: every tab's connection goes, and what was known of
         each page goes with it, in place, so a run that holds a tab sees it; the next call connects afresh."""
         if s not in self._sessions.get(account_id, {}).values():
             return

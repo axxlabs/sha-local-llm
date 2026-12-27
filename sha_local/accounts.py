@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Accounts (people), their devices and their files (SPEC §3.8). Nothing here is ever uploaded.
+"""Accounts (people), their devices and their files. Nothing here is ever uploaded.
 
-Every file is encrypted at rest through the data folder's vault (SPEC §3.8.17-31).
+Every file is encrypted at rest through the data folder's vault.
 
 An account is a person on this computer: a random id, a display name, a random routing tag (the gateway counts
 tags for billing and learns nothing else), the transcript and the logs. Each device of the account
@@ -32,7 +32,7 @@ from .protocol import Cert
 from .search import fold, item_text
 from .vault import DAMAGED, Vault
 
-# The task running in this asyncio context (SPEC §3.8): the records written while it runs carry its id, and its
+# The task running in this asyncio context: the records written while it runs carry its id, and its
 # full record is named by it. A context variable, not a field on the account: only what runs inside the task
 # (its tools, its messages) is tagged, never something written for the same account from elsewhere meanwhile.
 TASK: ContextVar[str | None] = ContextVar("sha_task", default=None)
@@ -104,7 +104,7 @@ class Device:
     push: dict | None = None  # Web Push subscription {endpoint, keys: {p256dh, auth}}
     created: int = field(default_factory=lambda: int(time.time()))
     last_seen: int = 0
-    alerts: list[dict] = field(default_factory=list)  # pop-ups this device hasn't closed yet (SPEC §6.6)
+    alerts: list[dict] = field(default_factory=list)  # pop-ups this device hasn't closed yet
 
     @property
     def certificate(self) -> Cert | None:
@@ -141,7 +141,7 @@ class Account:
     created: int = field(default_factory=lambda: int(time.time()))
     seq: int = 0
     devices: dict[str, Device] = field(default_factory=dict)
-    history_days: int | None = None  # how long the computer keeps this person's history; None: forever (§3.8.10-15)
+    history_days: int | None = None  # how long the computer keeps this person's history; None: forever
     texts: dict[str, str] = field(default_factory=dict)  # their texts that aren't empty, by `TEXTS` key; in rules.json
     cids: dict[str, int] = field(default_factory=dict, repr=False)
     kept_items: list[Kept] | None = field(default=None, repr=False)
@@ -300,7 +300,7 @@ class Account:
     def items(self, numbers: list[int]) -> list[dict]:
         return [json.loads(r) for _, r in self.vault.numbered(self.dir / ITEMS, numbers)]
 
-    # ---- history length and clearing (SPEC §3.8.10-15)
+    # ---- history length and clearing
 
     def history_start(self) -> int:
         """The first sequence number still held: anything before it was deleted."""
@@ -343,7 +343,7 @@ class Account:
 
     def clear_history(self) -> None:
         """Delete the transcript, the full results, the audit, the logs and every topic, with
-        whatever they were checking on (SPEC §3.8.17-31). Sequence and topic numbers carry on."""
+        whatever they were checking on. Sequence and topic numbers carry on."""
         from . import cards, grants, topics
 
         grants.clear(self)
@@ -358,7 +358,7 @@ class Account:
         cards.clear(self)
 
     def forget_topic(self, n: int) -> None:
-        """Delete topic n's chat items from the transcript, its full results and its logs (Delete topic, SPEC §4.1)."""
+        """Delete topic n's chat items from the transcript, its full results and its logs (Delete topic)."""
         from . import grants
 
         grants.forget(self, n)

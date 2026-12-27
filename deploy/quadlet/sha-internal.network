@@ -1,4 +1,4 @@
-# Containers on this network reach each other but not the internet or the LAN (SPEC §3.1).
+# Containers on this network reach each other but not the internet or the LAN.
 [Network]
 NetworkName=sha-internal
 Internal=true

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-# The browser container's start (SPEC §3.4.64-69). Root here only long enough to step down: the
+# The browser container's start. Root here only long enough to step down: the
 # encrypted profiles are mounted by gocryptfs running as the person (the container's user is theirs, keep-id) with
 # one capability, the mount; then the supervisor and every browser run as the person with no capabilities at all
 # and Chromium's own sandbox on. Every file on disk stays the person's (backups, Clear browser).

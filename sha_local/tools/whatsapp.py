@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""WhatsApp Web, read and sent by fixed code in the person's own browser (SPEC §3.4.59-63).
+"""WhatsApp Web, read and sent by fixed code in the person's own browser.
 
 The model names a chat; this code opens WhatsApp Web if it isn't open, types the name into WhatsApp Web's search
 box, clicks the one chat or contact result titled exactly that name, empties the box, and waits for the chat's
@@ -52,7 +52,7 @@ MAX_CHATS = 20
 FIRST_DAY = "2009-01-01"
 DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 MAX_TEXT = 4000
-OPEN_WAIT_MS = 500  # for a clicked chat to name itself (SPEC §3.4.121)
+OPEN_WAIT_MS = 500  # for a clicked chat to name itself
 OPEN_POLL_MS = 80
 SEARCH_WAIT_MS = 3000
 SEARCH_QUIET_MS = 600
@@ -494,11 +494,11 @@ def changed(what: str, done: str = "done", had: str = "") -> ToolResult:
 
 async def loaded(ctx: ToolContext, tool: str) -> tuple[object, dict] | ToolResult:
     """WhatsApp Web open with its chat list: the session, and WhatsApp's words in the page's language."""
-    session = ctx.browser  # this account's own context (SPEC §3.4)
+    session = ctx.browser  # this account's own context
     if session is None:
         return ToolResult("The browser is not available at this time.", error=True)
-    if place(await page_url(session))[0] != SITE:  # the page's address (SPEC 5.2.50-52)
-        _, _, refused = await guard.open_address(ctx, HOME, tool)  # a home page (SPEC §5.2.24-32)
+    if place(await page_url(session))[0] != SITE:  # the page's address
+        _, _, refused = await guard.open_address(ctx, HOME, tool)  # a home page
         if refused:
             return refused
         await session.call("browser_navigate", {"url": HOME})
@@ -838,11 +838,11 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
             "Nothing was sent.",
             error=True,
         )
-    action = Action("send", SITE, chat=name)  # the chat the page named, never the model's words (SPEC §5.2)
+    action = Action("send", SITE, chat=name)  # the chat the page named, never the model's words
     verdict = guard.check(ctx, action, "whatsapp_send")
     if verdict.outcome == "block":
         return guard.blocked(verdict.why)
-    signed = messages.signed(text, ctx.account.label, medium="chat")  # in code, with or without its card (§3.4)
+    signed = messages.signed(text, ctx.account.label, medium="chat")  # in code, with or without its card
     if verdict.outcome != "run":
         fields = [Field("Text", signed, "longtext"), Field("To", name, "info")]
         title = f"Send this message to {name} on {SITE}?"

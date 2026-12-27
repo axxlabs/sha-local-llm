@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The rename to sha (SPEC §3.8.32-37, 2026-12-01): the assistant's messages in the history say role "sha", not
+"""The rename to sha (2026-12-01): the assistant's messages in the history say role "sha", not
 "aha"."""
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Ed25519 keys, binding certificates and handshake signatures (SPEC §6.1–§6.4).
+"""Ed25519 keys, binding certificates and handshake signatures.
 
 This file is identical in sha-gateway and sha-local-llm.
 """
@@ -64,15 +64,15 @@ def handshake_message(nonce: str, instance: str = "") -> bytes:
 
 
 def device_message(nonce: str, device: str) -> bytes:
-    """Device connection: what the device signs with its auth key (SPEC §6.3)."""
+    """Device connection: what the device signs with its auth key."""
     return f"{DEVICE_CONTEXT}|{nonce}|{device}".encode()
 
 
-# ---- binding certificates (routing only, SPEC §6.4)
+# ---- binding certificates (routing only)
 
 
 def gateway_proof_message(device_nonce: str) -> bytes:
-    """What the gateway signs to prove to a device that it holds the pinned key (SPEC §6.3)."""
+    """What the gateway signs to prove to a device that it holds the pinned key."""
     return f"{GATEWAY_PROOF_CONTEXT}|{device_nonce}".encode()
 
 

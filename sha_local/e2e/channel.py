@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The end-to-end channel between this computer and the people's devices (SPEC §6.4–§6.6).
+"""The end-to-end channel between this computer and the people's devices.
 
 - Pairing: answers a device that joined with a rendezvous code, checks its proof of the QR secret, adds it to
   the account and gets it a binding certificate (routing only).
@@ -8,7 +8,7 @@
   agent, and sends the agent's output to every device of the account, numbered, written to the transcript.
 - Devices that aren't connected get a push whose content is sealed with the device's push key.
 
-Only devices on this computer's own list are ever trusted; certificates from the gateway never are (§6.4).
+Only devices on this computer's own list are ever trusted; certificates from the gateway never are.
 """
 
 from __future__ import annotations
@@ -107,17 +107,17 @@ def trace(records: list[dict], seq: int, budget: int = REPLY_BYTES) -> list[dict
 
 
 def texts_frame(account: Account) -> dict:
-    """The person's texts as the Prompt pane shows them (SPEC §3.5.19-38)."""
+    """The person's texts as the Prompt pane shows them."""
     return {"t": "rules", **{k: account.texts.get(k, "") for k in TEXTS}}
 
 
 def knowledge_list(account: Account) -> dict:
-    """The Memory pane's entries (SPEC §7.4)."""
+    """The Memory pane's entries."""
     return {"t": "knowledge", "entries": knowledge.entries(account)}
 
 
 def security_list(account: Account) -> dict:
-    """Security's list and its switches (SPEC §5.7)."""
+    """Security's list and its switches."""
     return {
         "t": "security",
         "items": trust.listing(account),
@@ -141,7 +141,7 @@ def sent_bytes(value) -> int:
 
 
 def fit(items: list[dict], budget: int = REPLY_BYTES) -> list[dict]:
-    """Items that fit one reply (SPEC §6.6): leave out the oldest items' pictures first (a few hundred KB each),
+    """Items that fit one reply: leave out the oldest items' pictures first (a few hundred KB each),
     then, only if still too large, the oldest items themselves."""
     sizes = [sent_bytes(it) for it in items]
     total = sum(sizes)
@@ -191,13 +191,13 @@ def fit_topics(known: list[dict], budget: int = TOPICS_BYTES) -> list[dict]:
     return out
 
 
-HISTORY_DAYS = (None, 365, 90, 30, 7, 1)  # how long the computer may keep a person's history (§3.8.10-15)
+HISTORY_DAYS = (None, 365, 90, 30, 7, 1)  # how long the computer may keep a person's history
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 SendFrame = Callable[[Any], Awaitable[None]]
 
 
-MAX_PHOTO_BYTES = 1_000_000  # the app sends ≤1600 px JPEGs, a few hundred kB (SPEC §6.5)
+MAX_PHOTO_BYTES = 1_000_000  # the app sends ≤1600 px JPEGs, a few hundred kB
 PHOTO_MAGIC = {"image/jpeg": (b"\xff\xd8\xff",), "image/png": (b"\x89PNG\r\n\x1a\n",), "image/webp": (b"RIFF",)}
 
 
@@ -224,7 +224,7 @@ def clean_text(value: object, limit: int) -> str | None:
 
 
 def _failed(failed: bool, why: str) -> dict:
-    """An action line's outcome as its item has it: `failed`, and `why` for its tip (SPEC §6.5.18, §6.5.34)."""
+    """An action line's outcome as its item has it: `failed`, and `why` for its tip."""
     return {"failed": True, **({"why": why} if why else {})} if failed else {}
 
 
@@ -233,7 +233,7 @@ def _running(running: bool) -> dict:
 
 
 def load_or_create_identity(vault, path: Path) -> crypto.ComputerIdentity:
-    """The computer's end-to-end identity, encrypted at rest (SPEC §3.8.17-31)."""
+    """The computer's end-to-end identity, encrypted at rest."""
     raw = vault.read(path)
     if raw is not None:
         return crypto.ComputerIdentity.from_dict(json.loads(raw))
@@ -290,20 +290,20 @@ class Channel:
         self._tasks: set[asyncio.Task] = set()
         self._lanes: dict[str, asyncio.Task] = {}  # per account: the latest device message's handling
         self.catching_up: set[str] = set()
-        self.watching: set[str] = set()  # devices showing the app now: they get live diagnostics (SPEC §7.4)
+        self.watching: set[str] = set()  # devices showing the app now: they get live diagnostics
         self._last_stats: dict[str, dict[str, dict]] = {}
         self.thermal = diagnostics.Thermal(accounts.vault, accounts.vault.root / "thermal.json")
         self.ram_pressure = diagnostics.RamPressure(accounts.vault, accounts.vault.root / "ram-pressure.json")
         self.reader: diagnostics.Reader | None = None
         self.gateway_pin = ""
-        self.gateway_features: frozenset[str] = frozenset()  # from the gateway's hello (SPEC §6.5)
+        self.gateway_features: frozenset[str] = frozenset()  # from the gateway's hello
         self.models = models  # the household's model choice (models.ModelChoice), for Settings
-        self.screens = browser_screen.Screens(browser, self)  # the Browser panels' view (SPEC §5.8)
-        self.drafts: dict[str, reports.Draft] = {}  # by account id: the report the person is looking at (§7.7)
+        self.screens = browser_screen.Screens(browser, self)  # the Browser panels' view
+        self.drafts: dict[str, reports.Draft] = {}  # by account id: the report the person is looking at
         self._report_waiters: dict[str, asyncio.Future] = {}
-        self.signins = google_connect.Pending()  # Connect in the app, waiting for the pasted address (§3.4)
-        self.live = live.Live(self.to_devices)  # each topic's latest model call, for the context bar (§7.4)
-        # Wrong-version mode (SPEC §3.9): the two releases and how the update stands while this computer and its
+        self.signins = google_connect.Pending()  # Connect in the app, waiting for the pasted address
+        self.live = live.Live(self.to_devices)  # each topic's latest model call, for the context bar
+        # Wrong-version mode: the two releases and how the update stands while this computer and its
         # gateway are on different numbered releases, else None. Set by the service (`update.Follower`).
         self.wrong_version: Callable[[], dict | None] = lambda: None
         self._wrong: tuple | None = None  # the releases of the mode last entered
@@ -331,31 +331,31 @@ class Channel:
         why: str = "",
         running: bool = False,
     ) -> None:
-        """One thing a request does (SPEC §7.4.34-36): a chat item of its own, where it started among the messages
+        """One thing a request does: a chat item of its own, where it started among the messages
         and cards, written by the code from the tool call, never by the model. `line`: its id, for `act_state` to
         update it; `under`: the line it's nested under (a sub-task's step); `running`: started, not ended (an
         `act_state` without it ends it); `failed`: the call didn't work. `why`: why it didn't work, in a few words,
-        for the line's tip (SPEC §6.5.34)."""
+        for the line's tip."""
         item = {"t": "act", "text": text, **({"id": line} if line else {}), **({"under": under} if under else {})}
         await self.publish(account, {**item, **_failed(failed, why), **_running(running)})
 
     async def act_state(
         self, account: Account, line: str, text: str, failed: bool = False, why: str = "", running: bool = False
     ) -> None:
-        """A line's text and state, updated where it is (a `for_each`'s progress, then how it ended; SPEC §6.5
+        """A line's text and state, updated where it is (a `for_each`'s progress, then how it ended;
         `act_state`): an item of its own, as a card's `approval_state`."""
         topic = topics.TOPIC.get()
         item = {"t": "act_state", "id": line, "text": text, **({"topic": topic} if topic else {})}
         await self.publish(account, {**item, **_failed(failed, why), **_running(running)})
 
     async def note(self, account: Account, text: str) -> None:
-        """The harness telling the person something about the topic (SPEC §4.1, §6.5 `note`), in the topic it's
+        """The harness telling the person something about the topic, in the topic it's
         about, where it happened."""
         await self.publish(account, {"t": "note", "text": text})
 
     def security_changed(self, account: Account) -> None:
         """Security changed (trust.WATCHERS: a card counted, a trust set, a link): every device of the person gets the
-        list, so an open pane follows (SPEC §5.7)."""
+        list, so an open pane follows."""
         self._spawn(self.to_devices(account, security_list(account)))
 
     def knowledge_changed(self, account: Account) -> None:
@@ -365,12 +365,12 @@ class Channel:
 
     def topic_changed(self, account: Account, entry: dict) -> None:
         """A topic's title, state or schedule changed (topics.WATCHERS): every device gets its `topic` item, which
-        replaces the one before it (SPEC §4.1, §6.5). A run that started or ended changes the Browser panel's input."""
+        replaces the one before it. A run that started or ended changes the Browser panel's input."""
         self._spawn(self.publish(account, {"t": "topic", **topics.for_app(entry)}))
         self.screens.changed(account)
 
     async def steps(self, account: Account, counts: tuple[int, int] | None = None) -> None:
-        """A run's record (SPEC §7.4.37-39): a chat item, no push, where its work starts; again at its end with its
+        """A run's record: a chat item, no push, where its work starts; again at its end with its
         steps and calls (`counts`), so a device that wasn't there live shows them. Its records come live (`step`);
         opened later, the app asks for them (`trace_request`)."""
         item: dict = {"t": "steps", "task": TASK.get() or ""}
@@ -379,18 +379,18 @@ class Channel:
         await self.publish(account, item)
 
     async def step(self, account: Account, event: dict) -> None:
-        """One record of the task as it happens, for its run's full record (SPEC §7.4): outside the chat items, since
+        """One record of the task as it happens, for its run's full record: outside the chat items, since
         the transcript keeps it already."""
         event = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **{k: _cut(v, STEP_CHARS) for k, v in event.items()}}
         await self.to_devices(account, {"t": "step", "task": TASK.get() or "", "event": event})
 
     async def context(self, account: Account, value: dict) -> None:
-        """A model call in a topic, for its context bar (SPEC §7.4.40-42): kept as the topic's latest and
+        """A model call in a topic, for its context bar: kept as the topic's latest and
         sent to the account's connected devices, at most once a second per topic (`live.Live`)."""
         await self.live.put(account, value)
 
     async def diagnostics(self, reader=None, every: float = diagnostics.EVERY) -> None:
-        """Live diagnostics in the app's header (SPEC §7.4): a reading every few seconds, only to the devices
+        """Live diagnostics in the app's header: a reading every few seconds, only to the devices
         showing the app now (`stats_watch`), and only when it changed. Each message to a device moves its
         encryption on and is saved, so a reading every 3 s to every online device was ~29,000 writes a day each,
         app open or not."""
@@ -437,7 +437,7 @@ class Channel:
         self.screens.changed(account)  # a hand-over turns the Browser panel's input on
 
     async def state(self, account: Account, approval_id: str, state: str, topic: int = 0) -> None:
-        """A card's state, in the card's own topic (SPEC §5.3): drawn on the card; the topic's `open_card` says
+        """A card's state, in the card's own topic: drawn on the card; the topic's `open_card` says
         whether one is open."""
         item = {"t": "approval_state", "id": approval_id, "state": state, **({"topic": topic} if topic else {})}
         await self.publish(account, item)
@@ -452,14 +452,14 @@ class Channel:
     async def publish(self, account: Account, item: dict, notify: bool = False) -> dict:
         """Number the item, keep it in the transcript, send it to every device of the account."""
         if item.get("t") in titles.SHOWN and "topic" not in item and (topic := topics.TOPIC.get()):
-            item["topic"] = topic  # every chat item belongs to the topic it happened in (SPEC §4.1)
+            item["topic"] = topic  # every chat item belongs to the topic it happened in
         item = {**item, "seq": account.next_seq(), "ts": int(time.time())}
         account.keep_item(item)
         topics.item_shown(account, item)
         live = {
             **item,
             "item": True,
-        }  # a chat item, whatever its type: the app keeps and draws it (SPEC §6.5)
+        }  # a chat item, whatever its type: the app keeps and draws it
         for device in list(account.devices.values()):
             if self.is_online(device) and device.dev not in self.catching_up:
                 await self._send(account, device, live)
@@ -489,7 +489,7 @@ class Channel:
         except (crypto.CryptoError, KeyError, TypeError, ValueError):
             return False  # the device hasn't spoken yet, so there's no sending chain; it will sync
         device.ratchet = ratchet.to_dict()
-        account.save_device(device)  # saved before sending (SPEC §6.8)
+        account.save_device(device)  # saved before sending
         try:
             await self.send_frame(E2E(dev=device.dev, box=box))
         except ConnectionError:
@@ -534,7 +534,7 @@ class Channel:
         self._in_order(account, self._handle(account, device, message))
 
     def _in_order(self, account: Account, work) -> None:
-        """Handle a device's message without holding up the gateway's frames (SPEC §6.5): decrypted in order above,
+        """Handle a device's message without holding up the gateway's frames: decrypted in order above,
         then handled in its own task, after the account's earlier messages, so each person's stay in order and one
         slow handler (a card answered while a background check stops) never stalls anyone else's."""
         before = self._lanes.get(account.id)
@@ -583,7 +583,7 @@ class Channel:
     # ---- what devices ask for
 
     async def version_changed(self) -> None:
-        """The gateway said its version (SPEC §3.9). Entering wrong-version mode stops what runs and tells the
+        """The gateway said its version. Entering wrong-version mode stops what runs and tells the
         devices connected now; leaving it needs nothing: the next message is served, and the app asks again."""
         mode = self.wrong_version()
         now = (mode["computer"], mode["gateway"]) if mode else None
@@ -617,7 +617,7 @@ class Channel:
         await handler(self, req)
 
     async def _hello(self, r: Request) -> None:
-        # No welcome message: the app says what sha is while there are no topics (SPEC §7.4).
+        # No welcome message: the app says what sha is while there are no topics.
         name = clean_text(r.msg.get("name"), 60)
         if name:
             r.device.name = name.strip() or r.device.name
@@ -637,7 +637,7 @@ class Channel:
         if cid and (sent := r.account.echo(cid)) is not None:
             await r.reply({**sent, "item": True})
             return
-        # The topic open in the app, or a new one when every topic was collapsed (SPEC §4.1.23-24).
+        # The topic open in the app, or a new one when every topic was collapsed.
         topic = topics.route(r.account, r.msg.get("topic"), first=r.account.seq + 1)
         echo = {"t": "msg", "role": "me", "text": text, "cid": cid, "topic": topic}
         if image is not None:
@@ -651,11 +651,11 @@ class Channel:
         approval_id = clean_text(r.msg.get("id"), 32)
         if decision not in ("approve", "decline", *blacklist.CHOICES) or not approval_id or self.agent is None:
             return
-        always = r.msg.get("always") is True  # "Always allow for this task" ticked (SPEC §5.3)
+        always = r.msg.get("always") is True  # "Always allow for this task" ticked
         await self.agent.approval_reply(r.account, approval_id, decision, always)
 
     async def _stats_watch(self, r: Request) -> None:
-        """The app is on screen (`on`) or not: live diagnostics go only to a device showing it (SPEC §7.4)."""
+        """The app is on screen (`on`) or not: live diagnostics go only to a device showing it."""
         if r.msg.get("on") is True:
             self.watching.add(r.device.dev)
             self._last_stats.pop(r.device.dev, None)  # the next reading goes, changed or not
@@ -663,7 +663,7 @@ class Channel:
             self.watching.discard(r.device.dev)
 
     async def _browser_view(self, r: Request) -> None:
-        """The Browser panel opened (`on`) or closed on this device (SPEC §5.8): the account's own browser only."""
+        """The Browser panel opened (`on`) or closed on this device: the account's own browser only."""
         tab = r.msg.get("tab")
         if tab is not None and (isinstance(tab, bool) or not isinstance(tab, int)):
             await r.reply({"t": "error", "code": "bad_tab"})
@@ -671,7 +671,7 @@ class Channel:
             await self.screens.view(r.account, r.device, on, tab)
 
     async def _browser_input(self, r: Request) -> None:
-        """The panel drew image `ack`, and the person's input `ev` for tab `tab` (SPEC §5.8)."""
+        """The panel drew image `ack`, and the person's input `ev` for tab `tab`."""
         self.screens.ack(r.account, r.device, r.msg.get("ack"))
         tab = r.msg.get("tab")
         if tab is not None and (isinstance(tab, bool) or not isinstance(tab, int)):
@@ -680,7 +680,7 @@ class Channel:
             self.screens.input(r.account, r.device, r.msg.get("ev"), tab)
 
     async def _stop(self, r: Request) -> None:
-        """Stop, in the message box or the strip: the run of that topic only, never another's (SPEC §3.3)."""
+        """Stop, in the message box or the strip: the run of that topic only, never another's."""
         if self.agent is None:
             return
         topic = r.msg.get("topic")  # the topic Stop was pressed in
@@ -702,32 +702,32 @@ class Channel:
         window = r.account.item_numbers(after=after, before=before, since=since)
         start = r.account.history_start()
         # Every topic's title and state, whatever the device keeps: a topic scheduled long ago still shows its strip
-        # and its state icon (SPEC §4.1).
+        # and its state icon.
         known = fit_topics([topics.for_app(e) for e in topics.all_topics(r.account)])
         page = {
             "t": "sync",
             "last": r.account.seq,
             "start": start,
             "queued": self.agent.waiting_seqs(r.account) if self.agent is not None else [],
-            **({"release": RELEASE_NUMBER} if RELEASE_NUMBER is not None else {}),  # SPEC §10.2
-            # The gateway takes problem reports: the app shows Feedback (SPEC §7.7.10). Absent: it hides it.
+            **({"release": RELEASE_NUMBER} if RELEASE_NUMBER is not None else {}),
+            # The gateway takes problem reports: the app shows Feedback. Absent: it hides it.
             **({"reports": True} if REPORTS_ON in self.gateway_features else {}),
         }
         reply = {
             **page,
             "topics": known,
-            # Each topic's latest model call: the context bar of a task running now (SPEC §7.4)
+            # Each topic's latest model call: the context bar of a task running now
             "context": self.live.of(r.account, {t["topic"] for t in known}),
             **({"usage": self.agent.usage(r.account, {t["topic"] for t in known})} if self.agent else {}),
         }
         if after == 0:
             items = fit(r.account.items(window[-SYNC_LIMIT:]), REPLY_BYTES - sent_bytes(reply))
-            # The first sync fills the window in pages (SPEC §6.6): `more` while older items of it were left out.
+            # The first sync fills the window in pages: `more` while older items of it were left out.
             more = bool(items) and len(items) < len(window)
             await r.reply({**reply, "items": items, **({"more": True} if more else {})})
         else:
             await self._catch_up(r, window, reply, page)
-        for alert in list(r.device.alerts):  # again on every connect until closed (SPEC §6.6)
+        for alert in list(r.device.alerts):  # again on every connect until closed
             await r.reply({"t": "alert", **alert})
 
     async def _catch_up(self, r: Request, window: list[int], reply: dict, page: dict) -> None:
@@ -854,7 +854,7 @@ class Channel:
         await self.to_household(await self.models.listing(fresh=False))
 
     async def _model_download(self, r: Request) -> None:
-        """Settings → Model → Download (SPEC §3.2): anyone in the household may start one; one at a time. Its
+        """Settings → Model → Download: anyone in the household may start one; one at a time. Its
         progress goes to every connected device with the `model` listing; the model in use never changes."""
         downloads = self.models.downloads if self.models is not None else None
         if downloads is None:
@@ -882,7 +882,7 @@ class Channel:
             await self.to_devices(account, message)
 
     async def _trace(self, r: Request) -> None:
-        """A run's full record (SPEC §3.8, §7.4.38): what the model wrote, thought and called, with times."""
+        """A run's full record: what the model wrote, thought and called, with times."""
         seq = r.msg.get("seq")
         if isinstance(seq, int) and seq > 0:
             await r.reply({"t": "trace", "seq": seq, "events": trace(r.account.read_transcript(), seq)})
@@ -916,7 +916,7 @@ class Channel:
         await r.reply(texts_frame(r.account))
 
     async def _prompt(self, r: Request) -> None:
-        """The Prompt pane's view of what the model receives (SPEC §7.4): each agent's parts in order, each labelled."""
+        """The Prompt pane's view of what the model receives: each agent's parts in order, each labelled."""
         if self.agent is not None:
             await r.reply({"t": "prompt", "agents": self.agent.preview(r.account)})
 
@@ -940,7 +940,7 @@ class Channel:
         await self.to_devices(r.account, texts_frame(r.account))
 
     async def _topic(self, r: Request) -> None:
-        """A topic's strip (SPEC §7.4.10-25): Run now, Edit its schedule, Stop; and Delete topic. The
+        """A topic's strip: Run now, Edit its schedule, Stop; and Delete topic. The
         person's own actions, so no card; the topic's new `topic` item goes to every device. `topic_idle`: how long
         checks wait for no one using sha, for the strips' idle line."""
         n, t = r.msg.get("topic"), r.msg.get("t")
@@ -980,7 +980,7 @@ class Channel:
             await r.reply({"t": "error", "code": "bad_value"})
 
     async def _browser(self, r: Request) -> None:
-        """Security → Browser (SPEC §3.4, §7.4): what it remembers."""
+        """Security → Browser: what it remembers."""
         t, site = r.msg.get("t"), clean_text(r.msg.get("site"), 255) or ""
         browser = self.agent.browser_actions if self.agent is not None else None
         if t == "browser_forget" and site and browser is not None:
@@ -990,14 +990,14 @@ class Channel:
         await r.reply({"t": "browser", "sites": await browser.listing(r.account) if browser is not None else []})
 
     async def _search(self, r: Request) -> None:
-        """The topic filter (SPEC §7.4.51-53): the topics whose whole history has the phrase, with how many
+        """The topic filter: the topics whose whole history has the phrase, with how many
         items match in each. `id` comes back so the app keeps only the answer to what's typed now."""
         q = clean_text(r.msg.get("q"), search.MAX_QUERY) or ""
         rid = r.msg.get("id") if isinstance(r.msg.get("id"), int) else 0
         await r.reply({"t": "search", "id": rid, "q": q, "topics": search.matches(r.account, q)})
 
     async def _security(self, r: Request) -> None:
-        """Security (SPEC §5.7): where sha's cards went, the most asked first, each with its trust. The person's
+        """Security: where sha's cards went, the most asked first, each with its trust. The person's
         own choice, so no card."""
         if r.msg.get("t") == "security_set":
             dest, level = r.msg.get("dest"), r.msg.get("level")
@@ -1027,7 +1027,7 @@ class Channel:
         await r.reply(security_list(r.account))
 
     async def _seen(self, r: Request) -> None:
-        """The person saw a topic up to an item on this device (SPEC §4.1.25-28): kept with the topic, and every
+        """The person saw a topic up to an item on this device: kept with the topic, and every
         device of theirs gets it, so a topic read on the phone has no dot on the desktop."""
         n, seq = r.msg.get("topic"), r.msg.get("seq")
         if not all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in (n, seq)):
@@ -1037,14 +1037,14 @@ class Channel:
             await self.to_devices(r.account, {"t": "seen", "topic": n, "seq": seen})
 
     async def _connections(self, r: Request) -> None:
-        """Settings → Accounts (SPEC §7.4): what this person connected sha to. Addresses only, never a token."""
+        """Settings → Accounts: what this person connected sha to. Addresses only, never a token."""
         if r.msg.get("t") == "email_disconnect":
             await actions.disconnect_email(r.account, clean_text(r.msg.get("email"), 320) or "", via="settings")
         given = [{"email": c["email"], "services": google.services(c)} for c in google.connections(r.account)]
-        await r.reply({"t": "connections", "accounts": given})  # what each was given (SPEC §3.4.46-48)
+        await r.reply({"t": "connections", "accounts": given})  # what each was given
 
     async def _connect(self, r: Request) -> None:
-        """Settings → Accounts → Add (SPEC §3.4.42-45): a Google sign-in for this person's own
+        """Settings → Accounts → Add: a Google sign-in for this person's own
         account. The app gets the sign-in link, then the address; never a token. Errors: `{"t": "connect",
         "error": code}` (tools/google_connect.py)."""
         try:
@@ -1099,7 +1099,7 @@ class Channel:
         self._spawn(self._send_report(r.account, r.device, draft))
 
     async def _send_report(self, account: Account, device: Device, draft: reports.Draft) -> None:
-        """To the gateway, which opens a private issue and keeps nothing (SPEC §7.7)."""
+        """To the gateway, which opens a private issue and keeps nothing."""
         fut = asyncio.get_running_loop().create_future()
         self._report_waiters[draft.id] = fut
         try:
@@ -1137,7 +1137,7 @@ class Channel:
         with contextlib.suppress(ConnectionError):
             await self.send_frame(Revoke(dev=dev))
 
-    # ---- pairing (SPEC §6.4)
+    # ---- pairing
 
     def pairing_link(self, code: str, state: PairingState, account: Account, pin: str) -> str:
         data = {
@@ -1209,7 +1209,7 @@ class Channel:
             log.info("a device was paired")
 
     async def _alert(self, account: Account, kind: str, but: str) -> None:
-        """A pop-up on every device of the account except `but`, kept until that device closes it (SPEC §6.6).
+        """A pop-up on every device of the account except `but`, kept until that device closes it.
         Not a chat item: outside the transcript, no sequence number."""
         for device in list(account.devices.values()):
             if device.dev == but:
@@ -1249,12 +1249,12 @@ class Channel:
         await self._send(account, device, {"t": "cert", "cert": cert.model_dump()})
 
 
-# All a device is served in wrong-version mode (SPEC §3.9): its name and push address, and its account's devices,
+# All a device is served in wrong-version mode: its name and push address, and its account's devices,
 # so one can still be revoked. Anything else, a sync too, is answered `error` `wrong_version`. Pairing and
 # certificates aren't device messages: they go on.
 SERVED_IN_WRONG_VERSION = frozenset({"hello", "devices_request", "revoke_device"})
 
-# What each device message does (SPEC §6.5): one handler per type, the only place the types are listed here.
+# What each device message does: one handler per type, the only place the types are listed here.
 HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "hello": Channel._hello,
     "say": Channel._say,

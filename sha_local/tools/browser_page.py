@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The page as the harness reads it (SPEC §3.4): snapshots, the page's address, secret fields, element labels and
+"""The page as the harness reads it: snapshots, the page's address, secret fields, element labels and
 cookie banners.
 
-The page's address comes only from `page_url`: fixed code in the browser, never the title or text of a page
-(SPEC 5.2.50-52)."""
+The page's address comes only from `page_url`: fixed code in the browser, never the title or text of a page."""
 
 from __future__ import annotations
 
@@ -54,7 +53,7 @@ def code_result(r: mt.CallToolResult):
 
 
 async def page_url(session) -> str:
-    """The page's address, read by fixed code in the browser (SPEC 5.2.50-51): its one reader. Raises when the
+    """The page's address, read by fixed code in the browser: its one reader. Raises when the
     browser doesn't run the code; nothing falls back to text."""
     url = code_result(await session.call("browser_run_code_unsafe", {"code": FACTS}, timeout=FACTS_TIMEOUT))
     if not isinstance(url, str):
@@ -71,8 +70,8 @@ def _keep_url(ctx: ToolContext, url: str) -> str:
 
 
 async def read_page(session, ctx: ToolContext) -> str:
-    """The page's address now, from `page_url`; "" when it can't be read (whoever needs it then refuses: SPEC
-    5.2.52)."""
+    """The page's address now, from `page_url`; "" when it can't be read (whoever needs it then
+    refuses)."""
     try:
         url = await page_url(session)
     except Exception:
@@ -97,7 +96,7 @@ SECRETS = (
 
 
 async def page_facts(session, ctx: ToolContext, text: str) -> tuple[str, set[str], str, bool]:
-    """The page's address and the elements in `text` whose values are secrets (SPEC §5.8), in one call of fixed
+    """The page's address and the elements in `text` whose values are secrets, in one call of fixed
     code. When it fails: no address, and every value in `text` counts as a secret."""
     refs = sorted({m.group(2) for m in VALUED.finditer(text)})
     try:
@@ -125,7 +124,7 @@ def place(url: str) -> tuple[str, str]:
 
 
 SNAPSHOT_LINK = re.compile(r"### Snapshot\s*\n- \[Snapshot\]\([^)]*\)")
-# A field the model never types into: its page label says password or code (SPEC 5.2.45). The person does, in the
+# A field the model never types into: its page label says password or code. The person does, in the
 # Browser panel.
 SECRET_FIELD = re.compile(r"pass ?word|passcode|\bpin\b|one[- ]time|verification code|security code|\botp\b|2fa", re.I)
 YAML_BLOCK = re.compile(r"```yaml\n(.*?)(?:```|\Z)", re.S)  # tolerant of a snapshot cut to fit
@@ -185,7 +184,7 @@ LANDED_PRIVATELY = (
 async def landed_privately(session, url: str, ctx: ToolContext) -> ToolResult | None:
     """Where the browser actually is, after any click, redirect or script: a page on a local or private address (a
     router, this computer), or one of the person's accounts outside the private agents, however it got there, is left
-    at once and never read (SPEC §5.2). Its address is checked as written and as its name resolves now."""
+    at once and never read. Its address is checked as written and as its name resolves now."""
     from ..policy.urls import check_url, resolves_privately
     from .guard import blocked, closed_here
 
@@ -206,7 +205,7 @@ async def landed_privately(session, url: str, ctx: ToolContext) -> ToolResult | 
 
 async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext, close_banner: bool = True) -> ToolResult:
     """Run a browser tool; when the result only links to its snapshot file, fetch the snapshot inline. No value of
-    a secret field stays in it (SPEC §5.8): cut before anything keeps or reads it."""
+    a secret field stays in it: cut before anything keeps or reads it."""
     result = to_result(await session.call(name, args))
     if SNAPSHOT_LINK.search(result.text):
         snap = to_result(await session.call("browser_snapshot", {}))
@@ -218,7 +217,7 @@ async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext, c
                 lambda _: "### Snapshot\n" + snap.text.split("### Snapshot", 1)[-1].strip(), result.text
             )
     first = snapshot_of(result.full or result.text)
-    url, secret, doc, tall = await page_facts(session, ctx, result.full or result.text)  # once per call (SPEC 5.2.50)
+    url, secret, doc, tall = await page_facts(session, ctx, result.full or result.text)  # once per call
     if refused := await landed_privately(session, url, ctx):
         return refused
     result.text, result.full = hide_values(result.text, secret), hide_values(result.full, secret)
@@ -250,7 +249,7 @@ SECTION = re.compile(r"^### (.+)$", re.M)
 
 
 def page_outside(text: str, base: str) -> list[Outside]:
-    """A browser result's outside content (SPEC 5.2.46-49): the page's snapshot, its links resolved on the page's
+    """A browser result's outside content: the page's snapshot, its links resolved on the page's
     address. Only the Snapshot section: "Ran Playwright code" repeats the call's arguments, and the page's title
     is text the page wrote around no link."""
     heads = list(SECTION.finditer(text))
@@ -276,7 +275,7 @@ def cookie_banner(snapshot: str) -> tuple[str, str] | None:
 
 
 async def close_cookie_banner(session, ctx: ToolContext, result: ToolResult) -> ToolResult | None:
-    """Close a cookie banner in code, turning the optional cookies down (SPEC §3.4.72-73): the page after it, or
+    """Close a cookie banner in code, turning the optional cookies down: the page after it, or
     None when there's none or the click failed. Tried once per page and button. Looked for in the whole page: a
     banner is often the last thing on it, past where a long page is cut to fit."""
     m = YAML_BLOCK.search(result.full or result.text)
@@ -321,7 +320,7 @@ def remember_refs(ctx: ToolContext, text: str) -> None:
 
 
 def annotate(ctx: ToolContext, result: ToolResult) -> None:
-    """What the harness tells the model about a page it opened, in code (SPEC §3.4, §5.6)."""
+    """What the harness tells the model about a page it opened, in code."""
     ctx.task.browsed = True  # this run read the browser's page: its end-of-run checks may speak of it
     remember_refs(ctx, result.text)
     if m := YAML_BLOCK.search(result.text):
@@ -329,7 +328,7 @@ def annotate(ctx: ToolContext, result: ToolResult) -> None:
 
 
 async def run_code(session, code: str) -> bool:
-    """Run fixed harness code (SPEC §3.4). Its result echoes the code, so it's never passed on."""
+    """Run fixed harness code. Its result echoes the code, so it's never passed on."""
     try:
         return human.ran(await session.call("browser_run_code_unsafe", {"code": code}))
     except Exception:

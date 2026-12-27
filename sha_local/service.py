@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The agent process (runs in the sha-agent container): tools, agent, tunnel and the admin socket (SPEC §3.3)."""
+"""The agent process (runs in the sha-agent container): tools, agent, tunnel and the admin socket."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ PRUNE_EVERY = 3600
 
 
 def machine_facts() -> tuple[int, int] | None:
-    """The card's memory (MiB) and the RAM (GiB), stamped in the unit by `sha install` (SPEC §3.2)."""
+    """The card's memory (MiB) and the RAM (GiB), stamped in the unit by `sha install`."""
     try:
         return int(os.environ["SHA_VRAM"]), int(os.environ["SHA_RAM"])
     except (KeyError, ValueError):
@@ -97,7 +97,7 @@ class Service:
         self.browser.tabs = lambda: int(self.models.options["slots"])
         self.models.needed = lambda: self.backends.uses_local
         self.models.downloads = Downloads(self.vault, data, config.models_dir, self.channel.download_progress)
-        self.follower = update.Follower(data, config.update_auto)  # matches the gateway's release (SPEC §3.9)
+        self.follower = update.Follower(data, config.update_auto)  # matches the gateway's release
         self.tunnel = Tunnel(
             config.gateway_url,
             config.gateway_pin,
@@ -112,7 +112,7 @@ class Service:
         self.channel.agent = self.agent
         self.models.busy = self.agent.working
         self.background = background.Runner(self.accounts, self.agent, config.timezone)
-        self.background.paused = lambda: self.follower.mismatch() is not None  # wrong-version mode (SPEC §3.9)
+        self.background.paused = lambda: self.follower.mismatch() is not None  # wrong-version mode
         topics.WATCHERS.append(self.channel.topic_changed)
         trust.WATCHERS.append(self.channel.security_changed)
         knowledge.WATCHERS.append(self.channel.knowledge_changed)
@@ -121,13 +121,13 @@ class Service:
         self.started = time.time()
 
     def _gateway_said(self, version: str):
-        """The gateway's version, "" when it doesn't say: the updater first (SPEC §3.9), then what the mode it may
+        """The gateway's version, "" when it doesn't say: the updater first, then what the mode it may
         have entered or left asks of the channel, beside the tunnel's read loop."""
         self.follower.said(version)
         return self.channel.version_changed()
 
     async def _prune_history(self) -> None:
-        """At start and every hour: work person's history is kept only as long as they chose (SPEC §3.8.10-15)."""
+        """At start and every hour: work person's history is kept only as long as they chose."""
         while True:
             for account in self.accounts.all():
                 try:
@@ -142,21 +142,21 @@ class Service:
 
     async def _close_orphan_cards(self) -> None:
         """At start no task runs: a card still open from before (sha stopped or was killed) is closed as stopped,
-        its state published in its topic (SPEC §5.3); a run left on a topic is cleared, and said."""
+        its state published in its topic; a run left on a topic is cleared, and said."""
         for account in self.accounts.all():
             try:
                 if n := await self.agent.approvals.reconcile(account):
                     log.info("closed %d card(s) left open", n)
             except Exception:
                 logs.failed(log, "closing cards left open failed")
-            try:  # and a topic's run left by a process that ended: it didn't complete (SPEC §3.3)
+            try:  # and a topic's run left by a process that ended: it didn't complete
                 if n := await self.agent.recover(account):
                     log.info("cleared %d run(s) left on topics", n)
             except Exception:
                 logs.failed(log, "clearing runs left on topics failed")
 
     async def _warm(self) -> None:
-        """A saved choice that can't load goes back to the default first (SPEC §3.2), then the model warms."""
+        """A saved choice that can't load goes back to the default first, then the model warms."""
         await self.backends.refresh()
         try:
             await self.models.follow()
@@ -166,12 +166,12 @@ class Service:
 
     async def run(self) -> None:
         await self._close_orphan_cards()
-        self.models.downloads.resume()  # a download a restart cut off goes on (SPEC §3.2)
+        self.models.downloads.resume()  # a download a restart cut off goes on
         browsing = asyncio.create_task(browser.register(self.registry, self.browser))
         self.background.start()
         pruning = asyncio.create_task(self._prune_history())
         warming = asyncio.create_task(self._warm())
-        live = asyncio.create_task(self.channel.diagnostics())  # the app's header (SPEC §7.4.43)
+        live = asyncio.create_task(self.channel.diagnostics())  # the app's header
         log.info("sha %s: %d tools, the browser's when it answers", __version__, len(self.registry.names()))
         sock = self.config.data_dir / "agent.sock"
         sock.unlink(missing_ok=True)
@@ -191,7 +191,7 @@ class Service:
 
     async def announce_restart(self) -> None:
         """Tell the topics whose run is cut short (running, or waiting on a card) that the agent is stopping, so it
-        isn't a mystery (SPEC §3.3). Nobody else: an idle restart says nothing (seen: everyone told, with nothing
+        isn't a mystery. Nobody else: an idle restart says nothing (seen: everyone told, with nothing
         running)."""
         for account in self.accounts.all():
             for topic, run in list(self.agent.session(account).runs.items()):
@@ -223,7 +223,7 @@ class Service:
                 "fingerprint": crypto.short_fingerprint(self.channel.identity.fingerprint()),
                 "gateway": self.config.gateway_url,
                 "gateway_version": self.follower.gateway,  # "" until the gateway says (an older one never does)
-                "mode": self.follower.wrong_version(),  # wrong-version mode (SPEC §3.9), else None
+                "mode": self.follower.wrong_version(),  # wrong-version mode, else None
                 "tunnel": self.tunnel.status,
                 "accounts": len(self.accounts.all()),
                 "devices": sum(len(a.devices) for a in self.accounts.all()),

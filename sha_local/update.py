@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Release updates (SPEC §3.9 `sha update`, §10.2).
+"""Release updates.
 
-A release install lives in `~/releases/<n>` (the `sha` user's home, §3.6) with `current` pointing at the one
+A release install lives in `~/releases/<n>` (the `sha` user's home) with `current` pointing at the one
 running. A computer matches its gateway: the gateway says which release it runs, and an update fetches exactly
 that release from the computer's own source, verifies its manifest's signature with the running release's key and
 the archive's hash, prepares the new release beside the old one, copies the data folder when the new release
@@ -34,7 +34,7 @@ FILES = "https://github.com/axxlabs/sha-local-llm/releases/download/release-{rel
 SIGNER = "release@axxlabs.ai"
 NAMESPACE = "sha-release"
 ARCHIVE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$")
-# What the root side of an install is (SPEC §3.8.17-31, §10.2): deploy/sha-key and its unit, installed by
+# What the root side of an install is: deploy/sha-key and its unit, installed by
 # deploy/setup-key.sh. A release says in its manifest which version it needs; the updater can't change root's
 # files, so it refuses to switch to a release that needs a newer one.
 ROOT_SETUP = 2
@@ -325,7 +325,7 @@ def status_line(gateway: str | None, auto: bool) -> str | None:
 
 
 def mismatch(mine: int | None, gateway: str | None) -> tuple[int, int] | None:
-    """Wrong-version mode (SPEC §3.9): this computer's release and its gateway's, when both are numbered and
+    """Wrong-version mode: this computer's release and its gateway's, when both are numbered and
     differ. None otherwise: the same release, or either side without a number (hot-staging, a fork's naming, a
     gateway that hasn't said), which is never locked out."""
     theirs = release_number(gateway)
@@ -376,7 +376,7 @@ log = logging.getLogger("sha.update")
 
 
 class Follower:
-    """The agent's part of matching the gateway (SPEC §3.9). The gateway says its version on every connection and
+    """The agent's part of matching the gateway. The gateway says its version on every connection and
     before a release restart (`gateway_release`). When its release is newer than this one and `[update] auto` is
     on, the agent asks the host at once to update to that number: it runs in a container and can't start a unit, so it
     writes the number to a file the host watches (`sha-update.path` → `sha update --requested`). The number is all
@@ -434,7 +434,7 @@ class Follower:
         return mismatch(self.release, self.gateway)
 
     def wrong_version(self) -> dict | None:
-        """Wrong-version mode as the app and `sha status` are told it (SPEC §3.9, §6.5): both releases and, when
+        """Wrong-version mode as the app and `sha status` are told it: both releases and, when
         this computer is the one behind, how its update stands. None: not in the mode."""
         found = self.mismatch()
         if found is None:
@@ -523,7 +523,7 @@ def run(
     root_installed=installed_root_setup,
 ) -> int | None:
     """Update to exactly `release`; returns the release now running, or None when nothing changed. It is only ever
-    a newer one: an older build refuses a data folder a newer one migrated (SPEC §3.8.32-37).
+    a newer one: an older build refuses a data folder a newer one migrated.
     `healthy(seconds)`, `idle()`, `install_and_restart(release_dir)`, `fetch_models(release_dir)`, `stop()` and
     `root_installed()` come from the CLI (tests replace them)."""
     if RELEASE_NUMBER is None:

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The person's own actions on what sha keeps for them (SPEC §3.4, §3.8, §5.7, §5.8).
+"""The person's own actions on what sha keeps for them.
 
 Forgetting a site, trusting a kind of card, clearing the browser, disconnecting an account,
 stopping or changing a topic's schedule: each is one function here, whether the person did it in Settings or with a chat
@@ -25,7 +25,7 @@ log = logging.getLogger("sha.actions")
 
 
 def set_trust(account: Account, dest: str, level: str, via: str) -> bool:
-    """Security's choice (SPEC §5.7): how far sha may go there without asking."""
+    """Security's choice: how far sha may go there without asking."""
     if not trust.set_level(account, dest, level):
         return False
     account.audit({"trust": dest, "level": level, "via": via})
@@ -33,14 +33,14 @@ def set_trust(account: Account, dest: str, level: str, via: str) -> bool:
 
 
 def set_switch(account: Account, name: str, on: bool, via: str) -> None:
-    """Security's switches (SPEC §5.7): "Open websites to read without asking", "Message people without asking
+    """Security's switches: "Open websites to read without asking", "Message people without asking
     after the first approval"."""
     trust.set_switch(account, name, on)
     account.audit({name: bool(on), "via": via})
 
 
 def link_person(account: Account, dest: str, to: str, via: str) -> bool:
-    """Security's "Same person as…" (SPEC §5.7); `to` "" undoes it."""
+    """Security's "Same person as…"; `to` "" undoes it."""
     done = trust.link(account, dest, to) if to else trust.unlink(account, dest)
     if done:
         account.audit({"linked" if to else "unlinked": dest, **({"to": to} if to else {}), "via": via})
@@ -91,7 +91,7 @@ async def disconnect_email(account: Account, email: str, via: str) -> bool:
 
 
 def delete_topic(account: Account, n: int, via: str) -> bool:
-    """The person's Delete topic (SPEC §4.1): it goes with its messages, its logs and whatever it was checking
+    """The person's Delete topic: it goes with its messages, its logs and whatever it was checking
     on. False if there's no such topic."""
     if topic_list.remove(account, n) is None:
         return False
@@ -101,7 +101,7 @@ def delete_topic(account: Account, n: int, via: str) -> bool:
 
 
 def stop_topic(account: Account, n: int, via: str) -> bool:
-    """The topic's Stop: it no longer checks on its own (SPEC §4.1)."""
+    """The topic's Stop: it no longer checks on its own."""
     if background.stop(account, n) is None:
         return False
     account.audit({"topic_schedule_stopped": n, "via": via})
@@ -131,7 +131,7 @@ def run_topic_now(account: Account, n: int, via: str) -> bool:
 
 
 class Browser:
-    """The person's own browser (SPEC §3.4.64-69): it keeps everything in its own profile."""
+    """The person's own browser: it keeps everything in its own profile."""
 
     def __init__(self, agent: Agent) -> None:
         self.agent = agent
@@ -153,7 +153,7 @@ class Browser:
         return [{"site": s} for s in sorted(set(await self.sites(account)))]
 
     async def forget_site(self, account: Account, site: str, via: str) -> bool:
-        """Forget everything about one site (SPEC §3.4): the browser's cookies and storage. Trust is Security's."""
+        """Forget everything about one site: the browser's cookies and storage. Trust is Security's."""
         name = signins.site_name(site) or site
         found = await signins.forget(account, self._session(account), site)
         if found:

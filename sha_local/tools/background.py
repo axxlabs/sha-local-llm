@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Topics that wait (SPEC §4.1): a topic sent to the background wakes up on its own, inside itself.
+"""Topics that wait: a topic sent to the background wakes up on its own, inside itself.
 
 When the work has to wait (a reply, a delivery, a page changing, a time), the model schedules the topic it's working
-in (`create_scheduled_topic`, a card: a change that outlives the run is a `send`, SPEC §5.2.53): what it
+in (`create_scheduled_topic`, a card: a change that outlives the run is a `send`): what it
 waits for, what each wakeup does, when (every so many minutes, at least 5; or at given times: once, daily, weekly
 or monthly) and what ends it (or never). What runs is what the card showed. Only the card or the person's own edit
 changes the brief; a wakeup never does. The model moves its own next check with `topic_next_check`, never sooner
@@ -126,7 +126,7 @@ def change(account: Account, n: int, fn) -> dict | None:
 
 
 def run_now(account: Account, n: int) -> bool:
-    """The person's Run now (SPEC §4.1): an extra wakeup as soon as the model is free, without waiting for the
+    """The person's Run now: an extra wakeup as soon as the model is free, without waiting for the
     idle time. The planned next one keeps its time. False if the topic has no schedule."""
     if schedule_of(account, n) is None:
         return False
@@ -317,7 +317,7 @@ def _planned(s: dict, now: float) -> float | None:
 
 
 def floored(s: dict, when: float) -> float:
-    """The one floor on timing (SPEC §4.1.52): no wakeup sooner than MIN_EVERY minutes after the last check."""
+    """The one floor on timing: no wakeup sooner than MIN_EVERY minutes after the last check."""
     last = s.get("last_at")
     return max(when, float(last) + MIN_EVERY * 60) if last else when
 
@@ -394,8 +394,8 @@ WATCH_FIELD = "Reads each time"
 
 
 def _build(ctx: ToolContext, old: dict, calls: list[dict]):
-    """The card's values -> the schedule that runs (SPEC §5.1.11): what the card shows is what's kept, and the
-    addresses of its prompt are approved for every run of the topic (SPEC §4.1.55)."""
+    """The card's values -> the schedule that runs: what the card shows is what's kept, and the
+    addresses of its prompt are approved for every run of the topic."""
     tz = dates.tz(ctx)
 
     def build(values: list[str]) -> guard.Outgoing | str:
@@ -448,7 +448,7 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
     unasked = trust.switches(ctx.account)["schedule_without_card"]
     for url in (
         [] if unasked else _urls(" ".join([prompt, *watch]))
-    ):  # one nothing showed asks now, on its own card (SPEC §5.2.29)
+    ):  # one nothing showed asks now, on its own card
         if refused := (await guard.open_address(ctx, url, "create_scheduled_topic", later=True))[2]:
             return refused
     # Called again in a topic that checks: a rewrite, through the same card. Its count and start carry on.
@@ -487,7 +487,7 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
 
 
 async def topic_stop(args: dict, ctx: ToolContext) -> ToolResult:
-    """This topic's own schedule ends (SPEC §4.1.53): no other topic's."""
+    """This topic's own schedule ends: no other topic's."""
     n = ctx.task.topic
     entry = topics.get(ctx.account, n) if n else None
     if not entry or not entry.get("schedule"):
@@ -497,7 +497,7 @@ async def topic_stop(args: dict, ctx: ToolContext) -> ToolResult:
 
 
 async def topic_next_check(args: dict, ctx: ToolContext) -> ToolResult:
-    """The model moves this topic's own next check (SPEC §4.1): a time it learned (a reply promised by Friday, a
+    """The model moves this topic's own next check: a time it learned (a reply promised by Friday, a
     sale opening at 10:00). Its schedule goes on from there, never sooner than the floor after the last check."""
     n = ctx.task.topic
     s = schedule_of(ctx.account, n) if n else None
@@ -631,7 +631,7 @@ def pause(account: Account, n: int) -> None:
 
 def interrupted(account: Account, n: int) -> float | None:
     """A scheduled run stopped before it ended (Stop, a restart): it ended early, and the next planned one tries
-    again (SPEC §4.1): a next already past moves to the next planned time, so it doesn't run again at once. A once
+    again: a next already past moves to the next planned time, so it doesn't run again at once. A once
     has no next planned time: its schedule ends. Its next time; None when it has no schedule (any more)."""
     now = time.time()
     ended = False
@@ -745,7 +745,7 @@ class Runner:
         self.accounts = accounts
         self.agent = agent
         self.tz = dates.tz(timezone)
-        self.paused = lambda: False  # wrong-version mode (SPEC §3.9): nothing wakes; what's due waits
+        self.paused = lambda: False  # wrong-version mode: nothing wakes; what's due waits
         self._task: asyncio.Task | None = None
 
     def start(self) -> None:

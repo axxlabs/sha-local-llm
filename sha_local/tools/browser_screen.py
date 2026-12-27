@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The Browser panel's view (SPEC §3.4 "Browser view", §5.8, §6.5 "Browser frames"): a person's page as images,
+"""The Browser panel's view: a person's page as images,
 pulled from the browser container's streamer while a device of theirs shows the panel, and sent to those devices
 only. Nothing is kept but the newest image, in memory, while someone watches."""
 
@@ -26,7 +26,7 @@ from .browser_pool import WHATSAPP_TAB, BrowserPool
 
 log = logging.getLogger("sha.screen")
 
-SLOW = 1.0  # s between images to a device that only watches (SPEC §5.8)
+SLOW = 1.0  # s between images to a device that only watches
 FAST = 0.15  # s between images while the person works the page: a hand-over, or their input in the last LIVELY s
 LIVELY = 10  # s
 ACK_WAIT = 30  # s without an acknowledgement: the device stopped watching
@@ -96,7 +96,7 @@ class Screens:
 
     def input(self, account: Account, device: Device, ev: object, tab: int | None = None) -> None:
         """The person's pointer, keys and typed addresses (`browser_input` `ev`), for the tab this device views: for
-        the page only while input is on for that tab (SPEC §5.8). Checked whole by the streamer; an address the
+        the page only while input is on for that tab. Checked whole by the streamer; an address the
         model couldn't open is dropped here."""
         viewer = self._views.get(account.id, {}).get(device.dev)
         if viewer is None or not isinstance(ev, list) or (tab is not None and tab != viewer.tab) or not viewer.sent:
@@ -272,7 +272,7 @@ class Screens:
 
     async def _inputs(self, stream: Stream, http: httpx.AsyncClient) -> None:
         """Each batch to the streamer, in order, while input is still on; never through a tool, a result or the
-        transcript. Then the harness forgets the page (SPEC §5.8): the model reads it again, and no click is
+        transcript. Then the harness forgets the page: the model reads it again, and no click is
         labelled from a page the person changed."""
         aid = stream.account.id
         while True:
@@ -289,8 +289,8 @@ class Screens:
             self.pool.forget_tab(aid, stream.tab)
 
     async def _shown(self, stream: Stream, url: str) -> bool:
-        """A page the panel may show: none, an error page, or a public web address, as its name resolves now (SPEC
-        §5.2.35-36). Each host is looked up once per stream."""
+        """A page the panel may show: none, an error page, or a public web address, as its name resolves now.
+        Each host is looked up once per stream."""
         if url in ("", "about:blank") or url.startswith("chrome-error://"):
             return True
         if check_url(url)[1] is not None:
@@ -341,8 +341,8 @@ class Screens:
         return self._handovers(stream).get(stream.tab, "")
 
     def _control(self, stream: Stream) -> bool:
-        """The person's input goes to a tab: a hand-over of the run that holds it is open, or the account has no run
-        (SPEC §5.8). The panels hear again when each run ends."""
+        """The person's input goes to a tab: a hand-over of the run that holds it is open, or the account has no run.
+        The panels hear again when each run ends."""
         if self._handover(stream):
             return True
         agent = self.channel.agent
@@ -404,6 +404,6 @@ class Screens:
 
 
 def _opens(e: list) -> bool:
-    """A typed address (`["n", url]`) passes the address rules of the model's `browser_navigate` (SPEC §5.2): http
+    """A typed address (`["n", url]`) passes the address rules of the model's `browser_navigate`: http
     or https, no password in it, no local or private address. Not the gate: the person's input shows no card."""
     return len(e) == 2 and isinstance(e[1], str) and check_url(e[1])[1] is None

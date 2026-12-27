@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The knowledge database (SPEC §3.4): each account's entries, in `knowledge.json`: {"last": the last id given,
+"""The knowledge database: each account's entries, in `knowledge.json`: {"last": the last id given,
 "entries": [{"id", "value", "tags"}]}. Ids count up from 1 and are never given again. The model adds, searches by
 words and deletes by id, with no card; the app's Memory pane only shows the entries."""
 
@@ -66,7 +66,7 @@ async def knowledge_add(args: dict, ctx: ToolContext) -> ToolResult:
 
 
 async def knowledge_search(args: dict, ctx: ToolContext) -> ToolResult:
-    """The entries whose value or tags share a word with the text, the most shared words first (SPEC §3.4)."""
+    """The entries whose value or tags share a word with the text, the most shared words first."""
     text = str(args.get("text", ""))
     if len(text) > search.MAX_QUERY:
         return ToolResult(

@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Frames between the gateway, sha computers and devices (SPEC §6.2, §6.3, §6.5).
+"""Frames between the gateway, sha computers and devices.
 
 This file is identical in sha-gateway and sha-local-llm.
 Everything the gateway handles is here: it never sees message content, only these envelopes and opaque boxes,
-apart from a problem report the person reviewed and chose to send (`Report`, SPEC §7.7).
+apart from a problem report the person reviewed and chose to send (`Report`).
 """
 
 from __future__ import annotations
@@ -18,9 +18,9 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 PROTOCOL_VERSION = 2
 HANDSHAKE_CONTEXT = "sha-tunnel-v1"
 DEVICE_CONTEXT = "sha-device-v1"
-GATEWAY_PROOF_CONTEXT = "sha-gateway-v1"  # the gateway signs a device's nonce (SPEC §6.3)
-# What each side supports (SPEC §6.5). Optional frames are only sent to a side that lists them.
-# `gateway_release` in the gateway's list: it says its version after `ready` (SPEC §3.9); one that doesn't list it
+GATEWAY_PROOF_CONTEXT = "sha-gateway-v1"  # the gateway signs a device's nonce
+# What each side supports. Optional frames are only sent to a side that lists them.
+# `gateway_release` in the gateway's list: it says its version after `ready`; one that doesn't list it
 # never says, so a computer forgets what an earlier gateway said.
 GATEWAY_FEATURES = ("report", "cert_code", "ready_sig", "gateway_release")
 # Listed besides those only while the gateway takes problem reports (a repository and a token): never which or whose.
@@ -55,7 +55,7 @@ class Strict(BaseModel):
 
 
 class Cert(Strict):
-    """A binding certificate: routes a device's frames to an instance (SPEC §6.4). Never grants trust."""
+    """A binding certificate: routes a device's frames to an instance. Never grants trust."""
 
     v: Literal[2] = 2
     device: Key  # the device's Ed25519 auth key (SIGd)
@@ -171,7 +171,7 @@ class CertRequest(Strict):
     id: FrameId
     device: Key
     tag: Tag
-    code: Code | None = None  # the rendezvous code the device joined (new devices; SPEC §6.4)
+    code: Code | None = None  # the rendezvous code the device joined (new devices)
 
 
 class CertIssued(Strict):
@@ -217,7 +217,7 @@ class Notice(Strict):
 
 
 class Report(Strict):
-    """computer → gateway: a problem report the person previewed and chose to send (SPEC §7.7)."""
+    """computer → gateway: a problem report the person previewed and chose to send."""
 
     t: Literal["report"] = "report"
     id: FrameId
@@ -233,7 +233,7 @@ class ReportResult(Strict):
 
 
 class GatewayRelease(Strict):
-    """gateway → computer: the version this gateway runs, or the release it is about to restart onto (SPEC §3.9).
+    """gateway → computer: the version this gateway runs, or the release it is about to restart onto.
     Sent on every connection and before a release restart. A computer set to match its gateway reads the release
     number from it and nothing else: what that release is comes from the computer's own source and keys."""
 
@@ -276,7 +276,7 @@ FromDevice = Annotated[DevAuth | PairHello | DevE2E | DevPair | Ping | Pong, Fie
 
 class Frames:
     """A parser for one direction. Known frame types are validated strictly; a frame type this version doesn't
-    know returns None, to be ignored: never a reason to close the connection (SPEC §6.5)."""
+    know returns None, to be ignored: never a reason to close the connection."""
 
     def __init__(self, union: Any) -> None:
         self.adapter = TypeAdapter(union)

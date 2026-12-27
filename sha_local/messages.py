@@ -8,7 +8,7 @@ import re
 STOPPED = "Stopped."
 NOTHING_TO_STOP = "Nothing is running."
 
-# Why a run didn't complete (SPEC §3.3.1): one text, kept with the run and said in its topic (`not_done`), in a
+# Why a run didn't complete: one text, kept with the run and said in its topic (`not_done`), in a
 # check's message (`check_failed`) and to the run above a sub-task
 MODEL_DOWN = "the model isn't running"
 MODEL_FAILED = "the local model couldn't load on this computer. Lower Requests at once in Settings"
@@ -17,7 +17,7 @@ ITEM_TOO_LONG = "the work on this item grew too large for the model"
 STEP_LIMIT = "it ran out of steps"
 FAILED = "something went wrong on this computer"
 STOPPED_BY_USER = "the user stopped it"
-RESTARTED = "sha restarted"  # a run left on a topic by a process that ended (SPEC §3.3.52)
+RESTARTED = "sha restarted"  # a run left on a topic by a process that ended
 
 
 def not_done(why: str) -> str:
@@ -43,7 +43,7 @@ def remote_failed(provider: str, status: int | str | None) -> str:
 RESTARTING = (
     "sha is restarting on your computer, so anything I was working on has stopped. Give it a minute, then ask again."
 )
-# Wrong-version mode stopped a request (SPEC §3.9): kept in its topic, read once the releases match again.
+# Wrong-version mode stopped a request: kept in its topic, read once the releases match again.
 WRONG_VERSION = (
     "sha on the computer and its gateway were on different releases, so this stopped. Ask again once they match."
 )
@@ -63,7 +63,7 @@ Settings and Tasks.
 
 Source: {source}"""
 
-# What sha writes for someone else is signed, in code (SPEC §3.4): on the card, so the person sees it. One
+# What sha writes for someone else is signed, in code: on the card, so the person sees it. One
 # signature per medium, and one way to tell it's already there.
 SIGNATURES = {
     "email": "Written by sha\n- {name}'s Private AI Assistant",
@@ -88,7 +88,7 @@ def signed(text: str, name: str = "", medium: str = "email") -> str:
     return f"{text}{SEPARATORS[medium]}{signature(name, medium)}".strip()
 
 
-# A tool the model starts using, as a grey line in the chat (SPEC §7.4.37-39). None: not shown (the time,
+# A tool the model starts using, as a grey line in the chat. None: not shown (the time,
 # a message it sends mid-task, which shows itself).
 TOOL_LABELS = {
     "web_search": "web search",
@@ -115,7 +115,7 @@ def tool_label(name: str) -> str | None:
     return next((label for prefix, label in TOOL_GROUPS if name.startswith(prefix)), name.replace("_", " "))
 
 
-# What every tool call did, as the person reads it in the chat (SPEC §7.4.34-36): one line per call,
+# What every tool call did, as the person reads it in the chat: one line per call,
 # from the call itself, never the model's words. A call that changed something says it in its own words (its
 # `did`); the others say what they looked at. Email and calendar reads never show what they found.
 def _host(url: str) -> str:
@@ -136,7 +136,7 @@ def _topic(number) -> str:
 
 
 def skill_line(name: str) -> str:
-    """A skill read, by the model or added by sha for a site or tool (SPEC §3.5.8-11): its file's name."""
+    """A skill read, by the model or added by sha for a site or tool: its file's name."""
     return f"Read skill {name}.md"
 
 
@@ -257,7 +257,7 @@ def call_line(name: str, args: dict) -> str:
         return f"Used {tool_label(name) or name.replace('_', ' ')}"
 
 
-# Why a call didn't work, on its ✗ line's tip (SPEC §6.5.34, §7.4.122-124): from its result as the model read it,
+# Why a call didn't work, on its ✗ line's tip: from its result as the model read it,
 # in one short line.
 MAX_WHY = 80
 DECLINED = "Declined"
@@ -280,14 +280,14 @@ def failure_why(text: str, why: str = "") -> str:
     return why if len(why) <= MAX_WHY else why[: MAX_WHY - 1].rstrip() + "…"
 
 
-# A wakeup that didn't finish (SPEC §4.1.20-22): said once in its topic, and once when it works again
+# A wakeup that didn't finish: said once in its topic, and once when it works again
 CHECK_FAILED = "This topic's check didn't finish: {why}."
 CHECK_AGAIN = " It tries again at its next time."
 CHECK_WORKS = "This topic's checks work again."
 
 
 def check_stopped(when: str, restarted: bool = False) -> str:
-    """A scheduled run stopped before it ended (SPEC §4.1.20): said in its topic, with its next planned time."""
+    """A scheduled run stopped before it ended: said in its topic, with its next planned time."""
     return f"Check stopped{': sha restarted' if restarted else ''}." + (f" Next: {when}." if when else "")
 
 

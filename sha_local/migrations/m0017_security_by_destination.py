@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Security by destination (SPEC §5.7, 2026-11-30): one row per site, person or kind of change, with a trust
+"""Security by destination (2026-11-30): one row per site, person or kind of change, with a trust
 level, instead of one per kind of card. A site trusted to type is "write", trusted only to open "read"; a
 trusted chat or address "message"; anything else trusted "allow". Counts add up per destination."""
 

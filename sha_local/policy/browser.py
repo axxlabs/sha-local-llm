@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Browser tool calls as actions for the gate (SPEC §5.2), and the cards that show them (§5.3).
+"""Browser tool calls as actions for the gate, and the cards that show them.
 
 Decided from the real arguments of each call, never from the model's descriptions. Clicks and reading can't
 carry new information out of the computer; typing and addresses can.
@@ -18,7 +18,7 @@ from ..approvals import Field
 from .gate import Action
 from .urls import check_url, host_of
 
-# The Playwright tools sha's web tools call (SPEC §3.4.4), and only these: a tool a newer image adds isn't used until
+# The Playwright tools sha's web tools call, and only these: a tool a newer image adds isn't used until
 # it's added here. Every other one is blocked (browser_run_code_unsafe is the harness's own, for its fixed code).
 OFFERED = {
     "browser_navigate",
@@ -60,7 +60,7 @@ SAFE_KEYS = {
 }
 
 
-# A message box (SPEC §5.2.17-23), on any site: typing into it sends a message to someone, so it's a `send`, a
+# A message box, on any site: typing into it sends a message to someone, so it's a `send`, a
 # card every time, trusted or not. Told by the page's own label of the field, never by a list of sites.
 MESSAGE_BOX = re.compile(
     r"\bmessag|\bmsg\b|\breply\b|\brespon[sd]|\bcomment|\bcompose|\bwrite\b|\bchat\b|\binmail\b|"
@@ -133,7 +133,7 @@ def offered(name: str) -> bool:
     return name in OFFERED
 
 
-# Each browser tool that can carry words out, in one place (SPEC §5.2, §5.3): when a call of it types, the card
+# Each browser tool that can carry words out, in one place: when a call of it types, the card
 # that shows it, which page elements it targets, and what was entered, said back to the model as plain fact.
 # Adding or changing such a tool is one entry here.
 
@@ -213,7 +213,7 @@ def opens(name: str) -> bool:
 
 
 def classify(name: str, args: dict, page_site: str = "", labels: list[str] | None = None) -> Action:
-    """A browser tool call as an action for the gate (SPEC §5.2). `page_site` is the current page's site, read
+    """A browser tool call as an action for the gate. `page_site` is the current page's site, read
     from the browser's own address, and `labels` the page's own labels of the elements it types into, never
     the model's words. Typing on a messaging site is a send (rule 2)."""
     if name not in OFFERED:
@@ -236,7 +236,7 @@ def classify(name: str, args: dict, page_site: str = "", labels: list[str] | Non
 
 
 def open_action(url: str) -> Action:
-    """Opening an address: blocked, or an open (the gate decides which opens run, SPEC §5.2.24-32)."""
+    """Opening an address: blocked, or an open (the gate decides which opens run)."""
     site, why = check_url(url)
     if why:
         return Action("block", reason=why)
@@ -262,7 +262,7 @@ def texts_for_others(name: str, args: dict, labels: list[str], change: Callable[
 
 
 def signed(name: str, args: dict, labels: list[str], signer: str) -> dict:
-    """A message's text, signed in `signer`'s name in code (SPEC §3.4)."""
+    """A message's text, signed in `signer`'s name in code."""
     return texts_for_others(name, args, labels, lambda text: messages.signed(text, signer, medium="chat"))
 
 

@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The sites each person's browser keeps data for, and forgetting one (SPEC §3.4).
+"""The sites each person's browser keeps data for, and forgetting one.
 
-The browser itself remembers everything, in the person's own profile folder (SPEC §3.4.64-68): nothing is exported
+The browser itself remembers everything, in the person's own profile folder: nothing is exported
 or put back, and sha keeps no notes of its own about it. The sites are read from the browser, and a site is
 forgotten in the browser, with fixed code of this module through `browser_run_code_unsafe`, a tool the model
-can't call (SPEC §5.2).
+can't call.
 """
 
 from __future__ import annotations

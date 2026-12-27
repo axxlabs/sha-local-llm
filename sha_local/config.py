@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Configuration (SPEC §3.7).
+"""Configuration.
 
 The host keeps `~/.config/sha/config.toml`; the agent container reads the same file mounted at
 `/config/config.toml`. Paths inside the container are fixed (/data, /config) and the service
@@ -40,7 +40,7 @@ device = "{device}"   # or "cpu" ("gpu"): the model runs from RAM, slower; `sha 
 
 @dataclass(frozen=True)
 class Setting:
-    """One choice a person makes in config.toml: its one default, written once (SPEC §3.7)."""
+    """One choice a person makes in config.toml: its one default, written once."""
 
     section: str
     key: str  # in the TOML
@@ -99,7 +99,7 @@ def language_tag(value: str) -> str:
 
 
 def host_language() -> str:
-    """The computer's own language, for the browser (SPEC §3.4): its LANG, else en-GB."""
+    """The computer's own language, for the browser: its LANG, else en-GB."""
     for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
         value = os.environ.get(name, "")
         if value and value not in ("C", "POSIX") and not value.startswith(("C.", "POSIX.")):
@@ -111,7 +111,7 @@ DEVICES = ("gpu", "cpu")
 
 
 def _device(value: object) -> str:
-    """Where the model runs (SPEC §3.2); anything else is a mistake to say, not to guess."""
+    """Where the model runs; anything else is a mistake to say, not to guess."""
     if value not in DEVICES:
         raise ValueError(f'[models] device is "gpu" or "cpu", not {value!r}')
     return str(value)
@@ -123,12 +123,12 @@ class Config:
     gateway_pin: str
     household_name: str = "Home"
     timezone: str = "Europe/London"
-    language: str = "en-GB"  # the browser's language, a BCP 47 tag (SPEC §3.4)
+    language: str = "en-GB"  # the browser's language, a BCP 47 tag
     models_dir: Path = Path.home() / "sha-models"
-    models_device: str = "gpu"  # "gpu" or "cpu" (SPEC §3.2)
+    models_device: str = "gpu"  # "gpu" or "cpu"
     max_model_calls: int = _default("max_model_calls")
     source_url: str = "https://github.com/axxlabs/sha-local-llm"
-    app_url: str = "https://app.sha.axxlabs.ai"  # where pairing links open the app (SPEC §6.4)
+    app_url: str = "https://app.sha.axxlabs.ai"  # where pairing links open the app
     device_url: str = ""  # the gateway's device endpoint, for the pairing link; derived from gateway_url if empty
     history_sync_days: int = _default("history_sync_days")
     push_preview: bool = _default("push_preview")
@@ -136,7 +136,7 @@ class Config:
     # Service addresses (inside the containers' networks; overridable for development and tests).
     data_dir: Path = field(default_factory=lambda: Path(os.environ.get("SHA_DATA_DIR", "/data")))
     llm_url: str = field(default_factory=lambda: os.environ.get("SHA_LLM_URL", "http://sha-llm:8081/v1"))
-    llm_upstream_url: str = field(  # the second model server, upstream llama.cpp (SPEC §3.2)
+    llm_upstream_url: str = field(  # the second model server, upstream llama.cpp
         default_factory=lambda: os.environ.get("SHA_LLM_UPSTREAM_URL", "http://sha-llm-upstream:8081/v1")
     )
     llm_model: str = field(default_factory=lambda: os.environ.get("SHA_LLM_MODEL", "bonsai-2-9b-ptq1"))
@@ -164,7 +164,7 @@ class Config:
             household_name=hh.get("name", d["household_name"]),
             timezone=hh.get("timezone", d["timezone"]),
             language=language_tag(hh.get("language") or host_language()),
-            # In the agent's container the folder is mounted at SHA_MODELS_DIR (SPEC §3.6).
+            # In the agent's container the folder is mounted at SHA_MODELS_DIR.
             models_dir=Path(os.environ.get("SHA_MODELS_DIR") or models.get("dir", "~/sha-models")).expanduser(),
             models_device=_device(models.get("device", "gpu")),
             source_url=str(agent.get("source_url", d["source_url"])),

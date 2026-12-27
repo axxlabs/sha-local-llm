@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The harness's own markers, kept out of what pages, emails and messages say (SPEC §9.3).
+"""The harness's own markers, kept out of what pages, emails and messages say.
 
 A few shapes come from sha itself: the tags of the system prompts and of <preferences>, a background check's header,
 a request's record and notes, an added skill, sha's own lines ("[sha: …]": a reply not sent, a result the run

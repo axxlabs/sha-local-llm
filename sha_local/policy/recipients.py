@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The one reader of recipients (SPEC §5.5): who an email or an event goes to.
+"""The one reader of recipients: who an email or an event goes to.
 
 `read` takes every recipient field of an action by name (To, Cc, Guests) and finds each address in it, generously:
 plain addresses, `Name <address>`, quoted names (commas and all), comments, groups (`Team: a@x, b@y;`), encoded

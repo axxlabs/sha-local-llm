@@ -64,12 +64,12 @@ class Grants:
     # topic. It never lapses.
     allowed: set[str] = field(default_factory=set)
     # Addresses shown in the topic (links on pages, search results, the person's messages): opening one of these
-    # exactly isn't the model writing an address (SPEC §5.2.24-32).
+    # exactly isn't the model writing an address.
     seen_urls: set[tuple] = field(default_factory=addresses.Seen)
     # Addresses a private read tool showed, with the service that showed each first: never shown ones; opening one
-    # asks until approved, whatever the trust, unless a page or the person showed it too (SPEC §5.2)
+    # asks until approved, whatever the trust, unless a page or the person showed it too
     private_urls: set[tuple] = field(default_factory=addresses.Seen)
-    # hosts opened in the topic, "www." left off (SPEC §5.2): per host, so one opened page on a shared host
+    # hosts opened in the topic, "www." left off: per host, so one opened page on a shared host
     # (a.github.io) or one of Google's doesn't vouch for every other one there
     opened_hosts: set[str] = field(default_factory=Hosts)
 
@@ -111,7 +111,7 @@ class Tree:
 class Own:
     """One model loop's own."""
 
-    topic: int = 0  # the topic it works in (SPEC §4.1)
+    topic: int = 0  # the topic it works in
     kind: str = "request"  # request | scheduled
     side: str = "topic"  # the agent of the run: topic | web
     skills: set[str] = field(default_factory=set)  # skills read or added in this run (sha_local/skills.py)

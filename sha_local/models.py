@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Which model sha uses: one choice for the whole household, made in the app's Settings (SPEC §3.2).
+"""Which model sha uses: one choice for the whole household, made in the app's Settings.
 
 Two model servers run in router mode, each with one model loaded at a time (`--models-max 1`): sha-llm (Prism ML's
 llama.cpp) and sha-llm-upstream (upstream llama.cpp), each with its own presets of `models.ini`. A request goes to
@@ -75,11 +75,11 @@ def fits(model: str, vram: int, ram: int) -> tuple[bool, bool]:
     return vram >= (need.vram - 1) * 1024, ram >= need.ram - 2
 
 
-SYSTEM_GIB = 4  # RAM the system, the browser and the agent keep (SPEC §3.2)
+SYSTEM_GIB = 4  # RAM the system, the browser and the agent keep
 
 
 def fit(model: str, vram: int, ram: int, device: str) -> str:
-    """How the model suits this machine (SPEC §3.2), a label only: any model may be downloaded and tried, and one
+    """How the model suits this machine, a label only: any model may be downloaded and tried, and one
     that doesn't load falls back. `wont_fit`: too little RAM, or its files outgrow card and RAM together; `slow`:
     a smaller card than it needs, or the CPU. `vram` in MiB, `ram` in GiB."""
     card_ok, ram_ok = fits(model, vram, ram)
@@ -99,8 +99,8 @@ CACHE_RAM_MIB = (2048, 16384)  # the prompt cache in RAM: at least an entry's wo
 
 
 def cache_ram(size: int, vram: int, ram: int, device: str, vision_in_ram: int = 0) -> int | None:
-    """The model server's prompt cache in RAM for a model of `size` bytes on this machine (`--cache-ram`, MiB; SPEC
-    §3.2.39): what the RAM has left after the system's share (SYSTEM_GIB), the server's own
+    """The model server's prompt cache in RAM for a model of `size` bytes on this machine (`--cache-ram`, MiB):
+    what the RAM has left after the system's share (SYSTEM_GIB), the server's own
     (SERVER_GIB), the weights that don't fit on the card and run from RAM, and the vision projector when it stays in
     RAM (`vision_in_ram`, bytes of `size`). The cache is what a topic, a person or
     a `for_each`'s parent comes back to instead of reading its prompt again, so it's as large as the machine allows,
@@ -212,7 +212,7 @@ class Model:
     note: str
 
 
-# In the order the app shows them, most capable first; the ids are the presets of deploy/models.ini (SPEC §3.2).
+# In the order the app shows them, most capable first; the ids are the presets of deploy/models.ini.
 MODELS: dict[str, Model] = {LOCAL_MODEL: Model("Bonsai 2 9B", "The local model of the reader. 16 GB of VRAM.")}
 
 

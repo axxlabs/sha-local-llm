@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The `sha` command (SPEC §3.9).
+"""The `sha` command.
 
 Host side: init, install, start/stop, pairing, accounts, export, doctor. They talk to the running
 agent through its Unix socket in the data folder. `sha run` is the agent itself (the container's entrypoint).
@@ -45,22 +45,22 @@ UNITS = [
 ]
 SERVICES = ["sha-agent", "sha-browser", "sha-llm", "sha-llm-upstream"]
 BROWSER_IMAGE = "localhost/sha-browser:latest"
-LLM_IMAGE = "localhost/sha-llm:latest"  # the model server, from deploy/llm/Containerfile (SPEC §3.2)
+LLM_IMAGE = "localhost/sha-llm:latest"  # the model server, from deploy/llm/Containerfile
 LLM_UPSTREAM_IMAGE = "localhost/sha-llm-upstream:latest"  # the second one, from deploy/llm-upstream/Containerfile
-# The keys (SPEC §3.8.17-31): sealed by root in KEY_DIR, published unsealed for this account in KEY_RUN (memory).
+# The keys: sealed by root in KEY_DIR, published unsealed for this account in KEY_RUN (memory).
 ACCOUNT = getpass.getuser()  # a release install's `sha`, or the developer's own login: both can share a computer
 KEY_DIR = Path(os.environ.get("SHA_KEY_DIR", "/etc/sha")) / ACCOUNT
 KEY_RUN = Path(os.environ.get("SHA_KEY_RUN", "/run/sha")) / ACCOUNT
 KEY_HELPER = ROOT_HELPER
 PROFILES_KEY_CRED = KEY_DIR / "profiles-key.cred"
-PROFILES_ENC = HOME_DATA / "browser-profiles.enc"  # each person's browser profile, encrypted (SPEC §3.4)
+PROFILES_ENC = HOME_DATA / "browser-profiles.enc"  # each person's browser profile, encrypted
 AGENT_IMAGE = "localhost/sha-agent:latest"
 DATA_KEY_CRED = KEY_DIR / "data-key.cred"
 USER_CREDS = HOME_CONFIG.parent  # where installs before release 4 sealed them, with `systemd-creds --user`
-MODELS_INI = HOME_CONFIG.parent / "models.ini"  # deploy/models.ini's presets for sha-llm (SPEC §3.2)
+MODELS_INI = HOME_CONFIG.parent / "models.ini"  # deploy/models.ini's presets for sha-llm
 MODELS_UPSTREAM_INI = HOME_CONFIG.parent / "models-upstream.ini"  # and those for sha-llm-upstream
-LOCAL_PRESETS = HOME_CONFIG.parent / "models.local.ini"  # hot-staging only: presets added to models.ini (SPEC §3.2)
-BROWSER_CONFIG = HOME_CONFIG.parent / "browser.json"  # the browser's Playwright MCP configuration (SPEC §3.7)
+LOCAL_PRESETS = HOME_CONFIG.parent / "models.local.ini"  # hot-staging only: presets added to models.ini
+BROWSER_CONFIG = HOME_CONFIG.parent / "browser.json"  # the browser's Playwright MCP configuration
 PRIVATEMODE_KEY = Path(f"/run/user/{os.getuid()}") / "sha-privatemode-key"
 
 
@@ -118,7 +118,7 @@ def fetch_pin(url: str) -> str:
         return r.json()["gateway"]
 
 
-# ---- the data key (SPEC §3.8.17-31): sealed by root through the key helper, never stored in the clear
+# ---- the data key: sealed by root through the key helper, never stored in the clear
 
 
 def seal_data_key(key: bytes, name: str = "data-key") -> str:
@@ -212,7 +212,7 @@ def profiles_password(data_key: bytes) -> str:
 
 
 def ensure_profiles(data_key: bytes | None = None, force: bool = False) -> None:
-    """The key of the encrypted folder for each person's browser profile (SPEC §3.4.64-69): derived
+    """The key of the encrypted folder for each person's browser profile: derived
     from the data key and sealed to this computer like it. The browser container makes and mounts the folder
     itself (gocryptfs), so the decrypted files never exist on the host."""
     if PROFILES_KEY_CRED.exists() and not force:
@@ -306,7 +306,7 @@ def coredump_storage() -> str:
 
 
 def exposure_warnings(data: Path) -> list[tuple[str, str]]:
-    """Where memory or data can reach a disk unencrypted (SPEC §3.8.17-31): label, what to do. Warnings, never
+    """Where memory or data can reach a disk unencrypted: label, what to do. Warnings, never
     failures."""
     out: list[tuple[str, str]] = []
     for line in read_host("/proc/swaps").splitlines()[1:]:
@@ -349,7 +349,7 @@ def print_warnings(warnings: list[tuple[str, str]]) -> None:
 # ---- commands
 
 
-UPDATES = {  # `sha init --updates` (SPEC §3.9): whether a release install matches its gateway's release by itself
+UPDATES = {  # `sha init --updates`: whether a release install matches its gateway's release by itself
     "auto": {"update.auto": True},
     "off": {"update.auto": False},
 }
@@ -382,7 +382,7 @@ def cmd_init(a) -> None:
     HOME_CONFIG.chmod(0o600)
     from .migrations import start
 
-    start(HOME_DATA)  # born at today's storage version (SPEC §3.8.32-37)
+    start(HOME_DATA)  # born at today's storage version
     HOME_DATA.chmod(0o700)
     print(f"Wrote {HOME_CONFIG} (model {model}).")
     if (label := fit(model, *machine(), a.device)) != "fits":
@@ -391,7 +391,7 @@ def cmd_init(a) -> None:
     print("Next: `sha install`.")
 
 
-# The model servers (SPEC §3.2), one unit each from deploy/quadlet/sha-llm.container: its image, the folder of its
+# The model servers, one unit each from deploy/quadlet/sha-llm.container: its image, the folder of its
 # Containerfile, its presets file, and the `server =` its presets name in models.ini ("": none).
 def llm_servers() -> dict[str, tuple[str, str, Path, str]]:
     return {
@@ -452,7 +452,7 @@ RAM_KEPT = 1  # GiB below the RAM (MemTotal, rounded down) where the model serve
 
 
 def memory_limits(ram: int) -> dict[str, str]:
-    """The model server's MemoryMax (SPEC §3.2.34), from the RAM (GiB): a last resort, never a throttle.
+    """The model server's MemoryMax, from the RAM (GiB): a last resort, never a throttle.
     The cgroup counts the page cache of the mmapped weights; a cap under weights + server RSS would force constant
     reclaim and re-reads (a 16 GB computer runs ~13 GB of Q4 weights), so there's no MemoryHigh and MemoryMax is
     the RAM less 1 GB: the rest of the computer always holds more than that, so global reclaim comes first and the
@@ -463,7 +463,7 @@ def memory_limits(ram: int) -> dict[str, str]:
 
 
 def render_models_ini(config: Config) -> str:
-    """deploy/models.ini with every preset, whether their files are here yet or not (SPEC §3.2): the model servers
+    """deploy/models.ini with every preset, whether their files are here yet or not: the model servers
     list them all and load one once its files are here, so a model downloaded from the app needs no restart. Any
     may be tried: one that doesn't load falls back. Each preset is there with each option (`option_presets`), with its
     prompt cache's size for this machine (`cache_ram`). `models_inis` splits it between the model servers."""
@@ -483,7 +483,7 @@ def split_models_ini(text: str) -> dict[str, str]:
     """Each model server's presets file (by its `server =` in `llm_servers`) from one rendered models.ini: what's
     above the presets and `[*]` in each, each preset (its option copies too) in its server's only, without its
     `server =` line. A preset without one is the first server's. No `load-on-startup`: a model server loads nothing
-    at start, and the agent loads the household's preset (SPEC §3.2). A preset's notes, above it, go with it."""
+    at start, and the agent loads the household's preset. A preset's notes, above it, go with it."""
     parts = sections(text)
     for before, after in itertools.pairwise(parts):  # the comments right above a preset are its notes
         end = len(before)
@@ -508,7 +508,7 @@ def split_models_ini(text: str) -> dict[str, str]:
 
 
 def models_inis(config: Config) -> dict[Path, str]:
-    """Each model server's presets file → its text (SPEC §3.2)."""
+    """Each model server's presets file → its text."""
     split = split_models_ini(render_models_ini(config))
     return {ini: split[server] for _, _, ini, server in llm_servers().values()}
 
@@ -589,7 +589,7 @@ def option_presets(text: str) -> str:
 
 
 def cache_ram(text: str, config: Config) -> str:
-    """Each preset's `cache-ram` (SPEC §3.2.39): the size the household set in Settings, else from this machine's
+    """Each preset's `cache-ram`: the size the household set in Settings, else from this machine's
     card and RAM and the preset's files (`models.cache_ram`), after the preset's last setting. A shipped model's size
     is its pinned files'; a local preset's, its files' on disk, and it's left alone when they aren't here or it sets
     its own."""
@@ -620,7 +620,7 @@ def cache_ram(text: str, config: Config) -> str:
 
 
 def render_browser_config(config: Config) -> str:
-    """The browser's configuration: launch arguments, the household's language and timezone (SPEC §3.4)."""
+    """The browser's configuration: launch arguments, the household's language and timezone."""
     text = (DEPLOY / "browser" / "config.json").read_text()
     text = text.replace("@LANGUAGE@", config.language).replace("@TIMEZONE@", config.timezone)
     json.loads(text)  # a broken template must fail here, not in the browser
@@ -690,7 +690,7 @@ def write_changed(path: Path, text: str) -> None:
 
 def stale_services() -> list[str]:
     """The model servers and the browser running since before their image, their unit or a file mounted into them
-    last changed (SPEC §3.2, §3.4): each reads them only when it starts."""
+    last changed: each reads them only when it starts."""
     out = []
     for name in [*llm_servers(), "sha-browser"]:
         unit = QUADLET_DIR / f"{name}.container"
@@ -741,7 +741,7 @@ def install() -> None:
             check=True,
         )
     move_user_creds()
-    ensure_profiles()  # each person's browser profile, encrypted (SPEC §3.4.64-69)
+    ensure_profiles()  # each person's browser profile, encrypted
     for name, text in render_units(config).items():
         write_changed(QUADLET_DIR / name, text)
     write_changed(BROWSER_CONFIG, render_browser_config(config))
@@ -849,7 +849,7 @@ def install_watch_units() -> None:
 
 
 def remove_update_timer() -> None:
-    """A computer no longer looks for releases by itself (SPEC §3.9): the hourly timer an earlier release
+    """A computer no longer looks for releases by itself: the hourly timer an earlier release
     installed is stopped and deleted, with its drop-ins. The service it started is kept: the path unit starts it."""
     if UPDATE_TIMER.exists() or UPDATE_TIMER.is_symlink():
         subprocess.run(["systemctl", "--user", "disable", "--now", UPDATE_TIMER.name], check=False)
@@ -858,7 +858,7 @@ def remove_update_timer() -> None:
 
 
 def install_update_units() -> None:
-    """Release installs only (SPEC §3.9): a hot-staging checkout is updated by its developer."""
+    """Release installs only: a hot-staging checkout is updated by its developer."""
     from . import RELEASE_NUMBER
 
     if RELEASE_NUMBER is None:
@@ -910,7 +910,7 @@ def cmd_status(a) -> None:
             f"\nversion  {st['version']} · gateway: {said}"
             f"\ncomputer {st.get('fingerprint', '?')}  (fingerprint: compare with the app's Settings)"
         )
-        if cache := st.get("cache"):  # the model server's cache hits since the agent started (SPEC §3.2)
+        if cache := st.get("cache"):  # the model server's cache hits since the agent started
             order = ["request first", "request step", "scheduled first", "scheduled step"]
             order += ["wakeup first", "wakeup step", "item first", "item step", "web first", "web step"]
             order += ["title", "notes"]  # the harness's questions
@@ -996,7 +996,7 @@ def cmd_rename(a) -> None:
     admin({"cmd": "rename", "account": a.account, "name": a.name})
 
 
-# ---- mail (SPEC §3.4.29-37)
+# ---- mail
 
 
 # What a sign-in that didn't connect says (tools/google_connect.py); the app has its own words.
@@ -1137,7 +1137,7 @@ def cmd_delete(a) -> None:
 
 
 def services_healthy(seconds: int) -> bool:
-    """Every service active and the tunnel connected within `seconds` (SPEC §3.9 step 6)."""
+    """Every service active and the tunnel connected within `seconds`."""
     deadline = time.time() + seconds
     while time.time() < deadline:
         active = all(
@@ -1186,7 +1186,7 @@ def gateway_release() -> int:
 
 
 def cmd_update(a) -> None:
-    """`sha update`: match the gateway's release, or install the one named (SPEC §3.9). `--requested` is the
+    """`sha update`: match the gateway's release, or install the one named. `--requested` is the
     automatic one: the release the agent asked for, only with `[update] auto`, tried again while it isn't there."""
     from . import RELEASE_NUMBER, update
 
@@ -1262,7 +1262,7 @@ def usable_by_all(path: str) -> bool:
 
 
 def preflight_checks(models: Path, device: str = "gpu") -> list[tuple[str, bool, str, bool]]:
-    """What the machine needs before sha is installed (SPEC §3.9 `sha preflight`): label, ok, how to fix, and
+    """What the machine needs before sha is installed: label, ok, how to fix, and
     whether it blocks. The card's and the RAM's size only warn: fewer requests at once fit a smaller card.
     No NVIDIA card blocks, unless the model runs on the CPU."""
     out: list[tuple[str, bool, str, bool]] = []
@@ -1426,7 +1426,7 @@ def cmd_doctor(a) -> None:
             st["tunnel"].startswith("connected"),
             "check the gateway address in the config and `sha logs agent`",
         )
-        if mode := st.get("mode"):  # wrong-version mode (SPEC §3.9)
+        if mode := st.get("mode"):  # wrong-version mode
             behind = mode["gateway"] > mode["computer"]
             check(
                 f"computer on release {mode['computer']}, gateway on release {mode['gateway']}: "

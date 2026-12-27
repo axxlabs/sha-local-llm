@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The model's context (SPEC §4): every request is the head (the system prompt, with the run's tools) and a log.
+"""The model's context: every request is the head (the system prompt, with the run's tools) and a log.
 
 **A log** (`Log`) is what one model was sent and gave back, in order, without the head: its thinking, its tool
 calls with their arguments, each report whole, each image. One per topic, which every request and scheduled run in
@@ -89,7 +89,7 @@ def estimate(messages: list[dict]) -> int:
 
 
 def date_line(t: float, timezone: str) -> str:
-    """A message's date line (SPEC §4.2.44-47): its date, weekday and time in the household's zone, also as tools
+    """A message's date line: its date, weekday and time in the household's zone, also as tools
     take the date, so a search's dates aren't converted in the model's head. "" when no time is known."""
     if not t:
         return ""
@@ -139,7 +139,7 @@ def with_custom(text: str, msgs: list[dict]) -> list[dict]:
 
 
 def dated(message: dict, at: float, timezone: str) -> dict:
-    """A run's first message as it's kept: with its date line first (SPEC §4.2.44)."""
+    """A run's first message as it's kept: with its date line first."""
     return prefixed(message, date_line(at, timezone))
 
 

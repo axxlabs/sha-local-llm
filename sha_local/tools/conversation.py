@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""topic_search over the account's own topics (SPEC §3.4.20, §3.4.126-131), the topic's name, messages to the user
+"""topic_search over the account's own topics, the topic's name, messages to the user
 and current_time."""
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ def _entries(account, wanted: set[int]):
 
 
 async def topic_search(args: dict, ctx: ToolContext) -> ToolResult:
-    """The entries of a topic of the account, or of all of them, that hold a text (SPEC §3.4.126-131): compared as
+    """The entries of a topic of the account, or of all of them, that hold a text: compared as
     the app's filter does, the newest first. Only this account's topics; no address in it counts as shown."""
     try:
         n = int(str(args.get("number", 0) or 0).strip().lstrip("#"))
@@ -139,7 +139,7 @@ async def topic_search(args: dict, ctx: ToolContext) -> ToolResult:
 
 
 async def topic_rename(args: dict, ctx: ToolContext) -> ToolResult:
-    """The topic this run works in, renamed as the person asked (SPEC §4.1): their name stays."""
+    """The topic this run works in, renamed as the person asked: their name stays."""
     from ..titles import clean
 
     title = clean(" ".join(str(args.get("title", "")).split()))

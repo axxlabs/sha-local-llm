@@ -10,28 +10,28 @@ Image=@AGENT_IMAGE@
 Network=sha-internal.network
 Network=sha-egress.network
 SecurityLabelDisable=true
-# The GPU, only to read its load and temperature for the app's header (SPEC §7.4.43); the model
-# runs in sha-llm or sha-llm-upstream. Left out with [models] device = "cpu" (SPEC §3.2): the card is another install's then.
+# The GPU, only to read its load and temperature for the app's header; the model
+# runs in sha-llm or sha-llm-upstream. Left out with [models] device = "cpu": the card is another install's then.
 @GPU@
 DropCapability=ALL
 NoNewPrivileges=true
 ReadOnly=true
 Tmpfs=/tmp
 Volume=@DATA@:/data
-# Read-write: Settings → Model downloads a model here (SPEC §3.2, §3.6). The model server mounts it read-only.
+# Read-write: Settings → Model downloads a model here. The model server mounts it read-only.
 Volume=@MODELS@:/models
 Volume=@CONFIG@:/config/config.toml:ro
 Volume=sha-llm-log.volume:/model-logs/sha-llm:ro
 Volume=sha-llm-upstream-log.volume:/model-logs/sha-llm-upstream:ro
-# The data key (SPEC §3.8.17-31): unsealed at boot by sha-key.service into memory, readable only by this account.
+# The data key: unsealed at boot by sha-key.service into memory, readable only by this account.
 Volume=@KEY_RUN@/data-key:/run/sha/data-key:ro
 @GATEWAY_VOLUME@
 PodmanArgs=--memory=2g --pids-limit=256
-# Which build runs (SPEC §10.2), stamped by `sha install` here, not in the image: the build cache keeps an image
+# Which build runs, stamped by `sha install` here, not in the image: the build cache keeps an image
 # whose code didn't change, and its stamp with it (seen 2026-12-01: two installs later it still named an older commit).
 Environment=SHA_BUILD=@BUILD@
 Environment=SHA_RELEASE=@RELEASE@
-# This machine's card (MiB) and RAM (GiB), for which models it may download (SPEC §3.2).
+# This machine's card (MiB) and RAM (GiB), for which models it may download.
 Environment=SHA_VRAM=@VRAM@
 Environment=SHA_RAM=@RAM@
 

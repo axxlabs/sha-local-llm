@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Skills (SPEC §3.5.8-11): the how-to for each kind of work, out of the base prompt.
+"""Skills: the how-to for each kind of work, out of the base prompt.
 
 Each skill is a Markdown file in `sha_local/skills/`, shipped and reviewed like code (the model never writes one),
 with a short header: `name`, `description`, `side` (the agent that lists and reads it), and optionally `sites`

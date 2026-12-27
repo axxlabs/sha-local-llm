@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Chats are user-driven (SPEC §5.2.17-23, 2026-11-27: "typing on whatsapp should always be user-driven… or any
+"""Chats are user-driven (2026-11-27: "typing on whatsapp should always be user-driven… or any
 other chat too"; then: "'always allow' not available to enable free messaging to a given person").
 
 A message typed into a chat, on any site, is a card: its "Always allow for this task", and Security's trusted tick,

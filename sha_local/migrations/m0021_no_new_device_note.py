@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""A new device paired is a pop-up now, not a chat item (SPEC §6.4, §7.4, 2026-12-05): the note it used to be had
+"""A new device paired is a pop-up now, not a chat item (2026-12-05): the note it used to be had
 no topic and stayed stuck in the app as an "Untitled" topic. This removes the stored ones; notes in a topic stay."""
 
 from __future__ import annotations

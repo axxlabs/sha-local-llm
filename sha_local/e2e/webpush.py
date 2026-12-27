@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Web Push payload encryption (RFC 8291, aes128gcm) on the computer (SPEC §6.6).
+"""Web Push payload encryption (RFC 8291, aes128gcm) on the computer.
 
 The payload inside is already sealed with the device's push key (SHA-PQ), so neither the gateway (which adds
 VAPID and POSTs it) nor the push service can read or forge it.

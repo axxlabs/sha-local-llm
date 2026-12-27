@@ -71,14 +71,14 @@ RECORD_RESULT_CHARS = 4_000
 
 
 def model_record(model: str, reply) -> dict:
-    """One model call, for the message's details (SPEC §3.8): what it wrote, its thinking, the tools it called."""
+    """One model call, for the message's details: what it wrote, its thinking, the tools it called."""
     hide = lambda t: (t or "")[:MAX_RECORDED]  # noqa: E731
     return {
         "kind": "model",
         "model": model,
         "text": hide(reply.content),
         "reasoning": hide(reply.reasoning),
-        # Each call's label in the person's words (SPEC §7.4.37-39): what the run's full record says it's doing
+        # Each call's label in the person's words: what the run's full record says it's doing
         "calls": [
             {"name": c.name, "args": hide(c.arguments), "label": messages.tool_label(c.name) or ""}
             for c in reply.tool_calls
@@ -100,10 +100,10 @@ class AgentOut(Protocol):
         text: str,
         image: Image | None = None,
     ) -> None: ...
-    # A run's record (SPEC §7.4.37-39): at its start, and at its end with its steps and calls (`counts`)
+    # A run's record: at its start, and at its end with its steps and calls (`counts`)
     async def steps(self, account: Account, counts: tuple[int, int] | None = None) -> None: ...
     # One thing a request does, as it starts or happens. `line`: an id for a line updated later (`act_state`);
-    # `under`: the line it's nested under (a sub-task's step, SPEC §7.4.34-36). `running`: it hasn't ended yet;
+    # `under`: the line it's nested under (a sub-task's step). `running`: it hasn't ended yet;
     # `failed`: the call didn't work
     async def act(
         self,
@@ -118,9 +118,9 @@ class AgentOut(Protocol):
     async def act_state(
         self, account: Account, line: str, text: str, failed: bool = False, why: str = "", running: bool = False
     ) -> None: ...
-    async def note(self, account: Account, text: str) -> None: ...  # the harness telling the person (SPEC §4.1)
+    async def note(self, account: Account, text: str) -> None: ...  # the harness telling the person
     async def step(self, account: Account, event: dict) -> None: ...  # one of its records, as it happens
-    async def context(self, account: Account, value: dict) -> None: ...  # a model call, for the context bar (§7.4)
+    async def context(self, account: Account, value: dict) -> None: ...  # a model call, for the context bar
     async def waiting(self, account: Account, queued: list[int]) -> None: ...
     async def unsent(self, account: Account, seq: int, topic: int) -> None: ...
     async def card(self, account: Account, card: dict) -> None: ...
@@ -170,7 +170,7 @@ WOKE = "[This topic woke up on its own, check {n}]"  # a check's report, as late
 
 @dataclass(frozen=True)
 class Job:
-    """A run the person didn't start (SPEC §4.1): a topic's scheduled run. It shows no "working…", only what it
+    """A run the person didn't start: a topic's scheduled run. It shows no "working…", only what it
     does (its ✓ lines and cards, in the topic); its wakeup's report and its schedule decide what of the check
     reaches the chat (`background.finish`)."""
 
@@ -179,7 +179,7 @@ class Job:
 
 @dataclass
 class CacheStats:
-    """How much of each model call's prompt the model server had cached, by kind of call (SPEC §3.2.36-38):
+    """How much of each model call's prompt the model server had cached, by kind of call:
     a run's first call (where a switch of person or topic costs), its later steps, a wakeup's first call and later
     steps, and the title question. Since the agent started; every call is logged too."""
 
@@ -428,7 +428,7 @@ class Agent:
         self.sessions: dict[str, Session] = defaultdict(Session)  # each person's live state, by address
         self.last_activity = time.monotonic()  # a message in or out, a card: `sha install --when-idle` waits on it
         self.last_input = time.time()  # the household's last message or card answer: background checks wait on it
-        self.cache = CacheStats()  # the model server's cache hits, by kind of call (SPEC §3.2)
+        self.cache = CacheStats()  # the model server's cache hits, by kind of call
         self.histories: dict[tuple[str, int], list[list]] = {}
         self.spent: dict[str, dict[int, live.Spent]] = {}
         self.scale = 1.0  # real prompt tokens per estimated one, from the server's latest count (context.Prompt)
@@ -459,7 +459,7 @@ class Agent:
             run.sent += 1
 
     def idle(self, now: float | None = None) -> bool:
-        """Nobody typed or answered a card for background.IDLE_AFTER seconds (SPEC §3.4.86-90)."""
+        """Nobody typed or answered a card for background.IDLE_AFTER seconds."""
         return (time.time() if now is None else now) - self.last_input >= background.IDLE_AFTER
 
     def _input(self) -> None:
@@ -486,8 +486,8 @@ class Agent:
         self, account: Account, text: str, image: Image | None = None, topic: int = 0, seq: int = 0, reply: bool = False
     ) -> None:
         """A message the person typed in `topic`, maybe with a photo (already shown on their devices by the
-        channel, which chose the topic: the one open in their app, or a new one, SPEC §4.1.23-24)."""
-        topic = topic or topics.new(account, first=account.seq)  # every message belongs to a topic (SPEC §4.1)
+        channel, which chose the topic: the one open in their app, or a new one)."""
+        topic = topic or topics.new(account, first=account.seq)  # every message belongs to a topic
         token = topics.TOPIC.set(topic)  # what's said straight back (help, stopped) goes in that topic
         try:
             await self._inbound(account, text, image, topic, seq, reply)
@@ -504,7 +504,7 @@ class Agent:
         # "stop" in its topic stops it.
         account.transcript({"kind": "user", "text": text, "image": bool(image)})
         if image is not None or reply:
-            # A photo or a tapped reply is never a command: it goes to the running task, or starts one (SPEC §6.5).
+            # A photo or a tapped reply is never a command: it goes to the running task, or starts one.
             await self._start(account, Waiting(topic, text or PHOTO_ONLY, image, seq, reply))
             return
         command = text.lower().rstrip(".!")
@@ -528,7 +528,7 @@ class Agent:
             if not (topic in live.runs and live.runs[topic].wake):
                 topics.answered(account, topic)  # it no longer waits on them
                 background.resume(account, topic)
-        if topic in live.runs:  # the run never reads it: it runs after it, in the order sent (SPEC §3.3.15-20)
+        if topic in live.runs:  # the run never reads it: it runs after it, in the order sent
             live.queue.append(message)
             await self._waiting_frame(account)
             return
@@ -620,7 +620,7 @@ class Agent:
             await self._next(account)
 
     async def halt_all(self, why: str) -> None:
-        """Stop everything that runs, for everyone (wrong-version mode, SPEC §3.9): a person's request says `why`
+        """Stop everything that runs, for everyone (wrong-version mode): a person's request says `why`
         in its topic, a topic's own wakeup stops quietly. What waited behind them goes too."""
         for account in self.accounts.all():
             if not self.is_running(account):
@@ -633,12 +633,12 @@ class Agent:
                 logs.failed(log, "stopping a task failed")
 
     async def stop(self, account: Account, topic: int, quiet: bool = False, said: str = "") -> None:
-        """Cancel the topic's run. `quiet`: say nothing, and wait for it to wind down (Clear history, §3.8.10-15).
+        """Cancel the topic's run. `quiet`: say nothing, and wait for it to wind down (Clear history).
         `said`: the words instead of "Stopped.", in the stopped run's topic."""
         run = self.session(account).runs.get(topic)
         if run is None:
             return
-        # A scheduled run before its report was posted: its next planned time is said (SPEC §4.1.20)
+        # A scheduled run before its report was posted: its next planned time is said
         scheduled = run.wake and not run.posted
         run.task.cancel()
         if quiet or scheduled:  # wound down: a scheduled run has moved its next time by then
@@ -660,7 +660,7 @@ class Agent:
         live = self.sessions.get(account.address)
         return live is not None and topic in live.runs
 
-    # ---- the run of a topic, on the topic (SPEC §3.3 "Run state"): the one source of what the app shows
+    # ---- the run of a topic, on the topic: the one source of what the app shows
 
     def run_mark(self, account: Account, topic: int, run: dict | None) -> None:
         """Set the topic's `run` ({"task", "by", "since", "waits", "sub"}), or remove it (None)."""
@@ -694,14 +694,14 @@ class Agent:
 
     def check_stopped(self, account: Account, topic: int, restarted: bool = False) -> str:
         """What a topic says when its scheduled run stopped before it ended: with its next planned time, which
-        `background.interrupted` moved past now (SPEC §4.1.20)."""
+        `background.interrupted` moved past now."""
         nxt = background.interrupted(account, topic)
         when = background.next_words(nxt, dates.tz(self.config.timezone)) if nxt else ""
         return messages.check_stopped(when, restarted)
 
     async def recover(self, account: Account) -> int:
         """At start: no run works. Each topic's `run` left by a process that ended goes, and the topic says the run
-        didn't complete (SPEC §3.3): a scheduled one with its next planned time. How many there were."""
+        didn't complete: a scheduled one with its next planned time. How many there were."""
         left = [e for e in topics.all_topics(account) if e.get("run")]
         for e in left:
             n = e["n"]
@@ -722,7 +722,7 @@ class Agent:
 
     async def warm(self) -> None:
         """Load the chosen model and read the fixed start of every request (the system prompt and the tool
-        definitions) once, so the first message after a start or a model change doesn't wait for it (§3.2)."""
+        definitions) once, so the first message after a start or a model change doesn't wait for it."""
         if not self.llm.uses_local:
             return
         tools = self.tool_list()
@@ -734,7 +734,7 @@ class Agent:
             log.warning("warming the model failed: %s", e)
 
     async def start_wake(self, account: Account, n: int, text: str) -> None:
-        """Topic n wakes up on its own, while the household is idle or on Run now (SPEC §4.1): it runs in the topic,
+        """Topic n wakes up on its own, while the household is idle or on Run now: it runs in the topic,
         fresh (its schedule alone, nothing of its log), as this account."""
         if self.runs_in(account, n):
             return
@@ -769,7 +769,7 @@ class Agent:
     async def _request(
         self, account: Account, text: str, topic: int, kind: str, photos: list[Image], typed: str
     ) -> None:
-        # The task's records in the transcript carry its id, so a message's details can be found (SPEC §3.8).
+        # The task's records in the transcript carry its id, so a message's details can be found.
         token = TASK.set(secrets.token_hex(6))
         try:
             await self._request_body(account, text, topic, kind, photos, typed)
@@ -781,13 +781,13 @@ class Agent:
     ) -> None:
         """One request or scheduled run (`kind`), from its first model call to what's kept of it. A scheduled run's
         `text` is its wakeup's brief."""
-        at = time.time()  # the message's time: its date line's, in this run and as its turn is kept (SPEC §4.2.44-46)
+        at = time.time()  # the message's time: its date line's, in this run and as its turn is kept
         wake = kind == "scheduled"
-        record: list[str] = []  # what it changed (SPEC §4.2.25)
+        record: list[str] = []  # what it changed
         steps: list[str] = []
         check: dict = {}  # a scheduled run's check, once its report is posted (`_wakeup`)
         runs: list[Run] = []  # the run, once it started
-        # The topic's run, from now to its end (SPEC §3.3 "Run state"): what the app shows, Stop included
+        # The topic's run, from now to its end: what the app shows, Stop included
         by = "schedule" if wake else "user"
         self.run_mark(account, topic, {"task": TASK.get() or "", "by": by, "since": int(time.time()), "waits": ""})
         try:
@@ -832,7 +832,7 @@ class Agent:
                 history = self._history(account, topic)
                 topics.set_prompt(account, topic, parts, window, last.cache, history, runs[0].prompt.scale)
             # The task's last request, still in the prompt cache: the topic's title is asked at its end, so it
-            # costs only its own words (SPEC §3.2.36-38, §5.4, §7.4).
+            # costs only its own words.
             if answer and topic and last:
                 await self._topic(account, topic, answer, runs[0].seat, waits=not why)
         finally:
@@ -842,7 +842,7 @@ class Agent:
                     if tab.ctx.browser is not None:
                         tab.ctx.browser.release()
             self.run_mark(account, topic, None)  # whatever ended it
-            if steps:  # its record's numbers, kept for a device that wasn't there live (SPEC §7.4.37)
+            if steps:  # its record's numbers, kept for a device that wasn't there live
                 with contextlib.suppress(Exception):
                     await self.out.steps(account, counts=(steps.count("model"), steps.count("tool")))
             if topic and runs:  # what the topic was shown, opened and allowed, for its next run (stopped or not)
@@ -936,7 +936,7 @@ class Agent:
         if out is not None:
             out.append(run)
         # A link the person sent is theirs, not the model's. A scheduled run's text is its schedule and its
-        # wakeup's words: neither shows an address (SPEC §5.2.27); both have what the topic was shown, the
+        # wakeup's words: neither shows an address; both have what the topic was shown, the
         # addresses its schedule's card or the person approved among them (`_spawn`).
         if not quiet:
             addresses.remember(ctx.task.seen_urls, typed)
@@ -953,13 +953,13 @@ class Agent:
         prompt.begin(context.dated(first, at, self.config.timezone))
 
         for _ in range(self.config.max_model_calls):
-            if not run.called:  # what the model is given, for the run's full record (SPEC §7.4)
+            if not run.called:  # what the model is given, for the run's full record
                 names = [str((t.get("function") or {}).get("name", "")) for t in tools if isinstance(t, dict)]
                 await record(context.prompt_record(prompt.messages(), prompt.first, names))
             reply, msgs = await self._model(run)
             numbers = call_numbers(reply)
             run.last = LastCall(msgs, reply.prompt_tokens, prompt.first, {k: numbers[k] for k in ("cached", "new")})
-            if not reply.tool_calls:  # it completes (SPEC §3.3.3); a message that came meanwhile starts its own
+            if not reply.tool_calls:  # it completes; a message that came meanwhile starts its own
                 return noted(reply.content or "", reply.cut, "\n\n"), text, ""
             # Words with a tool call are said to the person, and the work goes on: talking no longer means ending the
             # task, so the model has no reason to stop and announce a plan. Not in a wakeup.
@@ -1141,7 +1141,7 @@ class Agent:
     def tool_list(self, agent: str = scopes.TOPIC) -> list[dict]:
         return self.registry.specs(agent)
 
-    # ---- the steps every run shares (SPEC §3.3, §4)
+    # ---- the steps every run shares
 
     async def _model(self, run: Run) -> tuple[Reply, list[dict]]:
         """One model call of a run, and the request it was given; the reply goes to the run's log. A prompt over the
@@ -1186,7 +1186,7 @@ class Agent:
 
     @contextlib.asynccontextmanager
     async def _thinking(self, run: Run):
-        """A model call's line (SPEC §7.4.34-36), once it has run THINKING_SHOWN_AFTER seconds on its seat: running
+        """A model call's line, once it has run THINKING_SHOWN_AFTER seconds on its seat: running
         while the call does, then how long it took. A shorter call has none."""
         start, line = time.monotonic(), f"think-{secrets.token_hex(6)}"
         shown = False
@@ -1620,7 +1620,7 @@ MAX_ACTION_LINE = 200
 
 
 def action_lines(record: list[str] | None) -> list[str]:
-    """A request's record as the chat's ✓ lines (SPEC §7.4.34-36): each action that changed something, in
+    """A request's record as the chat's ✓ lines: each action that changed something, in
     the tool's own words, without the tool's name; never written by the model."""
     out = []
     for line in record or []:

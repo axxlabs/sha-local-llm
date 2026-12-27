@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 Axxlabs Limited
-// Playwright MCP runs this for each page the browser opens (SPEC §3.4). A page that another page opened (a pop-up, a
+// Playwright MCP runs this for each page the browser opens. A page that another page opened (a pop-up, a
 // modified click, a link init.js didn't catch) is closed, and its address opens in its opener's tab instead. A tab
 // sha opens has no opener and stays. Never throws: an error here would break the page it runs for.
 const LOAD_MS = 5000; // how long a new page has to get an address of its own

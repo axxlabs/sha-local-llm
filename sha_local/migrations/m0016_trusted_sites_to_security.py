@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Trusted sites become Security's trusted cards (SPEC §5.7, 2026-11-30): a site the person trusted was trusted to
+"""Trusted sites become Security's trusted cards (2026-11-30): a site the person trusted was trusted to
 open and to type on without asking, so each becomes "browse: site" and "type: site", trusted. `trusted.json` goes."""
 
 from __future__ import annotations

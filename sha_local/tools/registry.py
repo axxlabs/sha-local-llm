@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Tool definitions and dispatch (SPEC §3.4).
+"""Tool definitions and dispatch.
 
 Definitions are static and in a fixed order, identical for every request and account, so they stay inside
-the cached prompt prefix (SPEC §4).
+the cached prompt prefix.
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ log = logging.getLogger("sha.tools")
 @dataclass(frozen=True)
 class Outside:
     """Text a tool got from outside (a page, a search, an email, a file, an event), as it came, and the page address
-    its relative links resolve on. Only this shows addresses (SPEC 5.2.27, 5.2.46-49): a tool's own words and the
+    its relative links resolve on. Only this shows addresses: a tool's own words and the
     call's arguments never do."""
 
     text: str
@@ -62,14 +62,14 @@ class ToolResult:
     kind: str = "text"  # "page": a page, an email, a file as the model reads it
     error: bool = False
     full: str = field(default="", repr=False)  # a page before it was cut to fit, for the harness's own checks
-    # What it changed, in one line, when it did (sent, saved, clicked, typed): kept in the request's record
-    # (SPEC §4.2.25-29). Empty: it only read.
+    # What it changed, in one line, when it did (sent, saved, clicked, typed): kept in the request's record.
+    # Empty: it only read.
     did: str = ""
-    # Its `did` shows as a note line across the chat (SPEC §4.1 `note`), never folded with the action lines.
+    # Its `did` shows as a note line across the chat, never folded with the action lines.
     # The address it opened, when it isn't the one the call gave (a link's ref, a bare address of a page shown
     # with its query): in the request's record and its line, so the person sees the real one.
     url: str = ""
-    # The outside content in it, part by part (SPEC 5.2.47): where the registry finds the addresses it shows.
+    # The outside content in it, part by part: where the registry finds the addresses it shows.
     outside: list[Outside] = field(default_factory=list)
     # Why it didn't work, when its text alone doesn't say it in a few words (a block, a declined card): its line's
     # tip (messages.failure_why). Empty: taken from its text.
@@ -104,7 +104,7 @@ class Tool:
     handler: Handler
 
     def spec(self) -> dict:
-        """What the model reads of the tool (SPEC §4.2): its parameters less JSON Schema's own words (`lean`)."""
+        """What the model reads of the tool: its parameters less JSON Schema's own words (`lean`)."""
         return {
             "type": "function",
             "function": {"name": self.name, "description": self.description, "parameters": lean(self.parameters)},
@@ -278,9 +278,9 @@ class Registry:
         except Exception as e:  # a failing tool must not end the task; the model can adjust
             logs.failed(log, "tool %s failed", name)
             return ToolResult(f"{name} failed: {type(e).__name__}: {e}", error=True)
-        result.text = neutralise(result.text)  # no harness marker comes from outside (SPEC §9.3)
+        result.text = neutralise(result.text)  # no harness marker comes from outside
         if not result.error:
-            # The one place that records shown addresses: from outside parts only (SPEC 5.2.27, 5.2.46-49)
+            # The one place that records shown addresses: from outside parts only
             seen = ctx.task.private_urls if self.private(name) else ctx.task.seen_urls
             for part in result.outside:
                 addresses.remember(seen, part.text, base=part.base, source=self._sources[name])

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""SHA-PQ v1: hybrid post-quantum pairing and a Double Ratchet with ML-KEM steps (SPEC §6.8).
+"""SHA-PQ v1: hybrid post-quantum pairing and a Double Ratchet with ML-KEM steps.
 
-Primitives come from pyca/cryptography (OpenSSL). This module only composes them, following the spec, and
-mirrors the TypeScript implementation in sha-app.
+Primitives come from pyca/cryptography (OpenSSL). This module only composes them and mirrors the
+TypeScript implementation in sha-app.
 
 Byte strings everywhere; base64 only at the edges (`b64e`/`b64d`). The ratchet's JSON state format is shared
 with sha-app.
@@ -156,11 +156,11 @@ def unpad(data: bytes) -> bytes:
     return end[:-1]
 
 
-# ---- pairing (SPEC §6.4, §6.8)
+# ---- pairing
 
 
 def short_fingerprint(fp: bytes) -> str:
-    """What people compare (SPEC §6.4): the first 16 base32 characters of the fingerprint, in groups of 4."""
+    """What people compare: the first 16 base32 characters of the fingerprint, in groups of 4."""
     text = base64.b32encode(fp).decode()[:16]
     return " ".join(text[i : i + 4] for i in range(0, 16, 4))
 
@@ -326,7 +326,7 @@ def device_check_computer(pk: PairKeys, mac_c: bytes) -> None:
         raise CryptoError("computer MAC mismatch")
 
 
-# ---- Double Ratchet with ML-KEM steps (SPEC §6.8)
+# ---- Double Ratchet with ML-KEM steps
 
 
 def kdf_rk(rk: bytes, dh_out: bytes, kem_ss: bytes) -> tuple[bytes, bytes]:
@@ -523,7 +523,7 @@ def decrypt_json(ratchet: Ratchet, box_b64: str) -> dict:
     return message
 
 
-# ---- push payloads (SPEC §6.6)
+# ---- push payloads
 
 
 def push_seal(push_key: bytes, payload: dict, nonce: bytes | None = None) -> dict:

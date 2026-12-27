@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The gate (SPEC §5.2): the one place that decides whether an action runs, shows a card, or is blocked.
+"""The gate: the one place that decides whether an action runs, shows a card, or is blocked.
 
 Every tool call that can send something out is described as an `Action` (what kind, where it goes, what it
 carries) and passed to `decide()` with what the harness knows about the task (`Facts`). Nothing else decides a
-policy card. The model never sees the outcome as such: a tool runs or it doesn't (SPEC §5.1).
+policy card. The model never sees the outcome as such: a tool runs or it doesn't.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ class Facts:
     shown: set[tuple] = field(default_factory=set)  # addresses shown in the topic (addresses.key)
     opened: set[str] = field(default_factory=set)  # hosts opened in the topic, "www." left off
     private: set[tuple] = field(default_factory=set)  # addresses a private side tool showed (addresses.key)
-    open_any: bool = False  # Security's "Open websites to read without asking" (SPEC §5.7.8)
+    open_any: bool = False  # Security's "Open websites to read without asking"
 
 
 @dataclass(frozen=True)
@@ -66,7 +66,7 @@ def for_others(a: Action) -> bool:
 
 
 def decide(a: Action, f: Facts) -> Verdict:
-    """SPEC §5.2, rule by rule."""
+    """Rule by rule."""
     if a.kind == "block":
         return Verdict("block", a.reason or "this action is disabled")
     if a.kind == "send" and a.site:  # a message typed on a site: a chat, user-driven (policy/chats.py)
@@ -89,7 +89,7 @@ def decide(a: Action, f: Facts) -> Verdict:
 
 
 def opening(a: Action, f: Facts) -> Verdict:
-    """Opening an address (SPEC §5.2.24-32, §5.2.61-66), one rule: a search engine's results page is a search, done with
+    """Opening an address, one rule: a search engine's results page is a search, done with
     web_search; an address the task was shown opens; one only the person's accounts showed is theirs to open, once
     (card "private_link": a message can lead to a fake site); for a bare address (no query, no fragment) of a page
     shown with one, the latest shown address of that page opens instead, as a click on its link would; a home page opens
@@ -113,8 +113,8 @@ def opening(a: Action, f: Facts) -> Verdict:
     return Verdict("card", "address" if made_up else "open")
 
 
-# Why a card is shown: the rule that asked, for the person (the (i) on the card, SPEC §7.4). Code decides cards
-# (SPEC §5.2), so code says why. `{site}`: the action's site.
+# Why a card is shown: the rule that asked, for the person (the (i) on the card). Code decides cards,
+# so code says why. `{site}`: the action's site.
 TRUST_HINT = " To stop asking: trust it in Security."
 OPEN_HINT = ' To stop asking: trust it in Security, or turn on "Open websites to read without asking".'
 WHY = {

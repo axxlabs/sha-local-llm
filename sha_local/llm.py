@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The model server client: OpenAI-compatible /v1/chat/completions on llama.cpp (SPEC §3.2, §3.3)."""
+"""The model server client: OpenAI-compatible /v1/chat/completions on llama.cpp."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from .pool import Claim, Pool
 log = logging.getLogger("sha.llm")
 
 
-REPLY_TOKENS = 16384  # a reply's tokens, its thinking included: room every prompt leaves in the window (SPEC §4)
+REPLY_TOKENS = 16384  # a reply's tokens, its thinking included: room every prompt leaves in the window
 ANSWER_TOKENS = 8192
 READER_THINKING = (4096, 16384)
 
@@ -43,12 +43,12 @@ class ModelUnavailable(Exception):
 
 class ModelFailed(ModelUnavailable):
     """The model server answers, but the model couldn't load (its process ended): retrying the request won't help,
-    and the next request tries the load again (SPEC §3.3)."""
+    and the next request tries the load again."""
 
 
 class ContextOverflow(Exception):
     """The model server refused a prompt longer than its window (llama.cpp's `exceed_context_size_error`, HTTP
-    400; it never truncates). Not the model being down: the run ends, the topic full for this model (SPEC §4)."""
+    400; it never truncates). Not the model being down: the run ends, the topic full for this model."""
 
     def __init__(self, message: str, prompt_tokens: int = 0, window: int = 0) -> None:
         super().__init__(message)
@@ -194,12 +194,12 @@ class Model(Protocol):
 
 
 class LLM:
-    """The local model servers: one call for each seat at a time (SPEC §3.3)."""
+    """The local model servers: one call for each seat at a time."""
 
     images = True
 
     def __init__(self, url: str, model: str, timeout: float = 600, upstream: str = "") -> None:
-        # The model servers (SPEC §3.2): Prism ML's llama.cpp, then upstream llama.cpp's, if any.
+        # The model servers: Prism ML's llama.cpp, then upstream llama.cpp's, if any.
         self.urls = [url.rstrip("/"), *([upstream.rstrip("/")] if upstream else [])]
         self.where: dict[str, str] = {}  # preset → the server that lists it (`ModelChoice.available`)
         self.model = model  # the household's model (its prompt file, its records)
@@ -207,7 +207,7 @@ class LLM:
         self.reader_thinking = True
         self.client = httpx.AsyncClient(timeout=timeout)
         self.seats = Pool("model")
-        self.contexts: dict[str, int] = {}  # model → its context size, from its preset (SPEC §3.2)
+        self.contexts: dict[str, int] = {}  # model → its context size, from its preset
         self.windows: dict[str, int] = {}  # model → what one request may hold, as the server itself says
 
     @property
@@ -235,7 +235,7 @@ class LLM:
             log.info("model server: %s holds %d tokens in one request", self.served, n_ctx)
 
     async def context_tokens(self, cap: int) -> int:
-        """How many tokens the current model's context holds, at most `cap` (SPEC §3.2.11): read from the server's
+        """How many tokens the current model's context holds, at most `cap`: read from the server's
         preset list, which names every preset loaded or not; until it answers, `cap`. Never more than what the
         server says one request may hold (its slot's window from `/props`, or the size it gave when it refused a
         prompt)."""
@@ -269,7 +269,7 @@ class LLM:
             body["tools"] = tools
             body["tool_choice"] = tool_choice
         # No thinking, by the sampler: a budget of 0 closes the thinking block at once, and the prompt is
-        # rendered as for any other call, so the cached prompt still matches (SPEC §3.2.36). The
+        # rendered as for any other call, so the cached prompt still matches. The
         # template's own switch (`enable_thinking`) rewrites the start of the system prompt in some templates
         # (Qwen3.8's reasoning-effort line): seen, every title call read its whole prompt again (0% cached).
         body["reasoning_budget_tokens"] = max(max_tokens - ANSWER_TOKENS, 0) if thinking else 0

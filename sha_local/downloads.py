@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Model downloads (SPEC §3.2): from the app's Settings → Model, and `sha models download`.
+"""Model downloads: from the app's Settings → Model, and `sha models download`.
 
 Each file comes from its pinned address into `<name>.part`, resuming with a Range request, and is checked against
 its pinned SHA-256 before it takes its name; a file that doesn't match is deleted. One download at a time (a lock

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Knowledge entries have tags (SPEC §3.4): each entry without them gets an empty list."""
+"""Knowledge entries have tags: each entry without them gets an empty list."""
 
 from __future__ import annotations
 

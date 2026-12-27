@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Approval cards' states, kept on disk (SPEC §5.3.10-15): `cards.json` per person.
+"""Approval cards' states, kept on disk: `cards.json` per person.
 
     {"cards": {"<id>": {"id", "topic", "run"?, "item"?, "kind", "title", "state", "opened", "closed"?}}}
 
-`state`: "open", then one of CLOSED, once ("expired" is in the protocol, §6.5; nothing closes a card that way: one
+`state`: "open", then one of CLOSED, once ("expired" is in the protocol; nothing closes a card that way: one
 that isn't answered waits). `run`: the request or wakeup that raised it (the id its transcript records carry), and
 `item`: which item of its `for_each` (an agent's card has none), so a card left by a run that's gone still says
 whose it was. This module is

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""web_search (Google's results page, in the browser), a page's article and show_image (SPEC §3.4)."""
+"""web_search (Google's results page, in the browser), a page's article and show_image."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from .registry import TOPIC, WEB, Registry, Tool, ToolContext, ToolResult, param
 RESULTS = "The results of Google for “{query}”. When Google gives an answer box, it is first.\n"
 MAX_PAGE_BYTES = 5_000_000
 MAX_REDIRECTS = 5
-# Say what we are (SPEC §3.4): a client that claims to be Chrome without Chrome's TLS handshake is what bot
+# Say what we are: a client that claims to be Chrome without Chrome's TLS handshake is what bot
 # protection looks for, and gets refused where an honest one is let in.
 USER_AGENT = (
     f"Sha/{'hot-staging' if RELEASE_NUMBER is None else RELEASE_NUMBER} (+https://github.com/axxlabs/sha-local-llm)"
@@ -32,7 +32,7 @@ HEADERS = {
 
 
 async def web_search(args: dict, ctx: ToolContext) -> ToolResult:
-    """Google's own results page, read in the person's browser (SPEC §3.4.23): its answer box first
+    """Google's own results page, read in the person's browser: its answer box first
     (directions, weather, opening hours, prices…), then the results. A list of links from a search proxy never
     had those (seen: a drive time took three cards and a typed search on google.com)."""
     query = " ".join(str(args.get("query", "")).split())
@@ -40,12 +40,12 @@ async def web_search(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult("query: the search words.", error=True)
     if ctx.browser is None:
         return ToolResult("The browser is not available at this time, and a search needs it.", error=True)
-    # Its own rule (SPEC §5.2.7-16): one "Search Google for this?" card with the words; never google.com's site
+    # Its own rule: one "Search Google for this?" card with the words; never google.com's site
     # cards, and trusting google.com doesn't skip it.
     verdict = guard.check(ctx, Action("search"), "web_search")
     if verdict.outcome == "block":
         return guard.blocked(verdict.why)
-    if verdict.outcome == "card":  # SPEC §5.2.7-16: the words that would go out, shown first
+    if verdict.outcome == "card":  # The words that would go out, shown first
         fields = [Field("Search", query)]
         why = explain(verdict.why)
         _, refused = await guard.ask(ctx, "action", "Search Google for this?", fields, why=why, allow="search")
@@ -100,8 +100,8 @@ async def get_once(url: str, ip: str | None = None) -> Fetched:
 
 
 async def get_public(url: str, ctx: ToolContext) -> tuple[Fetched | None, ToolResult | None]:
-    """An address that passed the gate, fetched: every hop of a redirect checked again, public addresses only
-    (SPEC §5.2). The response, or the result to return instead."""
+    """An address that passed the gate, fetched: every hop of a redirect checked again, public addresses only.
+    The response, or the result to return instead."""
     page = None
     for _ in range(MAX_REDIRECTS + 1):
         _, why = check_url(url)
@@ -118,7 +118,7 @@ async def get_public(url: str, ctx: ToolContext) -> tuple[Fetched | None, ToolRe
 
 
 async def show_image(args: dict, ctx: ToolContext) -> ToolResult:
-    """An image from the web, by its address, sent to the person's chat as a picture (SPEC §3.4, 2026-12-03: it said
+    """An image from the web, by its address, sent to the person's chat as a picture (2026-12-03: it said
     "let me show images" with no way to): through the gate like any address, fetched by the computer, decoded and
     sent as a JPEG of at most 1600 px. Nothing of the person's goes out."""
     from ..documents import image

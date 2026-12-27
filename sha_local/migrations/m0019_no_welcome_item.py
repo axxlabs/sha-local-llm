@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The welcome isn't a message any more (SPEC §7.4, 2026-12-01): sent with no topic, it stayed stuck in the app
+"""The welcome isn't a message any more (2026-12-01): sent with no topic, it stayed stuck in the app
 as a topic of its own. The app says what sha is while there are no topics; this removes the stored one. It was an
-account's first item, so the history now starts after it and devices drop their cached copy (§6.6)."""
+account's first item, so the history now starts after it and devices drop their cached copy."""
 
 from __future__ import annotations
 

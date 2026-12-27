@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""A topic's title, and whether its last answer waits for the person (SPEC §4.1, §5.4, §7.4).
+"""A topic's title, and whether its last answer waits for the person.
 
 Which topic a message goes to is the person's choice in the app (the topic open, or a new one), never the
 model's; at the end of each request the model only names the topic and says whether its answer waits for the
@@ -39,7 +39,7 @@ class Topic:
     """The model's reply to ASK."""
 
     title: str
-    waiting: bool  # the last answer waits for the person's reply: the topic shows under Needs input (SPEC §4.1)
+    waiting: bool  # the last answer waits for the person's reply: the topic shows under Needs input
 
 
 def parse(text: str) -> Topic:

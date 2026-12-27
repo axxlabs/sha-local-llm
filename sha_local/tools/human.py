@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Human pace in the browser (SPEC §3.4.77-81).
+"""Human pace in the browser.
 
 Before a click the mouse moves to the element in steps, with a bend and short pauses. This is fixed harness code
-run through `browser_run_code_unsafe` (a tool the model can't call, SPEC §5.2). Only validated values go into it: an
+run through `browser_run_code_unsafe` (a tool the model can't call). Only validated values go into it: an
 element reference that looks like one and numbers made here.
 """
 

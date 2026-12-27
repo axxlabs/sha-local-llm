@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Google Drive, Docs and Sheets through their REST APIs (SPEC §3.4.52-57).
+"""Google Drive, Docs and Sheets through their REST APIs.
 
 The same Google connection as email and calendar (tools/google.py). Finding and reading files is `read`. Every
 change (a new file or folder, a rename or move, text added or replaced, cells set, the trash) is a `send`: always
@@ -544,7 +544,7 @@ async def drive_read(args: dict, ctx: ToolContext) -> ToolResult:
     return ToolResult(f"{head}\n\n{part.text}", images=part.images, kind="page", outside=[Outside(part.text)])
 
 
-# ---- changing (a send: always a card, SPEC §5.2)
+# ---- changing (a send: always a card)
 
 
 def place(conn: dict, where: dict, several: bool) -> str:

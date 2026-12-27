@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The memory is erased (SPEC §3.8.39). Each account's facts (`memory.json`) go, with each topic's memory entry
+"""The memory is erased. Each account's facts (`memory.json`) go, with each topic's memory entry
 (`topics` in `context.json`) and the trust set for memory cards in Security. Deleted, not carried anywhere: the
 person's call."""
 

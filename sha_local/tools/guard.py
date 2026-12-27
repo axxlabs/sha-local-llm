@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Running actions through the gate (SPEC §5.1, §5.2).
+"""Running actions through the gate.
 
 The tools describe an action; this module asks the gate with what the task knows, writes trusted runs to the
 audit, shows the card when the gate says so, and words the outcome the same way whatever happened: the model
@@ -9,7 +9,7 @@ never learns whether a card was shown and approved or skipped because of trust.
 This is the only module that shows cards (`ask`): every tool reaches the person through it, so every card is
 audited and declined the same way (no tool calls `approvals.ask` itself).
 
-"Always allow for this topic" (SPEC §4.1, §5.3): every action card has the tick. Ticked and approved, the same
+"Always allow for this topic": every action card has the tick. Ticked and approved, the same
 action (searching, typing into that field of that site, an email to those people…, its `allow_key`) runs without
 a card in that topic from then on, its wakeups included. It's one of the topic's grants (grants.py) and never lapses.
 """
@@ -85,11 +85,11 @@ def decided(action: Action, verdict: Verdict) -> Action:
 
 
 def check(ctx: ToolContext, action: Action, tool: str, card: bool = False) -> Verdict:
-    """The gate's verdict, then the person's choices: where it goes trusted enough in Security (SPEC §5.7), or
+    """The gate's verdict, then the person's choices: where it goes trusted enough in Security, or
     "always" in this topic, runs without asking. Every card that comes up is counted for Security, shown or not.
     A run because of trust or an "always" is audited (the tool and what it covers, never the values). `card`:
     the action always shows its card, whatever the trust and the grants (text a reader could not read). An address
-    only the person's accounts showed shows its card too, until approved (SPEC §5.2)."""
+    only the person's accounts showed shows its card too, until approved."""
     verdict = decide(action, facts(ctx))
     if verdict.why == "open_any" and ctx.account is not None:
         ctx.account.audit({"open_any": action.site or "", "tool": tool})
@@ -115,7 +115,7 @@ def check(ctx: ToolContext, action: Action, tool: str, card: bool = False) -> Ve
 
 def remember(ctx: ToolContext, key: str) -> None:
     """The person ticked "always" on a card: its topic allows it, in this run and every later one, its wakeups and
-    their items included. It never lapses (SPEC §4.1, §5.3). Written now, with the topic's other grants."""
+    their items included. It never lapses. Written now, with the topic's other grants."""
     ctx.task.allowed.add(key)
     keep_grants(ctx)
 
@@ -184,7 +184,7 @@ NOT_READ = "Not read"
 
 @dataclass(frozen=True)
 class Outgoing:
-    """One value for the gate, the card and the action (SPEC §5.1.11): what a builder makes from a card's values.
+    """One value for the gate, the card and the action: what a builder makes from a card's values.
     `to`: the addresses it goes to (None: no recipients). `unread`: text a reader could not read, never sent to,
     shown under "Not read", always a card. `values`: the card's values as built (recipients written from what was
     found); None keeps them. `data`: what the action uses."""
@@ -215,13 +215,13 @@ async def send(
     build: Builder | None = None,
 ) -> tuple[Decision, ToolResult | None]:
     """Something that goes out in the person's name or changes what they keep (an email, an event, a
-    change in Drive): a `send` for the gate (SPEC §5.2.17-23), a card unless the person trusts that kind to those
+    change in Drive): a `send` for the gate, a card unless the person trusts that kind to those
     people in Security, or ticked "always" on one for the same kind and people in this task. `what`: the kind when
     not the card's, as changing an event.
 
-    `build` makes the one value from the card's values (SPEC §5.1.11): the gate reads it, the card shows it, the
-    action uses it (`decision.built`); text it could not read is marked on the card, which then always shows
-    (SPEC §5.2.54). A builder that gives a string: nothing runs, and that is the result."""
+    `build` makes the one value from the card's values: the gate reads it, the card shows it, the
+    action uses it (`decision.built`); text it could not read is marked on the card, which then always shows.
+    A builder that gives a string: nothing runs, and that is the result."""
     out = build([f.value for f in fields]) if build else Outgoing()
     if isinstance(out, str):
         return Decision(False, reason="invalid"), ToolResult(out, error=True)
@@ -244,19 +244,19 @@ async def send(
 async def open_address(
     ctx: ToolContext, url: str, tool: str, later: bool = False
 ) -> tuple[str, Verdict, ToolResult | None]:
-    """Opening an address, in the browser, through the gate (SPEC §5.2.24-32): the gate's verdict,
+    """Opening an address, in the browser, through the gate: the gate's verdict,
     and the result to return instead when it doesn't open. `later`: an address written now for a later run (a
     schedule's prompt): only one nothing showed asks now; a home page asks when it opens."""
     if why := closed_here(ctx, url):
         return url, Verdict("block", why), blocked(why)
     action = open_action(url)
-    # Later, with "open any" on: no address card now; the schedule's own card shows every address (SPEC §5.2.66)
+    # Later, with "open any" on: no address card now; the schedule's own card shows every address
     if later and decide(action, facts(ctx)).why in ("open", "open_any"):
         return url, Verdict("run"), None
     verdict = check(ctx, action, tool)
     if verdict.outcome == "block":
         return url, verdict, blocked(verdict.why)
-    if verdict.url:  # a bare address of a page shown with its query: the shown one opens (SPEC §5.2.24-32)
+    if verdict.url:  # a bare address of a page shown with its query: the shown one opens
         return verdict.url, verdict, None
     if verdict.outcome == "refuse":
         return url, verdict, ToolResult(SEARCH_INSTEAD, error=True)
@@ -304,7 +304,7 @@ def closed_here(ctx: ToolContext, url: str) -> str:
 
 def opened(ctx: ToolContext, url: str) -> None:
     """An address that was opened (it ran, or the person approved it): its host counts as opened in the topic, so
-    its home page doesn't ask again (SPEC §5.2). The address itself is shown only if something showed it: then it
+    its home page doesn't ask again. The address itself is shown only if something showed it: then it
     is the newest. One the person approved with no tick asks again."""
     site, _ = check_url(url)
     if site:

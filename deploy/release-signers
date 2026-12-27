@@ -1,4 +1,4 @@
-# The keys that sign sha releases (SPEC §10.2), as OpenSSH allowed_signers lines; any of them is accepted:
+# The keys that sign sha releases, as OpenSSH allowed_signers lines; any of them is accepted:
 #   release@axxlabs.ai namespaces="sha-release" sk-ssh-ed25519@openssh.com AAAA…   (everyday, hardware key)
 #   release@axxlabs.ai namespaces="sha-release" sk-ssh-ed25519@openssh.com AAAA…   (backup, kept offline)
 # `sha update` checks a new release against this file in the release that's running, so a key added or removed

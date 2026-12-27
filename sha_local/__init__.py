@@ -6,7 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
-# SPEC §10.2: a release build is `release N (<commit>)`; anything built from main is `hot-staging (<commit>)`.
+# A release build is `release N (<commit>)`; anything built from main is `hot-staging (<commit>)`.
 # A release's source archive carries a RELEASE file ("N <commit>"); its image gets SHA_RELEASE and SHA_BUILD.
 SOURCE = Path(__file__).resolve().parents[1]
 

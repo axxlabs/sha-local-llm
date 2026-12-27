@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Problem reports (SPEC §7.7): built here from the transcript, shown to the person in full, sent only when
+"""Problem reports: built here from the transcript, shown to the person in full, sent only when
 they say so.
 
 What's in a report: the time, versions, the person's note, the chosen latest messages and, only if chosen, the

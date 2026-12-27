@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Topics (SPEC §4.1, §7.4): the numbered threads of a person's chat, kept in `topics.json`.
+"""Topics: the numbered threads of a person's chat, kept in `topics.json`.
 
 Every chat item belongs to one topic (its `topic`, a number from 1, per person, never reused). A topic is opened by
 the person (typing with it open in the app) or started by a message typed with every topic collapsed; sha can
@@ -16,8 +16,7 @@ so one can wait on the person and keep checking (`scheduled()`).
 `last`: when anything last happened in it (an item in it, or a change the app is told of: a card, a run's state, a
 schedule's check); `news`: the number of its latest item new to the person (sha's message or card);
 `open_card`: the card waiting on the person, written only by cards.py. The app is told every change with a `topic`
-item, and gets every topic at each sync: what the screen shows now comes from here, never from the app's cache
-(SPEC §6.6).
+item, and gets every topic at each sync: what the screen shows now comes from here, never from the app's cache.
 """
 
 from __future__ import annotations
@@ -30,9 +29,9 @@ FILE = "topics.json"
 MAX_TITLE = 60
 MAX_QUESTION = 200
 
-# The topic a run works in: every chat item published meanwhile belongs to it (SPEC §4.1).
+# The topic a run works in: every chat item published meanwhile belongs to it.
 TOPIC: ContextVar[int | None] = ContextVar("sha_topic", default=None)
-# Told when a topic's title, state or schedule changes: the channel sends the app a `topic` item (SPEC §6.5).
+# Told when a topic's title, state or schedule changes: the channel sends the app a `topic` item.
 WATCHERS: list[Callable[[object, dict], None]] = []
 
 
@@ -71,7 +70,7 @@ def new(account, first: int = 0, title: str = "", now: float | None = None) -> i
 
 def update(account, n: int, fn: Callable[[dict], dict], quiet: bool = False) -> dict | None:
     """Change one topic, with no await between read and write. Returns it as it is now, or None if there's none.
-    A change the app is told of is something that happened in the topic: its `last` moves to now (SPEC §7.4.10).
+    A change the app is told of is something that happened in the topic: its `last` moves to now.
     `quiet`: the app isn't told and `last` stays (a mark, or its last activity, which the app sees in its items)."""
     data = load(account)
     entry = data["topics"].get(str(n))
@@ -96,14 +95,14 @@ def update(account, n: int, fn: Callable[[dict], dict], quiet: bool = False) -> 
 
 def route(account, wanted: object, first: int = 0) -> int:
     """The topic a message the person typed goes to: the one open in their app (`wanted`), or a new one when every
-    topic was collapsed (SPEC §4.1.23-24)."""
+    topic was collapsed."""
     if isinstance(wanted, int) and not isinstance(wanted, bool) and get(account, wanted) is not None:
         return wanted
     return new(account, first)
 
 
 def see(account, n: int, seq: int) -> int | None:
-    """The person saw topic n up to item `seq` on one of their devices (SPEC §4.1.25-28): it only moves on. The new
+    """The person saw topic n up to item `seq` on one of their devices: it only moves on. The new
     mark, or None if there's no such topic."""
     entry = update(account, n, lambda e: {**e, "seen": max(int(e.get("seen", 0)), seq)}, quiet=True)
     return None if entry is None else int(entry["seen"])
@@ -130,7 +129,7 @@ def item_shown(account, item: dict) -> None:
 
 
 def touch(account, n: int, ts: float | None = None) -> None:
-    """Something happened in topic n: it moves to the end of its day in the app (SPEC §7.4.10-25)."""
+    """Something happened in topic n: it moves to the end of its day in the app."""
     stamp = int(time.time() if ts is None else ts)
     update(account, n, lambda e: {**e, "last": stamp}, quiet=True)
 
@@ -148,8 +147,7 @@ def set_prompt(
     account, n: int, parts: list[list], window: int, cache: dict | None, history: list | None, scale: float
 ) -> dict | None:
     """What the topic's latest request's last model call held, by part, the window it fits in, and its prompt
-    tokens cached and read anew (`cache`: `cached`, `new`), for the bar's tip after a restart (SPEC §7.4.40-42,
-    §7.4.128)."""
+    tokens cached and read anew (`cache`: `cached`, `new`), for the bar's tip after a restart."""
     prompt: dict = {"window": int(window), "parts": parts}
     for k in ("cached", "new"):
         v = (cache or {}).get(k)
@@ -192,7 +190,7 @@ def answered(account, n: int) -> dict | None:
 
 
 def clear(account) -> None:
-    """Every topic goes, and whatever they were checking on (Clear history, SPEC §3.8.10-15); numbers carry on."""
+    """Every topic goes, and whatever they were checking on (Clear history); numbers carry on."""
     save(account, {"next": load(account)["next"], "topics": {}})
 
 
@@ -212,7 +210,7 @@ def scheduled(entry: dict) -> bool:
 
 
 def for_app(entry: dict) -> dict:
-    """A topic as the app's `topic` item carries it (SPEC §6.5): its state and, if scheduled, when it wakes."""
+    """A topic as the app's `topic` item carries it: its state and, if scheduled, when it wakes."""
     out = {
         "topic": entry["n"],
         "title": entry.get("title", ""),
@@ -226,7 +224,7 @@ def for_app(entry: dict) -> dict:
         out["question"] = entry["question"]
     if entry.get("marked"):
         out["marked"] = True
-    if isinstance(entry.get("run"), dict):  # what runs in it now (SPEC §3.3 "Run state")
+    if isinstance(entry.get("run"), dict):  # what runs in it now
         out["run"] = entry["run"]
     if isinstance(entry.get("prompt"), dict):
         out["prompt"] = entry["prompt"]
