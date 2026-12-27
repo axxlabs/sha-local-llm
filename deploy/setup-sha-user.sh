@@ -69,13 +69,13 @@ as_sha sh -c "cd '$DEST' && uv sync --frozen --no-dev -q"
 ln -sfn "$RELEASE" "$HOME_SHA/releases/current"
 chown -h sha:sha "$HOME_SHA/releases/current"
 
-echo "3. The key helper (SPEC §3.8.17-31)"
+echo "3. The key helper"
 "$SRC/deploy/setup-key.sh" --owner sha
 
 echo "4. /usr/local/bin/sha"
 cat > /usr/local/bin/sha <<EOF
 #!/bin/sh
-# sha's CLI on a release install (SPEC §3.6): it runs as the sha user. Made by setup-sha-user.sh.
+# sha's CLI on a release install: it runs as the sha user. Made by setup-sha-user.sh.
 uid=\$(id -u sha) || exit 1
 # Logs are read as whoever asks, not as sha: a system user's services log to the system journal (systemd keeps
 # a journal of its own only for UIDs from 1000), which sha can't read and an admin (wheel, adm) or root can.

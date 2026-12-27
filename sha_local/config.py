@@ -19,7 +19,7 @@ HOME_CONFIG = Path(os.environ.get("SHA_CONFIG", Path.home() / ".config" / "sha" 
 HOME_DATA = Path(os.environ.get("SHA_DATA", Path.home() / ".local" / "share" / "sha"))
 
 DEFAULT_TOML = """\
-# sha configuration (SPEC §3.7). Edit, then `sha restart`.
+# sha configuration. Edit, then `sha restart`.
 
 [gateway]
 url = "{gateway_url}"

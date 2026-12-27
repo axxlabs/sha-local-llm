@@ -763,7 +763,7 @@ UPDATE_TIMER = USER_UNITS / "sha-update.timer"  # earlier releases looked for a 
 UPDATE_PATH = USER_UNITS / "sha-update.path"
 UPDATE_SERVICE = """\
 [Unit]
-Description=sha: update to the gateway's release (SPEC §3.9)
+Description=sha: update to the gateway's release
 After=network-online.target
 
 [Service]
@@ -1402,12 +1402,12 @@ def cmd_doctor(a) -> None:
     check(
         "browser configuration up to date",
         installed == render_browser_config(config),
-        "sha install, then sha restart (it has the household's language and timezone, SPEC §3.4)",
+        "sha install, then sha restart (it has the household's language and timezone)",
     )
     check(
         "model presets up to date",
         models_inis_current(config),
-        "sha install, then sha restart (the model server offers the presets this machine runs, SPEC §3.2)",
+        "sha install, then sha restart (the model server offers the presets this machine runs)",
     )
     check(
         "data key sealed to this computer",
