@@ -279,6 +279,7 @@ class Run:
     record: Callable[[dict], Awaitable[None]]  # a record of the run: to the transcript and its full record, live
     agent: str = scopes.TOPIC
     sub: dict | None = None
+    top: Run | None = None
     read: list[str] = field(default_factory=list)
     called: bool = False  # its first model call was made
     calls: int = 0  # its model calls so far: its steps
@@ -1051,7 +1052,7 @@ class Agent:
         async def record(entry: dict) -> None:
             await parent.record({**entry, "sub": sub})
 
-        run = Run(account, ctx, prompt, tools, record, seat=seat, agent=scopes.WEB, sub=sub)
+        run = Run(account, ctx, prompt, tools, record, seat=seat, agent=scopes.WEB, sub=sub, top=parent)
         run.tabs[1] = Tab(ctx)
         asked = scopes.brief(ITEM, do=do, item=item)
         prompt.begin(context.dated({"role": "user", "content": asked}, time.time(), self.config.timezone))
@@ -1160,8 +1161,7 @@ class Agent:
         await run.record(model_record(llm.model, reply))
         if topic:
             spent.setdefault(topic, live.Spent()).add(llm.model, reply.usage)
-        if not web:
-            await self._bar(run, reply, msgs)
+        await self._bar(run, reply, prompt.window, llm.model, None if web else msgs)
         return reply, msgs
 
     @contextlib.asynccontextmanager
@@ -1210,30 +1210,35 @@ class Agent:
     def usage(self, account: Account, topics: set[int]) -> list[dict]:
         return [{"topic": n, "models": s.rows()} for n, s in self._spent(account).items() if n in topics]
 
-    async def _bar(self, run: Run, reply: Reply, msgs: list[dict]) -> None:
-        """The topic's context bar, live: after each model call of a run in a topic, what its prompt holds by part,
-        and the call's cache and speeds. A reader call and the title question don't count."""
-        topic = run.ctx.task.topic
+    async def _bar(self, run: Run, reply: Reply, window: int, model: str, msgs: list[dict] | None = None) -> None:
+        """The topic's context bar, live: every model call in a topic is a step of its list, under its model's name.
+        `msgs`: a call of the assistant, whose prompt by part, cache and speeds the bar then shows; a web agent's
+        step or a reader call sends the assistant's last again with the longer list. The title question doesn't
+        count."""
+        main = run.top or run
+        topic = main.ctx.task.topic
         if not topic:
             return
         history = self._history(run.account, topic)
-        model = self.llm.of(scopes.TOPIC).model
         numbers = live.call_numbers(reply)
-        first = not run.bar
-        run.bar = {
-            "tokens": reply.prompt_tokens,
-            "window": run.prompt.window,
-            "parts": context.prompt_parts(msgs, run.prompt.first, run.tools, reply.prompt_tokens),
-            **numbers,
-        }
-        history.append(live.step_point(reply.prompt_tokens, run.prompt.window, numbers, model, first))
+        first = msgs is not None and not main.bar
+        if msgs is not None:
+            main.bar = {
+                "tokens": reply.prompt_tokens,
+                "window": window,
+                "parts": context.prompt_parts(msgs, run.prompt.first, run.tools, reply.prompt_tokens),
+                **numbers,
+            }
+        history.append(live.step_point(reply.prompt_tokens, window, numbers, model, first))
         del history[: -live.HISTORY]
+        if not main.bar:
+            return
         value = {
             "topic": topic,
-            **run.bar,
-            "step": run.calls,
+            **main.bar,
+            "step": main.calls,
             "steps": self.config.max_model_calls,
-            "model": model,
+            "model": self.llm.of(scopes.TOPIC).model,
             "history": [list(p) for p in history],
             **({"usage": spent.rows()} if (spent := self._spent(run.account).get(topic)) else {}),
         }
@@ -1456,6 +1461,7 @@ class Agent:
                 self.cache.add("reader", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
                 if topic:
                     self._spent(account).setdefault(topic, live.Spent()).add(llm.model, reply.usage)
+                await self._bar(run, reply, await llm.context_tokens(self.config.context_tokens), llm.model)
                 said = (reply.content or "").strip()
                 await run.record(
                     {**model_record(llm.model, reply), "kind": "reader", "piece": n, "of": len(parts), "cut": reply.cut}
