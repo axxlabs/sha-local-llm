@@ -1438,6 +1438,7 @@ class Agent:
 
         async def one(n: int, piece: str) -> str:
             llm = self.llm.of(scopes.READER)
+            thinking = llm is not self.llm.local or llm.reader_thinking
             msgs = reading.message(piece, n, len(parts), brief, changes, date)
             if images and n == 1:
                 msgs[1]["content"] = with_images(msgs[1]["content"], images)
@@ -1451,9 +1452,10 @@ class Agent:
                         reply = await llm.chat(
                             msgs,
                             [reading.DONE],
-                            max_tokens=reader_tokens(piece),
+                            max_tokens=reader_tokens(piece, thinking),
                             seat=seat,
                             tool_choice="none",
+                            thinking=thinking,
                             sampling=READER_SAMPLING,
                         )
                     except BaseException:

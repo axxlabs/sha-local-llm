@@ -24,9 +24,11 @@ ANSWER_TOKENS = 8192
 READER_THINKING = (4096, 16384)
 
 
-def reader_tokens(piece: str) -> int:
+def reader_tokens(piece: str, thinking: bool = True) -> int:
     """The tokens of one reader call: the reply, and thinking that grows with the piece (seen: no right call of 1,586
     thought past this, and a call that thinks to the end on a small piece takes a minute)."""
+    if not thinking:
+        return ANSWER_TOKENS
     least, most = READER_THINKING
     return min(least + len(piece) // 2, most) + ANSWER_TOKENS
 
@@ -202,6 +204,7 @@ class LLM:
         self.where: dict[str, str] = {}  # preset → the server that lists it (`ModelChoice.available`)
         self.model = model  # the household's model (its prompt file, its records)
         self.preset: str | None = None
+        self.reader_thinking = True
         self.client = httpx.AsyncClient(timeout=timeout)
         self.seats = Pool("model")
         self.contexts: dict[str, int] = {}  # model → its context size, from its preset (SPEC §3.2)

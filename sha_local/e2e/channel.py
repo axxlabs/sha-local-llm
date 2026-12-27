@@ -793,6 +793,14 @@ class Channel:
             await asyncio.sleep(0)
         await self.to_household(await self.models.listing())
 
+    async def _model_thinking(self, r: Request) -> None:
+        value = r.msg.get("thinking")
+        if self.models is None or not self.models.set_reader_thinking(value):
+            await r.reply({"t": "error", "code": "bad_thinking" if self.models else "unknown_type"})
+            return
+        r.account.audit({"reader_thinking_set": value, "via": "settings"})
+        await self.to_household(await self.models.listing())
+
     async def change_options(self, account) -> None:
         if changed := await self.models.change_options():
             if account is not None:
@@ -1248,6 +1256,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "model_request": Channel._model,
     "model_vision": Channel._model_option,
     "model_slots": Channel._model_option,
+    "model_thinking": Channel._model_thinking,
     "model_cache": Channel._model_cache,
     "model_download": Channel._model_download,
     "model_key": Channel._model_remote,
