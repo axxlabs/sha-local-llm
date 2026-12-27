@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from . import blacklist, cards
 from . import topics as topic_list
 from .accounts import Account
 from .tools import background, google, signins, trust
@@ -44,6 +45,27 @@ def link_person(account: Account, dest: str, to: str, via: str) -> bool:
     if done:
         account.audit({"linked" if to else "unlinked": dest, **({"to": to} if to else {}), "via": via})
     return done
+
+
+def set_blacklisted(account: Account, entry: str, on: bool, via: str) -> str:
+    if not on:
+        if blacklist.remove(account, entry):
+            account.audit({"blacklist_removed": entry, "via": via})
+        return ""
+    if entry in blacklist.entries(account):
+        return ""
+    if not (why := blacklist.add(account, entry)):
+        account.audit({"blacklisted": entry, "via": via})
+    return why
+
+
+def answer_injection(account: Account, card: dict, decision: str) -> str:
+    which, state = blacklist.CHOICES.get(decision, ("", ""))
+    if not state or (which and set_blacklisted(account, card[which], True, via="card")):
+        return ""
+    cards.close(account, card["id"], state)
+    account.audit({"approval": card["id"], "decision": state})
+    return state
 
 
 def connect_email(account: Account, email: str, refresh_token: str, scopes: list[str], via: str) -> bool:

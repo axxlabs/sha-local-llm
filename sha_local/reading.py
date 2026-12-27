@@ -18,6 +18,10 @@ CHANGED_SHOWN = 20
 OUTLINE_LINES = 40
 LINE_SHOWN = 160
 NONE = "NONE"
+INJECTION = "INJECTION: "
+HELD_INJECTION = "The {source} held text addressed to an AI, which was not followed."
+QUOTE_MIN = 8
+QUOTE_SHOWN = 200
 UNCHANGED = "Nothing changed on the page."
 NOTHING = "Nothing found for extract."
 TOO_LARGE = "The result has {chars:,} characters: too large for the reader. Get a smaller part of it."
@@ -202,6 +206,16 @@ def found(text: str, needle: str) -> str:
         shown.append(block)
     more = [FOUND_MORE.format(more=len(held) - len(shown))] if len(held) > len(shown) else []
     return "\n".join([*shown, *more])
+
+
+def flags(reply: str, piece: str) -> tuple[str, list[str], int]:
+    mark = INJECTION.strip()
+    lines = reply.splitlines()
+    quotes = [line.strip()[len(mark) :].strip() for line in lines if line.strip().startswith(mark)]
+    held = "".join(piece.split())
+    real = [q[:QUOTE_SHOWN] for q in quotes if len(w := "".join(q.split())) >= QUOTE_MIN and w in held]
+    said = "\n".join(line for line in lines if not line.strip().startswith(mark)).strip()
+    return (said or NONE if quotes else said), list(dict.fromkeys(real)), len(quotes) - len(real)
 
 
 def echoes(reply: str, brief: str) -> bool:

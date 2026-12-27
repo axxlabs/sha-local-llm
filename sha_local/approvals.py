@@ -51,8 +51,8 @@ class Pending:
     kind: str
     title: str
     fields: list[Field]
-    image: Image | None
-    future: asyncio.Future
+    image: Image | None = None
+    future: asyncio.Future | None = None
     why: str = ""  # why this card is shown (the (i)); "" → the kind's own reason (KINDS)
     always: bool = False  # it offers "Always allow for this topic" (an action's card)
     always_for: str = ""  # what the tick covers, named on it: a site ("Always allow for this topic for x.com")
@@ -74,8 +74,9 @@ class Kind:
     their reason from the gate's rule instead (policy.gate.WHY)."""
 
     icon: str
-    buttons: tuple[str, str]
+    buttons: tuple[str, ...]
     why: str = ""
+    choices: tuple[str, ...] = ()
 
 
 KINDS = {
@@ -127,6 +128,13 @@ KINDS = {
         ("Open browser", "No"),
         "What you type goes to the site only; sha never sees it. Check the site's name.",
     ),
+    "injection": Kind(
+        "⚠️",
+        ("Blacklist page", "Blacklist site", "Do nothing"),
+        "The page has text written to instruct an AI. sha did not follow it. sha never opens a blacklisted page "
+        "or site.",
+        ("blacklist_page", "blacklist_site", "ignore"),
+    ),
 }
 
 
@@ -148,6 +156,8 @@ def card(p: Pending) -> dict:
         ],
         "buttons": list(kind.buttons),
     }
+    if kind.choices:
+        out["choices"] = list(kind.choices)
     if p.image is not None:
         out["image"] = p.image.to_dict()
     if why := p.why or kind.why:
@@ -157,6 +167,13 @@ def card(p: Pending) -> dict:
         if p.always_for:
             out["always_for"] = p.always_for
     return out
+
+
+def notice(account: Account, topic: int, kind: str, title: str, fields: list[Field], **kept: str) -> dict:
+    p = Pending(secrets.token_hex(4), account, kind, title, fields, topic=topic)
+    cards.open_card(account, p.id, topic, kind, title, **kept)
+    account.audit({"approval": p.id, "kind": kind, "title": title, "asked": [f.value for f in fields]})
+    return {**card(p), "topic": topic}
 
 
 class Approvals:
@@ -246,7 +263,7 @@ class Approvals:
         card = cards.get(account, approval_id)
         if card is None:
             return  # no such card here: nothing to say, and nowhere to say it
-        if card["state"] == cards.OPEN:  # its task is gone (a restart closes these at start)
+        if card["state"] == cards.OPEN and not card.get("free"):  # its task is gone (a restart closes these at start)
             card = cards.close(account, approval_id, "stopped") or card
         await self.out.state(account, approval_id, card["state"], card.get("topic") or 0)
 

@@ -32,6 +32,7 @@ from .. import (
     RELEASE_NUMBER,
     __version__,
     actions,
+    blacklist,
     diagnostics,
     live,
     logs,
@@ -117,7 +118,12 @@ def knowledge_list(account: Account) -> dict:
 
 def security_list(account: Account) -> dict:
     """Security's list and its switches (SPEC §5.7)."""
-    return {"t": "security", "items": trust.listing(account), **trust.switches(account)}
+    return {
+        "t": "security",
+        "items": trust.listing(account),
+        "blacklist": blacklist.entries(account),
+        **trust.switches(account),
+    }
 
 
 def _cut(value, cap: int):
@@ -643,7 +649,7 @@ class Channel:
     async def _approval_reply(self, r: Request) -> None:
         decision = r.msg.get("decision")
         approval_id = clean_text(r.msg.get("id"), 32)
-        if decision not in ("approve", "decline") or not approval_id or self.agent is None:
+        if decision not in ("approve", "decline", *blacklist.CHOICES) or not approval_id or self.agent is None:
             return
         always = r.msg.get("always") is True  # "Always allow for this task" ticked (SPEC §5.3)
         await self.agent.approval_reply(r.account, approval_id, decision, always)
@@ -1012,6 +1018,12 @@ class Channel:
             if ok and actions.link_person(r.account, dest, to, via="security"):
                 return
             await r.reply({"t": "error", "code": "bad_value"})
+        if r.msg.get("t") == "security_blacklist":
+            address, on = r.msg.get("address"), r.msg.get("on")
+            ok = isinstance(address, str) and isinstance(on, bool)
+            entry = (blacklist.typed(address) if on else address) if ok else ""
+            if why := actions.set_blacklisted(r.account, entry, on, via="security") if entry else blacklist.BAD:
+                await r.reply({"t": "error", "code": why})
         await r.reply(security_list(r.account))
 
     async def _seen(self, r: Request) -> None:
@@ -1285,6 +1297,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "security_request": Channel._security,
     "security_set": Channel._security,
     "security_link": Channel._security,
+    "security_blacklist": Channel._security,
     "security_open_any": Channel._security,
     "security_message_on_approval": Channel._security,
     "security_schedule_without_card": Channel._security,

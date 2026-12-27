@@ -26,7 +26,7 @@ ITEM: ContextVar[int] = ContextVar("sha_item", default=0)
 
 FILE = "cards.json"
 OPEN = "open"
-CLOSED = ("approved", "declined", "expired", "stopped", "cancelled")
+CLOSED = ("approved", "declined", "expired", "stopped", "cancelled", "blacklisted_page", "blacklisted_site", "ignored")
 KEEP = 500  # closed records kept for lookups, the newest
 
 
@@ -47,17 +47,21 @@ def get(account, card_id: str) -> dict | None:
 
 
 def open_cards(account) -> list[dict]:
-    return [c for c in _load(account).values() if c["state"] == OPEN]
+    return [c for c in _load(account).values() if c["state"] == OPEN and not c.get("free")]
 
 
-def open_card(account, card_id: str, topic: int, kind: str, title: str) -> None:
+def free_cards(account) -> list[dict]:
+    return [c for c in _load(account).values() if c["state"] == OPEN and c.get("free")]
+
+
+def open_card(account, card_id: str, topic: int, kind: str, title: str, **free) -> None:
     """Open a card in its topic, for the run that raises it (read from where it's raised: the run's own task)."""
     cards = _load(account)
     whose = {**({"run": run} if (run := TASK.get()) else {}), **({"item": item} if (item := ITEM.get()) else {})}
     card = {"id": card_id, "topic": topic, **whose, "kind": kind, "title": title, "state": OPEN, "opened": _now()}
-    cards[card_id] = card
+    cards[card_id] = card | ({**free, "free": True} if free else {})
     _save(account, cards)
-    if topic:
+    if topic and not free:
         topics.update(account, topic, lambda e: {**e, "open_card": card_id})
 
 

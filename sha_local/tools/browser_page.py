@@ -187,13 +187,13 @@ async def landed_privately(session, url: str, ctx: ToolContext) -> ToolResult | 
     router, this computer), or one of the person's accounts outside the private agents, however it got there, is left
     at once and never read (SPEC §5.2). Its address is checked as written and as its name resolves now."""
     from ..policy.urls import check_url, resolves_privately
-    from .guard import PRIVATE_HOST, blocked, closed_here
+    from .guard import blocked, closed_here
 
     if not url.lower().startswith(("http://", "https://")):
         return None
     host = urlsplit(url).hostname or ""
-    if closed_here(ctx, url):
-        refused = blocked(PRIVATE_HOST.format(host=host_of(url)))
+    if why := closed_here(ctx, url):
+        refused = blocked(why)
     else:
         _, why = check_url(url)
         if why is None and not await resolves_privately(host):

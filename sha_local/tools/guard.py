@@ -247,8 +247,7 @@ async def open_address(
     """Opening an address, in the browser, through the gate (SPEC §5.2.24-32): the gate's verdict,
     and the result to return instead when it doesn't open. `later`: an address written now for a later run (a
     schedule's prompt): only one nothing showed asks now; a home page asks when it opens."""
-    if closed_here(ctx, url):
-        why = PRIVATE_HOST.format(host=host_of(url))
+    if why := closed_here(ctx, url):
         return url, Verdict("block", why), blocked(why)
     action = open_action(url)
     # Later, with "open any" on: no address card now; the schedule's own card shows every address (SPEC §5.2.66)
@@ -294,8 +293,13 @@ async def hand_over(ctx: ToolContext, host: str) -> ToolResult | None:
     return refused
 
 
-def closed_here(ctx: ToolContext, url: str) -> bool:
-    return private_host(url)
+def closed_here(ctx: ToolContext, url: str) -> str:
+    from .. import blacklist
+
+    if private_host(url):
+        return PRIVATE_HOST.format(host=host_of(url))
+    entry = blacklist.match(ctx.account, url)
+    return blacklist.BLOCKED.format(entry=entry) if entry else ""
 
 
 def opened(ctx: ToolContext, url: str) -> None:

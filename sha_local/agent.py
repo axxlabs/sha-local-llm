@@ -24,7 +24,22 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from . import actions, context, dates, grants, live, logs, messages, pool, reading, skills, titles, topics
+from . import (
+    actions,
+    blacklist,
+    cards,
+    context,
+    dates,
+    grants,
+    live,
+    logs,
+    messages,
+    pool,
+    reading,
+    skills,
+    titles,
+    topics,
+)
 from .accounts import TASK, Account, Accounts
 from .approvals import ON_PAGE, Approvals, Decision
 from .config import Config
@@ -554,6 +569,11 @@ class Agent:
     ) -> None:
         account.transcript({"kind": "approval_reply", "id": approval_id, "decision": decision})
         self._input()
+        card = cards.get(account, approval_id)
+        if card and card.get("free") and card["state"] == cards.OPEN:
+            if state := actions.answer_injection(account, card, decision):
+                await self.out.state(account, approval_id, state, card.get("topic") or 0)
+            return
         await self.approvals.answer(account, approval_id, decision, always)
 
     async def stop_topic(self, account: Account, topic: int) -> bool:
@@ -1391,7 +1411,7 @@ class Agent:
         why: str = "",
     ) -> str:
         """The report of a fetch call: the computer's lines around the reader's text."""
-        text, cut = got.result.text or "", ""
+        text, cut, flagged = got.result.text or "", "", []
         try:
             asked = _args(arguments) if self.registry.reading(name) else {}
             wanted = str(asked.get(FILTER) or "").strip()
@@ -1401,7 +1421,9 @@ class Agent:
             brief = "" if wanted and not held else brief
             if line and brief and len(parts) > 1:
                 await self.out.act_state(run.account, line, messages.reading(why, len(parts)), running=True)
-            said = await self._read(run, parts, got.result.images, brief, got.changes) if text.strip() and brief else ""
+            said = ""
+            if text.strip() and brief:
+                said, flagged = await self._read(run, parts, got.result.images, brief, got.changes)
             said = got.result.found or said
             if got.result.found and len(said) / context.CHARS_PER_TOKEN > run.prompt.ceiling - run.prompt.tokens():
                 said = reading.ARTICLE_TOO_LARGE.format(chars=len(said))
@@ -1425,16 +1447,30 @@ class Agent:
         told = reading.NO_ENTRY.format(text=wanted) if text.strip() and wanted and not held and not cut else told
         named = reading.checked(said, text) if got.number and not found else ""
         read = reading.sources(name, arguments, text, got.address)
-        report = "\n".join(filter(None, [page, *(f"Did: {d}" for d in did), told, named, outline, *read]))
+        held = reading.HELD_INJECTION.format(source="page" if got.address else "result") if flagged else ""
+        if flagged and got.address:
+            await self._flag(run, got.address, flagged)
+        listed = blacklist.named(run.account, text) if got.address else ""
+        report = "\n".join(filter(None, [page, *(f"Did: {d}" for d in did), told, held, named, outline, listed, *read]))
         return scopes.brief("{report}", report=report)
 
-    async def _read(self, run: Run, parts: list[str], images: list[Image], brief: str, changes: str) -> str:
+    async def _flag(self, run: Run, address: str, quotes: list[str]) -> None:
+        account, tree, page = run.account, run.ctx.task.tree, blacklist.page_entry(address)
+        if not page or page in tree.flagged or blacklist.match(account, address) or blacklist.asked(account, page):
+            return
+        tree.flagged.add(page)
+        await self.out.card(account, blacklist.card(account, run.ctx.task.topic, address, quotes))
+
+    async def _read(
+        self, run: Run, parts: list[str], images: list[Image], brief: str, changes: str
+    ) -> tuple[str, list[str]]:
         """The reader's text for one result: one call for each piece, at the same time, each knowing only its piece and
         the brief."""
         account, tree, topic = run.account, run.ctx.task.tree, run.ctx.task.topic
         run.gate = run.gate or asyncio.Semaphore(max(self.llm.local.seats.size(), 1))
         date = context.date_line(time.time(), self.config.timezone)
         changes = scopes.brief("{lines}", lines=changes) if changes else ""
+        flagged: list[str] = []
 
         async def one(n: int, piece: str) -> str:
             llm = self.llm.of(scopes.READER)
@@ -1467,20 +1503,23 @@ class Agent:
                 if topic:
                     self._spent(account).setdefault(topic, live.Spent()).add(llm.model, reply.usage)
                 await self._bar(run, reply, await llm.context_tokens(self.config.context_tokens), llm.model, "reader")
-                said = (reply.content or "").strip()
+                said, quotes, dropped = reading.flags((reply.content or "").strip(), piece)
                 await run.record(
                     {**model_record(llm.model, reply), "kind": "reader", "piece": n, "of": len(parts), "cut": reply.cut}
                 )
                 if last or not reading.echoes(said, brief):
                     break
+            if dropped:
+                log.warning("reader: %d injection lines dropped, their words are not in the piece", dropped)
+            flagged.extend(quotes)
             if not said:
                 raise NoText
             return reading.NONE if reading.echoes(said, brief) else noted(said, reply.cut)
 
         try:
-            return reading.joined(await gather_all(one(n, piece) for n, piece in enumerate(parts, 1)))
+            return reading.joined(await gather_all(one(n, piece) for n, piece in enumerate(parts, 1))), flagged
         except NoText:
-            return NOT_READ.format(why=NO_TEXT)
+            return NOT_READ.format(why=NO_TEXT), flagged
 
     async def _check(self, run: Run, schedule: dict) -> tuple[str, str]:
         """One run of a watch: its calls at the same time, with no model. The hash of what they gave, and, when that

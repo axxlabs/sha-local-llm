@@ -99,13 +99,13 @@ async def get_once(url: str, ip: str | None = None) -> Fetched:
         return Fetched(url, r.status_code, r.headers.get("content-type", ""), bytes(body), None)
 
 
-async def get_public(url: str) -> tuple[Fetched | None, ToolResult | None]:
+async def get_public(url: str, ctx: ToolContext) -> tuple[Fetched | None, ToolResult | None]:
     """An address that passed the gate, fetched: every hop of a redirect checked again, public addresses only
     (SPEC §5.2). The response, or the result to return instead."""
     page = None
     for _ in range(MAX_REDIRECTS + 1):
         _, why = check_url(url)
-        if why:
+        if why := why or guard.closed_here(ctx, url):
             return None, guard.blocked(why)
         ip = await public_address(urlsplit(url).hostname or "")
         if ip is None:
@@ -129,7 +129,7 @@ async def show_image(args: dict, ctx: ToolContext) -> ToolResult:
     url, _, refused = await guard.open_address(ctx, url, "show_image")
     if refused:
         return refused
-    page, refused = await get_public(url)
+    page, refused = await get_public(url, ctx)
     if refused:
         return refused
     assert page is not None
