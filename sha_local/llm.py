@@ -126,6 +126,7 @@ class Reply:
 # A tool call in the chat template's own markup, left in the content when the server's parser didn't take it
 # (seen: asked with tool_choice "none", the model wrote `<tool_call>...` as its notes).
 RAW_CALL = re.compile(r"<tool_call>", re.I)
+THINKING_END = "</think>"
 
 
 def split_call(content: str) -> tuple[str, bool]:
@@ -144,7 +145,8 @@ def reply_of(data: dict, ms: int) -> Reply:
     timings = {k: v for k, v in (data.get("timings") or {}).items() if k in TIMINGS and isinstance(v, (int, float))}
     cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
     cached = cached if isinstance(cached, int) else timings.get("cache_n")
-    content, unparsed = split_call((msg.get("content") or "").strip())
+    thought, _, said = (msg.get("content") or "").rpartition(THINKING_END)
+    content, unparsed = split_call(said.strip())
     if unparsed:
         log.warning("a tool call written as text, not parsed: cut from the reply")
     return Reply(
@@ -152,7 +154,7 @@ def reply_of(data: dict, ms: int) -> Reply:
         calls,
         usage.get("prompt_tokens", 0),
         int(cached or 0),
-        (msg.get("reasoning") or msg.get("reasoning_content") or "").strip(),
+        (msg.get("reasoning") or msg.get("reasoning_content") or thought).strip(),
         ms,
         timings,
         unparsed,
