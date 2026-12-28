@@ -974,6 +974,11 @@ def print_qr(link: str) -> None:
 
 
 def cmd_pair(a) -> None:
+    if not own_terminal():
+        die(
+            "The pairing link opens the person's account, so it shows only on a terminal: run `sha pair` yourself, "
+            "in a terminal of your own (not through a coding agent or its `!`)."
+        )
     reply = admin({"cmd": "pair", "name": a.name})
     print(f"\n  Scan this with {a.name}'s phone (or open the link on their device) to pair it:\n")
     if not a.no_qr:

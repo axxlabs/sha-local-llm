@@ -55,10 +55,11 @@ Steps:
    doesn't answer.
 5. **Install and start.** `sha install`, then `sha start`. `sha doctor` must show every line `ok`;
    `sha status` must show the services `active` and the tunnel `connected`.
-6. **Pair each person's devices.** `sha pair <name>` (e.g. `sha pair Ana`) shows a QR code; the person scans
-   it with their phone (or opens the link on their laptop) and taps "Pair". Each person is their own account
-   with their own chats; run it again with the same name for each extra device. The link holds the pairing
-   secret: show it only to that person, never paste it anywhere else.
+6. **Pair each person's devices.** The link holds the pairing secret, so `sha pair` shows it only to a
+   terminal, never to you: have the user run `sha pair <name>` (e.g. `sha pair Ana`) in a terminal of their own
+   (not through you, nor `!`). It shows a QR code; the person scans it with their phone (or opens the link on
+   their laptop) and taps "Pair". Each person is their own account with their own chats; run it again with the
+   same name for each extra device.
 7. **Optional: email.** Ask whether anyone wants sha to use their Gmail. If so, follow "Connecting email"
    below; if not, skip it.
 
