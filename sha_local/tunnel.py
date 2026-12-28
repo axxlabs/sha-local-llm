@@ -171,6 +171,8 @@ class Tunnel:
                 log.info("gateway notice: %s", frame.code)
                 if frame.code == "pairing_busy" and (fut := self._oldest_code_waiter()) is not None:
                     fut.set_exception(ConnectionError(PAIRING_BUSY))
+                if frame.code == "cert_refused":
+                    self.channel.on_cert_refused(frame.detail)
             case GatewayRelease():
                 self._gateway_said(frame.version)
             case Ping():

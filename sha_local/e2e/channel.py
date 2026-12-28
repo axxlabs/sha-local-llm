@@ -67,6 +67,7 @@ log = logging.getLogger("sha.channel")
 
 PAIR_LIFETIME = 600
 PAIRED_ALREADY = "that device is already paired with this computer"
+NO_CERT = "the gateway gave no certificate for the device"
 MAX_TEXT = 20_000
 SYNC_LIMIT = 500
 SYNC_PAGE = 100
@@ -258,6 +259,10 @@ class Request:
 
 
 class PairingRefused(Exception):
+    pass
+
+
+class CertRefused(Exception):
     pass
 
 
@@ -589,6 +594,11 @@ class Channel:
         waiter = self._cert_waiters.pop(frame.id, None)
         if waiter and not waiter.done():
             waiter.set_result(frame.cert)
+
+    def on_cert_refused(self, request_id: str) -> None:
+        waiter = self._cert_waiters.pop(request_id, None)
+        if waiter and not waiter.done():
+            waiter.set_exception(CertRefused())
 
     def on_disconnect(self) -> None:
         self.online.clear()
@@ -1207,7 +1217,12 @@ class Channel:
             ratchet = crypto.Ratchet.init_computer(
                 paired.keys.sk, ad, state.offer.ek_priv, state.offer.ek_pub, self.identity.kem_seed, paired.kemd
             )
-            cert = await self.request_cert(dev, account.tag, code=frame.code)
+            try:
+                cert = await self.request_cert(dev, account.tag, code=frame.code)
+            except (TimeoutError, ConnectionError, CertRefused):
+                log.warning("the gateway gave no certificate for a new device; pairing refused")
+                await self._refuse_pairing(frame.code, state, "cert", NO_CERT)
+                return
             device = Device(
                 dev=dev,
                 name="New device",
@@ -1272,7 +1287,7 @@ class Channel:
     async def _renew(self, account: Account, device: Device) -> None:
         try:
             cert = await self.request_cert(device.dev, account.tag)
-        except (TimeoutError, ConnectionError):
+        except (TimeoutError, ConnectionError, CertRefused):
             return
         device.cert = cert.model_dump()
         if account.save_device(device):
