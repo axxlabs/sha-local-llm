@@ -99,7 +99,6 @@ class Tree:
     budget: Budget = field(default_factory=Budget)
     steps: Budget = field(default_factory=Budget)  # the steps its web agents have left
     flagged: set[str] = field(default_factory=set)
-    browsed: bool = False  # it read the browser's page: only then is the page's site this run's (skills.py)
 
     @property
     def attended(self) -> bool:
@@ -146,7 +145,6 @@ TABLE: dict[str, str] = {
     "steps": FRESH,
     "flagged": FRESH,
     "photos": FRESH,
-    "browsed": FRESH,
     "topic": FRESH,
     "kind": FRESH,
     "side": FRESH,

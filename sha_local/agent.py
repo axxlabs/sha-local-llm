@@ -1152,6 +1152,7 @@ class Agent:
         schedule = (topics.get(account, topic) or {}).get("schedule") if topic else None
         addresses.remember(held.seen_urls, " ".join((schedule or {}).get("addresses") or []))
         state = scopes.spawn(kind, page=getattr(browser, "page", None), grants=held, **given)
+        state.skills = skills.in_log(prompt.log.messages)
         ctx = ToolContext(account, approvals, self.config, state, browser, send, self.registry.reading)
         run = Run(account, ctx, prompt, self.tool_list(), write, seat=seat)
         run.tabs[1] = Tab(ctx)
@@ -1226,7 +1227,6 @@ class Agent:
             flagged=tree.flagged,
             topic=topic,
             side=scopes.WEB,
-            skills=set(skills.of_side(scopes.WEB)),
         )
         approvals = parent.ctx.approvals.lent(seat, browser)
         ctx = ToolContext(account, approvals, self.config, state, browser, parent.ctx.send, self.registry.reading)

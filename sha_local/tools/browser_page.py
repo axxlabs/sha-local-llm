@@ -337,7 +337,6 @@ def remember_refs(ctx: ToolContext, text: str) -> None:
 
 def annotate(ctx: ToolContext, result: ToolResult) -> None:
     """What the harness tells the model about a page it opened, in code."""
-    ctx.task.browsed = True  # this run read the browser's page: its end-of-run checks may speak of it
     remember_refs(ctx, result.text)
     if m := YAML_BLOCK.search(result.text):
         ctx.task.last_snapshot = m.group(1)

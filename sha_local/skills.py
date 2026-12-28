@@ -3,11 +3,10 @@
 """Skills: the how-to for each kind of work, out of the base prompt.
 
 Each skill is a Markdown file in `sha_local/skills/`, shipped and reviewed like code (the model never writes one),
-with a short header: `name`, `description`, `side` (the agent that lists and reads it), and optionally `sites`
-(hosts) and `tools` (a tool-name prefix). The
-base prompt lists them by name and description (static, so the prompt stays cached), and the model reads one with
-`skill_read`. The harness also adds a skill itself, once per task, the first time the task opens one of its sites
-or calls one of its tools: a site's own how-to can't be skipped by forgetting to read it.
+with a short header: `name`, `description`, `side` (the agent that lists and reads it), and optionally `tools` (a
+tool-name prefix). The base prompt lists them by name and description (static, so the prompt stays cached), and the
+model reads one with `skill_read`. The harness also adds a skill itself the first time a run calls one of its tools,
+unless the log already holds it: a tool's how-to can't be skipped by forgetting to read it.
 """
 
 from __future__ import annotations
@@ -17,11 +16,11 @@ from functools import cache
 from pathlib import Path
 
 from .models import MODELS, READER
-from .policy.urls import host_of
 from .tools.registry import TOPIC, Registry, TaskState, Tool, ToolContext, ToolResult, params, string
 
 DIR = Path(__file__).parent / "skills"
 ADDED = "[sha added the {name} skill for this step]"
+ALREADY = "The {name} skill is in the messages already."
 
 
 @dataclass(frozen=True)
@@ -30,7 +29,6 @@ class Skill:
     description: str
     body: str
     side: str
-    sites: tuple[str, ...] = ()
     tools: str = ""
 
 
@@ -53,7 +51,6 @@ def parse(text: str) -> Skill:
         description=meta["description"],
         body=reader_facts(body.strip()),
         side=meta["side"],
-        sites=tuple(s.strip().lower() for s in meta.get("sites", "").split(",") if s.strip()),
         tools=meta.get("tools", ""),
     )
 
@@ -73,22 +70,24 @@ def listing(side: str) -> str:
     return "\n".join(f"- {s.name}: {s.description}" for s in of_side(side).values())
 
 
-def _host(url: str) -> str:
-    return host_of(url)
-
-
 def due(task: TaskState, tool: str) -> list[Skill]:
-    """The skills the harness adds after this call: its site's or its tool's, not yet in the task."""
-    host = _host(task.page_url) if task.browsed else ""  # a page an earlier request left open isn't this run's
+    """The skills the harness adds after this call: its tool's, not yet in the run's log."""
     out = []
     for s in of_side(task.side).values():
-        if s.name in task.skills:
-            continue
-        on_site = any(host == h or host.endswith("." + h) for h in s.sites)
-        if on_site or (s.tools and tool.startswith(s.tools)):
+        if s.name not in task.skills and s.tools and tool.startswith(s.tools):
             task.skills.add(s.name)
             out.append(s)
     return out
+
+
+def in_log(messages: list[dict]) -> set[str]:
+    """The skills a log holds: added after a call, or the result of `skill_read`."""
+    said = [m["content"] for m in messages if m.get("role") == "tool" and isinstance(m.get("content"), str)]
+    return {
+        s.name
+        for s in all_skills().values()
+        if any(ADDED.format(name=s.name) in text or text.startswith(s.body) for text in said)
+    }
 
 
 def added(skill: Skill) -> str:
@@ -101,6 +100,8 @@ async def skill_read(args: dict, ctx: ToolContext) -> ToolResult:
     skill = mine.get(name)
     if skill is None:
         return ToolResult(f"No skill has the name “{name}”. The skills are {', '.join(mine)}.", error=True)
+    if name in ctx.task.skills:
+        return ToolResult(ALREADY.format(name=name))
     ctx.task.skills.add(name)
     return ToolResult(skill.body)
 
