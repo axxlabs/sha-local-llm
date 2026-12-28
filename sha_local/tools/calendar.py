@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.parse import quote
 
 import httpx
@@ -504,7 +504,13 @@ async def calendar_update(args: dict, ctx: ToolContext) -> ToolResult:
     )
     fields += [Field("Calendar", cal.name, "info"), day_field(fields[1].value)]
     title = f"Change “{event.get('summary', 'this event')}”?"
-    decision, refused = await guard.send(ctx, "calendar", title, fields, what="calendar_change", build=guests)
+
+    def all_told(values: list[str]) -> guard.Outgoing:
+        kept = guests(values)
+        to = tuple(dict.fromkeys([*kept.to, *current_guests.split(", ")])) if current_guests else kept.to
+        return replace(kept, to=to)
+
+    decision, refused = await guard.send(ctx, "calendar", title, fields, what="calendar_change", build=all_told)
     if refused:
         return refused
     body = event_body(decision.values, tz, decision.built)
@@ -528,7 +534,10 @@ async def calendar_delete(args: dict, ctx: ToolContext) -> ToolResult:
     fields = [Field("Event", describe(event, tz).split("] ", 1)[-1], "info"), Field("Calendar", cal.name, "info")]
     if guests:
         fields.append(Field("Guests told", ", ".join(guests), "info"))
-    _, refused = await guard.send(ctx, "calendar_delete", f"Delete this event from {cal.label}?", fields)
+    told = guard.Outgoing(to=tuple(guests)) if guests else guard.Outgoing()
+    _, refused = await guard.send(
+        ctx, "calendar_delete", f"Delete this event from {cal.label}?", fields, build=lambda values: told
+    )
     if refused:
         return refused
     done = await call(
