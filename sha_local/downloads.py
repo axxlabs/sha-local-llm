@@ -49,11 +49,11 @@ def part_of(path: Path) -> Path:
     return path.with_name(path.name + ".part")
 
 
-def remaining(models_dir: Path, model: str) -> int:
+def remaining(models_dir: Path, model: str, data_dir: Path) -> int:
     """Bytes still to fetch for the model: files not checked yet, less what their `.part` files hold."""
     left = 0
     for name in MODEL_FILES[model]:
-        if stamped(models_dir / name):
+        if stamped(models_dir / name, data_dir):
             continue
         part = part_of(models_dir / name)
         have = part.stat().st_size if part.exists() else 0
@@ -125,6 +125,7 @@ async def fetch(client: httpx.AsyncClient, url: str, part: Path, size: int, on_b
 async def get_file(
     client: httpx.AsyncClient,
     models_dir: Path,
+    data_dir: Path,
     name: str,
     url: str,
     on_bytes: Callable[[int], None],
@@ -133,11 +134,11 @@ async def get_file(
     """One file of a model, fetched and checked; skipped when it's here and checked already. A file that isn't the
     one this release names is deleted."""
     target = models_dir / name
-    if stamped(target):
+    if stamped(target, data_dir):
         return
     if target.exists():
         await on_checking()
-        if await asyncio.to_thread(file_ok, target):
+        if await asyncio.to_thread(file_ok, target, data_dir):
             return
         target.unlink()  # not the file this release names
     part = part_of(target)
@@ -147,7 +148,7 @@ async def get_file(
         part.unlink(missing_ok=True)
         raise DownloadError("bad_file")
     part.rename(target)
-    write_stamp(target)
+    write_stamp(target, data_dir)
 
 
 def new_client(transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
@@ -169,6 +170,7 @@ class Downloads:
     ) -> None:
         self.vault = vault
         self.path = data_dir / FILE
+        self.data_dir = data_dir
         self.models_dir = models_dir
         self.notify = notify
         self.transport = transport
@@ -186,6 +188,9 @@ class Downloads:
             k: self.state[k] for k in ("model", "done", "total", "state", "code", "need", "free") if k in self.state
         }
 
+    def _stamped(self, name: str) -> bool:
+        return stamped(self.models_dir / name, self.data_dir)
+
     def running(self) -> bool:
         return self.task is not None and not self.task.done()
 
@@ -198,10 +203,10 @@ class Downloads:
             self.checking = asyncio.create_task(self._check_present())
 
     async def _check_present(self) -> None:
-        unchecked = [p for p in (self.models_dir / n for n in FILE_SIZE) if p.exists() and not stamped(p)]
+        unchecked = [p for p in (self.models_dir / n for n in FILE_SIZE) if p.exists() and not self._stamped(p.name)]
         for path in unchecked:
             try:
-                await asyncio.to_thread(file_ok, path)
+                await asyncio.to_thread(file_ok, path, self.data_dir)
             except OSError:
                 log.info("couldn't check a model file")
         if unchecked:
@@ -213,9 +218,9 @@ class Downloads:
             return "bad_model"
         if self.running():
             return None if self.state and self.state["model"] == model else "download_busy"
-        if all(stamped(self.models_dir / f) for f in MODEL_FILES[model]):
+        if all(self._stamped(f) for f in MODEL_FILES[model]):
             return None  # here already
-        total = sum(FILE_SIZE[f] for f in MODEL_FILES[model] if not stamped(self.models_dir / f))
+        total = sum(FILE_SIZE[f] for f in MODEL_FILES[model] if not self._stamped(f))
         self._begin(model, total)
         return None
 
@@ -237,7 +242,7 @@ class Downloads:
         return model
 
     def _begin(self, model: str, total: int) -> None:
-        done = max(total - remaining(self.models_dir, model), 0)
+        done = max(total - remaining(self.models_dir, model, self.data_dir), 0)
         self.state = {"model": model, "done": done, "total": total, "state": "downloading"}
         self._save()
         self.task = asyncio.create_task(self._run(model))
@@ -266,14 +271,22 @@ class Downloads:
         held = None
         try:
             held = lock(self.models_dir)
-            check_space(self.models_dir, remaining(self.models_dir, model))
+            check_space(self.models_dir, remaining(self.models_dir, model, self.data_dir))
             await self._send()
             async with new_client(self.transport) as client:
                 ticker = asyncio.create_task(self._tick())
                 try:
                     for name, url in MODEL_FILES[model].items():
                         await self._phase("downloading")
-                        await get_file(client, self.models_dir, name, url, self._bytes, lambda: self._phase("checking"))
+                        await get_file(
+                            client,
+                            self.models_dir,
+                            self.data_dir,
+                            name,
+                            url,
+                            self._bytes,
+                            lambda: self._phase("checking"),
+                        )
                 finally:
                     ticker.cancel()
             log.info("downloaded %s", model)

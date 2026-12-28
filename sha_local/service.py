@@ -160,6 +160,8 @@ class Service:
     async def _warm(self) -> None:
         """The reader's model loads, then warms; once it answered, the model files nothing uses are deleted."""
         await self.backends.refresh()
+        if self.models.downloads.checking is not None:
+            await self.models.downloads.checking
         try:
             await self.models.follow()
         except Exception:

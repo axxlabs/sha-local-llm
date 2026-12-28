@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import hashlib
 import itertools
+import json
 import logging
 import re
 import time
@@ -170,23 +171,40 @@ def preset_id(model: str, chosen: dict[str, str]) -> str:
     return model + "".join(OPTIONS[key][chosen.get(key, DEFAULTS[key])] for key in OPTIONS)
 
 
-def stamp_mark(path: Path, digest: str) -> str:
+STAMPS = "model-stamps.json"
+
+
+def _identity(path: Path) -> dict:
     st = path.stat()
-    return f"{digest} {st.st_size} {st.st_mtime_ns}"
+    return {"inode": st.st_ino, "size": st.st_size, "mtime_ns": st.st_mtime_ns, "ctime_ns": st.st_ctime_ns}
 
 
-def stamped(path: Path) -> bool:
-    """The file was checked against FILE_SHA256 and hasn't changed since (its stamp: hash, size, change time)."""
-    want = FILE_SHA256.get(path.name)
-    stamp = path.with_name(path.name + ".sha256")
+def _stamps(data_dir: Path) -> dict:
     try:
-        return want is not None and stamp.read_text().strip() == stamp_mark(path, want)
+        found = json.loads((data_dir / STAMPS).read_text())
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def stamped(path: Path, data_dir: Path) -> bool:
+    """The file was checked against FILE_SHA256 and hasn't changed since: its stamp, kept in sha's own data folder
+    (the models folder may be another login's), has its hash, inode, size and change times."""
+    want = FILE_SHA256.get(path.name)
+    try:
+        return want is not None and _stamps(data_dir).get(path.name) == {**_identity(path), "sha256": want}
     except OSError:
         return False
 
 
-def write_stamp(path: Path) -> None:
-    path.with_name(path.name + ".sha256").write_text(stamp_mark(path, FILE_SHA256[path.name]) + "\n")
+def _save_stamps(data_dir: Path, stamps: dict) -> None:
+    tmp = data_dir / (STAMPS + ".tmp")
+    tmp.write_text(json.dumps(stamps, indent=1) + "\n")
+    tmp.replace(data_dir / STAMPS)
+
+
+def write_stamp(path: Path, data_dir: Path) -> None:
+    _save_stamps(data_dir, _stamps(data_dir) | {path.name: {**_identity(path), "sha256": FILE_SHA256[path.name]}})
 
 
 def sha256_of(path: Path) -> str:
@@ -197,22 +215,28 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
-def file_ok(path: Path) -> bool:
-    """The file is the one this release names (FILE_SHA256). Hashing 23 GB takes a minute, so a stamp beside it
-    remembers a file already checked, by its size and change time."""
+def file_ok(path: Path, data_dir: Path) -> bool:
+    """The file is the one this release names (FILE_SHA256). Hashing a few GB takes a while, so a stamp remembers a
+    file already checked."""
     if not path.exists():
         return False
-    if stamped(path):
+    if stamped(path, data_dir):
         return True
     if sha256_of(path) != FILE_SHA256[path.name]:
         return False
-    write_stamp(path)
+    with contextlib.suppress(OSError):
+        write_stamp(path, data_dir)
     return True
 
 
-def files_ready(models_dir: Path, model: str) -> bool:
+def files_ready(models_dir: Path, model: str, data_dir: Path) -> bool:
     """Every file of the model is here and checked (by its stamp only: never hashes, so it's quick)."""
-    return all(stamped(models_dir / f) for f in MODEL_FILES[model])
+    return all(stamped(models_dir / f, data_dir) for f in MODEL_FILES[model])
+
+
+def model_of(preset: str) -> str | None:
+    """The model of the list (MODELS) that a preset runs; None for a preset no release names."""
+    return next((m for m in MODELS for v in variants() if preset_id(m, v) == preset), None)
 
 
 LISTED_FOR = 5  # seconds a /models answer is reused: progress goes out every second, the listing with it
@@ -302,25 +326,23 @@ def saved_choice(vault: Vault, data_dir: Path) -> dict:
     return saved if isinstance(saved, dict) else {}
 
 
-def unused(models_dir: Path, keep: set[str]) -> list[Path]:
-    """sha's files in the models folder that nothing uses: each file that sha checked (it has a stamp beside it) with
-    its stamp, a stamp without its file, and each partial download. Never a file of `keep`, a folder or a link."""
+def unused(models_dir: Path, keep: set[str], data_dir: Path) -> list[Path]:
+    """sha's files in the models folder that nothing uses: each file that sha checked (it has a stamp) and an old
+    stamp file beside it, and each partial download. Never a file of `keep`, a folder or a link."""
     files = {f.name: f for f in sorted(models_dir.iterdir()) if f.is_file() and not f.is_symlink()}
+    checked = set(_stamps(data_dir)) | {name.removesuffix(".sha256") for name in files if name.endswith(".sha256")}
 
     def gone(name: str) -> bool:
-        of = name.removesuffix(".sha256")
-        checked = of in files and of + ".sha256" in files and of not in keep
-        orphan = name.endswith(".gguf.sha256") and of not in files
-        return checked or orphan or name.endswith(".gguf.part")
+        return (name in checked and name not in keep) or name.endswith((".gguf.sha256", ".gguf.part"))
 
     return [f for name, f in files.items() if gone(name)]
 
 
-def sweep(models_dir: Path, keep: set[str]) -> int:
-    """Delete the unused files, each one logged with its size; the bytes freed. One that doesn't delete is logged and
-    stays for the next start."""
+def sweep(models_dir: Path, keep: set[str], data_dir: Path) -> int:
+    """Delete the unused files, each one logged with its size, and the stamps of files gone; the bytes freed. One
+    that doesn't delete is logged and stays for the next start."""
     freed = 0
-    for f in unused(models_dir, keep):
+    for f in unused(models_dir, keep, data_dir):
         try:
             size = f.stat().st_size
             f.unlink()
@@ -329,6 +351,9 @@ def sweep(models_dir: Path, keep: set[str]) -> int:
             continue
         freed += size
         log.info("deleted unused model file %s (%d bytes)", f.name, size)
+    stamps = _stamps(data_dir)
+    if (kept := {name: v for name, v in stamps.items() if (models_dir / name).exists()}) != stamps:
+        _save_stamps(data_dir, kept)
     return freed
 
 
@@ -374,6 +399,7 @@ class ModelChoice:
         }
         self.llm.preset = preset_id(self.llm.model, self.options)
         self.llm.seats.size = self.slots
+        self.llm.ready = self.ready
 
     def slots(self) -> int:
         return int(self.options["slots"]) if self.llm.preset == preset_id(self.llm.model, self.options) else 1
@@ -422,7 +448,7 @@ class ModelChoice:
         hot-staging computer deletes nothing: its models folder is the developer's."""
         if RELEASE_NUMBER is None or self.models_dir is None or self.notice or self.llm.model != READER:
             return 0
-        return sweep(self.models_dir, {MODELS[READER].file})
+        return sweep(self.models_dir, {MODELS[READER].file}, self.data_dir)
 
     def fit(self, model: str) -> str:
         if self.machine is None or model in self.local:
@@ -432,7 +458,12 @@ class ModelChoice:
     def files_here(self, model: str) -> bool:
         if model in self.local:
             return True  # the model server lists it; a load that fails falls back
-        return self.models_dir is None or files_ready(self.models_dir, model)
+        return self.models_dir is None or files_ready(self.models_dir, model, self.data_dir)
+
+    def ready(self, preset: str) -> bool:
+        """A preset of a listed model runs only once its files are here and checked."""
+        model = model_of(preset)
+        return model is None or self.files_here(model)
 
     async def listing(self, fresh: bool = True) -> dict:
         listed = await self.available(fresh)
@@ -644,6 +675,9 @@ class ModelChoice:
         """Ask the preset's model server to load it and wait for it, by its status (not a chat request), once the
         other server unloaded its model: None once loaded, `failed` when its process ended or no server lists it,
         `timeout` after LOAD_TIMEOUT."""
+        if not self.ready(model):
+            log.warning("%s isn't loaded: its model files aren't here or don't match this release", model)
+            return "failed"
         url = await self.server(model)
         if url is None:
             return "failed"
@@ -680,7 +714,7 @@ class ModelChoice:
                 await self.llm.client.post(
                     f"{tried.removesuffix('/v1')}/models/unload", json={"model": model}, timeout=30
                 )
-        if before is None:
+        if before is None or not self.ready(previous):
             return
         await self._clear(before)
         with contextlib.suppress(httpx.HTTPError):

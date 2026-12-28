@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -196,6 +197,7 @@ class LLM:
         self.seats = Pool("model")
         self.contexts: dict[str, int] = {}  # model → its context size, from its preset
         self.windows: dict[str, int] = {}  # model → what one request may hold, as the server itself says
+        self.ready: Callable[[str], bool] = lambda preset: True
 
     @property
     def served(self) -> str:
@@ -251,6 +253,8 @@ class LLM:
         effort: str = "",
         sampling: dict | None = None,
     ) -> Reply:
+        if not self.ready(self.served):
+            raise ModelFailed(f"the model files of {self.served} aren't here or don't match this release")
         body = {"model": self.served, "messages": messages, "max_tokens": max_tokens, **(sampling or {})}
         if tools:
             body["tools"] = tools

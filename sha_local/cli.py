@@ -1418,7 +1418,11 @@ def cmd_doctor(a) -> None:
     else:
         print("ok   the model runs on the CPU ([models] device = cpu): slower replies")
     for part in model_files(config):
-        check(f"model {part.name}", file_ok(part), "sha models download (missing, or not the file this release names)")
+        check(
+            f"model {part.name}",
+            file_ok(part, HOME_DATA),
+            "sha models download (missing, or not the file this release names)",
+        )
     check("units installed", all((QUADLET_DIR / u).exists() for u in UNITS), "sha install")
     installed = BROWSER_CONFIG.read_text() if BROWSER_CONFIG.exists() else ""
     check(
@@ -1489,13 +1493,15 @@ def cmd_models(a) -> None:
                 async def checking(name=target.name) -> None:
                     print(f"checking {name}…", flush=True)
 
-                await downloads.get_file(client, config.models_dir, target.name, url, lambda n: None, checking)
+                await downloads.get_file(
+                    client, config.models_dir, HOME_DATA, target.name, url, lambda n: None, checking
+                )
                 print(f"have {target.name}")
 
     try:
         held = downloads.lock(config.models_dir)
         try:
-            downloads.check_space(config.models_dir, downloads.remaining(config.models_dir, READER))
+            downloads.check_space(config.models_dir, downloads.remaining(config.models_dir, READER, HOME_DATA))
             asyncio.run(get())
         finally:
             held.close()
