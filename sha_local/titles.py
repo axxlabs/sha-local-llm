@@ -18,10 +18,12 @@ SHOWN = ("msg", "approval", "steps", "act", "note")  # what the chat shows: each
 MAX_TITLE = 60
 ASKED = 5
 ASK = (
+    "[sha app. The title of this topic now:]\n{title}\n\n"
     "[sha app. The user's latest messages in this topic:]\n{asked}\n\n"
     "[sha app. The latest answer to the user. Only for WAITING:]\n{answer}\n\n"
-    "[sha app. First line: TITLE: what the user's messages are about, at most 6 words, in their language, no quotes, "
-    "no full stop. Nothing from the answer.\n"
+    "[sha app. First line: TITLE: the title now, unless there is none or the user's messages left its subject. Then "
+    "what the user's messages are about, at most 6 words, in their language, no quotes, no full stop. Nothing from "
+    "the answer.\n"
     "Second line: WAITING: yes if the latest answer needs the user's reply before anything can go on (a question, "
     "a choice), else WAITING: no.]"
 )
@@ -29,9 +31,9 @@ TITLE = re.compile(r"^\W*TITLE\W*[:\-]\s*", re.I)
 WAITING = re.compile(r"^\W*WAITING\W*[:\-]\s*\W*yes\b", re.I)
 
 
-def ask(asked: list[str], answer: str) -> str:
+def ask(asked: list[str], answer: str, title: str = "") -> str:
     said = "\n\n".join(neutralise(m) for m in asked[-ASKED:])
-    return ASK.format(asked=said, answer=neutralise(answer))
+    return ASK.format(title=neutralise(title) or "none", asked=said, answer=neutralise(answer))
 
 
 @dataclass(frozen=True)

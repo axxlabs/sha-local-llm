@@ -855,18 +855,17 @@ class Agent:
             if m.get("role") == "user" and not (text := context.unseen(m)["content"]).startswith(IMAGE_RETURNED)
         ]
         llm = self.llm.of(scopes.READER)
+        entry = topics.get(account, topic) or {}
+        question = titles.ask(asked, answer, entry.get("title", ""))
         try:
             if llm is self.llm.local:
                 await llm.seats.take(seat)
-            reply = await llm.chat(
-                [{"role": "user", "content": titles.ask(asked, answer)}], max_tokens=500, seat=seat, thinking=False
-            )
+            reply = await llm.chat([{"role": "user", "content": question}], max_tokens=500, seat=seat, thinking=False)
         except (ModelUnavailable, ContextOverflow):
             return False
         self.cache.add("title", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
         found = titles.parse("" if reply.calls else reply.content or "")
-        named = (topics.get(account, topic) or {}).get("named")
-        if found.title and not named:
+        if found.title and not entry.get("named"):
             topics.set_title(account, topic, found.title)
         if waits and found.waiting:
             topics.wait_on_person(account, topic, answer)
