@@ -379,7 +379,7 @@ class Channel:
 
     async def steps(self, account: Account, counts: tuple[int, int] | None = None, usage: dict | None = None) -> None:
         """A run's record: a chat item, no push, where its work starts; again at its end with its
-        steps and calls (`counts`), so a device that wasn't there live shows them, and what its answer took
+        steps and calls (`counts`), so a device that wasn't there live shows them, and what the run used
         (`usage`). Its records come live (`step`); opened later, the app asks for them (`trace_request`)."""
         item: dict = {"t": "steps", "task": TASK.get() or ""}
         if counts is not None:

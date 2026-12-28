@@ -143,6 +143,7 @@ class Running:
     task: asyncio.Future
     wake: bool = False
     posted: bool = False
+    stop_says: str | None = None
     sent: int = 0
     waits: str = ""
     lanes: int = 1
@@ -353,12 +354,19 @@ class Run:
     spent: live.Spent = field(default_factory=live.Spent)
     last_prompt_tokens: int = 0
     counts_unsent: bool = False
-    answered: float = 0.0
+    closing_line: int = 0
+    closed_at: float = 0.0
 
-    def answer_usage(self, answer: int, started: float) -> dict:
+    def closed(self, line: int) -> None:
+        if line and not self.closing_line:
+            self.closing_line, self.closed_at = line, time.monotonic()
+
+    def closing_usage(self, started: float) -> dict | None:
+        if not (self.closing_line and self.spent.models):
+            return None
         return {
-            "msg": answer,
-            **({"took": round(self.answered - started, 1)} if self.answered else {}),
+            "msg": self.closing_line,
+            "took": round(self.closed_at - started, 1),
             **({"context": self.last_prompt_tokens} if self.last_prompt_tokens else {}),
             "models": self.spent.rows(),
         }
@@ -690,15 +698,23 @@ class Agent:
         run = self.session(account).runs.get(topic)
         if run is None:
             return
-        # A scheduled run before its report was posted: its next planned time is said
-        scheduled = run.wake and not run.posted
-        run.task.cancel()
-        if quiet or scheduled:  # wound down: a scheduled run has moved its next time by then
+        run.stop_says = None if quiet or not topic else said
+        if not run.task.cancelling():
+            run.task.cancel()
+        if quiet or (run.wake and not run.posted):
             await asyncio.wait({run.task}, timeout=10)
-        if quiet or not topic:
+
+    async def _say_stopped(self, account: Account, topic: int, run: Run | None) -> None:
+        """A stopped run says its own closing line as it winds down, so its usage points at that line. A
+        scheduled run before its report was posted says its next planned time."""
+        live = self.session(account).runs.get(topic)
+        if live is None or live.stop_says is None:
             return
-        stopped = self.check_stopped(account, topic) if scheduled else messages.STOPPED
-        await self.say_in(account, topic, said or stopped)
+        scheduled = live.wake and not live.posted
+        said, live.stop_says = live.stop_says, None
+        line = await self.send(account, said or (self.check_stopped(account, topic) if scheduled else messages.STOPPED))
+        if run:
+            run.closed(line)
 
     async def stop_all(self, account: Account) -> None:
         await asyncio.gather(*(self.stop(account, n, quiet=True) for n in list(self.session(account).runs)))
@@ -842,7 +858,6 @@ class Agent:
         steps: list[str] = []
         check: dict = {}  # a scheduled run's check, once its report is posted (`_wakeup`)
         runs: list[Run] = []  # the run, once it started
-        answer_seq = 0
         started = time.monotonic()
         # The topic's run, from now to its end: what the app shows, Stop included
         by = "schedule" if wake else "user"
@@ -876,17 +891,20 @@ class Agent:
                 answer = "" if heard or record else "…"
             self.run_mark(account, topic, None)  # ended: before the answer, so no refresh can land after it
             if wake:
-                answer_seq = await self._woke(account, topic, answer, why, check, record, runs[0] if runs else None)
+                await self._woke(account, topic, answer, why, check, record, runs[0] if runs else None)
                 return
             if answer or record:
-                answer_seq = await self.send(account, answer)
+                line = await self.send(account, answer)
                 if runs:
-                    runs[0].answered = time.monotonic()
+                    runs[0].closed(line)
             account.transcript({"kind": "answer", "text": answer, **({"why": why} if why else {})})
             if topic and runs and runs[0].compressed:  # the bar: what its next request starts with
                 await self._bar(runs[0], self._topic_bar(account, topic, runs[0].prompt.window))
             if answer and topic and runs and runs[0].called:
                 await self._title(account, topic, runs[0])
+        except asyncio.CancelledError:
+            await self._say_stopped(account, topic, runs[0] if runs else None)
+            raise
         finally:
             self.run_mark(account, topic, None)  # whatever ended it
             if runs:
@@ -894,7 +912,7 @@ class Agent:
             if steps:  # its record's numbers, kept for a device that wasn't there live
                 with contextlib.suppress(Exception):
                     counts = (steps.count("model"), steps.count("tool"))
-                    usage = runs[0].answer_usage(answer_seq, started) if runs and answer_seq else None
+                    usage = runs[0].closing_usage(started) if runs else None
                     await self.out.steps(account, counts=counts, usage=usage)
             if runs and runs[0].counts_unsent:
                 await self._show(runs[0])
@@ -963,7 +981,9 @@ class Agent:
             with contextlib.suppress(Exception):
                 await self.out.act_state(account, line, ended, failed=True, why=messages.cut_short(e))
                 await self.out.uncompressed(account, topic, instruction)
-                if not isinstance(e, asyncio.CancelledError):
+                if isinstance(e, asyncio.CancelledError):
+                    await self._say_stopped(account, topic, run)
+                else:
                     await self.send(account, messages.not_done(why_ended(e)))
             if not isinstance(e, Exception):
                 raise
@@ -1759,7 +1779,7 @@ class Agent:
 
     async def _woke(
         self, account: Account, topic: int, answer: str, why: str, check: dict, record: list[str], run: Run | None
-    ) -> int:
+    ) -> None:
         said = "" if check.get("quiet") or unsaid(answer) else answer.strip()
         _, show = background.ran(account, topic, not why, bool(said) and not why, check.get("seen", ""))
         goes_on = background.schedule_of(account, topic) is not None
@@ -1769,9 +1789,10 @@ class Agent:
             said = messages.CHECK_WORKS
         kept = {"why": why} if why else {}
         account.transcript({"kind": "answer", "text": said, "job": "wake", **({} if said else {"quiet": True}), **kept})
-        answered = await self.send(account, said) if said else 0
-        if run:
-            run.answered = time.monotonic()
+        if said and run:
+            run.closed(await self.send(account, said))
+        elif said:
+            await self.send(account, said)
         if check.get("own") and (said or record):
             told = said + context.did_note(list(record))
             log = context.log_of(account, topic)
@@ -1780,7 +1801,6 @@ class Agent:
             await self._bar(run, self._topic_bar(account, topic, run.prompt.window))
         if said and not why and run:
             await self._title(account, topic, run, woke=True)
-        return answered
 
 
 class NoText(Exception):
