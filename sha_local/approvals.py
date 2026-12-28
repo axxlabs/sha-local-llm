@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+from collections.abc import Container
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -169,8 +170,14 @@ def card(p: Pending) -> dict:
     return out
 
 
+def new_card_id(account: Account, taken: Container[str] = ()) -> str:
+    while (card_id := secrets.token_hex(4)) in taken or cards.get(account, card_id) is not None:
+        pass
+    return card_id
+
+
 def notice(account: Account, topic: int, kind: str, title: str, fields: list[Field], **kept: str) -> dict:
-    p = Pending(secrets.token_hex(4), account, kind, title, fields, topic=topic)
+    p = Pending(new_card_id(account), account, kind, title, fields, topic=topic)
     cards.open_card(account, p.id, topic, kind, title, **kept)
     account.audit({"approval": p.id, "kind": kind, "title": title, "asked": [f.value for f in fields]})
     return {**card(p), "topic": topic}
@@ -207,7 +214,13 @@ class Approvals:
         tab: object = None,
     ) -> Decision:
         p = Pending(
-            secrets.token_hex(4), account, kind, title, fields, image, asyncio.get_running_loop().create_future()
+            new_card_id(account, self._pending),
+            account,
+            kind,
+            title,
+            fields,
+            image,
+            asyncio.get_running_loop().create_future(),
         )
         p.why, p.always, p.topic, p.tab = why, always, topic, tab
         p.always_for = always_for if p.always else ""
