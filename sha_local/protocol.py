@@ -287,7 +287,7 @@ class Frames:
     def validate_json(self, raw: str | bytes):
         try:
             tag = json.loads(raw).get("t")
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, RecursionError):
             tag = None
         if isinstance(tag, str) and tag not in self.tags:
             self.unknown += 1

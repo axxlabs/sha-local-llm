@@ -516,7 +516,7 @@ def decrypt_json(ratchet: Ratchet, box_b64: str) -> dict:
     plaintext = ratchet.decrypt(box)
     try:
         message = json.loads(plaintext)
-    except (ValueError, UnicodeDecodeError) as e:
+    except (ValueError, UnicodeDecodeError, RecursionError) as e:
         raise CryptoError("not JSON") from e
     if not isinstance(message, dict) or not isinstance(message.get("t"), str):
         raise CryptoError("not a message")

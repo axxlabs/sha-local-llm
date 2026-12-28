@@ -17,7 +17,7 @@ import websockets
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
-from . import __version__
+from . import __version__, logs
 from .accounts import Accounts
 from .certs import handshake_message, public_b64, sign, verify
 from .protocol import (
@@ -142,7 +142,11 @@ class Tunnel:
             self.status = "connected"  # device counts are reported live by `sha status`
             log.info("tunnel up")
             async for raw in ws:
-                await self._frame(TO_COMPUTER.validate_json(raw))
+                frame = TO_COMPUTER.validate_json(raw)
+                try:
+                    await self._frame(frame)
+                except Exception:
+                    logs.failed(log, "handling a gateway frame failed")
         finally:
             await ws.close()
 
