@@ -170,13 +170,16 @@ WHOLE_PAGE = (
 )
 
 
-def element_label(snapshot: str, ref: str) -> str:
-    """The element as the page describes it, e.g. 'searchbox "Search Wikipedia"' (not the model's words)."""
+def element_label(snapshot: str, ref: str, named: bool = False) -> str:
+    """The element as the page describes it, e.g. 'searchbox "Search Wikipedia"' (not the model's words).
+    `named`: only the name the page gives it, "" for none."""
     for line in snapshot.splitlines():
         if f"[ref={ref}]" in line:
             label = re.sub(r"\[[^\]]*\]", "", line).strip().lstrip("- ").rstrip(":").strip()
             if m := re.match(r'^[\w-]+\s+"(.+)"', label):  # 'textbox "Customer name:"' → 'Customer name'
                 label = m.group(1).strip().rstrip(":").strip()
+            elif named:
+                return ""
             return label[:80]
     return ""
 

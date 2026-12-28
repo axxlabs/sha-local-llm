@@ -86,7 +86,9 @@ COMMIT_BUTTON = re.compile(
     r"book(?=\W*$|\s+(now|it|this|that|these|a|an|the|my|your|our|table|room|seats?|appointment|tickets?|comment|reply|update|message)\b)|reserve(?=\W*$|\s+(now|it|this|that|these|a|an|the|my|your|our|table|room|seats?|appointment|tickets?|comment|reply|update|message)\b)|submit\b|send\b|post(?=\W*$|\s+(now|it|this|that|these|a|an|the|my|your|our|table|room|seats?|appointment|tickets?|comment|reply|update|message)\b)|publish|"
     r"delete\b|cancel\s+(my\s+)?(booking|order|reservation|"
     r"subscription|account|plan)|close\s+(my\s+)?account|unsubscribe|allow\b|authori[sz]e|grant\b|approve\b|"
-    r"accept\s+(the\s+)?(invitation|invite|offer|terms)|transfer\b|donate|subscribe\b|"
+    r"accept\s+(the\s+)?(invitation|invite|offer|terms)|transfer\b|donate|subscribe\b|check\s*out\b|order(?=\W*$|\s+now\b)|"
+    r"remove\b|yes\b|(i\s+)?agree\b|(continue|proceed|go)\s+to\s+(checkout|payment|pay)\b|sign\s+(the\s+)?contract|"
+    r"remover|eliminar|borrar|entfernen|zahlungspflichtig|retirer|valider|"
     r"pagar|comprar|confirmar|enviar|publicar|excluir|apagar|reservar|bezahlen|kaufen|bestellen|senden|löschen|"
     r"payer|acheter|commander|envoyer|supprimer|réserver)",
     re.I,
@@ -212,19 +214,35 @@ def opens(name: str) -> bool:
     return name == "browser_navigate"
 
 
-def classify(name: str, args: dict, page_site: str = "", labels: list[str] | None = None) -> Action:
+def submits(name: str, args: dict) -> bool:
+    """The call presses Enter: on a button it clicks it, in a form's field it submits the form."""
+    return (name == "browser_press_key" and args.get("key") == "Enter") or (
+        name == "browser_type" and args.get("submit") is True
+    )
+
+
+def classify(
+    name: str, args: dict, page_site: str = "", labels: list[str] | None = None, submitter: str = ""
+) -> Action:
     """A browser tool call as an action for the gate. `page_site` is the current page's site, read
-    from the browser's own address, and `labels` the page's own labels of the elements it types into, never
-    the model's words. Typing on a messaging site is a send (rule 2)."""
+    from the browser's own address, `labels` the page's own labels of the elements it types into, and `submitter`
+    the label of what its Enter would press (the focused button, the form's submit button), never the model's
+    words. Typing on a messaging site is a send (rule 2)."""
     if name not in OFFERED:
         return Action("block", reason="this action is disabled")
     if opens(name):
         return open_action(str(args.get("url", "")))
+    if name == "browser_handle_dialog" and args.get("accept") is True and not args.get("promptText"):
+        return Action("other", page_site, what="commit")
+    commit = submits(name, args) and commits(submitter)
     if name in TYPING:
-        if not TYPING[name].types(args):
+        if not TYPING[name].types(args) and not commit:
             return Action("read")
         if labels is not None and sends_message(name, labels):
             return Action("send", page_site, what="post" if posts_publicly(labels) else "")
+        if commit:
+            typed = tuple(labels or ()) if name == "browser_type" else ()
+            return Action("other", page_site, what="commit", named=(*typed, submitter))
         if labels is not None and search_box(name, labels):
             return Action("type", page_site, what="search_box")
         return Action("type", page_site, named=tuple(labels or ()))

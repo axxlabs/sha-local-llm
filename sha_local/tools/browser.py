@@ -19,12 +19,11 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from urllib.parse import urlsplit
 
 from ..policy import chats
-from ..policy.browser import TYPING, classify, form_for, offered, open_action, opens, signed
-from ..policy.gate import explain
-from ..policy.urls import check_url, site_of
+from ..policy.browser import TYPING, classify, form_for, offered, open_action, opens, signed, submits
+from ..policy.gate import chat_key, explain
+from ..policy.urls import check_url, host_of
 from . import chat_send, guard, human
 from .browser_page import (
     NO_FACTS,
@@ -128,11 +127,35 @@ def _label(ctx: ToolContext, ref: str) -> str:
 
 
 def labels_of(name: str, args: dict, ctx: ToolContext) -> list[str]:
-    """The page's own labels of the elements a typing call targets, from the latest snapshot."""
-    if name == "browser_click":  # what it clicks: a button that commits something asks (policy/browser.py)
-        return [_label(ctx, str(args.get("target", "")))]
-    spec = TYPING.get(name)
-    return [element_label(ctx.task.last_snapshot, ref) for ref in spec.targets(args)] if spec else []
+    """The page's own labels of the elements a call targets: what it clicks (a button that commits something asks,
+    policy/browser.py) or types into."""
+    targets = [str(args.get("target", ""))] if name == "browser_click" else []
+    if spec := TYPING.get(name):
+        targets = spec.targets(args)
+    return [element_label(ctx.task.ref_lines.get(ref, ""), ref, named=True) for ref in targets]
+
+
+SUBMITTER = (
+    "async (page) => { const ref = %s; const read = (e) => { e = e || document.activeElement; "
+    "const text = (x) => (x.getAttribute('aria-label') || x.innerText || x.value || '').trim().slice(0, 80); "
+    "if (e.matches('button, input[type=submit], input[type=button], input[type=image], a, [role=button], "
+    "[role=link], summary')) return text(e); const form = e.form || e.closest('form'); "
+    "if (!form || e.matches('textarea')) return ''; const button = form.querySelector('button[type=submit], "
+    "input[type=submit], input[type=image], button:not([type])'); return button ? text(button) : 'Submit'; }; "
+    "try { return ref ? await page.locator('aria-ref=' + ref).evaluate(read, null, { timeout: 2000 }) : "
+    "await page.evaluate(read, null); } catch { return 'Submit'; } }"
+)
+
+
+async def submitter_of(session, args: dict) -> str:
+    """The page's own label of what Enter presses: the focused (or typed-into) button, else the submit button of
+    the form it submits, "Submit" for a form with none or when it can't be read."""
+    ref = json.dumps(str(args.get("target", "")))
+    try:
+        found = code_result(await session.call("browser_run_code_unsafe", {"code": SUBMITTER % ref}))
+    except Exception:
+        return "Submit"
+    return found if isinstance(found, str) else "Submit"
 
 
 def labelled(name: str, args: dict, ctx: ToolContext) -> dict:
@@ -174,13 +197,14 @@ def make_handler(name: str, schema: dict):
             result.url = url if url != asked.strip() else ""
             return result
         site = host = ""
-        if classify(name, args, "", labels_of(name, args, ctx)).kind in ("type", "other", "send"):
+        submitter = await submitter_of(session, args) if submits(name, args) else ""
+        if classify(name, args, "", labels_of(name, args, ctx), submitter).kind in ("type", "other", "send"):
             url = await read_page(session, ctx)  # from the browser, never the model's words or the page's title
             if not url:
                 return ToolResult(NO_FACTS, error=True)
             site, host = place(url)
         labels = labels_of(name, args, ctx)
-        action = replace(classify(name, args, site, labels), host=host)
+        action = replace(classify(name, args, site, labels, submitter), host=host)
         if action.kind == "send" and action.what == "post":  # everyone: a destination of its own
             action = replace(action, chat=chats.PUBLIC)
         elif action.kind == "send":  # who it goes to, from the page (chats.py)
@@ -196,7 +220,8 @@ def make_handler(name: str, schema: dict):
             return ToolResult(f"On {action.site}, type a message with web_act and the action type.", error=True)
         if action.kind == "send":  # signed in code, with or without its card
             args = signed(name, args, labels, ctx.account.label)
-        verdict = guard.check(ctx, action, name)  # The one place that decides
+        unlabelled = action.kind in ("type", "send") and not all(labels)
+        verdict = guard.check(ctx, action, name, card=unlabelled)  # The one place that decides
         if verdict.outcome == "block":
             return guard.blocked(verdict.why)
         if verdict.outcome == "run":
@@ -213,7 +238,7 @@ def make_handler(name: str, schema: dict):
         form = form_for(name, labelled(name, args, ctx), action.site, send, action.chat, action.what == "post")
         why = explain(verdict.why, action.site)
         allow = guard.allow_key(action)
-        anyone = f"anyone on {action.site}" if allow.endswith(":" + chats.ANYONE) else ""  # named on the tick
+        anyone = f"anyone on {chat_key(action)}" if allow.endswith(":" + chats.ANYONE) else ""  # named on the tick
         covers = anyone or (guard.named_on(action) if action.kind in ("type", "other") else "")
         _, refused = await guard.ask(
             ctx, "browser", form.title, form.fields, why=why, allow=allow, allow_for=covers, action=action
@@ -278,8 +303,7 @@ def clicked_on(args: dict, ctx: ToolContext) -> str:
     may change things (a basket, a booking), so a later request must know it happened."""
     ref = str(args.get("target", ""))
     label = element_label(ctx.task.ref_lines.get(ref, ""), ref)
-    host = urlsplit(ctx.task.page_url).hostname or ""
-    site = site_of(host) if host else ""
+    site, _ = place(ctx.task.page_url)
     return f"Clicked “{label}”" + (f" on {site}" if site else "")
 
 
@@ -301,7 +325,7 @@ async def web_hand_to_user(args: dict, ctx: ToolContext) -> ToolResult:
     site, why = check_url(url)
     if why or not site:
         return guard.blocked(why)
-    host = (urlsplit(url).hostname or site).lower().removeprefix("www.")  # the exact host
+    host = host_of(url)
     if refused := await guard.hand_over(ctx, host):
         return refused
     return await call_with_snapshot(session, "browser_snapshot", {}, ctx)
