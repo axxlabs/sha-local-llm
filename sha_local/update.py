@@ -246,7 +246,7 @@ def restore(data: Path, archive: Path) -> None:
     """Put the data folder back as the backup has it, but each person's devices as they are now: a device's file
     holds its ratchet, and an older ratchet would encrypt again with message keys already used, which the gateway
     saw. Device files have no storage migration of their own, so the current ones still read. A device
-    paired since the backup stays paired; one removed since stays removed."""
+    paired since the backup stays paired; one removed since stays removed, and so does an account."""
     aside = data.with_name(data.name + ".failed")
     shutil.rmtree(aside, ignore_errors=True)
     data.rename(aside)
@@ -259,6 +259,10 @@ def restore(data: Path, archive: Path) -> None:
         for now in aside.rglob("devices"):
             if now.is_dir():
                 shutil.copytree(now, restored / now.relative_to(aside), dirs_exist_ok=True)
+        if (aside / "accounts").is_dir() and (restored / "accounts").is_dir():
+            for account in (restored / "accounts").iterdir():
+                if not (aside / "accounts" / account.name).exists():
+                    shutil.rmtree(account)
         restored.rename(data)
     shutil.rmtree(aside, ignore_errors=True)
 
