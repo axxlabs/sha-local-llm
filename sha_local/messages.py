@@ -76,8 +76,8 @@ SIGNATURES = {
     "event": "Created by sha (A Private AI Assistant)",  # read by guests too: no one's name
 }
 SEPARATORS = {"email": "\n\n", "chat": "\n", "event": "\n\n"}
-# Not \b at the start: an older chat signature opens with "(_Written", and "_" is a word character.
-ALREADY_SIGNED = re.compile(r"(?<![a-z])(?:written|created) by sha\b", re.I)
+# A line that opens with it, punctuation aside: an older chat signature opens with "(_Written".
+ALREADY_SIGNED = re.compile(r"^[^a-z0-9]*(?:written|created) by sha\b", re.I | re.M)
 
 
 def signature(name: str, medium: str = "email") -> str:
@@ -85,9 +85,10 @@ def signature(name: str, medium: str = "email") -> str:
 
 
 def signed(text: str, name: str = "", medium: str = "email") -> str:
-    """Text for someone else, ending with the signature (never twice)."""
+    """Text for someone else, ending with the signature (never twice: one on its last lines counts)."""
     text = text.strip()
-    if ALREADY_SIGNED.search(text):
+    ending = text.splitlines()[-len(SIGNATURES[medium].splitlines()) :]
+    if ALREADY_SIGNED.search("\n".join(ending)):
         return text
     return f"{text}{SEPARATORS[medium]}{signature(name, medium)}".strip()
 
