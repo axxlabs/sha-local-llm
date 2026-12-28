@@ -16,7 +16,7 @@ from .accounts import Accounts
 from .agent import Agent
 from .certs import public_b64
 from .config import Config
-from .downloads import Downloads
+from .downloads import DownloadError, Downloads, lock
 from .e2e import crypto
 from .e2e.channel import Channel
 from .llm import LLM
@@ -44,6 +44,7 @@ from .vault import RestError, Vault, load_or_create_instance_key
 log = logging.getLogger("sha")
 ANNOUNCE_SECONDS = 4  # telling everyone sha is restarting, before it stops
 PRUNE_EVERY = 3600
+SWEEP_POLL = 60
 
 
 def machine_facts() -> tuple[int, int] | None:
@@ -157,13 +158,29 @@ class Service:
                 logs.failed(log, "clearing runs left on topics failed")
 
     async def _warm(self) -> None:
-        """A saved choice that can't load goes back to the default first, then the model warms."""
+        """The reader's model loads, then warms; once it answered, the model files nothing uses are deleted."""
         await self.backends.refresh()
         try:
             await self.models.follow()
         except Exception:
-            logs.failed(log, "checking the saved model failed")
-        await self.agent.warm()
+            logs.failed(log, "loading the model failed")
+        if await self.agent.warm():
+            await self._sweep_models()
+
+    async def _sweep_models(self) -> None:
+        """Not while an update is in progress (the release before may come back and load its own file), and not
+        during a download."""
+        while update.read_state(self.config.data_dir / update.STATE_FILE).get("step"):
+            await asyncio.sleep(SWEEP_POLL)
+        try:
+            held = lock(self.config.models_dir)
+        except (DownloadError, OSError) as e:
+            log.info("unused model files stay until the next start (%s)", e)
+            return
+        try:
+            await asyncio.to_thread(self.models.sweep)
+        finally:
+            held.close()
 
     async def run(self) -> None:
         await self._close_orphan_cards()

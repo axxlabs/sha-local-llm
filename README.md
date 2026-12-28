@@ -66,7 +66,7 @@ The packages:
 ```sh
 uv tool install .                     # or: uv run sha …  from this folder
 sha init --gateway wss://<gateway>/v1/tunnel   # pins the gateway's key; check the fingerprint
-sha models download                   # Bonsai 2 9B, 2 GB
+sha models download                   # the reader's model
 sha install                           # builds the agent image, installs the systemd units
 sha start
 sha pair Ana                          # shows a QR code: scan it with Ana's phone to pair it
@@ -80,7 +80,7 @@ To keep it running while you're logged out: `loginctl enable-linger $USER`.
 
 | Container | What | Network |
 |---|---|---|
-| `sha-llm` | Prism ML's llama.cpp: Bonsai 2 9B, the reader's model | internal only: no internet, no LAN |
+| `sha-llm` | Prism ML's llama.cpp: the reader's model | internal only: no internet, no LAN |
 | `sha-llm-upstream` | upstream llama.cpp: no model runs on it now | internal only: no internet, no LAN |
 | `sha-search` | SearXNG | internet |
 | `sha-browser` | Playwright MCP, Chromium in a virtual display (Xvfb) with your household's language and timezone, so sites see an ordinary browser; a separate browser per person, each with its own profile (cookies, site data, everything a site stores) in an encrypted folder (gocryptfs, unlocked from sha's data key) | internet |

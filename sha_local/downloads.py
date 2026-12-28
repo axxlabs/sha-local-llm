@@ -24,7 +24,7 @@ from pathlib import Path
 import httpx
 
 from . import logs
-from .models import FILE_SHA256, FILE_SIZE, MODEL_FILES, file_ok, sha256_of, stamped, write_stamp
+from .models import FILE_SHA256, FILE_SIZE, MODEL_FILES, READER, file_ok, sha256_of, stamped, write_stamp
 from .vault import Vault
 
 log = logging.getLogger("sha.downloads")
@@ -175,7 +175,7 @@ class Downloads:
         self.task: asyncio.Task | None = None
         self.checking: asyncio.Task | None = None  # files here but not checked yet, at start
         saved = vault.read_json(self.path, None) if self.path.exists() else None
-        ok = isinstance(saved, dict) and saved.get("model") in MODEL_FILES and isinstance(saved.get("total"), int)
+        ok = isinstance(saved, dict) and saved.get("model") == READER and isinstance(saved.get("total"), int)
         self.state: dict | None = saved if ok else None
         self._sent = 0.0
 
@@ -209,7 +209,7 @@ class Downloads:
 
     async def start(self, model: str) -> str | None:
         """Start the model's download; an error code when it can't start."""
-        if model not in MODEL_FILES:
+        if model != READER:
             return "bad_model"
         if self.running():
             return None if self.state and self.state["model"] == model else "download_busy"

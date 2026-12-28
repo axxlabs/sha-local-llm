@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""Which model sha uses: one choice for the whole household, made in the app's Settings.
+"""Which model sha uses: the reader's model that the release names (`READER`), with the household's requests at once.
 
 Two model servers run in router mode, each with one model loaded at a time (`--models-max 1`): sha-llm (Prism ML's
 llama.cpp) and sha-llm-upstream (upstream llama.cpp), each with its own presets of `models.ini`. A request goes to
 the server that lists its preset; before a load, the other server's model is unloaded, so the two together hold one
-model. The choice is kept encrypted in the data folder, and a model is
-offered when the model server lists it and its files are here and checked. The files each model needs, their
-hashes and sizes, and what each needs of the machine are here too: `sha models download` and the app's downloads
-(`downloads.py`) share them.
+model. Only the requests at once are saved, encrypted in the data folder: no saved value names a model. A model is
+ready when the model server lists it and its file is here and checked. The model list (`MODELS`) has each model's
+file, address, size, hash and what it needs of the machine: `sha models download` and the app's downloads
+(`downloads.py`) share it. After the reader's model answered, a release install deletes the model files that the
+release no longer uses (`sweep`).
 """
 
 from __future__ import annotations
@@ -34,41 +35,53 @@ log = logging.getLogger("sha.models")
 
 FILE = "model.json"
 
-# Model files at a fixed revision of their repository, never a moving branch, and checked against these hashes
-# after download: the release that names them is signed, so the files are as good as signed too.
 BONSAI2 = "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/82265ccc78ddaac4700286a35e9badcc32376dd9"
-LOCAL_MODEL = "bonsai-2-9b-ptq1"
-FILE_SHA256 = {
-    "Ternary-Bonsai-2-9B-PTQ1_0.gguf": "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b",
-}
-FILE_SIZE = {  # bytes, at the same revision: progress, and the disk check before a download
-    "Ternary-Bonsai-2-9B-PTQ1_0.gguf": 1_997_486_976,
-}
-MODEL_FILES = {  # ternary weights, which only Prism ML's llama.cpp reads
-    LOCAL_MODEL: {
-        "Ternary-Bonsai-2-9B-PTQ1_0.gguf": f"{BONSAI2}/Ternary-Bonsai-2-9B-PTQ1_0.gguf",
-    },
-}
 
 
 @dataclass(frozen=True)
-class Needs:
-    vram: int  # GB of graphics memory
+class Model:
+    name: str
+    file: str
+    url: str
+    size: int  # bytes
+    sha256: str
+    vram: int  # GB of graphics memory, with the default requests at once
     ram: int  # GB of RAM
-    disk: int  # GB free for its files
+
+    @property
+    def note(self) -> str:
+        return f"The local model of the reader. {self.vram} GB of VRAM."
+
+    @property
+    def disk(self) -> int:
+        return -(-self.size // 10**9)
 
 
-# What the one line needs of the machine: 8 requests at once of 65,536 tokens with an 8-bit KV cache hold 11.4 GB of
-# the card once loaded and 13.3 GB while decoding (measured on a 16 GB card). Fewer requests at once fit a smaller card.
-MODEL_NEEDS = {LOCAL_MODEL: Needs(16, 16, 3)}
-# What preflight and init pick: the first that fits. The others are offered in the app.
-TIERS = (LOCAL_MODEL,)
+# The model list: each preset of deploy/models.ini with its one file at a fixed address, never a moving branch,
+# checked against its hash after download. The release that names them is signed, so the files are as good as signed.
+MODELS: dict[str, Model] = {
+    "bonsai-2-9b-ptq1": Model(
+        "Bonsai 2 9B",
+        "Ternary-Bonsai-2-9B-PTQ1_0.gguf",
+        f"{BONSAI2}/Ternary-Bonsai-2-9B-PTQ1_0.gguf",
+        1_997_486_976,
+        "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b",
+        16,
+        16,
+    ),
+}
+# The reader's model of this release: the one line that a release changes to change the model.
+READER = "bonsai-2-9b-ptq1"
+
+FILE_SHA256 = {m.file: m.sha256 for m in MODELS.values()}
+FILE_SIZE = {m.file: m.size for m in MODELS.values()}
+MODEL_FILES = {preset: {m.file: m.url} for preset, m in MODELS.items()}
 
 
 def fits(model: str, vram: int, ram: int) -> tuple[bool, bool]:
     """Whether the card and the RAM are big enough for the model. A card reports a little under its size, and RAM
     up to 2 GB under (firmware, an integrated GPU)."""
-    need = MODEL_NEEDS[model]
+    need = MODELS[model]
     return vram >= (need.vram - 1) * 1024, ram >= need.ram - 2
 
 
@@ -192,16 +205,6 @@ def files_ready(models_dir: Path, model: str) -> bool:
     return all(stamped(models_dir / f) for f in MODEL_FILES[model])
 
 
-@dataclass(frozen=True)
-class Model:
-    name: str
-    note: str
-
-
-# In the order the app shows them, most capable first; the ids are the presets of deploy/models.ini.
-MODELS: dict[str, Model] = {LOCAL_MODEL: Model("Bonsai 2 9B", "The local model of the reader. 16 GB of VRAM.")}
-
-
 LISTED_FOR = 5  # seconds a /models answer is reused: progress goes out every second, the listing with it
 LOAD_TIMEOUT = 240  # seconds a model may take to load, by the model server's own status, before it counts as failed
 LOAD_POLL = 2
@@ -283,22 +286,40 @@ def read_log(url: str, listed: dict) -> dict:
 
 
 def saved_choice(vault: Vault, data_dir: Path) -> dict:
-    """The household's saved choice (model.json): {"model", "slots"}; {} when there is none."""
+    """The household's saved settings of the local model (model.json): {"slots"}; {} when there is none."""
     path = data_dir / FILE
     saved = vault.read_json(path, None) if path.exists() else None
     return saved if isinstance(saved, dict) else {}
 
 
-def saved_model(saved: dict) -> str | None:
-    chosen = saved.get("model")
-    return chosen if isinstance(chosen, str) else None
+def unused(models_dir: Path, keep: set[str]) -> list[Path]:
+    """sha's files in the models folder that nothing uses: each file that sha checked (it has a stamp beside it) with
+    its stamp, a stamp without its file, and each partial download. Never a file of `keep`, a folder or a link."""
+    files = {f.name: f for f in sorted(models_dir.iterdir()) if f.is_file() and not f.is_symlink()}
+
+    def gone(name: str) -> bool:
+        of = name.removesuffix(".sha256")
+        checked = of in files and of + ".sha256" in files and of not in keep
+        orphan = name.endswith(".gguf.sha256") and of not in files
+        return checked or orphan or name.endswith(".gguf.part")
+
+    return [f for name, f in files.items() if gone(name)]
 
 
-def household_model(saved: dict, default: str) -> str:
-    """The model the household runs on: the saved choice when this release has it, else `default` (the config's).
-    The agent loads it at start; `sha install` needs its files."""
-    chosen = saved_model(saved)
-    return chosen if chosen in MODELS else default
+def sweep(models_dir: Path, keep: set[str]) -> int:
+    """Delete the unused files, each one logged with its size; the bytes freed. One that doesn't delete is logged and
+    stays for the next start."""
+    freed = 0
+    for f in unused(models_dir, keep):
+        try:
+            size = f.stat().st_size
+            f.unlink()
+        except OSError as e:
+            log.warning("unused model file %s wasn't deleted (%s); tried again at the next start", f.name, e)
+            continue
+        freed += size
+        log.info("deleted unused model file %s (%d bytes)", f.name, size)
+    return freed
 
 
 class ModelChoice:
@@ -336,8 +357,7 @@ class ModelChoice:
         # Hot-staging only: presets the model server lists that no release names (`models.local.ini`), {id: name}.
         self.local: dict[str, str] = {}
         saved = saved_choice(vault, data_dir)
-        self.saved = saved_model(saved)
-        self.llm.model = household_model(saved, default)
+        self.llm.model = default
         self.options = {
             key: str(saved.get(key)) if str(saved.get(key)) in values else DEFAULTS[key]
             for key, values in OPTIONS.items()
@@ -347,13 +367,6 @@ class ModelChoice:
 
     def slots(self) -> int:
         return int(self.options["slots"]) if self.llm.preset == preset_id(self.llm.model, self.options) else 1
-
-    @property
-    def models(self) -> dict[str, Model]:
-        return {
-            **MODELS,
-            **{k: Model(name, "Local preset (hot-staging); files not checked.") for k, name in self.local.items()},
-        }
 
     @property
     def current(self) -> str:
@@ -394,6 +407,13 @@ class ModelChoice:
         self._listed = (time.monotonic(), listed)
         return listed
 
+    def sweep(self) -> int:
+        """On a release install whose reader model loaded: delete the model files that the release no longer uses. A
+        hot-staging computer deletes nothing: its models folder is the developer's."""
+        if RELEASE_NUMBER is None or self.models_dir is None or self.notice or self.llm.model != READER:
+            return 0
+        return sweep(self.models_dir, {MODELS[READER].file})
+
     def fit(self, model: str) -> str:
         if self.machine is None or model in self.local:
             return "fits"
@@ -406,16 +426,20 @@ class ModelChoice:
 
     async def listing(self, fresh: bool = True) -> dict:
         listed = await self.available(fresh)
+        reader = MODELS[READER]
+        named = {READER: (reader.name, reader.note, reader.size)} | {
+            k: (name, "Local preset (hot-staging); files not checked.", 0) for k, name in self.local.items()
+        }
         choices = [
             {
                 "id": k,
-                "name": m.name,
-                "note": m.note,
+                "name": name,
+                "note": note,
                 "ready": k in listed and self.files_here(k),
-                "size": 0 if k in self.local else model_size(k),
+                "size": size,
                 "fit": self.fit(k),
             }
-            for k, m in self.models.items()
+            for k, (name, note, size) in named.items()
         ]
         out = {"t": "model", "current": self.current, "choices": choices}
         for key, values in OPTIONS.items():
@@ -444,13 +468,12 @@ class ModelChoice:
         return any(task is not None for task in (self._changing, self._caching))
 
     def _use(self, model: str, preset: str) -> None:
-        self.llm.model, self.llm.preset, self.saved = model, preset, model
+        self.llm.model, self.llm.preset = model, preset
         self._save()
         log.info("model set to %s (%s)", model, preset)
 
     def _save(self) -> None:
-        model = {"model": self.saved} if self.saved else {}
-        self.vault.write_json(self.path, {**model, **self.options})
+        self.vault.write_json(self.path, self.options)
 
     def choose(self, key: str, value: str) -> bool:
         if value not in OPTIONS.get(key, {}):
@@ -666,18 +689,18 @@ class ModelChoice:
         deadline = time.monotonic() + RESTART_TIMEOUT
         while time.monotonic() < deadline:
             listed = await self.available()
-            if {self.llm.preset, self.saved} & listed or all(self.listed_by.get(url) for url in self.llm.urls):
+            if self.llm.preset in listed or all(self.listed_by.get(url) for url in self.llm.urls):
                 return
             await asyncio.sleep(LOAD_POLL)
         log.warning("the model servers listed nothing in %d s", RESTART_TIMEOUT)
 
     async def start(self) -> None:
-        """At start, the household's saved model and slots are loaded once the model servers list their
-        presets: a model server loads nothing on its own. A choice that doesn't load is kept and told, and no other
-        model is loaded in its place; one this release doesn't have is told, and the default runs."""
+        """At start, the release's reader model is loaded with the household's slots once the model servers list
+        their presets: a model server loads nothing on its own. On a hot-staging computer the local preset that
+        `[models] reader` names is loaded in its place. A model that doesn't load is told, and no other is loaded."""
         await self._servers_up()
-        if local := next((m for m in (self.reader, self.saved) if m in self.local), None):
-            self.llm.model = local
+        if self.reader in self.local:
+            self.llm.model = self.reader
         chosen = self.llm.model
         self.llm.preset = preset = preset_id(chosen, self.options)
         async with self.llm.seats.exclusive():

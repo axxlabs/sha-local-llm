@@ -320,7 +320,8 @@ def status_line(gateway: str | None, auto: bool) -> str | None:
     follow = st.get("follow") or {}
     if follow.get("release") == theirs and follow.get("tries"):
         when = time.strftime("%H:%M", time.localtime(follow.get("next", 0)))
-        return f"update   release {theirs} (the gateway's) wasn't there yet: next try after {when}"
+        why = follow.get("why") or "it wasn't there yet"
+        return f"update   release {theirs} (the gateway's) isn't installed: {why}; next try after {when}"
     return f"update   release {theirs} (the gateway's) installs when sha is idle"
 
 
@@ -492,7 +493,7 @@ def follow(
                 log(f"Release {release} still can't be fetched ({e}); left alone.")
                 return None
             wait = RETRY_AFTER[st["tries"] - 1]
-            st["next"] = int(now()) + wait
+            st["next"], st["why"] = int(now()) + wait, str(e)
             write_state(follow=st)
             log(f"Release {release} can't be fetched yet ({e}); next try in {wait // 60} minutes.")
             continue

@@ -17,6 +17,7 @@ from functools import cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .models import MODELS, READER
 from .tools.registry import TOPIC, Registry, TaskState, Tool, ToolContext, ToolResult, params, string
 
 DIR = Path(__file__).parent / "skills"
@@ -33,6 +34,15 @@ class Skill:
     tools: str = ""
 
 
+def reader_facts(text: str) -> str:
+    """The text with the name and the needs of the release's reader model, from the model list."""
+    reader = MODELS[READER]
+    facts = {"": reader.name, "_VRAM": reader.vram, "_RAM": reader.ram, "_DISK": reader.disk}
+    for key, value in facts.items():
+        text = text.replace(f"@READER{key}@", str(value))
+    return text
+
+
 def parse(text: str) -> Skill:
     head, sep, body = text.removeprefix("---\n").partition("\n---\n")
     if not text.startswith("---\n") or not sep:
@@ -41,7 +51,7 @@ def parse(text: str) -> Skill:
     return Skill(
         name=meta["name"],
         description=meta["description"],
-        body=body.strip(),
+        body=reader_facts(body.strip()),
         side=meta["side"],
         sites=tuple(s.strip().lower() for s in meta.get("sites", "").split(",") if s.strip()),
         tools=meta.get("tools", ""),

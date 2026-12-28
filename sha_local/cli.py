@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .config import DEFAULT_TOML, HOME_CONFIG, HOME_DATA, Config, host_language, language_tag, settings_toml
-from .models import MODEL_FILES, MODEL_NEEDS, TIERS, file_ok, fit, fits
+from .models import MODELS, READER, file_ok, fit, fits
 from .update import ROOT_HELPER
 
 REPO = Path(__file__).resolve().parents[1]
@@ -355,13 +355,14 @@ UPDATES = {  # `sha init --updates`: whether a release install matches its gatew
 }
 
 
+DOWNLOAD_SPARE = 2  # GB free after a download (downloads.SPARE)
 FIT_WORDS = {"slow": "may be slow on this computer", "wont_fit": "probably won't fit this computer"}
 
 
 def cmd_init(a) -> None:
     if HOME_CONFIG.exists() and not a.force:
         die(f"{HOME_CONFIG} already exists (use --force to replace it).")
-    model = TIERS[0]
+    model = READER
     pin = a.pin or fetch_pin(a.gateway)
     print(f"Gateway key fingerprint: {fingerprint(pin)}")
     print("Check it matches the one your gateway operator publishes. It's pinned now; sha refuses any other key.")
@@ -463,16 +464,41 @@ def memory_limits(ram: int) -> dict[str, str]:
 
 
 def render_models_ini(config: Config) -> str:
-    """deploy/models.ini with every preset, whether their files are here yet or not: the model servers
-    list them all and load one once its files are here, so a model downloaded from the app needs no restart. Any
-    may be tried: one that doesn't load falls back. Each preset is there with each option (`option_presets`), with its
+    """deploy/models.ini with the preset of the release's reader model only (`reader_preset`), and on a hot-staging
+    computer the local presets. Each preset is there with each option (`option_presets`), with its
     prompt cache's size for this machine (`cache_ram`). `models_inis` splits it between the model servers."""
-    lines = (DEPLOY / "models.ini").read_text().splitlines()
+    lines = reader_preset((DEPLOY / "models.ini").read_text())
     from . import RELEASE_NUMBER
 
     if RELEASE_NUMBER is None and LOCAL_PRESETS.exists():
         lines += ["", *local_presets(LOCAL_PRESETS.read_text())]
     return cache_ram(option_presets("\n".join(lines).rstrip("\n") + "\n"), config)
+
+
+def noted(parts: list[list[str]]) -> list[list[str]]:
+    """The sections with the comments right above a preset moved into it: they are its notes."""
+    for before, after in itertools.pairwise(parts):
+        end = len(before)
+        while end and before[end - 1].lstrip().startswith((";", "#")):
+            end -= 1
+        if after and PRESET.match(after[0].strip()):
+            after[:0], before[end:] = before[end:], []
+    return parts
+
+
+def reader_preset(text: str) -> list[str]:
+    """The lines of deploy/models.ini with, of the presets of the model list, only the reader's of this release
+    (`models.READER`), and its file from the list: the presets file names no file."""
+    out: list[str] = []
+    for section in noted(sections(text)):
+        head = next((i for i, x in enumerate(section) if x.strip().startswith("[")), None)
+        name = PRESET.match(section[head].strip()) if head is not None else None
+        if name and name.group(1) in MODELS:
+            if name.group(1) != READER:
+                continue
+            section = [*section[: head + 1], f"model = /models/{MODELS[READER].file}", *section[head + 1 :]]
+        out += section
+    return out
 
 
 SERVER_SETTING = re.compile(r"^server\s*=\s*(\S*)$")
@@ -484,13 +510,7 @@ def split_models_ini(text: str) -> dict[str, str]:
     above the presets and `[*]` in each, each preset (its option copies too) in its server's only, without its
     `server =` line. A preset without one is the first server's. No `load-on-startup`: a model server loads nothing
     at start, and the agent loads the household's preset. A preset's notes, above it, go with it."""
-    parts = sections(text)
-    for before, after in itertools.pairwise(parts):  # the comments right above a preset are its notes
-        end = len(before)
-        while end and before[end - 1].lstrip().startswith((";", "#")):
-            end -= 1
-        if after and PRESET.match(after[0].strip()):
-            after[:0], before[end:] = before[end:], []
+    parts = noted(sections(text))
     out: dict[str, list[str]] = {server: [] for _, _, _, server in llm_servers().values()}
     for section in parts:
         head = next((x for x in section if x.strip().startswith("[")), "")
@@ -528,7 +548,7 @@ def local_presets(text: str) -> list[str]:
             notes.append(line)
             continue
         if name := PRESET.match(line.strip()):
-            skip = name.group(1) in MODEL_FILES
+            skip = name.group(1) in MODELS
         if not skip:
             out += [*notes, line]
         notes = []
@@ -603,7 +623,7 @@ def cache_ram(text: str, config: Config) -> str:
         settings = [i for i, x in enumerate(section) if "=" in x and not x.lstrip().startswith((";", "#"))]
         if not name or not settings or any(section[i].strip().startswith("cache-ram") for i in settings):
             continue
-        at = {models.preset_id(m, v): m for m in MODEL_FILES for v in models.variants()}
+        at = {models.preset_id(m, v): m for m in MODELS for v in models.variants()}
         if shipped := at.get(name.group(1)):
             size = models.model_size(shipped)
         else:
@@ -1278,9 +1298,9 @@ def preflight_checks(models: Path, device: str = "gpu") -> list[tuple[str, bool,
         )
     )
     vram, ram = machine()
-    model = TIERS[0]
+    model = READER
     out.append((f"model {model}", True, "", True))
-    need = MODEL_NEEDS[model]
+    need = MODELS[model]
     card_ok, ram_ok = fits(model, vram, ram)
     if device == "gpu":
         out.append(
@@ -1325,8 +1345,8 @@ def preflight_checks(models: Path, device: str = "gpu") -> list[tuple[str, bool,
     free = shutil.disk_usage(where).free // 1024**3
     out.append(
         (
-            f"{need.disk} GB free for the models in {where}, found {free} GB",
-            free >= need.disk,
+            f"{need.disk + DOWNLOAD_SPARE} GB free for the models in {where}, found {free} GB",
+            free >= need.disk + DOWNLOAD_SPARE,
             "free some disk space, or --models",
             True,
         )
@@ -1435,12 +1455,9 @@ def cmd_doctor(a) -> None:
     raise SystemExit(0 if all(checks) else 1)
 
 
-def model_files(config: Config, model: str | None = None) -> dict[Path, str]:
-    """Where each file of a model (the default one, unless named) is kept on this computer → its address."""
-    model = model or config.llm_model
-    if model not in MODEL_FILES:
-        die(f"No model {model!r} ([models] model in the config). The models: {', '.join(MODEL_FILES)}.")
-    return {config.models_dir / name: url for name, url in MODEL_FILES[model].items()}
+def model_files(config: Config) -> dict[Path, str]:
+    """Where the file of the release's reader model is kept on this computer → its address."""
+    return {config.models_dir / MODELS[READER].file: MODELS[READER].url}
 
 
 def cmd_models(a) -> None:
@@ -1449,9 +1466,8 @@ def cmd_models(a) -> None:
     from . import downloads
 
     config = Config.load(HOME_CONFIG)
-    model = config.llm_model
     config.models_dir.mkdir(parents=True, exist_ok=True)
-    targets = model_files(config, model)
+    targets = model_files(config)
 
     async def get() -> None:
         async with downloads.new_client() as client:
@@ -1468,7 +1484,7 @@ def cmd_models(a) -> None:
     try:
         held = downloads.lock(config.models_dir)
         try:
-            downloads.check_space(config.models_dir, downloads.remaining(config.models_dir, model))
+            downloads.check_space(config.models_dir, downloads.remaining(config.models_dir, READER))
             asyncio.run(get())
         finally:
             held.close()

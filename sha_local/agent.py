@@ -719,18 +719,21 @@ class Agent:
         finally:
             topics.TOPIC.reset(token)
 
-    async def warm(self) -> None:
+    async def warm(self) -> bool:
         """Load the chosen model and read the fixed start of every request (the system prompt and the tool
-        definitions) once, so the first message after a start or a model change doesn't wait for it."""
+        definitions) once, so the first message after a start or a model change doesn't wait for it. Whether the
+        model answered."""
         if not self.llm.uses_local:
-            return
+            return False
         tools = self.tool_list()
         msgs = [*context.head(), {"role": "user", "content": "."}]
         try:
             await self.llm.local.chat(msgs, tools, max_tokens=1)
             log.info("model %s ready", self.llm.local.model)
+            return True
         except Exception as e:
             log.warning("warming the model failed: %s", e)
+            return False
 
     async def start_wake(self, account: Account, n: int, text: str) -> None:
         """Topic n wakes up on its own, while the household is idle or on Run now: it runs in the topic,
