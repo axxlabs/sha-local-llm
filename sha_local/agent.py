@@ -485,7 +485,6 @@ class Agent:
         self.approvals = Approvals(_Counted(self))
         self.sessions: dict[str, Session] = defaultdict(Session)  # each person's live state, by address
         self.last_activity = time.monotonic()  # a message in or out, a card: `sha install --when-idle` waits on it
-        self.last_input = time.time()  # the household's last message or card answer: background checks wait on it
         self.cache = CacheStats()  # the model server's cache hits, by kind of call
         self.histories: dict[tuple[str, int], list[list]] = {}
         self.spent: dict[str, dict[int, live.Spent]] = {}
@@ -516,14 +515,8 @@ class Agent:
         if run := self.session(account).runs.get(topics.TOPIC.get() or 0):
             run.sent += 1
 
-    def idle(self, now: float | None = None) -> bool:
-        """Nobody typed or answered a card for background.IDLE_AFTER seconds."""
-        return (time.time() if now is None else now) - self.last_input >= background.IDLE_AFTER
-
     def _input(self) -> None:
-        """The person's input: it resets the idle time (a background check never does)."""
         self.last_activity = time.monotonic()
-        self.last_input = time.time()
 
     # ---- outbound
 
@@ -795,7 +788,7 @@ class Agent:
             return False
 
     async def start_wake(self, account: Account, n: int, text: str) -> None:
-        """Topic n wakes up on its own, while the household is idle or on Run now: it runs in the topic,
+        """Topic n wakes up on its own, at its time or on Run now: it runs in the topic,
         fresh (its schedule alone, nothing of its log), as this account."""
         if self.runs_in(account, n):
             return

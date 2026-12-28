@@ -954,11 +954,10 @@ class Channel:
 
     async def _topic(self, r: Request) -> None:
         """A topic's strip: Run now, Edit its schedule, Stop; and Delete topic. The
-        person's own actions, so no card; the topic's new `topic` item goes to every device. `topic_idle`: how long
-        checks wait for no one using sha, for the strips' idle line."""
+        person's own actions, so no card; the topic's new `topic` item goes to every device."""
         n, t = r.msg.get("topic"), r.msg.get("t")
-        if t == "topic_idle" or not isinstance(n, int):
-            await r.reply({"t": "topic_idle", "idle_after": background.IDLE_AFTER})
+        if not isinstance(n, int):
+            await r.reply({"t": "error", "code": "bad_value"})
             return
         if t == "topic_stop" and actions.stop_topic(r.account, n, via="topic"):
             return
@@ -1295,7 +1294,6 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "stats_watch": Channel._stats_watch,
     "browser_view": Channel._browser_view,
     "browser_input": Channel._browser_input,
-    "topic_idle": Channel._topic,
     "topic_stop": Channel._topic,
     "topic_run": Channel._topic,
     "topic_edit": Channel._topic,

@@ -25,7 +25,7 @@ A line with * needs a connected Google account, which the user adds in [Google a
 ## How it works
 
 - A topic is one subject, with its own chat and many requests. The user writes in an open topic to continue that topic. When all topics are collapsed, a message starts a new topic.
-- A scheduled topic wakes on its own when sha is idle. The strip of a scheduled topic has Run now, Edit and Stop.
+- A scheduled topic wakes on its own. The strip of a scheduled topic has Run now, Edit and Stop.
 - For a sign-in, sha opens the site and hands the browser to the user. The user signs in. sha never sees the sign-in.
 - The user types codes and ID numbers. The message "stop" cancels.
 

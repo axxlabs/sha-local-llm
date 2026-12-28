@@ -15,5 +15,4 @@ create_scheduled_topic is the only way to do work at a later time: this topic th
 - topic_next_check moves the next wakeup when a better time is known.
 - done_when says what ends the schedule, or never. When the work is done or cannot be done, call topic_stop.
 - A later message in the topic changes what the schedule does.
-- A wakeup waits until no user uses sha, so it can be late.
 - To arrange something with people, read the coordination skill.

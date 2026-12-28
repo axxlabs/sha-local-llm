@@ -8,11 +8,10 @@ waits for, what each wakeup does, when (every so many minutes, at least 5; or at
 or monthly) and what ends it (or never). What runs is what the card showed. Only the card or the person's own edit
 changes the brief; a wakeup never does. The model moves its own next check with `topic_next_check`, never sooner
 than 5 minutes after the last. The schedule is the topic's own (topics.json).
-Wakeups start only when the household is idle (nobody typed or answered a card for 5 minutes, no request
-running), one at a time, in the topic. A schedule with a watch runs its read calls first, with no model; the
-assistant runs, on the topic's log, only when what they gave changed since the last check. A schedule without one
-runs the assistant in a log of its own, and its answer goes to the topic. The computer (`ran`) writes the
-schedule's state.
+A wakeup starts when it is due and its topic has no run, the most overdue first, one at each look. A schedule
+with a watch runs its read calls first, with no model; the assistant runs, on the topic's log, only when what they
+gave changed since the last check. A schedule without one runs the assistant in a log of its own, and its answer
+goes to the topic. The computer (`ran`) writes the schedule's state.
 """
 
 from __future__ import annotations
@@ -52,9 +51,8 @@ MIN_EVERY = 5  # minutes
 MAX_EVERY = 7 * 24 * 60
 MAX_AHEAD = 366 * 86400
 MAX_TITLE = 120
-IDLE_AFTER = 5 * 60  # seconds without input from anyone before a wakeup runs
 CHECK_EVERY = 30.0
-NOW_EVERY = 1.0  # while a Run now waits for the model: it starts as soon as the model is free
+NOW_EVERY = 1.0  # while a Run now waits for its topic's run to end
 MAX_AT = 6
 REPEATS = ("once", "daily", "weekly", "monthly")
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -130,8 +128,8 @@ def change(account: Account, n: int, fn) -> dict | None:
 
 
 def run_now(account: Account, n: int) -> bool:
-    """The person's Run now: an extra wakeup as soon as the model is free, without waiting for the
-    idle time. The planned next one keeps its time. False if the topic has no schedule."""
+    """The person's Run now: an extra wakeup at once. The planned next one keeps its time. False if the topic has
+    no schedule."""
     if schedule_of(account, n) is None:
         return False
     change(account, n, lambda s: {**s, "now": True, "paused": False})
@@ -481,8 +479,7 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
         lambda e: {**e, "schedule": s, "state": "" if e.get("state") in ("done", "failed") else e["state"]},
     )
     return ToolResult(
-        f"The schedule is made: {describe(n, s, tz)} A wakeup runs only while no user uses sha, so its time is not "
-        "exact.",
+        f"The schedule is made: {describe(n, s, tz)}",
         did=f"{f'Rewrote how topic {n} checks' if old else f'Set topic {n} to check on its own'}: "
         f"{schedule_words(s)}, waiting for {s['title']}",
     )
@@ -744,7 +741,7 @@ def wake_prompt(s: dict, now: float) -> str:
     return brief(
         WAKE,
         done_when=s["done_when"],
-        late=", later than planned: sha was busy" if late else "",
+        late=", later than planned" if late else "",
         title=s["title"],
         prompt=s["prompt"],
     )
@@ -758,7 +755,7 @@ def checked_prompt(n: int, read: str) -> str:
 
 
 class Runner:
-    """Every CHECK_EVERY seconds, while the household is idle: wake the most overdue topic."""
+    """Every CHECK_EVERY seconds: wake the most overdue topic that has no run."""
 
     def __init__(self, accounts, agent, timezone: str) -> None:
         self.accounts = accounts
@@ -799,10 +796,9 @@ class Runner:
                     continue
                 if (s["next"] <= now or s.get("now")) and not self.agent.runs_in(account, entry["n"]):
                     due.append((s["next"], account, entry["n"], s))
-        asked = [d for d in due if d[3].get("now")]  # Run now: no idle wait, only a free model
-        if self.agent.busy() or not (asked or (due and self.agent.idle(now))):
+        if not due:
             return
-        _, account, n, s = min(asked or due, key=lambda d: d[0])
+        _, account, n, s = min([d for d in due if d[3].get("now")] or due, key=lambda d: d[0])
         if s.get("now"):  # started: no longer waiting (its planned next keeps its time: `finish` keeps one ahead)
             change(account, n, lambda s: {k: v for k, v in s.items() if k != "now"})
         await self.agent.start_wake(account, n, wake_prompt(s, now))

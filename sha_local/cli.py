@@ -651,8 +651,8 @@ IDLE_SECONDS = 30  # quiet before a deploy restarts the agent (2026-12-04, the o
 def idle_now(quiet_seconds: int) -> bool:
     """Nobody's task is running, no topic is checking on its own, no card waits for anyone, no model, slots or
     prompt cache change loads, and nothing happened
-    for `quiet_seconds`. (2026-11-30: a restart cut a topic's check off two seconds before it reported: checks run
-    exactly when the household is idle, so idle alone isn't enough.) Stopped is idle."""
+    for `quiet_seconds`. (2026-11-30: a restart cut a topic's check off two seconds before it reported.) Stopped is
+    idle."""
     try:
         st = admin({"cmd": "status"})
     except NotRunning:
