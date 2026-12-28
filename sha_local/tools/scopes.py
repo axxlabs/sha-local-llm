@@ -144,6 +144,7 @@ TABLE: dict[str, str] = {
     "root": FRESH,
     "budget": FRESH,
     "steps": FRESH,
+    "flagged": FRESH,
     "photos": FRESH,
     "browsed": FRESH,
     "topic": FRESH,

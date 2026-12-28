@@ -1223,6 +1223,7 @@ class Agent:
             root=tree.root,
             budget=tree.budget,
             steps=tree.steps,
+            flagged=tree.flagged,
             topic=topic,
             side=scopes.WEB,
             skills=set(skills.of_side(scopes.WEB)),
@@ -1682,7 +1683,9 @@ class Agent:
 
     async def _flag(self, run: Run, address: str, quotes: list[str]) -> None:
         account, tree, page = run.account, run.ctx.task.tree, blacklist.page_entry(address)
-        if not page or page in tree.flagged or blacklist.match(account, address) or blacklist.asked(account, page):
+        if not page or addresses.is_search(address) or page in tree.flagged or blacklist.match(account, address):
+            return
+        if blacklist.asked(account, page):
             return
         tree.flagged.add(page)
         await self.out.card(account, blacklist.card(account, run.ctx.task.topic, address, quotes))
