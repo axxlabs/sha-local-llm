@@ -956,7 +956,7 @@ class Channel:
         """A topic's strip: Run now, Edit its schedule, Stop; and Delete topic. The
         person's own actions, so no card; the topic's new `topic` item goes to every device."""
         n, t = r.msg.get("topic"), r.msg.get("t")
-        if not isinstance(n, int):
+        if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
             await r.reply({"t": "error", "code": "bad_value"})
             return
         if t == "topic_stop" and actions.stop_topic(r.account, n, via="topic"):
