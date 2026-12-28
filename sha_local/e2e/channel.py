@@ -921,11 +921,12 @@ class Channel:
         knowledge.clear(r.account)
 
     async def _rules_set(self, r: Request) -> None:
-        """The person's texts, each optional, so one sent leaves the others as they are. Kept on
-        this computer, for their next run. Over the limit is refused, never cut, and then none changes. Each of
-        their devices gets all."""
-        clean = {k: clean_rules(r.msg[k]) for k in TEXTS if k in r.msg}
-        if any(v is None for v in clean.values()):
+        """The person's texts, each optional, so one sent leaves the others as they are; null is back to its
+        default. Kept on this computer, for their next run. Over the limit is refused, never cut, and then none
+        changes. Each of their devices gets all."""
+        sent = {k: r.msg[k] for k in TEXTS if k in r.msg}
+        clean = {k: v if v is None else clean_rules(v) for k, v in sent.items()}
+        if any(clean[k] is None for k, v in sent.items() if v is not None):
             await r.reply({"t": "error", "code": "bad_value"})
             return
         r.account.set_texts(clean)

@@ -44,6 +44,11 @@ LOGS = "logs"
 # The person's texts, by the key each is kept and sent under: Personality and Writing style, in
 # every topic and wakeup; Topics only (`text`); Wakeups only (`wakeups`).
 TEXTS = ("personality", "style", "text", "wakeups")
+# What a text is until the person saves their own; a key that isn't here starts empty.
+DEFAULT_TEXTS = {
+    "personality": "Be cheeky and funny.",
+    "style": "Present ideas in lists.\nKeep text and paragraphs small.\nUse tables.",
+}
 # 2,000 characters (~600 tokens) is room for a dozen rules while every request still reads it, and a small model
 # still follows a list that short.
 RULES_CHARS = 2_000
@@ -146,7 +151,7 @@ class Account:
     seq: int = 0
     devices: dict[str, Device] = field(default_factory=dict)
     history_days: int | None = None  # how long the computer keeps this person's history; None: forever
-    texts: dict[str, str] = field(default_factory=dict)  # their texts that aren't empty, by `TEXTS` key; in rules.json
+    saved_texts: dict[str, str] = field(default_factory=dict)  # the texts they saved, one saved empty too; rules.json
     cids: dict[str, int] = field(default_factory=dict, repr=False)
     kept_items: list[Kept] | None = field(default=None, repr=False)
 
@@ -158,6 +163,11 @@ class Account:
     @property
     def label(self) -> str:
         return self.name or self.id[:8]
+
+    @property
+    def texts(self) -> dict[str, str]:
+        """Their texts that aren't empty, by `TEXTS` key: the saved one, else its default."""
+        return {k: v for k in TEXTS if (v := self.saved_texts.get(k, DEFAULT_TEXTS.get(k, "")))}
 
     # ---- files
 
@@ -176,13 +186,14 @@ class Account:
             },
         )
 
-    def set_texts(self, changed: dict[str, str]) -> None:
+    def set_texts(self, changed: dict[str, str | None]) -> None:
         """Keep the person's texts (already `clean_rules`), encrypted like every file here; one that isn't in
-        `changed` stays as it is. All empty: the file goes."""
-        self.texts = {k: v for k in TEXTS if (v := changed.get(k, self.texts.get(k, "")))}
+        `changed` stays as it is, None is back to its default. None saved: the file goes."""
+        kept = {**self.saved_texts, **changed}
+        self.saved_texts = {k: kept[k] for k in TEXTS if kept.get(k) is not None}
         path = self.dir / "rules.json"
-        if self.texts:
-            self.vault.write_json(path, self.texts)
+        if self.saved_texts:
+            self.vault.write_json(path, self.saved_texts)
         elif path.exists():
             path.unlink()
 
@@ -407,7 +418,7 @@ class Accounts:
             days = raw.get("history_days")
             acct.history_days = days if isinstance(days, int) and days > 0 else None
             kept = vault.read_json_or_set_aside(d / "rules.json") or {}
-            acct.texts = {k: v for k in TEXTS if (v := clean_rules(kept.get(k)))}
+            acct.saved_texts = {k: v for k in TEXTS if (v := clean_rules(kept.get(k))) is not None}
             for df in sorted((d / "devices").glob("*.json")) if (d / "devices").exists() else []:
                 if (kept_device := vault.read_json_or_set_aside(df)) is None:
                     continue
