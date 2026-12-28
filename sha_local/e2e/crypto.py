@@ -447,11 +447,14 @@ class Ratchet:
     def encrypt(self, plaintext: bytes) -> bytes:
         if self.cks is None or self.send_kem_ct is None:
             raise CryptoError("no sending chain yet")  # the computer can't send before the device's first message
+        padded = pad(plaintext)
+        if HEADER_LEN + len(padded) + 16 > MAX_BOX:
+            raise CryptoError("too large")
         self.cks, mk = kdf_ck(self.cks)
         header = Header(self.dhs_pub, self.pn, self.ns, self.send_kem_ct).encode()
         self.ns += 1
         key, nonce = message_key_material(mk)
-        return header + seal(key, nonce, pad(plaintext), self.ad + header)
+        return header + seal(key, nonce, padded, self.ad + header)
 
     def decrypt(self, box: bytes, now: float | None = None) -> bytes:
         """All or nothing: the state changes only if the message decrypts."""
