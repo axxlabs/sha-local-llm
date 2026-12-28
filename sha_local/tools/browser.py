@@ -23,7 +23,7 @@ from dataclasses import dataclass, replace
 from ..policy import chats
 from ..policy.browser import TYPING, classify, form_for, offered, open_action, opens, signed, submits
 from ..policy.gate import chat_key, explain
-from ..policy.urls import check_url, host_of
+from ..policy.urls import check_url, host_of, parse_web_address, resolves_privately
 from . import chat_send, guard, human
 from .browser_page import (
     NO_FACTS,
@@ -189,6 +189,8 @@ def make_handler(name: str, schema: dict):
             return refused
         if opens(name):  # the same rules as fetch_url
             asked = str(args.get("url", ""))
+            if (address := parse_web_address(asked)) and await resolves_privately(address.host):
+                return guard.blocked("that name resolves to a local or private network address")
             url, _, refused = await guard.open_address(ctx, asked, name)
             if refused:
                 return refused

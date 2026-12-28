@@ -2,15 +2,17 @@
 # household's language and timezone, as Chrome on an Android phone.
 # Each person's browser keeps its own profile in a gocryptfs folder that this container mounts itself, so the
 # decrypted files exist only in its own mount namespace.
-# The other sha services are blocked at the browser level, and the agent blocks private addresses in code.
+# On an internal network: every request leaves through sha-browser-proxy, which opens public addresses only.
 [Unit]
 Description=sha browser (one Playwright MCP per person, each with its own profile)
+Wants=sha-browser-proxy.service
+After=sha-browser-proxy.service
 
 [Container]
 ContainerName=sha-browser
 # Pinned: @playwright/mcp 0.0.86 with Chromium 159.
 Image=@BROWSER_IMAGE@
-Network=sha-egress.network
+Network=sha-browsing.network
 SecurityLabelDisable=true
 NoNewPrivileges=true
 ShmSize=1g

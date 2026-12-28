@@ -35,15 +35,18 @@ QUADLET_DIR = Path.home() / ".config" / "containers" / "systemd"
 UNITS = [
     "sha-internal.network",
     "sha-egress.network",
+    "sha-browsing.network",
+    "sha-remote.network",
     "sha-llm.container",
     "sha-llm-upstream.container",  # from sha-llm.container (`render_units`)
     "sha-llm-log.volume",
     "sha-llm-upstream-log.volume",
     "sha-browser.container",
+    "sha-browser-proxy.container",
     "sha-agent.container",
     "sha-privatemode.container",
 ]
-SERVICES = ["sha-agent", "sha-browser", "sha-llm", "sha-llm-upstream"]
+SERVICES = ["sha-agent", "sha-browser", "sha-browser-proxy", "sha-llm", "sha-llm-upstream"]
 BROWSER_IMAGE = "localhost/sha-browser:latest"
 LLM_IMAGE = "localhost/sha-llm:latest"  # the model server, from deploy/llm/Containerfile
 LLM_UPSTREAM_IMAGE = "localhost/sha-llm-upstream:latest"  # the second one, from deploy/llm-upstream/Containerfile
@@ -431,6 +434,7 @@ def render_units(config: Config) -> dict[str, str]:
         "@RELEASE@": "" if RELEASE_NUMBER is None else str(RELEASE_NUMBER),
         "@PRIVATEMODE_KEY@": str(PRIVATEMODE_KEY),
         "@SHA@": str(Path(sys.executable).with_name("sha")),
+        "@HOST_ADDRESSES@": " ".join(public_host_addresses()),
     }
     out = {}
     for unit in UNITS:
@@ -446,6 +450,15 @@ def render_units(config: Config) -> dict[str, str]:
             text = text.replace(k, v)
         out[unit] = text
     return out
+
+
+def public_host_addresses() -> list[str]:
+    """This computer's own public addresses, which the browser proxy refuses too."""
+    from .browser_proxy import connectable
+
+    shown = subprocess.run(["ip", "-j", "addr", "show", "scope", "global"], capture_output=True, text=True).stdout
+    found = [a.get("local", "") for link in json.loads(shown or "[]") for a in link.get("addr_info", [])]
+    return [a for a in dict.fromkeys(found) if a and connectable(a)]
 
 
 RAM_KEPT = 1  # GiB below the RAM (MemTotal, rounded down) where the model server's MemoryMax sits
@@ -705,10 +718,10 @@ def write_changed(path: Path, text: str) -> None:
 
 
 def stale_services() -> list[str]:
-    """The model servers and the browser running since before their image, their unit or a file mounted into them
-    last changed: each reads them only when it starts."""
+    """The model servers, the browser and the two proxies running since before their image, their unit or a file
+    mounted into them last changed: each reads them only when it starts."""
     out = []
-    for name in [*llm_servers(), "sha-browser"]:
+    for name in [*llm_servers(), "sha-browser", "sha-browser-proxy", "sha-privatemode"]:
         unit = QUADLET_DIR / f"{name}.container"
         shown = subprocess.run(
             ["systemctl", "--user", "show", f"{name}.service", "-p", "ActiveEnterTimestamp", "--timestamp=unix"],
@@ -1177,6 +1190,7 @@ def services_healthy(seconds: int) -> bool:
 def install_release(release_dir: Path) -> None:
     subprocess.run([str(release_dir / ".venv" / "bin" / "sha"), "install"], check=True)
     systemctl("restart")
+    subprocess.run(["systemctl", "--user", "try-restart", "sha-privatemode.service"], check=False)
 
 
 def fetch_release_models(release_dir: Path) -> None:

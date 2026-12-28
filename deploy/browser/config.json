@@ -10,7 +10,10 @@
         "--enable-unsafe-swiftshader",
         "--use-angle=swiftshader",
         "--ignore-gpu-blocklist",
-        "--remote-debugging-port=0"
+        "--remote-debugging-port=0",
+        "--proxy-server=http://sha-browser-proxy:3128",
+        "--proxy-bypass-list=<-loopback>",
+        "--disable-quic"
       ],
       "ignoreDefaultArgs": ["--enable-automation"]
     },

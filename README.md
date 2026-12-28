@@ -82,10 +82,10 @@ To keep it running while you're logged out: `loginctl enable-linger $USER`.
 |---|---|---|
 | `sha-llm` | Prism ML's llama.cpp: the reader's model, sha reader 4B ([MODEL-NOTICE.md](MODEL-NOTICE.md)) | internal only: no internet, no LAN |
 | `sha-llm-upstream` | upstream llama.cpp: no model runs on it now | internal only: no internet, no LAN |
-| `sha-search` | SearXNG | internet |
-| `sha-browser` | Playwright MCP, Chromium in a virtual display (Xvfb) with your household's language and timezone, so sites see an ordinary browser; a separate browser per person, each with its own profile (cookies, site data, everything a site stores) in an encrypted folder (gocryptfs, unlocked from sha's data key) | internet |
-| `sha-agent` | this repo: agent loop, tools, policy, approvals, end-to-end encryption, tunnel | both |
-| `sha-privatemode` | [Privatemode](https://www.privatemode.ai) proxy, only while a Privatemode key is set (Settings → Model): verifies Privatemode's enclaves by remote attestation and encrypts each remote model request to them | internet |
+| `sha-browser` | Playwright MCP, Chromium in a virtual display (Xvfb) with your household's language and timezone, so sites see an ordinary browser; a separate browser per person, each with its own profile (cookies, site data, everything a site stores) in an encrypted folder (gocryptfs, unlocked from sha's data key) | the browser's own, no way out but `sha-browser-proxy` |
+| `sha-browser-proxy` | the browser's only way out: resolves each name and connects only to public internet addresses, never the LAN, this computer or another container | the browser's and internet |
+| `sha-agent` | this repo: agent loop, tools, policy, approvals, end-to-end encryption, tunnel | all |
+| `sha-privatemode` | [Privatemode](https://www.privatemode.ai) proxy, only while a Privatemode key is set (Settings → Model): verifies Privatemode's enclaves by remote attestation and encrypts each remote model request to them | internet, shared with the agent only |
 
 All are rootless Podman containers managed by systemd Quadlet units (`deploy/quadlet/`), with capabilities
 dropped and read-only file systems where the image allows. Your data lives in `~/.local/share/sha/`;

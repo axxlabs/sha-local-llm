@@ -1,0 +1,3 @@
+# The Privatemode proxy's network: shared with the agent only.
+[Network]
+NetworkName=sha-remote

@@ -1,0 +1,24 @@
+# The browser's only way out: resolves each name, refuses every address not on the public internet, and connects
+# to the address it checked. From the agent's image, with no volume and no key.
+[Unit]
+Description=sha browser proxy
+
+[Container]
+ContainerName=sha-browser-proxy
+Image=@AGENT_IMAGE@
+Network=sha-browsing.network
+Network=sha-egress.network
+Entrypoint=["python", "-m", "sha_local.browser_proxy"]
+RunInit=true
+DropCapability=ALL
+NoNewPrivileges=true
+ReadOnly=true
+Environment=SHA_HOST_ADDRESSES=@HOST_ADDRESSES@
+PodmanArgs=--memory=256m --pids-limit=64
+
+[Service]
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

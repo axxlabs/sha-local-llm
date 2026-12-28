@@ -1,0 +1,4 @@
+# The browser's network: no way out. The browser reaches the web only through sha-browser-proxy.
+[Network]
+NetworkName=sha-browsing
+Internal=true
