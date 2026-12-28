@@ -1,0 +1,19 @@
+# The reader's model
+
+`sha models download` gets one file.
+
+## sha reader 4B v1
+
+`sha-reader-4B-v1-Q4_K_M.gguf`, 2,783,446,912 bytes, SHA-256
+`05a67a1ec8bc41e9fb01b00ab34ee521bdcb69660bae1892b37e6497c56a2209`.
+
+A modified copy of Qwen 3.5 4B.
+
+- Original: [Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B), revision
+  `851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a`. Copyright 2026 Alibaba Cloud. Licensed under the Apache License,
+  Version 2.0: [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt).
+- Changes, by Axxlabs Limited, December 2026: the weights were fine-tuned, then converted to GGUF and quantised to
+  Q4_K_M. The tokenizer and the chat template are the original's.
+- Licence: Axxlabs offers the tuned weights under the
+  [PolyForm Noncommercial License 1.0.0](LICENSE). The original, and each part of this file that is the original's,
+  stays under the Apache License, Version 2.0.

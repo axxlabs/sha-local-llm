@@ -43,7 +43,7 @@ can't read your messages: they're end-to-end encrypted) or one you host yourself
 ## What you need
 
 - Linux with systemd 255 or later (Fedora, Debian 13, Ubuntu 24.04 and later, DGX OS). Tested on Fedora 44.
-- An NVIDIA GPU with 16 GB of VRAM, the NVIDIA driver and the NVIDIA Container Toolkit (CDI)
+- An NVIDIA GPU with 16 GB of VRAM (12 GB with 4 requests at once, 8 GB with 2), the NVIDIA driver and the NVIDIA Container Toolkit (CDI)
 - 16 GB of RAM or more; 3 GB of disk for the model
 - A [Privatemode](https://www.privatemode.ai) API key: the assistant and the web agents run on Privatemode, the reader on a small local model
 - A TPM 2.0 is used when there is one, to seal the keys to this computer (without one they're sealed to the host
@@ -80,7 +80,7 @@ To keep it running while you're logged out: `loginctl enable-linger $USER`.
 
 | Container | What | Network |
 |---|---|---|
-| `sha-llm` | Prism ML's llama.cpp: the reader's model | internal only: no internet, no LAN |
+| `sha-llm` | Prism ML's llama.cpp: the reader's model, sha reader 4B ([MODEL-NOTICE.md](MODEL-NOTICE.md)) | internal only: no internet, no LAN |
 | `sha-llm-upstream` | upstream llama.cpp: no model runs on it now | internal only: no internet, no LAN |
 | `sha-search` | SearXNG | internet |
 | `sha-browser` | Playwright MCP, Chromium in a virtual display (Xvfb) with your household's language and timezone, so sites see an ordinary browser; a separate browser per person, each with its own profile (cookies, site data, everything a site stores) in an encrypted folder (gocryptfs, unlocked from sha's data key) | internet |
@@ -165,3 +165,4 @@ The end-to-end encryption (`sha_local/e2e/`) implements the same protocol as sha
 
 Copyright (C) 2026 Axxlabs Limited. PolyForm Noncommercial License 1.0.0: see `LICENSE`. Free for personal use.
 Commercial use needs a licence: hello@axxlabs.ai.
+The reader's model file has the same licence, and its original is Apache-2.0: see `MODEL-NOTICE.md`.
