@@ -64,9 +64,9 @@ BROWSER_CONFIG = HOME_CONFIG.parent / "browser.json"  # the browser's Playwright
 PRIVATEMODE_KEY = Path(f"/run/user/{os.getuid()}") / "sha-privatemode-key"
 
 
-def die(message: str) -> None:
+def die(message: str, code: int = 1) -> None:
     print(message, file=sys.stderr)
-    raise SystemExit(1)
+    raise SystemExit(code)
 
 
 STOPPED = "sha is stopped. Start: sha start"
@@ -1185,7 +1185,10 @@ def fetch_release_models(release_dir: Path) -> None:
     )
     if r.returncode != 0:
         why = (r.stderr or "").strip().splitlines()
-        raise Unavailable(f"the model files weren't downloaded: {why[0] if why else f'exit {r.returncode}'}")
+        raise Unavailable(
+            f"the model files weren't downloaded: {why[0] if why else f'exit {r.returncode}'}",
+            MODELS_REASON.get(r.returncode, "model_download_failed"),
+        )
 
 
 def gateway_release() -> int:
@@ -1235,11 +1238,15 @@ def cmd_update(a) -> None:
             else:
                 print(f"Release {release} is asked; this is release {RELEASE_NUMBER}. `sha update` installs it.")
             return
-        update.write_state(follow=None, error=None)  # by hand: whatever was tried before, try now
-        attempt(release)
+        held = update.lock()
+        if held is None:
+            die(f"sha update: {update.running_line(update.read_state())}", 3)
+        with held:
+            update.write_state(follow=None, error=None, reason=None)  # by hand: whatever was tried before, try now
+            attempt(release)
     except update.UpdateError as e:
         if a.requested:
-            update.write_state(error=str(e))
+            update.write_state(error=str(e), reason=e.reason)
         die(f"sha update: {e}")
 
 
@@ -1460,6 +1467,10 @@ def model_files(config: Config) -> dict[Path, str]:
     return {config.models_dir / MODELS[READER].file: MODELS[READER].url}
 
 
+MODELS_EXIT = {"download_busy": 3, "no_space": 4, "bad_file": 5}  # `sha models download`'s exit, read by an update
+MODELS_REASON = {3: "model_busy", 4: "no_space", 5: "model_bad_file"}
+
+
 def cmd_models(a) -> None:
     import asyncio
 
@@ -1495,7 +1506,8 @@ def cmd_models(a) -> None:
                 "no_space": f"Not enough disk space in {config.models_dir}: "
                 f"{e.extra.get('need', 0) / 1e9:.0f} GB needed, {e.extra.get('free', 0) / 1e9:.0f} GB free.",
                 "bad_file": "A downloaded file isn't the one this release names (its SHA-256 differs); deleted.",
-            }.get(e.code, "The download failed; run this again to resume it.")
+            }.get(e.code, "The download failed; run this again to resume it."),
+            MODELS_EXIT.get(e.code, 1),
         )
     if not models_inis_current(config):
         print("Then `sha install` and `sha restart`: the model server offers it after that.")

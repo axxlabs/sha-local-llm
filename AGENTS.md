@@ -67,8 +67,8 @@ it runs each time sha connects; when that is newer, sha fetches that release fro
 with the keys of the release it runs, and installs it when nobody is using it. It never goes back to an older
 release. `sha status` shows both releases, and `sha update` matches the gateway now (`sha update <N>`: that one).
 While the two releases differ (both numbered), sha is in **wrong-version mode**: it stays connected and serves
-nothing (no chat, no tasks, no scheduled checks); the app shows both releases, how the update stands and
-`sha update`. Pairing still works, and devices can be listed and revoked. `sha status` (`mode` line) and
+nothing (no chat, no tasks, no scheduled checks); the app shows both releases, how the update stands and, when
+running it helps, `sha update`. Pairing still works, and devices can be listed and revoked. `sha status` (`mode` line) and
 `sha doctor` say so. It ends by itself when the releases match: after the update, or, when sha is the newer
 one, once the gateway is updated. A hot-staging computer or gateway is never in it.
 

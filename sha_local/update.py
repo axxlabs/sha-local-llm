@@ -12,6 +12,8 @@ gateway's number only picks the release; it never goes back to an older one.
 
 from __future__ import annotations
 
+import errno
+import fcntl
 import hashlib
 import json
 import logging
@@ -43,8 +45,30 @@ HEALTH_SECONDS = 300
 KEEP_BACKUPS = 2
 
 
+# Why a try at a release didn't complete, as the app is told it (`progress`): one word per cause, written beside
+# the words `sha status` prints, in the same write.
+REASONS = frozenset(
+    {
+        "not_published",
+        "download_failed",
+        "bad_signature",
+        "bad_file",
+        "model_download_failed",
+        "model_bad_file",
+        "model_busy",
+        "no_space",
+        "root_setup",
+        "put_back",
+    }
+)
+
+
 class UpdateError(Exception):
-    """Something that stops an update; nothing was changed."""
+    """Something that stops an update; nothing was changed. `reason`: one of REASONS, or "other"."""
+
+    def __init__(self, text: str, reason: str = "other") -> None:
+        super().__init__(text)
+        self.reason = reason
 
 
 class Unavailable(UpdateError):
@@ -88,10 +112,12 @@ def download(url: str, target: Path, timeout: float = 600) -> None:
         with urllib.request.urlopen(req, timeout=timeout) as r, target.open("wb") as f:
             shutil.copyfileobj(r, f)
     except urllib.error.HTTPError as e:
-        why = "isn't published" if e.code == 404 else f"wasn't served ({e.code})"
-        raise Unavailable(f"{target.name} {why}") from e
+        if e.code == 404:
+            raise Unavailable(f"{target.name} isn't published", "not_published") from e
+        raise Unavailable(f"{target.name} wasn't served ({e.code})", "download_failed") from e
     except OSError as e:
-        raise Unavailable(f"couldn't download {target.name}: {e}") from e
+        reason = "no_space" if e.errno == errno.ENOSPC else "download_failed"
+        raise Unavailable(f"couldn't download {target.name}: {e}", reason) from e
 
 
 def verify_signature(manifest: Path, signature: Path, signers: Path) -> None:
@@ -104,7 +130,7 @@ def verify_signature(manifest: Path, signature: Path, signers: Path) -> None:
             text=True,
         )
     if r.returncode != 0:
-        raise Unavailable(f"the release's signature doesn't verify: {(r.stderr or r.stdout).strip()}")
+        raise Unavailable(f"the release's signature doesn't verify: {(r.stderr or r.stdout).strip()}", "bad_signature")
 
 
 def sha256(path: Path) -> str:
@@ -118,7 +144,7 @@ def sha256(path: Path) -> str:
 def check_archive(manifest: dict, archive: Path) -> None:
     want = (manifest.get("archive") or {}).get("sha256")
     if not want or sha256(archive) != want:
-        raise Unavailable("the archive doesn't match the signed manifest")
+        raise Unavailable("the archive doesn't match the signed manifest", "bad_file")
 
 
 def fetch_release(
@@ -132,13 +158,13 @@ def fetch_release(
     try:
         manifest = json.loads((into / "manifest.json").read_text())
     except ValueError as e:
-        raise Unavailable("the manifest isn't JSON") from e
+        raise Unavailable("the manifest isn't JSON", "bad_file") from e
     if not isinstance(manifest, dict) or manifest.get("release") != release:
         got = manifest.get("release") if isinstance(manifest, dict) else None
-        raise Unavailable(f"the manifest is for release {got}, not {release}")
+        raise Unavailable(f"the manifest is for release {got}, not {release}", "bad_file")
     name = str((manifest.get("archive") or {}).get("name", ""))
     if not ARCHIVE_NAME.match(name):
-        raise Unavailable("the manifest names no archive of this release")
+        raise Unavailable("the manifest names no archive of this release", "bad_file")
     archive = into / name
     download(url(release, name), archive)
     check_archive(manifest, archive)
@@ -158,7 +184,7 @@ def unpack(archive: Path, target: Path) -> None:
     tops = list(tmp.iterdir())
     if len(tops) != 1 or not tops[0].is_dir():
         shutil.rmtree(tmp, ignore_errors=True)
-        raise UpdateError("the archive doesn't hold one folder")
+        raise UpdateError("the archive doesn't hold one folder", "bad_file")
     shutil.rmtree(target, ignore_errors=True)
     tops[0].rename(target)
     tmp.rmdir()
@@ -192,7 +218,8 @@ def check_root_setup(release: int, needed: int, installed: int, target: Path) ->
         raise Blocked(
             f"release {release} needs sha's root setup updated (version {needed}, installed {installed}); "
             f"nothing was changed and release {RELEASE_NUMBER} keeps running. Run: "
-            f"sudo {target / 'deploy' / 'setup-key.sh'} --owner sha, then `sha update`"
+            f"sudo {target / 'deploy' / 'setup-key.sh'} --owner sha, then `sha update`",
+            "root_setup",
         )
 
 
@@ -246,6 +273,39 @@ def switch(release: str) -> None:
     tmp.unlink(missing_ok=True)
     tmp.symlink_to(release)
     tmp.rename(link)
+
+
+# ---- one update at a time
+
+LOCK_FILE = "update.lock"  # beside the releases: nothing replaces that folder, as a put-back replaces the data folder
+
+
+def lock():
+    """The install's update lock, or None while another `sha update` of this install holds it: by hand or the
+    automatic one, they are the same user's. Held on an open file, so it ends with the process, however that
+    ends; the file itself says nothing."""
+    f = open(releases_dir() / LOCK_FILE, "a")  # noqa: SIM115 (held until closed)
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        f.close()
+        return None
+    return f
+
+
+STEP_WORDS = {
+    "fetching": "is being downloaded",
+    "waiting": "is downloaded and installs when sha is idle",
+    "installing": "is being installed",
+}
+
+
+def running_line(state: dict) -> str:
+    """What the update holding the lock is doing, for a `sha update` that found it."""
+    step = state.get("step") or {}
+    if step.get("what") in STEP_WORDS:
+        return f"release {step.get('release')} {STEP_WORDS[step['what']]}; nothing was changed"
+    return "another update is running; nothing was changed"
 
 
 # ---- what `sha status` shows
@@ -317,11 +377,15 @@ def status_line(gateway: str | None, auto: bool) -> str | None:
         return f"update   failed: {st['error']}"
     if not auto:
         return f"update   the gateway is on release {theirs} (`sha update` installs it)"
-    follow = st.get("follow") or {}
-    if follow.get("release") == theirs and follow.get("tries"):
-        when = time.strftime("%H:%M", time.localtime(follow.get("next", 0)))
-        why = follow.get("why") or "it wasn't there yet"
+    how = progress(st, theirs, auto, time.time())
+    if how["update"] == "failed":
+        return f"update   release {theirs} (the gateway's) was tried and left alone; `sha update` tries again"
+    if how["update"] == "retrying":
+        when = time.strftime("%H:%M", time.localtime(how["next"]))
+        why = st["follow"].get("why") or "it wasn't there yet"
         return f"update   release {theirs} (the gateway's) isn't installed: {why}; next try after {when}"
+    if how["update"] in STEP_WORDS:
+        return f"update   release {theirs} (the gateway's) {STEP_WORDS[how['update']]}"
     return f"update   release {theirs} (the gateway's) installs when sha is idle"
 
 
@@ -337,21 +401,25 @@ def mismatch(mine: int | None, gateway: str | None) -> tuple[int, int] | None:
 
 def progress(state: dict, release: int, auto: bool, now: float) -> dict:
     """How the update to the gateway's `release` stands, for the app's wrong-version screen: `update` is `off`
-    (no automatic updates), `failed` (left alone: `sha update` tries again), `retrying` (not published yet; `next`
-    is the next try's time), `fetching`, `waiting` (for an idle household), `installing`, or `asked` (it starts
-    within minutes)."""
+    (no automatic updates), `failed` (left alone: `sha update` tries again), `retrying` (a try didn't complete;
+    `next` is the next try's time), `fetching`, `waiting` (for an idle household), `installing`, or `asked` (it
+    starts within minutes). With `failed` and `retrying`, `reason` is why (one of REASONS), when that is known."""
     if not auto:
         return {"update": "off"}
     follow = state.get("follow") or {}
     ours = follow.get("release") == release
     if state.get("error") or (ours and follow.get("stopped")):
-        return {"update": "failed"}
+        return {"update": "failed", **why(state.get("reason") if state.get("error") else None)}
     step = state.get("step") or {}
-    if step.get("release") == release and step.get("what") in ("fetching", "waiting", "installing"):
+    if step.get("release") == release and step.get("what") in STEP_WORDS:
         return {"update": step["what"]}
     if ours and follow.get("tries") and follow.get("next", 0) > now:
-        return {"update": "retrying", "next": int(follow["next"])}
+        return {"update": "retrying", "next": int(follow["next"]), **why(follow.get("reason"))}
     return {"update": "asked"}
+
+
+def why(reason) -> dict:
+    return {"reason": reason} if reason in REASONS else {}
 
 
 def mode_line(mode: dict | None) -> str | None:
@@ -459,54 +527,71 @@ RETRY_LOOK = 60  # while waiting, how often to look whether the gateway named an
 
 
 def follow(
-    target: Callable[[], int | None], attempt: Callable[[int], int | None], sleep=time.sleep, now=time.time, log=print
+    target: Callable[[], int | None],
+    attempt: Callable[[int], int | None],
+    sleep=time.sleep,
+    now=time.time,
+    log=print,
+    lock=lock,
 ) -> int | None:
     """The host's part of matching the gateway (`sha update --requested`): update to the release `target()` names,
     by `attempt(release)` (one `run`). A release that isn't published or doesn't verify yet is tried again after
     each of RETRY_AFTER, then left alone: what was tried is kept per release number in update.json, so asking
     again for the same number (every reconnection does) starts nothing new. Anything else that fails is left
-    alone at once, except root's setup, which the person fixes. `sha update` by hand starts afresh."""
+    alone at once, except root's setup, which the person fixes. `sha update` by hand starts afresh. Each look
+    and try holds the update lock, not the waits between: while a `sha update` by hand holds it, this looks
+    again later, and finds what that one did."""
     while True:
         release = target()
         if RELEASE_NUMBER is None or release is None or release <= RELEASE_NUMBER:
             return None
-        st = read_state().get("follow") or {}
-        if st.get("release") != release:
-            st = {"release": release, "tries": 0, "next": 0, "stopped": False}
-            write_state(follow=st, error=None)  # what an earlier release's try said no longer applies
-        if st.get("stopped"):
-            log(f"Release {release} was tried already and left alone; `sha update` tries again.")
-            return None
-        if now() < st.get("next", 0):
-            sleep(min(RETRY_LOOK, st["next"] - now()))
+        held = lock()
+        if held is None:
+            sleep(RETRY_LOOK)
             continue
-        try:
-            got = attempt(release)
-        except Unavailable as e:
-            st["tries"] += 1
-            if st["tries"] > len(RETRY_AFTER):
-                st["stopped"] = True
-                write_state(
-                    follow=st,
-                    error=f"release {release} couldn't be fetched in {st['tries']} tries ({e}); `sha update` retries",
-                )
-                log(f"Release {release} still can't be fetched ({e}); left alone.")
+        with held:
+            state = read_state()
+            if state.get("installed") == release:
                 return None
-            wait = RETRY_AFTER[st["tries"] - 1]
-            st["next"], st["why"] = int(now()) + wait, str(e)
-            write_state(follow=st)
-            log(f"Release {release} can't be fetched yet ({e}); next try in {wait // 60} minutes.")
-            continue
-        except Blocked:
-            raise
-        except UpdateError:
-            write_state(follow={**st, "stopped": True})
-            raise
-        if got == release:
-            write_state(follow=None)
-        else:  # put back, or nothing done: not again by itself
-            write_state(follow={**st, "stopped": True})
-        return got
+            st = state.get("follow") or {}
+            if st.get("release") != release:
+                st = {"release": release, "tries": 0, "next": 0, "stopped": False}
+                write_state(follow=st, error=None, reason=None)  # what an earlier release's try said no longer applies
+            if st.get("stopped"):
+                log(f"Release {release} was tried already and left alone; `sha update` tries again.")
+                return None
+            wait = st.get("next", 0) - now()
+            if wait <= 0:
+                try:
+                    got = attempt(release)
+                except Unavailable as e:
+                    st["tries"] += 1
+                    if st["tries"] > len(RETRY_AFTER):
+                        st["stopped"] = True
+                        write_state(
+                            follow=st,
+                            error=f"release {release} couldn't be fetched in {st['tries']} tries ({e});"
+                            " `sha update` retries",
+                            reason=e.reason,
+                        )
+                        log(f"Release {release} still can't be fetched ({e}); left alone.")
+                        return None
+                    wait = RETRY_AFTER[st["tries"] - 1]
+                    st["next"], st["why"], st["reason"] = int(now()) + wait, str(e), e.reason
+                    write_state(follow=st)
+                    log(f"Release {release} can't be fetched yet ({e}); next try in {wait // 60} minutes.")
+                    continue
+                except Blocked:
+                    raise
+                except UpdateError:
+                    write_state(follow={**st, "stopped": True})
+                    raise
+                if got == release:
+                    write_state(follow=None)
+                else:  # put back, or nothing done: not again by itself
+                    write_state(follow={**st, "stopped": True})
+                return got
+        sleep(min(RETRY_LOOK, wait))
 
 
 # ---- one update
@@ -543,6 +628,8 @@ def run(
     log(f"Updating from release {RELEASE_NUMBER} to {release}…")
     try:
         return _run(release, target, healthy, idle, install_and_restart, fetch_models, stop, data, log, root_installed)
+    except OSError as e:
+        raise UpdateError(f"the update stopped: {e}", "no_space" if e.errno == errno.ENOSPC else "other") from e
     finally:
         write_state(step=None)
 
@@ -577,7 +664,7 @@ def _run(
         log(f"Installing release {release} failed: {e}")
         ok = False
     if ok:
-        write_state(installed=release, error=None, blocked=None)
+        write_state(installed=release, error=None, reason=None, blocked=None)
         log(f"Release {release} is running.")
         return release
     log(f"Release {release} isn't healthy; putting release {RELEASE_NUMBER} back.")
@@ -586,5 +673,5 @@ def _run(
         restore(data, saved)
     switch(previous.name)
     install_and_restart(previous)
-    write_state(error=f"release {release} didn't start; release {RELEASE_NUMBER} is back")
+    write_state(error=f"release {release} didn't start; release {RELEASE_NUMBER} is back", reason="put_back")
     return RELEASE_NUMBER
