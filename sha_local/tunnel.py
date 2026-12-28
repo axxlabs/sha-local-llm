@@ -69,7 +69,6 @@ class Tunnel:
         pin: str,
         key: Ed25519PrivateKey,
         accounts: Accounts,
-        name: str,
         channel,
         on_gateway_release=None,
     ) -> None:
@@ -79,7 +78,6 @@ class Tunnel:
         self.on_gateway_release = on_gateway_release
         self.instance = public_b64(key)
         self.accounts = accounts
-        self.name = name
         self.channel = channel
         self.ws = None
         self.connected = asyncio.Event()
@@ -122,7 +120,6 @@ class Tunnel:
                     instance=self.instance,
                     nonce=my_nonce,
                     certs=self.accounts.certs(),
-                    name=self.name,
                     version=__version__,
                     sig=sign(self.key, handshake_message(hello.nonce, self.instance)),
                     features=list(COMPUTER_FEATURES),

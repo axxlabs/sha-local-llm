@@ -105,7 +105,6 @@ class Service:
             config.gateway_pin,
             self.key,
             self.accounts,
-            config.household_name,
             self.channel,
             on_gateway_release=self._gateway_said,
         )
