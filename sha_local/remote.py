@@ -76,6 +76,13 @@ PROVIDERS = {
 }
 REMOTE_MODEL = f"{PRIVATEMODE}/glm-5.3-flash"
 PRICES = {REMOTE_MODEL: Price("EUR", 0.20, 0.05, 0.65, "2026-12-28")}
+
+
+def list_price_cost(model: str, usage: dict) -> dict:
+    price = next((p for name, p in PRICES.items() if name.partition("/")[2] == model), None)
+    return price.of(usage) if price else {}
+
+
 AGENT_MODELS = {scopes.TOPIC: REMOTE_MODEL, scopes.WEB: REMOTE_MODEL, scopes.READER: LOCAL}
 UNVERIFIED = "getting latest secret"
 OVERLOADED = (429, 503, 529)
@@ -260,8 +267,7 @@ class Remote:
         reply = reply_of(data, ms)
         limiter.answered(entry, reply.cached_tokens)
         out = reply.usage.get("out", 0)
-        if price := PRICES.get(f"{self.provider}/{self.model}"):
-            reply.usage.update(price.of(reply.usage))
+        reply.usage.update(list_price_cost(self.model, reply.usage))
         reply.timings = {"predicted_n": out, "predicted_ms": ms} if out else {}
         used = self.hub.usage.setdefault((self.provider, self.model), Usage())
         used.prompt += reply.prompt_tokens

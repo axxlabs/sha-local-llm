@@ -14,6 +14,8 @@ import contextlib
 import time
 from collections.abc import Awaitable, Callable
 
+from .remote import list_price_cost
+
 EVERY = 1.0  # seconds between two `context` messages for one topic
 HISTORY = 100
 
@@ -70,9 +72,10 @@ class Spent:
         return [self.row(m, {k: v for k, v in sums.items() if v is not None}) for m, sums in self.models.items()]
 
     def row(self, model: str, sums: dict) -> dict:
-        if "cost" not in sums or model not in self.currency:
-            return {"model": model, **{k: v for k, v in sums.items() if k != "cost"}}
-        return {"model": model, **sums, "cost": round(sums["cost"], COST_DIGITS), "currency": self.currency[model]}
+        counts = {k: v for k, v in sums.items() if k != "cost"}
+        kept = "cost" in sums and model in self.currency
+        cost = {"cost": sums["cost"], "currency": self.currency[model]} if kept else list_price_cost(model, counts)
+        return {"model": model, **counts, **cost, **({"cost": round(cost["cost"], COST_DIGITS)} if cost else {})}
 
 
 def spent_of(records: list[dict]) -> dict[int, Spent]:
