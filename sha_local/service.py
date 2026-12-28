@@ -18,7 +18,7 @@ from .certs import public_b64
 from .config import Config
 from .downloads import DownloadError, Downloads, lock
 from .e2e import crypto
-from .e2e.channel import Channel
+from .e2e.channel import Channel, PairingRefused
 from .llm import LLM
 from .models import ModelChoice
 from .remote import Backends
@@ -276,7 +276,10 @@ class Service:
             state = self.channel.pairings.get(code)
             if state is None:
                 return {"ok": False, "error": "no such pairing (it may have finished or expired)"}
-            name = await asyncio.wait_for(asyncio.shield(state.done), float(req.get("timeout", 600)))
+            try:
+                name = await asyncio.wait_for(asyncio.shield(state.done), float(req.get("timeout", 600)))
+            except PairingRefused as e:
+                return {"ok": False, "error": str(e)}
             return {"ok": True, "name": name}
         if cmd == "accounts":
             return {

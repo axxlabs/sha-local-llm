@@ -441,6 +441,11 @@ class Accounts:
                 if (kept_device := vault.read_json_or_set_aside(df)) is None:
                     continue
                 device = Device(**kept_device)
+                held = self.by_device(device.dev)
+                if held is not None and held[1].created <= device.created:
+                    continue
+                if held is not None:
+                    held[0].devices.pop(device.dev)
                 acct.devices[device.dev] = device
                 self._by_device[device.dev] = acct.id
             self._cache[acct.id] = acct

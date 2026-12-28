@@ -66,6 +66,7 @@ from . import crypto, webpush
 log = logging.getLogger("sha.channel")
 
 PAIR_LIFETIME = 600
+PAIRED_ALREADY = "that device is already paired with this computer"
 MAX_TEXT = 20_000
 SYNC_LIMIT = 500
 SYNC_PAGE = 100
@@ -254,6 +255,10 @@ class Request:
     device: Device
     msg: dict
     reply: Callable[[dict], Awaitable[bool]]
+
+
+class PairingRefused(Exception):
+    pass
 
 
 @dataclass
@@ -1190,13 +1195,14 @@ class Channel:
                 paired = crypto.computer_finish(self.identity, state.offer, frame.body)
             except crypto.CryptoError:
                 log.warning("a pairing attempt failed its proof; the code is now closed")
-                self.pairings.pop(frame.code, None)
-                await self.send_frame(Pair(code=frame.code, body={"t": "error", "code": "proof"}))
-                if not state.done.done():
-                    state.done.set_exception(RuntimeError("pairing proof failed"))
+                await self._refuse_pairing(frame.code, state, "proof", "pairing proof failed")
                 return
             self.pairings.pop(frame.code, None)  # one device per code
             dev = crypto.b64e(paired.sigd)
+            if self.accounts.by_device(dev) is not None:
+                log.warning("a pairing named a device that is already paired; refused")
+                await self._refuse_pairing(frame.code, state, "taken", PAIRED_ALREADY)
+                return
             ad = crypto.session_ad(paired.ikd, self.identity.ik_pub)
             ratchet = crypto.Ratchet.init_computer(
                 paired.keys.sk, ad, state.offer.ek_priv, state.offer.ek_pub, self.identity.kem_seed, paired.kemd
@@ -1211,6 +1217,9 @@ class Channel:
                 ratchet=ratchet.to_dict(),
                 cert=cert.model_dump(),
             )
+            if self.accounts.by_device(dev) is not None:
+                await self._refuse_pairing(frame.code, state, "taken", PAIRED_ALREADY)
+                return
             had_devices = bool(account.devices)
             self.accounts.add_device(account, device)
             body = {"t": "ok", "cert": cert.model_dump_json(), "mac": crypto.b64e(paired.keys.computer_mac())}
@@ -1220,6 +1229,13 @@ class Channel:
             if not state.done.done():
                 state.done.set_result(account.label)
             log.info("a device was paired")
+
+    async def _refuse_pairing(self, code: str, state: PairingState, reason: str, why: str) -> None:
+        self.pairings.pop(code, None)
+        with contextlib.suppress(ConnectionError):
+            await self.send_frame(Pair(code=code, body={"t": "error", "code": reason}))
+        if not state.done.done():
+            state.done.set_exception(PairingRefused(why))
 
     async def _alert(self, account: Account, kind: str, but: str) -> None:
         """A pop-up on every device of the account except `but`, kept until that device closes it.
