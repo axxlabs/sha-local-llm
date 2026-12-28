@@ -213,6 +213,7 @@ async def send(
     what: str = "",
     image: Image | None = None,
     build: Builder | None = None,
+    card: bool = False,
 ) -> tuple[Decision, ToolResult | None]:
     """Something that goes out in the person's name or changes what they keep (an email, an event, a
     change in Drive): a `send` for the gate, a card unless the person trusts that kind to those
@@ -221,13 +222,14 @@ async def send(
 
     `build` makes the one value from the card's values: the gate reads it, the card shows it, the
     action uses it (`decision.built`); text it could not read is marked on the card, which then always shows.
-    A builder that gives a string: nothing runs, and that is the result."""
+    A builder that gives a string: nothing runs, and that is the result. `card`: the card shows whatever the trust
+    and the grants (a file put where others see it)."""
     out = build([f.value for f in fields]) if build else Outgoing()
     if isinstance(out, str):
         return Decision(False, reason="invalid"), ToolResult(out, error=True)
     fields = _as_built(fields, out)
     action = Action("send", what=what or kind, to=out.to)
-    verdict = check(ctx, action, kind, card=bool(out.unread))
+    verdict = check(ctx, action, kind, card=card or bool(out.unread))
     if verdict.outcome == "block":
         return Decision(False, reason="blocked"), blocked(verdict.why)
     if verdict.outcome == "run":

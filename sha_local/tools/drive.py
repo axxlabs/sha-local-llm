@@ -4,7 +4,8 @@
 
 The same Google connection as email and calendar (tools/google.py). Finding and reading files is `read`. Every
 change (a new file or folder, a rename or move, text added or replaced, cells set, the trash) is a `send`: always
-a card with exactly what will be written and where, and whether others can see the file. Nothing shares a file or
+a card with exactly what will be written and where, and whether others can see the file; one that puts a file in a
+shared folder always shows, whatever the trust. Nothing shares a file or
 changes who can see it: no tool here can.
 """
 
@@ -557,6 +558,12 @@ def shared_field(file: dict) -> list[Field]:
     return [Field("Shared", "Yes: the people this file is shared with will see the change", "info")]
 
 
+def shared_folder_field(where: dict) -> list[Field]:
+    if not where.get("shared"):
+        return []
+    return [Field("Shared", "Yes: the people this folder is shared with will see the file", "info")]
+
+
 def read_only(file: dict) -> ToolResult | None:
     if file.get("capabilities", {}).get("canEdit", True):
         return None
@@ -641,8 +648,11 @@ async def drive_create(args: dict, ctx: ToolContext) -> ToolResult:
         fields.append(Field("Content", content, "longtext"))
     if kind == "sheet":
         fields.append(Field("Rows (CSV)", content, "longtext"))
+    fields += shared_folder_field(where)
     title = f"Make the folder “{name}”?" if kind == "folder" else f"Save “{name}” in your Drive?"
-    _, refused = await guard.send(ctx, "drive", title, fields, what="drive_create", image=photo)
+    _, refused = await guard.send(
+        ctx, "drive", title, fields, what="drive_create", image=photo, card=bool(where.get("shared"))
+    )
     if refused:
         return refused
     meta: dict = {"name": name, "parents": [where["id"]]}
@@ -726,10 +736,11 @@ async def drive_change(args: dict, ctx: ToolContext) -> ToolResult:
     fields = [Field("Name", new_name), Field("From", f"“{here}”", "info")]
     if target is not None and target["id"] != old:
         fields.append(Field("To", place(conn, target, several), "info"))
-    fields += shared_field(file)
     moving = target is not None and target["id"] != old
+    sharing = moving and bool(target.get("shared"))
+    fields += shared_field(file) + (shared_folder_field(target) if sharing else [])
     title = f"{'Move' if moving else 'Rename'} {what}?"
-    _, refused = await guard.send(ctx, "drive", title, fields, what="drive_change")
+    _, refused = await guard.send(ctx, "drive", title, fields, what="drive_change", card=sharing)
     if refused:
         return refused
     query = {"fields": FIELDS, "supportsAllDrives": "true"}
