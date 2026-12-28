@@ -16,25 +16,19 @@ from .markers import neutralise
 
 SHOWN = ("msg", "approval", "steps", "act", "note")  # what the chat shows: each belongs to a topic
 MAX_TITLE = 60
-ASKED = 5
-NAMED = "[sha app. The title of this topic:]\n{title}\n\n"
-KEEP = "if the user's messages are still about the title above, copy it. Else "
+NEW = "what the user asked about in this topic"
+KEPT = "copy “{title}”, or, only if the user clearly moved to another subject, what the user asks about now"
 ASK = (
-    "[sha app. The user's latest messages in this topic:]\n{asked}\n\n"
-    "[sha app. The latest answer to the user. Only for WAITING:]\n{answer}\n\n"
-    "[sha app. First line: TITLE: {keep}what the user's messages are about, at most 6 words, in their language, no "
-    "quotes, no full stop. Nothing from the answer.\n"
-    "Second line: WAITING: yes if the latest answer needs the user's reply before anything can go on (a question, "
-    "a choice), else WAITING: no.]"
+    "[sha app. Two lines, no tool call.\n"
+    "TITLE: {what}, at most 6 words, in their language, no quotes, no full stop\n"
+    "WAITING: yes if the last answer needs the user's reply to go on, else no]"
 )
 TITLE = re.compile(r"^\W*TITLE\W*[:\-]\s*", re.I)
 WAITING = re.compile(r"^\W*WAITING\W*[:\-]\s*\W*yes\b", re.I)
 
 
-def ask(asked: list[str], answer: str, title: str = "") -> str:
-    said = "\n\n".join(neutralise(m) for m in asked[-ASKED:])
-    named = NAMED.format(title=neutralise(title)) if title else ""
-    return named + ASK.format(keep=KEEP if title else "", asked=said, answer=neutralise(answer))
+def ask(title: str = "") -> str:
+    return ASK.format(what=KEPT.format(title=neutralise(title)) if title else NEW)
 
 
 @dataclass(frozen=True)

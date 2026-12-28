@@ -100,10 +100,6 @@ def date_line(t: float, timezone: str) -> str:
     )
 
 
-def undated(text: str) -> str:
-    return re.sub(r"\ADate: [^\n]*\n+", "", text)
-
-
 def prefixed(message: dict, text: str) -> dict:
     """The message with `text` at its start, an image message's too; as it was when `text` is ""."""
     content = message.get("content")

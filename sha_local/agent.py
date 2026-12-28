@@ -215,7 +215,6 @@ class CacheStats:
 
 READER_CALLS = 600
 IMAGE_RETURNED = "[Image returned by"
-NOT_TYPED = (IMAGE_RETURNED, "[This topic woke up on its own")
 NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: nothing is posted
 NO_CALLS = "this request has no reader calls left"
 NO_TEXT = "the reader gave no text"
@@ -820,8 +819,7 @@ class Agent:
                 answer = "" if heard or record else "…"
             self.run_mark(account, topic, None)  # ended: before the answer, so no refresh can land after it
             if wake:
-                seat = runs[0].seat if runs else pool.Claim()
-                await self._woke(account, topic, answer, why, check, record, seat)
+                await self._woke(account, topic, answer, why, check, record, runs[0] if runs else None)
                 return
             if answer or record:
                 await self.send(account, answer)
@@ -832,10 +830,8 @@ class Agent:
                 window = await self.llm.of(scopes.TOPIC).context_tokens(self.config.context_tokens)
                 history = self._history(account, topic)
                 topics.set_prompt(account, topic, parts, window, last.cache, history, runs[0].prompt.scale)
-            # The task's last request, still in the prompt cache: the topic's title is asked at its end, so it
-            # costs only its own words.
             if answer and topic and last:
-                await self._topic(account, topic, answer, runs[0].seat, waits=not why)
+                await self._topic(account, topic, answer, runs[0], waits=not why)
         finally:
             if runs:
                 self.llm.local.seats.give(runs[0].seat)
@@ -850,24 +846,22 @@ class Agent:
                 grants.save(account, topic, runs[0].ctx.task.grants)
 
     async def _topic(
-        self, account: Account, topic: int, answer: str, seat: pool.Claim, waits: bool = True, woke: bool = False
+        self, account: Account, topic: int, answer: str, run: Run, waits: bool = True, woke: bool = False
     ) -> bool:
-        asked = [
-            text
-            for m in context.log_of(account, topic).messages
-            if m.get("role") == "user"
-            and not (text := context.undated(context.unseen(m)["content"])).startswith(NOT_TYPED)
-        ]
-        llm = self.llm.of(scopes.READER)
         entry = topics.get(account, topic) or {}
-        question = titles.ask(asked, answer, entry.get("title", ""))
+        question = {"role": "user", "content": titles.ask(entry.get("title", ""))}
         try:
-            if llm is self.llm.local:
-                await llm.seats.take(seat)
-            reply = await llm.chat([{"role": "user", "content": question}], max_tokens=500, seat=seat, thinking=False)
+            reply = await self.llm.of(scopes.TOPIC).chat([*run.prompt.messages(), question], run.tools)
         except (ModelUnavailable, ContextOverflow):
             return False
         self.cache.add("title", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
+        log.info(
+            "title call: %d prompt tokens, %d cached, %d output, %.1f s",
+            reply.prompt_tokens,
+            reply.cached_tokens,
+            reply.usage.get("out", 0),
+            reply.ms / 1000,
+        )
         found = titles.parse("" if reply.calls else reply.content or "")
         if found.title and not entry.get("named") and not (woke and entry.get("title")):
             topics.set_title(account, topic, found.title)
@@ -1569,7 +1563,7 @@ class Agent:
         return seen, "\n\n".join(f"{head}\n{report}" for head, report in zip(heads, reports, strict=True))
 
     async def _woke(
-        self, account: Account, topic: int, answer: str, why: str, check: dict, record: list[str], seat: pool.Claim
+        self, account: Account, topic: int, answer: str, why: str, check: dict, record: list[str], run: Run | None
     ) -> None:
         said = "" if check.get("quiet") or unsaid(answer) else answer.strip()
         how, show = background.ran(account, topic, not why, bool(said) and not why, check.get("seen", ""))
@@ -1586,7 +1580,7 @@ class Agent:
             told = said + context.did_note(list(record))
             log = context.log_of(account, topic)
             context.exchange(log, WOKE.format(n=check.get("n", 0)), told, time.time(), self.config.timezone)
-        if said and not why and how and await self._topic(account, topic, said, seat, woke=True) and goes_on:
+        if said and not why and how and run and await self._topic(account, topic, said, run, woke=True) and goes_on:
             background.pause(account, topic)
 
 
