@@ -474,7 +474,7 @@ class Channel:
             if self.is_online(device) and device.dev not in self.catching_up:
                 await self._send(account, device, live)
             if notify and device.dev not in self.watching:
-                await self._push(device, item)
+                await self._push(account, device, item)
         return item
 
     def is_online(self, device: Device) -> bool:
@@ -499,7 +499,8 @@ class Channel:
         except (crypto.CryptoError, KeyError, TypeError, ValueError):
             return False  # the device hasn't spoken yet, so there's no sending chain; it will sync
         device.ratchet = ratchet.to_dict()
-        account.save_device(device)  # saved before sending
+        if not account.save_device(device):  # saved before sending
+            return False
         try:
             await self.send_frame(E2E(dev=device.dev, box=box))
         except ConnectionError:
@@ -507,8 +508,8 @@ class Channel:
             return False
         return True
 
-    async def _push(self, device: Device, item: dict) -> None:
-        if not device.push or not webpush.valid_subscription(device.push):
+    async def _push(self, account: Account, device: Device, item: dict) -> None:
+        if not account.holds(device) or not device.push or not webpush.valid_subscription(device.push):
             return
         payload: dict = {"seq": item["seq"]}
         if self.push_preview and item.get("t") == "msg":
@@ -1228,11 +1229,12 @@ class Channel:
                 continue
             alert = {"id": secrets.token_hex(8), "kind": kind, "ts": int(time.time())}
             device.alerts.append(alert)
-            account.save_device(device)
+            if not account.save_device(device):
+                continue
             if self.is_online(device):
                 await self._send(account, device, {"t": "alert", **alert})
             if device.dev not in self.watching:
-                await self._push(device, {"seq": account.seq})
+                await self._push(account, device, {"seq": account.seq})
 
     async def _alert_seen(self, r: Request) -> None:
         alert_id = r.msg.get("id")
@@ -1257,8 +1259,8 @@ class Channel:
         except (TimeoutError, ConnectionError):
             return
         device.cert = cert.model_dump()
-        account.save_device(device)
-        await self._send(account, device, {"t": "cert", "cert": cert.model_dump()})
+        if account.save_device(device):
+            await self._send(account, device, {"t": "cert", "cert": cert.model_dump()})
 
 
 # All a device is served in wrong-version mode: its name and push address, and its account's devices,

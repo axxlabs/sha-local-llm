@@ -216,12 +216,21 @@ class Account:
         self.save()
         return self.seq
 
-    def save_device(self, device: Device) -> None:
+    def holds(self, device: Device) -> bool:
+        return self.devices.get(device.dev) is device
+
+    def add_device(self, device: Device) -> None:
+        self.devices[device.dev] = device
+        self.save_device(device)
+
+    def save_device(self, device: Device) -> bool:
+        if not self.holds(device):
+            return False
         d = self.dir / "devices"
         d.mkdir(parents=True, exist_ok=True)
         os.chmod(d, 0o700)
         self.vault.write_json(d / f"{device_file_id(device.dev)}.json", asdict(device))
-        self.devices[device.dev] = device
+        return True
 
     def remove_device(self, dev: str) -> Device | None:
         device = self.devices.pop(dev, None)
@@ -464,7 +473,7 @@ class Accounts:
         return acct, acct.devices[dev]
 
     def add_device(self, acct: Account, device: Device) -> None:
-        acct.save_device(device)
+        acct.add_device(device)
         self._by_device[device.dev] = acct.id
 
     def remove_device(self, acct: Account, dev: str) -> Device | None:
