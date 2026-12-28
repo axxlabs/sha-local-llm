@@ -73,6 +73,8 @@ class ToolResult:
     # tip (messages.failure_why). Empty: taken from its text.
     why: str = ""
     found: str = ""
+    # It looked and found nothing: for the run's count of steps that gave nothing.
+    empty: bool = False
 
 
 NOT_A_PARAMETER = "{param}: this tool has no such argument."

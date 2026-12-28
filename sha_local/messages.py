@@ -179,6 +179,7 @@ CALL_WORDS = {
     "computer_state": lambda a: "Checked the computer",
     "skill_read": lambda a: skill_line(str(a.get("name", "")).strip().lower()),
     "topic_search": lambda a: f"Searched {_topic(a.get('number'))} for “{a.get('text', '')}”",
+    "topic_read": lambda a: f"Read {_topic(a.get('number'))}",
     "message_user": lambda a: "Sent you a message",
     "knowledge_search": lambda a: f"Searched the knowledge for “{a.get('text', '')}”",
     "topic_rename": lambda a: f"Renamed this topic to “{' '.join(str(a.get('title', '')).split())}”",

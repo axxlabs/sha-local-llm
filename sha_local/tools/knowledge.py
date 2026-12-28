@@ -84,7 +84,7 @@ async def knowledge_search(args: dict, ctx: ToolContext) -> ToolResult:
     found = [(len(wanted & words(" ".join([e["value"], *e["tags"]]))), e) for e in entries(ctx.account)]
     found = sorted((f for f in found if f[0]), key=lambda f: -f[0])
     if not found:
-        return ToolResult("No entry has a word of the text.")
+        return ToolResult("No entry has a word of the text.", empty=True)
     out = [
         f"[{e['id']}] {e['value']}" + (f" (tags: {', '.join(e['tags'])})" if e["tags"] else "")
         for _, e in found[skip : skip + count]

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""topic_search over the account's own topics, the topic's name, messages to the user
+"""topic_search and topic_read over the account's own topics, the topic's name, messages to the user
 and current_time."""
 
 from __future__ import annotations
@@ -14,6 +14,10 @@ from .registry import TOPIC, Registry, Tool, ToolContext, ToolResult, bounded, i
 MAX_FOUND = 100
 ENTRY_CHARS = 2_000  # of one entry's lines, so one long page doesn't fill it all
 LINE_CHARS = 300  # of one line, around where the text is
+MESSAGE_CHARS = 4_000  # a message up to this is found whole
+FOUND_CHARS = 16_000  # of one topic_search result
+MAX_READ = 50
+READ_CHARS = 24_000  # of one topic_read result, whole messages only
 
 
 def _lines(text: str, pattern) -> list[str]:
@@ -49,8 +53,9 @@ def _lines(text: str, pattern) -> list[str]:
 
 
 def _entries(account, wanted: set[int]):
-    """(time, topic, kind, text) of each searchable entry of the topics in `wanted`: the messages, the model's
-    thinking and tool calls, the tool results as the transcript keeps them. None of a sub-task's: only its result."""
+    """(time, topic, kind, text, position) of each searchable entry of the topics in `wanted`: the messages, the
+    model's thinking and tool calls, the tool results as the transcript keeps them. None of a sub-task's: only its
+    result. A message's position counts the messages of its topic from 1; the other entries have 0."""
     records = account.read_transcript()
     # A run's records carry its topic; older ones only its task id, whose chat items carry the topic
     of_task = {
@@ -65,6 +70,7 @@ def _entries(account, wanted: set[int]):
         and (e.get("item") or {}).get("t") == "msg_state"
         and e["item"].get("state") == "not_sent"
     }
+    said: dict[int, int] = {}
     for e in records:
         kind = e.get("kind")
         if kind == "item":
@@ -76,25 +82,50 @@ def _entries(account, wanted: set[int]):
             continue
         when = accounts.epoch(when) or 0.0
         if kind == "item" and item.get("t") == "msg" and item.get("seq") not in not_sent:
-            yield when, n, "user message" if item.get("role") == "me" else "sha message", str(item.get("text", ""))
+            said[n] = said.get(n, 0) + 1
+            who = "user message" if item.get("role") == "me" else "sha message"
+            yield when, n, who, str(item.get("text", "")), said[n]
         elif kind == "model" and e.get("side") != "notes":
             if e.get("reasoning"):
-                yield when, n, "thinking", str(e["reasoning"])
+                yield when, n, "thinking", str(e["reasoning"]), 0
             for call in e.get("calls") or []:
-                yield when, n, f"tool call {call.get('name', '')}", str(call.get("args", ""))
+                yield when, n, f"tool call {call.get('name', '')}", str(call.get("args", "")), 0
         elif kind == "tool":
-            yield when, n, f"tool result {e.get('name', '')}", str(e.get("result", ""))
+            yield when, n, f"tool result {e.get('name', '')}", str(e.get("result", "")), 0
+
+
+def _number(args: dict, ctx: ToolContext, every: str = "") -> tuple[int, set[int]] | ToolResult:
+    """The topic a call names and the account's topics: only these are read. `every`: what 0 is for, when the tool
+    takes it."""
+    try:
+        n = int(str(args.get("number", 0) or 0).strip().lstrip("#"))
+    except ValueError:
+        n = -1
+    live = {e["n"] for e in topics.all_topics(ctx.account)}
+    if n < 0 or (n == 0 and not every):
+        return ToolResult(f"The argument `number` is not valid. Give the number of a topic{every}.", error=True)
+    if n and n not in live:
+        return ToolResult(f"No topic has the number {n}. Give the number of a topic{every}.", error=True)
+    return n, live
+
+
+def _named(account, n: int) -> str:
+    title = markers.neutralise(str((topics.get(account, n) or {}).get("title", "")))
+    return f"topic {n} “{title}”" if title else f"topic {n}"
+
+
+def _stamp(when: float, ctx: ToolContext) -> str:
+    tz = dates.tz(ctx.config) if ctx.config else None
+    return dt.datetime.fromtimestamp(when, tz).strftime("%d/%m/%Y %H:%M") if when else "?"
 
 
 async def topic_search(args: dict, ctx: ToolContext) -> ToolResult:
     """The entries of a topic of the account, or of all of them, that hold a text: compared as
     the app's filter does, the newest first. Only this account's topics; no address in it counts as shown."""
-    try:
-        n = int(str(args.get("number", 0) or 0).strip().lstrip("#"))
-    except ValueError:
-        return ToolResult(
-            "The argument `number` is not valid. Give the number of a topic, or 0 for all topics.", error=True
-        )
+    named = _number(args, ctx, ", or 0 for all topics")
+    if isinstance(named, ToolResult):
+        return named
+    n, live = named
     text = str(args.get("text", ""))
     if len(text) > search.MAX_QUERY:
         return ToolResult(
@@ -109,33 +140,79 @@ async def topic_search(args: dict, ctx: ToolContext) -> ToolResult:
     pattern = search.phrase_re(search.phrase_of(text))
     if pattern is None:
         return ToolResult("The argument `text` is empty. Give the text to find.", error=True)
-    live = {e["n"] for e in topics.all_topics(ctx.account)}
-    if n and n not in live:
-        return ToolResult(f"No topic has the number {n}. Give the number of a topic, or 0 for all topics.", error=True)
-    tz = dates.tz(ctx.config) if ctx.config else None
-    found = [
-        (when, t, kind, lines)
-        for when, t, kind, text in _entries(ctx.account, {n} if n else live)
-        if (lines := _lines(text, pattern))
-    ]
+    entries = list(_entries(ctx.account, {n} if n else live))
+    messages: dict[int, int] = {}
+    for _, t, _, _, position in entries:
+        messages[t] = max(messages.get(t, 0), position)
+    found = [(*entry, lines) for entry in entries if (lines := _lines(entry[3], pattern))]
     found.sort(key=lambda f: -f[0])
     if not found:
-        return ToolResult(f"No entry of {f'topic {n}' if n else 'the topics'} holds the text.")
-    out = []
-    for when, t, kind, lines in found[skip : skip + count]:
-        body = markers.neutralise("\n".join(lines))
-        if len(body) > ENTRY_CHARS:
-            body = body[:ENTRY_CHARS] + "…"
-        stamp = dt.datetime.fromtimestamp(when, tz).strftime("%d/%m/%Y %H:%M") if when else "?"
-        out.append(f"[topic {t}, {kind}, {stamp}]\n{body}")
-    if skip + count < len(found):
+        return ToolResult(f"No entry of {f'topic {n}' if n else 'the topics'} holds the text.", empty=True)
+    out, size = [], 0
+    for when, t, kind, text, position, lines in found[skip : skip + count]:
+        if position and len(text) <= MESSAGE_CHARS:
+            body = markers.neutralise(text)
+        else:
+            body = markers.neutralise("\n".join(lines))
+            if len(body) > ENTRY_CHARS:
+                body = body[:ENTRY_CHARS] + "…"
+            if position:
+                body += (
+                    f"\n(The lines with the text, of a message of {len(text):,} characters. "
+                    f"topic_read with first {position} and count 1 gives the message.)"
+                )
+        what = f"{kind} {position} of {messages[t]}" if position else kind
+        entry = f"[{_named(ctx.account, t)}, {what}, {_stamp(when, ctx)}]\n{body}"
+        if out and size + len(entry) > FOUND_CHARS:
+            break
+        out.append(entry)
+        size += len(entry)
+    if not out:
+        return ToolResult(f"The argument `skip` is past the last entry. Give 0 to {len(found) - 1}.", error=True)
+    if skip + len(out) < len(found):
         out.append(
             f"(The result holds entries {skip + 1} to {skip + len(out)} of {len(found)}. "
-            f"Call again with skip {skip + count} for the next entries.)"
+            f"Call again with skip {skip + len(out)} for the next entries.)"
         )
-    elif not out:
-        return ToolResult(f"The argument `skip` is past the last entry. Give 0 to {len(found) - 1}.", error=True)
     return ToolResult("\n\n".join(out))
+
+
+async def topic_read(args: dict, ctx: ToolContext) -> ToolResult:
+    """The messages of one topic of the account by position, whole: the person's and sha's, nothing of the steps
+    between them. Only this account's topics, as topic_search."""
+    named = _number(args, ctx)
+    if isinstance(named, ToolResult):
+        return named
+    n, _ = named
+    count = bounded(args, "count", 1, MAX_READ, 10)
+    if isinstance(count, ToolResult):
+        return count
+    said = [e for e in _entries(ctx.account, {n}) if e[4]]
+    if not said:
+        return ToolResult(f"Topic {n} has no messages.", empty=True)
+    first = args.get("first")
+    if first is None:
+        first = max(1, len(said) - count + 1)
+    elif isinstance(first, bool) or not isinstance(first, int) or not 1 <= abs(first) <= len(said):
+        return ToolResult(
+            f"first: a whole number, 1-{len(said):,}, or -{len(said):,} to -1 from the last message.", error=True
+        )
+    elif first < 0:
+        first += len(said) + 1
+    out, size = [], 0
+    for when, _, kind, text, position in said[first - 1 : first - 1 + count]:
+        entry = f"[{kind} {position}, {_stamp(when, ctx)}]\n{markers.neutralise(text)}"
+        if out and size + len(entry) > READ_CHARS:
+            break
+        out.append(entry)
+        size += len(entry)
+    last = first + len(out) - 1
+    head = f"[{_named(ctx.account, n)}, messages {first} to {last} of {len(said)}]"
+    if len(out) < min(count, len(said) - first + 1):
+        out.append(
+            f"(The result holds messages {first} to {last}. Call again with first {last + 1} for the next messages.)"
+        )
+    return ToolResult("\n\n".join([head, *out]))
 
 
 async def topic_rename(args: dict, ctx: ToolContext) -> ToolResult:
@@ -173,7 +250,7 @@ def register(reg: Registry) -> None:
         Tool(
             "topic_search",
             "Search the topics of the user for a text in the messages, the thinking, the tool calls and the tool "
-            "results.",
+            f"results. A message of a maximum of {MESSAGE_CHARS:,} characters comes whole, with its position.",
             params(
                 ["number", "text"],
                 number={"type": "integer", "description": "The number of the topic, or 0 for all topics"},
@@ -182,6 +259,23 @@ def register(reg: Registry) -> None:
                 skip=integer("The entries to pass over first"),
             ),
             topic_search,
+        ),
+        TOPIC,
+    )
+    reg.add(
+        Tool(
+            "topic_read",
+            "Read the messages of a topic of the user by position: whole messages of the user and of sha.",
+            params(
+                ["number"],
+                number={"type": "integer", "description": "The number of the topic"},
+                first=integer(
+                    "The position of the first message, from 1. A negative value counts from the last message. "
+                    "The default is the last `count` messages"
+                ),
+                count=integer(f"The number of messages, 1 to {MAX_READ}. The default is 10"),
+            ),
+            topic_read,
         ),
         TOPIC,
     )
