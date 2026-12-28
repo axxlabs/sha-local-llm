@@ -73,8 +73,13 @@ async def read_page(session, ctx: ToolContext) -> str:
     return _keep_url(ctx, url)
 
 
-# A snapshot line that carries a field's value: `- textbox "Password" [active] [ref=e8]: the value`
-VALUED = re.compile(r"^(\s*- [^\n]*?\[ref=((?:f\d+)?e\d+)\](?: \[[^\]\n]*\])*): .*$", re.M)
+# A snapshot line that carries a field's value: `- textbox "Password" [active] [ref=e8]: the value`, also quoted
+# (`- 'textbox "Card: number" [ref=e8]': the value`), with the lines a value of several lines goes on.
+VALUED = re.compile(
+    r"^(?P<kept>(?P<indent>[ \t]*)- ['\"]?[^\n]*?\[ref=(?P<ref>(?:f\d+)?e\d+)\](?: \[[^\]\n]*\])*['\"]?): .*"
+    r"(?:\n(?P=indent)[ \t]+(?!- ).*)*$",
+    re.M,
+)
 # Fixed harness code: the page's address, and which of the given elements hold a secret by their type (a password,
 # or a field the page marks as a code or a password), never by their label or value. One that can't be examined
 # counts as one.
@@ -83,7 +88,8 @@ SECRETS = (
     "location.href, tall: document.documentElement.scrollHeight > innerHeight }))), "
     "secret: (await Promise.all(%s.map(async (ref) => "
     "await page.locator('aria-ref=' + ref).evaluate((e) => e.tagName === 'INPUT' && (e.type === 'password' || "
-    "/\\b(one-time-code|current-password|new-password)\\b/i.test(e.getAttribute('autocomplete') || '')), null, "
+    "/\\b(one-time-code|current-password|new-password|cc-[a-z-]+)\\b/i.test(e.getAttribute('autocomplete') || '')), "
+    "null, "
     "{ timeout: 2000 }).catch(() => true) ? ref : ''))).filter(Boolean) })"
 )
 
@@ -91,7 +97,7 @@ SECRETS = (
 async def page_facts(session, ctx: ToolContext, text: str) -> tuple[str, set[str], str, bool]:
     """The page's address and the elements in `text` whose values are secrets, in one call of fixed
     code. When it fails: no address, and every value in `text` counts as a secret."""
-    refs = sorted({m.group(2) for m in VALUED.finditer(text)})
+    refs = sorted({m["ref"] for m in VALUED.finditer(text)})
     try:
         got = code_result(
             await session.call("browser_run_code_unsafe", {"code": SECRETS % json.dumps(refs)}, timeout=FACTS_TIMEOUT)
@@ -106,8 +112,9 @@ async def page_facts(session, ctx: ToolContext, text: str) -> tuple[str, set[str
 
 
 def hide_values(text: str, secret: set[str]) -> str:
-    """`text` without the values of the `secret` elements: their lines stay, ending at the element."""
-    return VALUED.sub(lambda m: m.group(1) if m.group(2) in secret else m.group(0), text) if secret else text
+    """`text` without the values of the `secret` elements and of the fields whose label names a secret: their lines
+    stay, ending at the element."""
+    return VALUED.sub(lambda m: m["kept"] if m["ref"] in secret or SECRET_VALUE.search(m["kept"]) else m[0], text)
 
 
 def place(url: str) -> tuple[str, str]:
@@ -120,6 +127,12 @@ SNAPSHOT_LINK = re.compile(r"### Snapshot\s*\n- \[Snapshot\]\([^)]*\)")
 # A field the model never types into: its page label says password or code. The person does, in the
 # Browser panel.
 SECRET_FIELD = re.compile(r"pass ?word|passcode|\bpin\b|one[- ]time|verification code|security code|\botp\b|2fa", re.I)
+# A field whose value never reaches a model: a secret field, or a card's number, code or expiry.
+SECRET_VALUE = re.compile(
+    SECRET_FIELD.pattern
+    + r"|\bcode\b|card\W{0,3}number|\bcc ?num|\bcvc|\bcvv|\bcsc\b|\bexpir|\bexp(?:iry)? ?date|\biban\b",
+    re.I,
+)
 YAML_BLOCK = re.compile(r"```yaml\n(.*?)(?:```|\Z)", re.S)  # tolerant of a snapshot cut to fit
 REJECT_BUTTON = re.compile(r'^\s*- button "([^"]{1,40})"[^\n]*\[ref=((?:f\d+)?e\d+)\]', re.M)
 REJECT_NAME = re.compile(
