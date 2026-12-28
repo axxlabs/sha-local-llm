@@ -142,19 +142,22 @@ def set_title(account, n: int, title: str, named: bool = False) -> dict | None:
 
 
 def set_prompt(
-    account, n: int, parts: list[list], window: int, cache: dict | None, history: list | None, scale: float
+    account, n: int, bar: dict, history: list | None, scale: float | None, quiet: bool = False
 ) -> dict | None:
-    """What the topic's latest request's last model call held, by part, the window it fits in, and its prompt
-    tokens cached and read anew (`cache`: `cached`, `new`), for the bar's tip after a restart."""
-    prompt: dict = {"window": int(window), "parts": parts}
+    """The topic's context bar as it stands (`bar`: its window, its tokens by part, its last call's prompt tokens
+    cached and read anew, whether its request was refused as full) and its steps, for after a restart. `scale`:
+    the topic's ratio of counted to estimated tokens; None keeps the one it has."""
+    prompt: dict = {"window": int(bar["window"]), "parts": bar["parts"]}
     for k in ("cached", "new"):
-        v = (cache or {}).get(k)
+        v = bar.get(k)
         if isinstance(v, int) and v >= 0:
             prompt[k] = v
+    if bar.get("full"):
+        prompt["full"] = True
     if history:
         prompt["history"] = [list(p) for p in history]
-    kept = {"prompt": prompt, "scale": scale}
-    return update(account, n, lambda e: {**{k: v for k, v in e.items() if k != "used"}, **kept})
+    kept = {"prompt": prompt, **({} if scale is None else {"scale": scale})}
+    return update(account, n, lambda e: {**{k: v for k, v in e.items() if k != "used"}, **kept}, quiet=quiet)
 
 
 def mark(account, n: int, marked: bool) -> dict | None:

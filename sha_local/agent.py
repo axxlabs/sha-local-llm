@@ -21,7 +21,7 @@ import time
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from . import (
@@ -44,7 +44,6 @@ from .accounts import TASK, Account, Accounts
 from .approvals import ON_PAGE, Approvals, Decision
 from .config import Config
 from .items import Image
-from .live import call_numbers
 from .llm import ANSWER_TOKENS, READER_SAMPLING, REPLY_TOKENS, ContextOverflow, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
 from .remote import WEB_EFFORT, Backends, RemoteFailed
@@ -151,14 +150,6 @@ class Running:
 class Session:
     runs: dict[int, Running] = field(default_factory=dict)
     queue: list[Waiting] = field(default_factory=list)
-
-
-@dataclass
-class LastCall:
-    prompt: list[dict]
-    tokens: int
-    start: int
-    cache: dict
 
 
 STOP_WORDS = {"stop", "cancel", "stop it", "stop that"}
@@ -340,11 +331,11 @@ class Run:
     read: list[str] = field(default_factory=list)
     called: bool = False  # its first model call was made
     calls: int = 0  # its model calls so far: its steps
-    bar: dict = field(default_factory=dict)  # the prompt of its latest call, for the context bar
+    maker: str = "assistant"  # whose steps its model calls are in the topic's list: assistant, scheduled, web
+    bar: dict = field(default_factory=dict)  # the topic's context bar: written by `_bar` alone
     gate: asyncio.Semaphore | None = None
     tabs: dict[int, Tab] = field(default_factory=dict)
     seat: pool.Claim = field(default_factory=pool.Claim)
-    last: LastCall | None = None
     stall: Stall = field(default_factory=Stall)
     compressed: bool = False
 
@@ -871,15 +862,9 @@ class Agent:
             if answer or record:
                 await self.send(account, answer)
             account.transcript({"kind": "answer", "text": answer, **({"why": why} if why else {})})
-            last = runs[0].last if runs else None
-            if last and runs[0].compressed:
-                last = await self._compressed(runs[0])
-            if topic and last and last.tokens:
-                parts = context.prompt_parts(last.prompt, last.start, self.tool_list(), last.tokens)
-                window = await self.llm.of(scopes.TOPIC).context_tokens(self.config.context_tokens)
-                history = self._history(account, topic)
-                topics.set_prompt(account, topic, parts, window, last.cache, history, runs[0].prompt.scale)
-            if answer and topic and last:
+            if topic and runs and runs[0].compressed:  # the bar: what its next request starts with
+                await self._bar(runs[0], self._topic_bar(account, topic, runs[0].prompt.window))
+            if answer and topic and runs and runs[0].called:
                 await self._title(account, topic, runs[0])
         finally:
             if runs:
@@ -888,6 +873,10 @@ class Agent:
                     if tab.ctx.browser is not None:
                         tab.ctx.browser.release()
             self.run_mark(account, topic, None)  # whatever ended it
+            if topic and runs and runs[0].bar:  # the bar and the steps, for after a restart
+                run = runs[0]
+                scale = run.prompt.scale if run.maker == "assistant" else None
+                topics.set_prompt(account, topic, run.bar, self._history(account, topic), scale, quiet=run.quiet)
             if steps:  # its record's numbers, kept for a device that wasn't there live
                 with contextlib.suppress(Exception):
                     await self.out.steps(account, counts=(steps.count("model"), steps.count("tool")))
@@ -969,21 +958,17 @@ class Agent:
         timed = quiet and not isinstance(schedule.get("watch"), list)
         if check is not None:
             check.update(own=timed, n=int(schedule.get("checks", 0)) + 1)
-        prompt = context.Prompt(
-            context.head(),
-            context.log_of(account, topic, f"{TASK.get() or 'run'}-wake" if timed else ""),
-            await llm.context_tokens(self.config.context_tokens),
-            rules=context.preferences(account.texts, "wakeups" if timed else "text"),
-            images=llm.images,
-            tool_tokens=int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN),
-            scale=(topics.get(account, topic) or {}).get("scale") or self.scale,
-        )
+        window = await llm.context_tokens(self.config.context_tokens)
+        prompt = self._topic_prompt(account, topic, window, f"{TASK.get() or 'run'}-wake" if timed else "")
         given: dict = {"root": kind, "topic": topic, "record": kept if kept is not None else [], "photos": photos_sent}
         given.update(budget=scopes.Budget(READER_CALLS), steps=scopes.Budget(WEB_STEP_BUDGET))
         run = self._spawn(kind, account, prompt, record, **given)
         ctx = run.ctx
         if out is not None:
             out.append(run)
+        if timed:
+            run.maker = "scheduled"
+            await self._bar(run, self._topic_bar(account, topic, window))
         # A link the person sent is theirs, not the model's. A scheduled run's text is its schedule and its
         # wakeup's words: neither shows an address; both have what the topic was shown, the
         # addresses its schedule's card or the person approved among them (`_spawn`).
@@ -1005,9 +990,7 @@ class Agent:
             if not run.called:  # what the model is given, for the run's full record
                 names = [str((t.get("function") or {}).get("name", "")) for t in tools if isinstance(t, dict)]
                 await record(context.prompt_record(prompt.messages(), prompt.first, names))
-            reply, msgs = await self._model(run)
-            numbers = call_numbers(reply)
-            run.last = LastCall(msgs, reply.prompt_tokens, prompt.first, {k: numbers[k] for k in ("cached", "new")})
+            reply, _ = await self._model(run)
             if not reply.tool_calls:  # it completes; a message that came meanwhile starts its own
                 return noted(reply.content or "", reply.cut, "\n\n"), text, ""
             # Words with a tool call are said to the person, and the work goes on: talking no longer means ending the
@@ -1130,7 +1113,7 @@ class Agent:
         async def record(entry: dict) -> None:
             await parent.record({**entry, "sub": sub})
 
-        run = Run(account, ctx, prompt, tools, record, seat=seat, agent=scopes.WEB, sub=sub, top=parent)
+        run = Run(account, ctx, prompt, tools, record, seat=seat, agent=scopes.WEB, sub=sub, top=parent, maker="web")
         run.tabs[1] = Tab(ctx)
         asked = scopes.brief(ITEM, do=do, item=item)
         prompt.begin(context.dated({"role": "user", "content": asked}, time.time(), self.config.timezone))
@@ -1216,6 +1199,7 @@ class Agent:
             prompt.window = await llm.context_tokens(self.config.context_tokens)
             prompt.images = llm.images
             if not prompt.fits():
+                await self._refused(run, prompt.tokens(), llm.model)
                 raise context.TooLong(f"{prompt.tokens()} tokens over {prompt.ceiling}")
             msgs = prompt.messages()
             if llm is self.llm.local:
@@ -1226,6 +1210,7 @@ class Agent:
         except ContextOverflow as e:
             prompt.refused(e.prompt_tokens, e.window)
             self.scale = prompt.scale
+            await self._refused(run, e.prompt_tokens or prompt.tokens(), llm.model)
             raise context.TooLong(str(e)) from e
         prompt.counted(reply.prompt_tokens, len(msgs))
         if reply.content or reply.tool_calls:
@@ -1239,7 +1224,7 @@ class Agent:
         await run.record(model_record(llm.model, reply))
         if topic:
             spent.setdefault(topic, live.Spent()).add(llm.model, reply.usage)
-        await self._bar(run, reply, prompt.window, llm.model, *(("web",) if web else ("assistant", msgs)))
+        await self._step(run, reply, prompt.window, llm.model, msgs)
         return reply, msgs
 
     @contextlib.asynccontextmanager
@@ -1288,51 +1273,84 @@ class Agent:
     def usage(self, account: Account, topics: set[int]) -> list[dict]:
         return [{"topic": n, "models": s.rows()} for n, s in self._spent(account).items() if n in topics]
 
-    async def _bar(
-        self, run: Run, reply: Reply, window: int, model: str, who: str, msgs: list[dict] | None = None
-    ) -> None:
-        """The topic's context bar, live: every model call in a topic is a step of its list, under its model's name and
-        who made it (`who`: assistant, web, reader).
-        `msgs`: a call of the assistant, whose prompt by part, cache and speeds the bar then shows; a web agent's
-        step or a reader call sends the assistant's last again with the longer list. The title question doesn't
-        count."""
+    def _topic_prompt(self, account: Account, topic: int, window: int, own_log: str = "") -> context.Prompt:
+        """The assistant's prompt on a topic's log, or on a log of its own (`own_log`: a timed scheduled run's)."""
+        tools = self.tool_list()
+        return context.Prompt(
+            context.head(),
+            context.log_of(account, topic, own_log),
+            window,
+            rules=context.preferences(account.texts, "wakeups" if own_log else "text"),
+            images=self.llm.of(scopes.TOPIC).images,
+            tool_tokens=int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN),
+            scale=(topics.get(account, topic) or {}).get("scale") or self.scale,
+        )
+
+    def _topic_bar(self, account: Account, topic: int, window: int) -> dict:
+        """What a request on the topic's log would hold now, estimated with the topic's ratio: the bar when no call
+        of the assistant on that log says it."""
+        prompt = self._topic_prompt(account, topic, window)
+        msgs, tokens = prompt.messages(), prompt.tokens()
+        parts = context.prompt_parts(msgs, len(msgs), self.tool_list(), tokens)
+        return {"tokens": tokens, "window": window, "parts": parts, **({} if prompt.fits() else {"full": True})}
+
+    def _point(self, account: Account, topic: int, point: list) -> None:
+        history = self._history(account, topic)
+        history.append(point)
+        del history[: -live.HISTORY]
+
+    async def _step(self, run: Run, reply: Reply, window: int, model: str, msgs: list[dict] | None = None) -> None:
+        """A model call in a topic: a step of its list, under its model's name and its maker (`msgs`: a call of the
+        run itself, else the reader's). Only the assistant's call on the topic's log moves the bar; any other sends
+        the bar as it is with the longer list. The title question doesn't count."""
         main = run.top or run
         topic = main.ctx.task.topic
         if not topic:
             return
-        history = self._history(run.account, topic)
+        maker = run.maker if msgs is not None else "reader"
         numbers = live.call_numbers(reply)
-        first = msgs is not None and not main.bar
-        if msgs is not None:
-            main.bar = {
-                "tokens": reply.prompt_tokens,
-                "window": window,
-                "parts": context.prompt_parts(msgs, run.prompt.first, run.tools, reply.prompt_tokens),
-                **numbers,
-            }
-        history.append(live.step_point(reply.prompt_tokens, window, numbers, model, first, who))
-        del history[: -live.HISTORY]
-        if main.bar:
-            await self._bar_out(main)
+        first = msgs is not None and run is main and run.calls == 1
+        self._point(run.account, topic, live.step_point(reply.prompt_tokens, window, numbers, model, first, maker))
+        if msgs is None or maker != "assistant":
+            await self._show(main)
+            return
+        bar = {
+            "tokens": reply.prompt_tokens,
+            "window": window,
+            "parts": context.prompt_parts(msgs, run.prompt.first, run.tools, reply.prompt_tokens),
+            **numbers,
+            "step": run.calls,
+            "steps": self.config.max_model_calls,
+        }
+        await self._bar(run, bar)
 
-    async def _compressed(self, run: Run) -> LastCall:
-        """The topic's prompt as its next request starts with it, after a run that compressed the topic: the bar
-        shows it, by the estimate."""
-        kept = replace(run.prompt, log=context.log_of(run.account, run.ctx.task.topic), sent=0, sent_tokens=0)
-        msgs = kept.messages()
-        last = LastCall(msgs, kept.tokens(), len(msgs), {})
-        parts = context.prompt_parts(msgs, last.start, self.tool_list(), last.tokens)
-        run.bar = {"tokens": last.tokens, "window": kept.window, "parts": parts}
-        await self._bar_out(run)
-        return last
+    async def _refused(self, run: Run, tokens: int, model: str) -> None:
+        """The assistant's prompt on the topic's log didn't fit: the bar says so, full, with that prompt's numbers."""
+        prompt, topic = run.prompt, run.ctx.task.topic
+        if run.maker != "assistant" or not topic or not prompt.window:
+            return
+        unread = {"cached": 0, "new": 0}
+        point = live.step_point(tokens, prompt.window, unread, model, not run.called, run.maker)
+        self._point(run.account, topic, point)
+        parts = context.prompt_parts(prompt.messages(), prompt.first, run.tools, tokens)
+        await self._bar(run, {"tokens": tokens, "window": prompt.window, "parts": parts, "full": True})
 
-    async def _bar_out(self, main: Run) -> None:
+    async def _bar(self, run: Run, bar: dict) -> None:
+        """The one place a topic's context bar gets its value, always the assistant's prompt on the topic's own log:
+        its latest call (`_step`), its refused request (`_refused`), or that log measured at the start and the end
+        of a timed scheduled run (`_topic_bar`). Never a child's: a web agent, the reader, a scheduled run's step."""
+        if run.top is not None:
+            return
+        run.bar = bar
+        await self._show(run)
+
+    async def _show(self, main: Run) -> None:
         topic = main.ctx.task.topic
+        if not topic or not main.bar:
+            return
         value = {
             "topic": topic,
             **main.bar,
-            "step": main.calls,
-            "steps": self.config.max_model_calls,
             "model": self.llm.of(scopes.TOPIC).model,
             "history": [list(p) for p in self._history(main.account, topic)],
             **({"usage": spent.rows()} if (spent := self._spent(main.account).get(topic)) else {}),
@@ -1569,7 +1587,7 @@ class Agent:
                 self.cache.add("reader", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
                 if topic:
                     self._spent(account).setdefault(topic, live.Spent()).add(llm.model, reply.usage)
-                await self._bar(run, reply, await llm.context_tokens(self.config.context_tokens), llm.model, "reader")
+                await self._step(run, reply, await llm.context_tokens(self.config.context_tokens), llm.model)
                 said, quotes, dropped = reading.flags((reply.content or "").strip(), piece)
                 await run.record(
                     {**model_record(llm.model, reply), "kind": "reader", "piece": n, "of": len(parts), "cut": reply.cut}
@@ -1650,6 +1668,8 @@ class Agent:
             told = said + context.did_note(list(record))
             log = context.log_of(account, topic)
             context.exchange(log, WOKE.format(n=check.get("n", 0)), told, time.time(), self.config.timezone)
+        if check.get("own") and run:
+            await self._bar(run, self._topic_bar(account, topic, run.prompt.window))
         if said and not why and run:
             await self._title(account, topic, run, woke=True)
 
