@@ -35,6 +35,7 @@ log = logging.getLogger("sha.models")
 
 FILE = "model.json"
 
+APP_FILES = "https://app.sha.axxlabs.ai/files/8988f4d0de183a654f894c768ca8e390db175820"
 BONSAI2 = "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/82265ccc78ddaac4700286a35e9badcc32376dd9"
 
 
@@ -60,6 +61,15 @@ class Model:
 # The model list: each preset of deploy/models.ini with its one file at a fixed address, never a moving branch,
 # checked against its hash after download. The release that names them is signed, so the files are as good as signed.
 MODELS: dict[str, Model] = {
+    "sha-reader-4b": Model(
+        "sha reader 4B v1",
+        "sha-reader-4B-v1-Q4_K_M.gguf",
+        f"{APP_FILES}/sha-reader-4B-v1-Q4_K_M.gguf",
+        2_783_446_912,
+        "05a67a1ec8bc41e9fb01b00ab34ee521bdcb69660bae1892b37e6497c56a2209",
+        16,
+        16,
+    ),
     "bonsai-2-9b-ptq1": Model(
         "Bonsai 2 9B",
         "Ternary-Bonsai-2-9B-PTQ1_0.gguf",
@@ -71,7 +81,7 @@ MODELS: dict[str, Model] = {
     ),
 }
 # The reader's model of this release: the one line that a release changes to change the model.
-READER = "bonsai-2-9b-ptq1"
+READER = "sha-reader-4b"
 
 FILE_SHA256 = {m.file: m.sha256 for m in MODELS.values()}
 FILE_SIZE = {m.file: m.size for m in MODELS.values()}
