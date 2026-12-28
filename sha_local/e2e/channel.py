@@ -974,7 +974,7 @@ class Channel:
             changes = {k: r.msg[k] for k in background.EDITABLE if k in r.msg}
             for k in ("title", "prompt", "done_when", "when"):
                 if k in changes:
-                    changes[k] = clean_text(changes[k], background.MAX_PROMPT) or ""
+                    changes[k] = clean_text(changes[k], crypto.MAX_BOX) or ""
             if not actions.edit_topic(r.account, n, changes, via="topic"):
                 return
             await r.reply({"t": "error", "code": "bad_value"})
