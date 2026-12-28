@@ -1,0 +1,106 @@
+#!/bin/bash
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (C) 2026 Axxlabs Limited
+#
+# The only thing that touches sha's sealed keys on a Mac. Installed root-owned at /usr/local/libexec/sha-key by
+# deploy/macos/setup-key.sh, with the same commands as deploy/sha-key:
+#
+#   sha-key seal <account> <data-key|profiles-key>   key on stdin: seal it, check it, publish it; prints enclave
+#   sha-key load [account]                           unseal every sealed key and publish it, then load the jobs
+#   sha-key version                                  the setup version this installed helper is
+#
+# Keys are sealed to this Mac's Secure Enclave (sha-key-se) into /etc/sha/<account>/<name>.cred and published on a
+# RAM disk at /private/var/run/sha/<account>/<name>, mode 0440, root's, readable by the account's group. Each account
+# also gets /private/var/run/sha/<account>/run, its own, for the model servers' logs and the Privatemode key.
+set -euo pipefail
+umask 077
+
+SETUP_VERSION=2
+if [ "${1:-}" = version ]; then echo "$SETUP_VERSION"; exit 0; fi
+
+die() { echo "sha-key: $*" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || die "run as root"
+CONF=/etc/sha
+RUN=/private/var/run/sha
+SE=/usr/local/libexec/sha-key-se
+
+name_ok() { case "$1" in data-key|profiles-key) ;; *) die "unknown key: $1" ;; esac; }
+owner_ok() {
+  case "$1" in ''|*[!a-z0-9_-]*|-*) die "not an account name: $1" ;; esac
+  [ -e "$CONF/owners/$1" ] || die "$1 isn't set up for sha (run deploy/macos/setup-key.sh --owner $1)"
+}
+
+ram_disk() {
+  grep -q " on $RUN (" <<< "$(mount)" && return
+  dev="$(hdiutil attach -nomount ram://32768 | awk '{print $1}')"
+  newfs_hfs -v sha-run "$dev" >/dev/null
+  mkdir -p "$RUN"
+  mount -t hfs -o nobrowse,nodev,nosuid "$dev" "$RUN"
+  chown root:wheel "$RUN"
+  chmod 0755 "$RUN"
+}
+
+account_dirs() {
+  group="$(id -g "$1")"
+  if [ -L "$RUN/$1" ] || { [ -e "$RUN/$1" ] && [ "$(stat -f %u "$RUN/$1")" != 0 ]; }; then rm -rf -- "${RUN:?}/$1"; fi
+  install -d -m 0750 -o root -g "$group" "$RUN/$1"
+  if [ -L "$RUN/$1/run" ]; then rm -f -- "$RUN/$1/run"; fi
+  install -d -m 0700 -o "$1" -g "$group" "$RUN/$1/run" "$RUN/$1/run/logs"
+}
+
+publish() {
+  install -m 0440 -o root -g "$(id -g "$1")" "$3" "$RUN/$1/$2.new"
+  mv -f "$RUN/$1/$2.new" "$RUN/$1/$2"
+}
+
+load_jobs() {
+  home="$(dscl . -read "/Users/$1" NFSHomeDirectory | awk '{print $2}')"
+  uid="$(id -u "$1")"
+  for plist in "$home/.config/sha/launchd"/ai.axxlabs.*.plist; do
+    [ -f "$plist" ] && [ ! -L "$plist" ] || continue
+    launchctl bootstrap "user/$uid" "$plist" 2>/dev/null || true
+  done
+}
+
+ram_disk
+work="$(mktemp -d "$RUN/.work.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+case "${1:-}" in
+  seal)
+    owner="${2:-}"; name="${3:-}"; owner_ok "$owner"; name_ok "$name"
+    cat > "$work/plain"
+    [ -s "$work/plain" ] || die "no key on stdin"
+    install -d -m 0755 "$CONF/$owner"
+    new="$CONF/$owner/$name.cred.new"
+    "$SE" seal < "$work/plain" > "$new"
+    if ! "$SE" open < "$new" > "$work/check" 2>/dev/null || ! cmp -s "$work/plain" "$work/check"; then
+      rm -f "$new"
+      die "sealing the $name didn't round-trip; nothing was changed"
+    fi
+    mv -f "$new" "$CONF/$owner/$name.cred"
+    account_dirs "$owner"
+    publish "$owner" "$name" "$work/plain"
+    echo enclave
+    ;;
+  load)
+    status=0
+    if [ -n "${2:-}" ]; then owners=("$2"); else owners=(); for f in "$CONF"/owners/*; do [ -e "$f" ] && owners+=("$(basename "$f")"); done; fi
+    for owner in "${owners[@]+"${owners[@]}"}"; do
+      owner_ok "$owner"
+      account_dirs "$owner"
+      for name in data-key profiles-key; do
+        [ -e "$CONF/$owner/$name.cred" ] || continue
+        if "$SE" open < "$CONF/$owner/$name.cred" > "$work/plain"; then
+          publish "$owner" "$name" "$work/plain"
+        else
+          echo "sha-key: can't unseal $owner's $name on this Mac" >&2
+          status=1
+        fi
+      done
+      load_jobs "$owner"
+    done
+    exit "$status"
+    ;;
+  *) die "usage: sha-key seal <account> <data-key|profiles-key> | load [account] | version" ;;
+esac
