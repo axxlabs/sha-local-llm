@@ -93,6 +93,20 @@ def _older(record: bytes, cutoff: float) -> bool:
     return _before(item.get("ts", entry.get("ts")), cutoff)
 
 
+def _entry(record: bytes) -> dict:
+    try:
+        entry = json.loads(record)
+    except json.JSONDecodeError:
+        return {}
+    return entry if isinstance(entry, dict) else {}
+
+
+def _topic_of(entry: dict) -> int | None:
+    item = entry.get("item") if entry.get("kind") == "item" else None
+    topic = item.get("topic") if isinstance(item, dict) and "topic" in item else entry.get("topic")
+    return topic if isinstance(topic, int) else None
+
+
 def _starts_a_prompt(record: dict) -> bool:
     return "gist" in record or record["message"].get("role") == "user"
 
@@ -373,7 +387,8 @@ class Account:
         cards.clear(self)
 
     def forget_topic(self, n: int) -> None:
-        """Delete topic n's chat items from the transcript, its full results and its logs (Delete topic)."""
+        """Delete topic n's records from the transcript, its chat items, its full results and its logs (Delete
+        topic)."""
         from . import grants
 
         grants.forget(self, n)
@@ -384,17 +399,11 @@ class Account:
         shutil.rmtree(self.log_file(n).parent, ignore_errors=True)
         self.vault.forget(self.log_file(n).parent)
         path = self.dir / "transcript.jsonl"
-        kept = []
-        for line in self.vault.records(path):
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
-                kept.append(line)
-                continue
-            item = entry.get("item") if entry.get("kind") == "item" else None
-            if isinstance(item, dict) and item.get("topic") == n:
-                continue
-            kept.append(line)
+        records = [(line, _entry(line)) for line in self.vault.records(path)]
+        tasks = {e["task"] for _, e in records if e.get("task") and _topic_of(e) == n}
+        kept = [
+            line for line, e in records if not (_topic_of(e) == n or (_topic_of(e) is None and e.get("task") in tasks))
+        ]
         self.vault.rewrite(path, kept)
 
 
