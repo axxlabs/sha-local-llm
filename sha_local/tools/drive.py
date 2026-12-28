@@ -57,6 +57,7 @@ MAX_PAGE = 1000
 EDITABLE_TEXT = ("text/", "application/json", "application/csv")
 # Sheet formulas that fetch from the internet: a formula in a cell could carry the sheet's data out
 FETCHING = re.compile(r"(?i)\b(IMPORT(?:XML|HTML|DATA|FEED|RANGE)|IMAGE)\s*\(")
+FORMULA_STARTS = ("=", "+", "-", "@")  # what a sheet may read as a formula, as typed
 
 TYPES = {
     "folder": FOLDER,
@@ -598,7 +599,7 @@ def csv_text(rows: list[list]) -> str:
 def fetching(rows: list[list[str]]) -> ToolResult | None:
     for row in rows:
         for cell in row:
-            if cell.startswith("=") and FETCHING.search(cell):
+            if cell.lstrip().startswith(FORMULA_STARTS) and FETCHING.search(cell):
                 return ToolResult(
                     "The call wrote nothing. A formula that fetches from the internet (IMPORTXML, IMPORTDATA, IMAGE "
                     "and similar) sends the data of the sheet out, so no tool writes one. Write the values.",
