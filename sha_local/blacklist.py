@@ -36,8 +36,7 @@ def page_entry(url: str) -> str:
     key = addresses.key(url)
     if key is None:
         return ""
-    _, path, query, _ = key
-    return host_of(url) + path + (f"?{urlencode(query)}" if query else "")
+    return host_of(url) + key.path + (f"?{urlencode(key.query)}" if key.query else "")
 
 
 def typed(text: str) -> str:
@@ -82,14 +81,17 @@ def remove(account: Account, entry: str) -> bool:
 
 
 def covers(entry: str, host: str) -> bool:
-    return host == entry or host.endswith(f".{entry}")
+    entry = host_of(f"https://{entry}")
+    return bool(entry) and (host == entry or host.endswith(f".{entry}"))
 
 
 def match(account: Account | None, url: str) -> str:
     if account is None or not (host := host_of(url)):
         return ""
     page = page_entry(url)
-    return next((e for e in entries(account) if e == page or ("/" not in e and covers(e, host))), "")
+    return next(
+        (e for e in entries(account) if (page_entry(f"https://{e}") == page if "/" in e else covers(e, host))), ""
+    )
 
 
 def named(account: Account, text: str) -> str:

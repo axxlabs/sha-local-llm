@@ -6,14 +6,191 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 import socket
-from urllib.parse import urlsplit
+from dataclasses import dataclass
+from urllib.parse import unquote
+
+import idna
 
 PRIVATE_HOSTS = frozenset(
-    {"web.whatsapp.com", "mail.google.com", "drive.google.com", "docs.google.com", "calendar.google.com"}
+    {
+        "web.whatsapp.com",
+        "mail.google.com",
+        "drive.google.com",
+        "docs.google.com",
+        "calendar.google.com",
+        "contacts.google.com",
+        "photos.google.com",
+        "keep.google.com",
+        "myaccount.google.com",
+        "messages.google.com",
+        "voice.google.com",
+        "chat.google.com",
+        "tasks.google.com",
+        "passwords.google.com",
+        "myactivity.google.com",
+        "takeout.google.com",
+        "pay.google.com",
+        "gemini.google.com",
+    }
 )
 TWO_LEVEL_SUFFIXES = {"co", "com", "org", "net", "gov", "edu", "ac", "or", "ne", "go"}
 LOCAL_SUFFIXES = (".local", ".localhost", ".internal", ".lan", ".home", ".arpa")
+DEFAULT_PORTS = {"http": 80, "https": 443}
+SCHEME = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*):")
+HOST_LABEL = re.compile(r"[a-z0-9_-]+")
+UNRESERVED = re.compile(r"%([0-9a-fA-F]{2})")
+PATH_ESCAPED = re.compile(r"[^\x21-\x7e]|[\"<>`{}]")
+IPV4_COMPATIBLE = ipaddress.IPv6Network("::/96")
+NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
+NOT_VALID = "not a valid web address"
+
+
+class NotAWebAddress(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class WebAddress:
+    """An http(s) address as a browser reads it (WHATWG URL): `\\` is `/`, the host percent-decoded, mapped and
+    IDNA-encoded, lowercase, without its trailing dot, a numeric host as the IP address it is, the port filled in."""
+
+    scheme: str
+    host: str
+    port: int
+    path: str
+    query: str
+    fragment: str
+    credentials: bool
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None
+
+    @property
+    def origin(self) -> str:
+        port = "" if self.port == DEFAULT_PORTS[self.scheme] else f":{self.port}"
+        return f"{self.scheme}://{self.host}{port}"
+
+    @property
+    def href(self) -> str:
+        return (
+            self.origin
+            + self.path
+            + (f"?{self.query}" if self.query else "")
+            + (f"#{self.fragment}" if self.fragment else "")
+        )
+
+
+def parse_web_address(url: str) -> WebAddress | None:
+    try:
+        return _parse(url)
+    except NotAWebAddress:
+        return None
+
+
+def _parse(url: str) -> WebAddress:
+    text = re.sub(r"[\t\n\r]", "", url.strip("".join(map(chr, range(33)))))
+    m = SCHEME.match(text)
+    scheme = m.group(1).lower() if m else ""
+    if scheme not in DEFAULT_PORTS:
+        raise NotAWebAddress(f"only http and https pages can be opened (got '{scheme or 'none'}')")
+    rest = text[m.end() :]
+    cut = min((i for i in (rest.find("?"), rest.find("#")) if i >= 0), default=len(rest))
+    authority, _, path = rest[:cut].replace("\\", "/").lstrip("/").partition("/")
+    tail = rest[cut:]
+    query, fragment = "", ""
+    if tail.startswith("?"):
+        query, _, fragment = tail[1:].partition("#")
+    elif tail:
+        fragment = tail[1:]
+    credentials = "@" in authority
+    hostport = authority.rpartition("@")[2]
+    if hostport.startswith("["):
+        close = hostport.find("]")
+        raw, after = hostport[: close + 1], hostport[close + 1 :]
+        if close < 0 or (after and not after.startswith(":")):
+            raise NotAWebAddress(NOT_VALID)
+        port_text = after[1:] if after else ""
+    else:
+        raw, _, port_text = hostport.partition(":")
+    if port_text and not (port_text.isascii() and port_text.isdigit() and int(port_text) <= 65535):
+        raise NotAWebAddress(NOT_VALID)
+    host, ip = _host(raw)
+    port = int(port_text) if port_text else DEFAULT_PORTS[scheme]
+    return WebAddress(scheme, host, port, _path("/" + path), query, fragment, credentials, ip)
+
+
+def _host(raw: str) -> tuple[str, ipaddress.IPv4Address | ipaddress.IPv6Address | None]:
+    if not raw:
+        raise NotAWebAddress("the address has no host")
+    if raw.startswith("["):
+        try:
+            ip = ipaddress.IPv6Address(raw[1:-1]) if "%" not in raw else None
+        except ValueError:
+            ip = None
+        if ip is None:
+            raise NotAWebAddress(NOT_VALID)
+        return f"[{ip.compressed}]", ip
+    try:
+        labels = idna.uts46_remap(unquote(raw, errors="strict"), std3_rules=False, transitional=False).split(".")
+        while len(labels) > 1 and not labels[-1]:
+            labels.pop()
+        encoded = [_ascii_label(label) for label in labels]
+    except (idna.IDNAError, UnicodeError):
+        raise NotAWebAddress(NOT_VALID) from None
+    if not all(HOST_LABEL.fullmatch(label) for label in encoded):
+        raise NotAWebAddress(NOT_VALID)
+    host = ".".join(encoded)
+    if not numeric_last_label(host):
+        return host, None
+    if (ip := whatwg_ipv4(host)) is None:
+        raise NotAWebAddress(NOT_VALID)
+    return str(ip), ip
+
+
+def _ascii_label(label: str) -> str:
+    if not label.isascii():
+        return idna.alabel(label).decode()
+    if label.startswith("xn--"):
+        idna.ulabel(label)
+    return label
+
+
+def _path(path: str) -> str:
+    out: list[str] = []
+    segments = path.split("/")[1:]
+    for n, segment in enumerate(segments):
+        dots = segment.lower().replace("%2e", ".")
+        last = n == len(segments) - 1
+        if dots == "..":
+            if out:
+                out.pop()
+        elif dots != ".":
+            out.append(segment)
+            continue
+        if last:
+            out.append("")
+    escaped = PATH_ESCAPED.sub(lambda m: "".join(f"%{b:02X}" for b in m.group(0).encode()), "/" + "/".join(out))
+    return UNRESERVED.sub(lambda m: _unescaped(m.group(1)), escaped)
+
+
+def _unescaped(hex_pair: str) -> str:
+    char = chr(int(hex_pair, 16))
+    return char if char.isascii() and (char.isalnum() or char in "-._~") else f"%{hex_pair.upper()}"
+
+
+def public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Reachable on the internet, and so is every IPv4 address it carries (mapped, compatible, NAT64, 6to4,
+    Teredo)."""
+    if not ip.is_global or ip.is_multicast:
+        return False
+    if ip.version == 4:
+        return True
+    if ip.is_site_local:
+        return False
+    embedded = [ip.ipv4_mapped, ip.sixtofour, ip.teredo[1] if ip.teredo else None]
+    if ip in IPV4_COMPATIBLE or ip in NAT64:
+        embedded.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    return all(public_ip(v4) for v4 in embedded if v4 is not None)
 
 
 def numeric_last_label(host: str) -> bool:
@@ -59,11 +236,8 @@ def site_of(host: str) -> str:
 def host_of(url: str) -> str:
     """The page's own host, "www." left off, for Security: each subdomain its own row
     (2026-12-01, the person's call): web.whatsapp.com, mail.google.com."""
-    try:
-        host = (urlsplit(url.strip()).hostname or "").lower().rstrip(".")
-    except ValueError:
-        return ""
-    return host.removeprefix("www.")
+    address = parse_web_address(url)
+    return address.host.removeprefix("www.") if address else ""
 
 
 def private_host(url: str) -> bool:
@@ -73,55 +247,43 @@ def private_host(url: str) -> bool:
 def check_url(url: str) -> tuple[str | None, str | None]:
     """(site, None) for a public http(s) URL; (None, reason) when it must be blocked."""
     try:
-        parts = urlsplit(url.strip())
-        host = (parts.hostname or "").lower()
-    except ValueError:
-        return None, "not a valid web address"
-    if parts.scheme not in ("http", "https"):
-        return None, f"only http and https pages can be opened (got '{parts.scheme or 'none'}')"
-    if not host:
-        return None, "the address has no host"
-    if parts.username or parts.password:
+        address = _parse(url)
+    except NotAWebAddress as e:
+        return None, str(e)
+    if address.credentials:
         return None, "addresses with embedded passwords are not allowed"
-    try:
-        ip = ipaddress.ip_address(host.strip("[]"))
-    except ValueError:
-        ip = None
-    if ip is None and numeric_last_label(host):  # 127.1, 0x7f.1, 0300.0250.1.1: an address to a browser
-        ip = whatwg_ipv4(host)
-        if ip is None:
-            return None, "not a valid web address"
-    if ip is not None:
-        return (host, None) if ip.is_global else (None, "local and private network addresses are blocked")
+    if address.ip is not None:
+        return (
+            (address.host, None) if public_ip(address.ip) else (None, "local and private network addresses are blocked")
+        )
+    host = address.host
     if "." not in host or host == "localhost" or host.endswith(LOCAL_SUFFIXES):
         return None, "local network names are blocked"
     return site_of(host), None
 
 
-async def public_address(host: str) -> str | None:
-    """The address to connect to: the host's, when every address its name resolves to is public; None otherwise.
-    The caller connects to this one, so the name can't answer differently in between."""
+async def _resolved(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     try:
         literal = ipaddress.ip_address(host.strip("[]"))
     except ValueError:
         literal = None
     if literal is not None:
-        return str(literal) if literal.is_global else None
+        return [literal]
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
     except OSError:
-        return None
-    found = [info[4][0].split("%")[0] for info in infos]
-    if not found or not all(ipaddress.ip_address(a).is_global for a in found):
-        return None
-    return found[0]
+        return []
+    return [ipaddress.ip_address(info[4][0].split("%")[0]) for info in infos]
+
+
+async def public_address(host: str) -> str | None:
+    """The address to connect to: the host's, when every address its name resolves to is public; None otherwise.
+    The caller connects to this one, so the name can't answer differently in between."""
+    found = await _resolved(host)
+    return str(found[0]) if found and all(public_ip(ip) for ip in found) else None
 
 
 async def resolves_privately(host: str) -> bool:
     """The name resolves, and to a local or private address somewhere among its answers. A name that doesn't
     resolve here isn't one (the browser got its page some other way, or it's gone)."""
-    try:
-        infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    except OSError:
-        return False
-    return any(not ipaddress.ip_address(info[4][0].split("%")[0]).is_global for info in infos)
+    return not all(public_ip(ip) for ip in await _resolved(host))

@@ -19,7 +19,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
-from urllib.parse import urlsplit
 
 from ..accounts import Account
 from ..approvals import MAX_VALUE, Decision, Field
@@ -269,7 +268,7 @@ async def open_address(
         action = decided(action, verdict)
         if verdict.why == PRIVATE_LINK:
             source = ctx.task.private_urls.sources.get(addresses.key(url), ACCOUNTS)
-            fields = [Field("Address", url, "info"), Field("Site", urlsplit(url).hostname or "", "info")]
+            fields = [Field("Address", url, "info"), Field("Site", host_of(url), "info")]
             why = explain(PRIVATE_LINK, source=source)
             _, refused = await ask(ctx, "action", f"Open link from {source}?", fields, why=why)
             if not refused and isinstance(ctx.task.seen_urls, addresses.Seen):

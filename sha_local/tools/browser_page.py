@@ -119,8 +119,8 @@ def hide_values(text: str, secret: set[str]) -> str:
 
 def place(url: str) -> tuple[str, str]:
     """(site, host) of an address: whatsapp.com, web.whatsapp.com; ("", "") with no host."""
-    host = urlsplit(url).hostname or ""
-    return (site_of(host), host_of(url)) if host else ("", "")
+    host = host_of(url)
+    return (site_of(host), host) if host else ("", "")
 
 
 SNAPSHOT_LINK = re.compile(r"### Snapshot\s*\n- \[Snapshot\]\([^)]*\)")

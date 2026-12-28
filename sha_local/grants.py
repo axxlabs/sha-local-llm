@@ -25,7 +25,6 @@ from .policy import addresses
 from .tools.scopes import Grants, Hosts
 
 DIR = "grants"
-MAX_SHOWN = 5_000  # addresses kept per topic, the newest
 MAX_OPENED = 500
 
 # The grants a run holds now, by account and topic: whoever asks meanwhile gets the same object, so a change made
@@ -62,13 +61,9 @@ def save(account, topic: int, grants: Grants) -> None:
     if not topic or topics.get(account, topic) is None:
         return
     seen = grants.seen_urls
-    shown = list(seen.urls.values())[-MAX_SHOWN:] if isinstance(seen, addresses.Seen) else []
+    shown = list(seen.urls.values()) if isinstance(seen, addresses.Seen) else []
     held = grants.private_urls
-    private = (
-        {held.urls[k]: held.sources.get(k, "") for k in list(held.urls)[-MAX_SHOWN:]}
-        if isinstance(held, addresses.Seen)
-        else {}
-    )
+    private = {held.urls[k]: held.sources.get(k, "") for k in held.urls} if isinstance(held, addresses.Seen) else {}
     hosts = grants.opened_hosts
     opened = hosts.newest(MAX_OPENED) if isinstance(hosts, Hosts) else sorted(hosts)
     data = {

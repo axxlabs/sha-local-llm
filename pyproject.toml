@@ -8,6 +8,7 @@ dependencies = [
     "cryptography>=44",
     "http-ece>=1.2",
     "httpx>=0.28",
+    "idna>=3.7",
     "mcp>=1.20,<2",
     "mistune>=3.4",
     "nvidia-ml-py>=12",

@@ -11,13 +11,14 @@ results page is a search, not an open.
 from __future__ import annotations
 
 import re
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
+from typing import NamedTuple
+from urllib.parse import parse_qsl, urlencode, urljoin
 
-from .urls import site_of
+from .urls import parse_web_address, site_of
 
 URL_IN_TEXT = re.compile(r"https?://[^\s<>\"'`)\]|]+", re.I)
-SNAPSHOT_LINK = re.compile(r'/url: "?([^"\s]+)"?')
-MAX_SEEN = 20_000  # addresses remembered at once; the oldest go first
+SNAPSHOT_LINK = re.compile(r'^\s*- /url: "?([^"\s]+)"?\s*$', re.M)
+MAX_SEEN = 5_000  # addresses remembered per topic, in a run and on disk; the oldest go first
 GOOGLE = re.compile(r"^google\.(?:com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$")  # Google's own, not google.xyz
 SEARCH_SITES = {"bing.com", "duckduckgo.com", "brave.com", "startpage.com", "ecosia.org", "qwant.com", "yahoo.com"}
 
@@ -30,7 +31,7 @@ def is_search(url: str) -> bool:
     search for: its home page sends nothing, so it's an open (seen 2026-11-26: opening google.com asked "Search
     google.com for this?" with nothing to search)."""
     k = key(url)
-    return k is not None and search_engine(k[0], k[1]) and bool(k[2] or k[3])
+    return k is not None and search_engine(k.host, k.path) and bool(k.query or k.fragment)
 
 
 def search_engine(host: str, path: str) -> bool:
@@ -43,19 +44,28 @@ def search_engine(host: str, path: str) -> bool:
     return host in (site, f"www.{site}", f"search.{site}") and (path.rstrip("/") or "/") in SEARCH_PATHS
 
 
-def key(url: str) -> tuple | None:
-    """An address in a form that compares equal however it's written (host case, a trailing slash, order)."""
-    try:
-        p = urlsplit(url.strip())
-    except ValueError:
+class Key(NamedTuple):
+    scheme: str
+    host: str
+    port: int
+    path: str
+    query: tuple
+    fragment: tuple
+
+
+def key(url: str) -> Key | None:
+    """An address in a form that compares equal however a browser would read it the same (urls.parse_web_address;
+    a trailing slash, the order of its pairs)."""
+    a = parse_web_address(url)
+    if a is None:
         return None
-    if p.scheme.lower() not in ("http", "https") or not p.hostname:
-        return None
-    return (
-        p.hostname.lower(),
-        p.path.rstrip("/") or "/",
-        tuple(sorted(parse_qsl(p.query, keep_blank_values=True))),
-        tuple(sorted(parse_qsl(p.fragment, keep_blank_values=True))),
+    return Key(
+        a.scheme,
+        a.host,
+        a.port,
+        a.path.rstrip("/") or "/",
+        tuple(sorted(parse_qsl(a.query, keep_blank_values=True))),
+        tuple(sorted(parse_qsl(a.fragment, keep_blank_values=True))),
     )
 
 
@@ -64,8 +74,9 @@ def canon(url: str) -> str:
     k = key(url)
     if k is None:
         return ""
-    host, path, query, fragment = k
-    return host + path + (f"?{urlencode(query)}" if query else "") + (f"#{urlencode(fragment)}" if fragment else "")
+    port = "" if (k.scheme, k.port) in (("http", 80), ("https", 443)) else f":{k.port}"
+    query = f"?{urlencode(k.query)}" if k.query else ""
+    return f"{k.scheme}://{k.host}{port}{k.path}{query}" + (f"#{urlencode(k.fragment)}" if k.fragment else "")
 
 
 class Seen(set):
@@ -97,20 +108,24 @@ class Seen(set):
         if carries_data(url) and (page := _page(url)):
             self.full.pop(page, None)  # the latest shown last
             self.full[page] = url.strip()
+        while len(self.full) > MAX_SEEN:
+            del self.full[next(iter(self.full))]
 
 
 def _page(url: str) -> tuple | None:
-    """An address's scheme, host and path: the page, whatever its query or fragment."""
+    """An address's scheme, host, port and path: the page, whatever its query or fragment."""
     k = key(url)
-    return (urlsplit(url.strip()).scheme.lower(), k[0], k[1]) if k else None
+    return k[:4] if k else None
 
 
 def shown_in(text: str, base: str = "") -> list[str]:
-    """The addresses an outside part or a user message shows, in order: plain ones, and a snapshot's links resolved
-    on `base`, the address of its page (the page facts)."""
-    found = [u.rstrip(".,;:") for u in URL_IN_TEXT.findall(text)]
+    """The addresses an outside part or a user message shows, in order: from a page (`base`, its address, the page
+    facts), only its links' targets, resolved on `base`; text printed on a page shows none; elsewhere the plain
+    ones."""
     if base:
-        found += [urljoin(base, link) for link in SNAPSHOT_LINK.findall(text)]
+        found = [urljoin(base, link) for link in SNAPSHOT_LINK.findall(text)]
+    else:
+        found = [u.rstrip(".,;:") for u in URL_IN_TEXT.findall(text)]
     return [u for u in found if key(u)]
 
 
@@ -138,7 +153,7 @@ def shown_for(url: str, seen: set[tuple]) -> str:
 def is_home(url: str) -> bool:
     """A site's home page: its address with nothing after the host."""
     k = key(url)
-    return k is not None and k[1] == "/" and not k[2] and not k[3]
+    return k is not None and k.path == "/" and not k.query and not k.fragment
 
 
 def made_up(url: str, seen: set[tuple]) -> bool:
@@ -150,17 +165,5 @@ def made_up(url: str, seen: set[tuple]) -> bool:
 
 def carries_data(url: str) -> bool:
     """An address with a query or a fragment: `key=value` pairs (or any text) that go to the site when it opens."""
-    try:
-        p = urlsplit(url.strip())
-    except ValueError:
-        return True
-    return bool(p.query or p.fragment)
-
-
-def home(url: str) -> str:
-    """The site's home page for an address: scheme and host, nothing after."""
-    try:
-        p = urlsplit(url.strip())
-    except ValueError:
-        return ""
-    return f"{p.scheme or 'https'}://{p.netloc}/" if p.netloc else ""
+    a = parse_web_address(url)
+    return a is None or bool(a.query or a.fragment)

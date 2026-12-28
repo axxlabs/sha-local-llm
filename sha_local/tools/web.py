@@ -12,7 +12,7 @@ import trafilatura
 from .. import RELEASE_NUMBER
 from ..approvals import Field
 from ..policy.gate import Action, explain
-from ..policy.urls import check_url, public_address
+from ..policy.urls import check_url, parse_web_address, public_address
 from . import guard
 from .registry import TOPIC, WEB, Registry, Tool, ToolContext, ToolResult, params, string
 
@@ -107,10 +107,11 @@ async def get_public(url: str, ctx: ToolContext) -> tuple[Fetched | None, ToolRe
         _, why = check_url(url)
         if why := why or guard.closed_here(ctx, url):
             return None, guard.blocked(why)
-        ip = await public_address(urlsplit(url).hostname or "")
+        address = parse_web_address(url)
+        ip = await public_address(address.host)
         if ip is None:
             return None, guard.blocked("that name doesn't resolve to a public address")
-        page = await get_once(url, ip)
+        page = await get_once(address.href, ip)
         if page.redirect is None:
             return page, None
         url = page.redirect  # checked again at the top of the loop

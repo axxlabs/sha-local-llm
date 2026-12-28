@@ -15,9 +15,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from .models import MODELS, READER
+from .policy.urls import host_of
 from .tools.registry import TOPIC, Registry, TaskState, Tool, ToolContext, ToolResult, params, string
 
 DIR = Path(__file__).parent / "skills"
@@ -74,7 +74,7 @@ def listing(side: str) -> str:
 
 
 def _host(url: str) -> str:
-    return (urlsplit(url).hostname or "").lower()
+    return host_of(url)
 
 
 def due(task: TaskState, tool: str) -> list[Skill]:
