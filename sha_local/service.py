@@ -12,7 +12,7 @@ import os
 import time
 
 from . import __version__, actions, logs, messages, skills, topics, update
-from .accounts import NAME_TAKEN, Accounts
+from .accounts import NAME_TAKEN, Accounts, prune_exports
 from .agent import Agent
 from .certs import public_b64
 from .config import Config
@@ -137,6 +137,10 @@ class Service:
                         await self.channel.history_changed(account)
                 except Exception:
                     logs.failed(log, "pruning history failed")
+            try:
+                prune_exports(self.config.data_dir / "exports")
+            except OSError:
+                logs.failed(log, "deleting old exports failed")
             await asyncio.sleep(PRUNE_EVERY)
 
     async def _send_frame(self, frame) -> None:

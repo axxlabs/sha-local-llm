@@ -1144,7 +1144,7 @@ def cmd_mail(a) -> None:
 
 def cmd_export(a) -> None:
     name = admin({"cmd": "export", "account": a.account})["file"]
-    print(f"Exported to {HOME_DATA / 'exports' / name}")
+    print(f"Exported to {HOME_DATA / 'exports' / name}. It is deleted after a day.")
 
 
 def cmd_delete(a) -> None:

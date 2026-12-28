@@ -43,6 +43,7 @@ ROOT_SETUP = 2
 ROOT_HELPER = Path("/usr/local/libexec/sha-key")
 HEALTH_SECONDS = 300
 KEEP_BACKUPS = 2
+LEFT_OUT_OF_BACKUP = ("agent.sock", "install.lock", "data/exports")
 
 
 # Why a try at a release didn't complete, as the app is told it (`progress`): one word per cause, written beside
@@ -234,7 +235,7 @@ def backup(data: Path, release: int) -> Path:
     target = folder / f"before-release-{release}.tar"
     tmp = target.with_suffix(".tar.tmp")
     with tarfile.open(tmp, "w") as tar:
-        tar.add(data, arcname="data", filter=lambda t: None if t.name.endswith(("agent.sock", "install.lock")) else t)
+        tar.add(data, arcname="data", filter=lambda t: None if t.name.endswith(LEFT_OUT_OF_BACKUP) else t)
     tmp.chmod(0o600)
     tmp.rename(target)
     for old in sorted(folder.glob("before-release-*.tar"), key=lambda p: p.stat().st_mtime)[:-KEEP_BACKUPS]:

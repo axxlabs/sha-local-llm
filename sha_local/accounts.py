@@ -111,6 +111,30 @@ def _starts_a_prompt(record: dict) -> bool:
     return "gist" in record or record["message"].get("role") == "user"
 
 
+EXPORTED = frozenset(
+    {
+        "account.json",
+        "rules.json",
+        ITEMS,
+        "transcript.jsonl",
+        "audit.jsonl",
+        "topics.json",
+        "cards.json",
+        "knowledge.json",
+        "security.json",
+        "blacklist.json",
+    }
+)
+EXPORT_KEPT = 86400
+
+
+def prune_exports(folder: Path, now: float | None = None) -> None:
+    cutoff = (time.time() if now is None else now) - EXPORT_KEPT
+    for export in folder.glob("*.zip") if folder.is_dir() else []:
+        if export.stat().st_mtime < cutoff:
+            export.unlink(missing_ok=True)
+
+
 NAME_TAKEN = "another account has that name (see `sha accounts`)"
 
 
@@ -522,13 +546,15 @@ class Accounts:
         return acct
 
     def export(self, account_id: str, target: Path) -> Path | None:
-        """The person's own data, decrypted (it's their copy); device keys and ratchet states are left out."""
+        """The person's own data, decrypted (it's their copy); device keys, ratchet states and sign-in tokens are
+        left out."""
         acct = self._cache.get(account_id)
         if acct is None:
             return None
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as out, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-            for f in [*sorted(acct.dir.iterdir()), *acct.full_results_files(), *acct.log_files()]:
+            kept = [f for f in sorted(acct.dir.iterdir()) if f.name in EXPORTED]
+            for f in [*kept, *acct.full_results_files(), *acct.log_files()]:
                 if not f.is_file() or f.name.endswith((".tmp", DAMAGED)):
                     continue
                 name = f.relative_to(acct.dir).as_posix()
