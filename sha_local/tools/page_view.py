@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from .registry import ToolContext, ToolResult
 
-YAML = re.compile(r"```yaml\n(.*?)(?:```|\Z)", re.S)
+YAML = re.compile(r"```yaml\n(.*?)(?:^```[ \t]*$|\Z)", re.S | re.M)  # its own fence ends it, not one in page text
 # Containers with no name, no text and nothing to click: their line says nothing, their children say it all
 WRAPPERS = {"generic", "group", "none", "presentation"}
 # Leaves that say nothing without a name or a text

@@ -11,13 +11,12 @@ import contextlib
 import json
 import logging
 import re
-from urllib.parse import urlsplit
 
 import mcp.types as mt
 
-from ..policy.urls import host_of, site_of
+from ..policy.urls import host_of, parse_web_address, site_of
 from . import human
-from .page_view import for_model
+from .page_view import YAML, for_model
 from .registry import Outside, ToolContext, ToolResult
 
 log = logging.getLogger("sha.browser")
@@ -133,7 +132,7 @@ SECRET_VALUE = re.compile(
     + r"|\bcode\b|card\W{0,3}number|\bcc ?num|\bcvc|\bcvv|\bcsc\b|\bexpir|\bexp(?:iry)? ?date|\biban\b",
     re.I,
 )
-YAML_BLOCK = re.compile(r"```yaml\n(.*?)(?:```|\Z)", re.S)  # tolerant of a snapshot cut to fit
+YAML_BLOCK = YAML  # tolerant of a snapshot cut to fit
 REJECT_BUTTON = re.compile(r'^\s*- button "([^"]{1,40})"[^\n]*\[ref=((?:f\d+)?e\d+)\]', re.M)
 REJECT_NAME = re.compile(
     r"^(?:reject|decline|refuse|deny|(?:use |allow |accept )?(?:only )?(?:strictly )?(?:necessary|essential)\b|"
@@ -185,19 +184,27 @@ def element_label(snapshot: str, ref: str) -> str:
 LANDED_PRIVATELY = (
     "Blocked by sha's safety policy: the page went to a local or private network address ({host}), so it was closed."
 )
+LANDED_OFF_WEB = "Blocked by sha's safety policy: the page left the web ({scheme}), so it was closed."
+BROWSER_PAGES = ("about:blank", "chrome-error://")
 
 
 async def landed_privately(session, url: str, ctx: ToolContext) -> ToolResult | None:
     """Where the browser actually is, after any click, redirect or script: a page on a local or private address (a
-    router, this computer), or one of the person's accounts outside the private agents, however it got there, is left
-    at once and never read. Its address is checked as written and as its name resolves now."""
+    router, this computer), one of the person's accounts outside the private agents, a page off the web (a file, a
+    `data:` page) or one whose address can't be read, however it got there, is left at once and never read. Its
+    address is checked as written and as its name resolves now."""
     from ..policy.urls import check_url, resolves_privately
     from .guard import blocked, closed_here
 
-    if not url.lower().startswith(("http://", "https://")):
+    if url.startswith(BROWSER_PAGES):
         return None
-    host = urlsplit(url).hostname or ""
-    if why := closed_here(ctx, url):
+    address = parse_web_address(url)
+    host = address.host if address else ""
+    if not url:
+        refused = ToolResult(NO_FACTS, error=True)
+    elif address is None and not url.lower().startswith(("http://", "https://")):
+        refused = ToolResult(LANDED_OFF_WEB.format(scheme=url.split(":", 1)[0][:20]), error=True)
+    elif why := closed_here(ctx, url):
         refused = blocked(why)
     else:
         _, why = check_url(url)

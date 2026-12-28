@@ -15,13 +15,12 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from urllib.parse import urlsplit
 
 import httpx
 
 from .. import logs
 from ..accounts import Account, Device
-from ..policy.urls import check_url, resolves_privately
+from ..policy.urls import check_url, parse_web_address, resolves_privately
 from .browser_pool import WHATSAPP_TAB, BrowserPool
 
 log = logging.getLogger("sha.screen")
@@ -31,6 +30,8 @@ FAST = 0.15  # s between images while the person works the page: a hand-over, or
 LIVELY = 10  # s
 ACK_WAIT = 30  # s without an acknowledgement: the device stopped watching
 RETRY = 3  # s before a stream that ended starts again
+LOOKUP_FOR = 5  # s a host's lookup is kept
+MAX_LOOKUPS = 64  # hosts kept per account, the newest
 
 
 @dataclass
@@ -70,7 +71,7 @@ class Screens:
         self._viewed: dict[tuple[str, str], int] = {}
         self._seen: dict[str, set[str]] = {}
         self._runs: dict[str, set] = {}
-        self._private: dict[str, dict[str, bool]] = {}
+        self._private: dict[str, dict[str, tuple[float, bool]]] = {}
 
     # ---- what the devices say
 
@@ -290,15 +291,19 @@ class Screens:
 
     async def _shown(self, stream: Stream, url: str) -> bool:
         """A page the panel may show: none, an error page, or a public web address, as its name resolves now.
-        Each host is looked up once per stream."""
+        A host's lookup is kept LOOKUP_FOR seconds."""
         if url in ("", "about:blank") or url.startswith("chrome-error://"):
             return True
         if check_url(url)[1] is not None:
             return False
-        host, private = urlsplit(url).hostname or "", self._private.setdefault(stream.account.id, {})
-        if host not in private:
-            private[host] = await resolves_privately(host)
-        return not private[host]
+        host, private = _host(url), self._private.setdefault(stream.account.id, {})
+        at, _ = private.get(host, (0.0, True))
+        if time.monotonic() - at > LOOKUP_FOR:
+            private.pop(host, None)
+            private[host] = (time.monotonic(), await resolves_privately(host))
+            while len(private) > MAX_LOOKUPS:
+                del private[next(iter(private))]
+        return not private[host][1]
 
     async def _push(self, stream: Stream) -> None:
         """To each viewer the newest image, once it drew the one before: at most one a second, or one each 150 ms
@@ -359,7 +364,7 @@ class Screens:
         state = {
             "t": "browser_state",
             "status": stream.status,
-            "site": (urlsplit(url).hostname or "") if url.startswith(("http://", "https://")) else "",
+            "site": _host(url),
             "url": url[:4096] if url.startswith(("http://", "https://")) else "",
             "secure": url.startswith("https://"),
             "back": stream.page.get("back") is True,
@@ -384,9 +389,9 @@ class Screens:
         return state
 
     def _site(self, stream: Stream, url: str) -> str:
-        host = urlsplit(url).hostname or ""
-        shown = url.startswith(("http://", "https://")) and check_url(url)[1] is None
-        return host if shown and not self._private.get(stream.account.id, {}).get(host) else ""
+        host = _host(url)
+        shown = check_url(url)[1] is None
+        return host if shown and not self._private.get(stream.account.id, {}).get(host, (0.0, False))[1] else ""
 
     async def _tell(self, stream: Stream) -> None:
         """Each device that views the tab gets the state when it changed."""
@@ -401,6 +406,11 @@ class Screens:
             await self.channel._send(account, viewer.device, message)
         except Exception:
             logs.failed(log, "a browser view message didn't reach a device")
+
+
+def _host(url: str) -> str:
+    address = parse_web_address(url)
+    return address.host if address else ""
 
 
 def _opens(e: list) -> bool:
