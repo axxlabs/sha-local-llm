@@ -58,6 +58,8 @@ OPEN_POLL_MS = 80
 SEARCH_WAIT_MS = 3000
 SEARCH_QUIET_MS = 600
 TIMEOUT = 120  # seconds for one piece of harness code
+CHAT_NAMES = {"group": "{name} (group)", "person": "{name}"}  # how a chat is named on its card and in its trust
+UNKNOWN_KIND = "{name} (group or person not read)"
 
 NOT_LINKED = "WhatsApp Web is not linked in this browser."
 NOT_LOADED = "WhatsApp Web did not load its chats in 45 seconds. Call the tool again."
@@ -565,7 +567,7 @@ async def past_dialogs(session, step, done: str = "done"):
     return out
 
 
-async def opened(session, chat: str, page_words: dict, wait_ms: int = OPEN_WAIT_MS) -> tuple[str, str, str]:
+async def opened(session, chat: str, page_words: dict, wait_ms: int = OPEN_WAIT_MS) -> tuple[str, str, str, str]:
     n = json.loads(await _run(session, opened_code(chat, page_words, wait_ms)))
     header = chats.clean(n.get("header"))
     names = chats.box_names(page_words, str(n.get("box") or ""))
@@ -580,11 +582,12 @@ async def opened(session, chat: str, page_words: dict, wait_ms: int = OPEN_WAIT_
         f"wanted in header text {want in chats.norm(str(n.get('all') or ''))}"
     )
     if not header and not box:
-        return "unread", "", facts
+        return "unread", "", "", facts
     if header and box and not same:
-        return "disagree", "", facts
+        return "disagree", "", "", facts
     named = chats.norm(header) == want if header else chats.box_is(names, chat)
-    return ("ok" if named else "other"), header or box, facts
+    kind = chats.box_kind(page_words, str(n.get("box") or ""))
+    return ("ok" if named else "other"), header or box, kind, facts
 
 
 def changed(what: str, done: str = "done", had: str = "") -> ToolResult:
@@ -637,11 +640,9 @@ def stopped(e: Exception) -> ToolResult:
     return ToolResult(FAILED.format(what="the page did not answer"), error=True)
 
 
-async def find_open(session, name: str, page_words: dict) -> str | ToolResult:
-    """The chat named found by search and clicked, its name checked: the chat's name as the page shows it."""
-    outcome, now, _ = await opened(session, name, page_words, 0)
-    if outcome == "ok":
-        return now
+async def find_open(session, name: str, page_words: dict) -> tuple[str, str] | ToolResult:
+    """The chat named found by search and clicked, its name checked: (the chat's name as the page shows it, group or
+    person). Searched even when it is open already: a name only one chat has."""
     found = json.loads(await _run(session, find_code(name)))
     if found.get("error") == "no search box":
         raise Unusable(changed("no search box"))
@@ -655,17 +656,17 @@ async def find_open(session, name: str, page_words: dict) -> str | ToolResult:
             )
         seen = f"The search results are {titles}." if titles else "The search found no chats."
         return ToolResult(f"No chat has the name “{name}”. {seen}", error=True)
-    outcome, now, facts = await opened(session, name, page_words)
+    outcome, now, kind, facts = await opened(session, name, page_words)
     if outcome != "ok":
         log.warning("whatsapp open-check %s: %s", outcome, facts)
         seen = SEEN[outcome].format(shown=now)
         return ToolResult(NOT_CONFIRMED.format(title=chats.clean(found["title"]), seen=seen), error=True)
-    return now
+    return now, kind
 
 
-async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str, dict] | ToolResult:
-    """WhatsApp Web open and the chat named open: (session, the chat's name, WhatsApp's words in the page's
-    language)."""
+async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str, str, dict] | ToolResult:
+    """WhatsApp Web open and the chat named open: (session, the chat's name, group or person, WhatsApp's words in the
+    page's language)."""
     name = chats.clean(chat)
     if not name:
         return ToolResult("The argument `chat` is empty. Give the name of the chat as WhatsApp shows it.", error=True)
@@ -678,7 +679,7 @@ async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str
         now = await past_dialogs(session, lambda: find_open(session, name, page_words), done)
     except Exception as e:
         return stopped(e)
-    return now if isinstance(now, ToolResult) else (session, now, page_words)
+    return now if isinstance(now, ToolResult) else (session, *now, page_words)
 
 
 META = re.compile(r"^\[(?P<when>[^\]]+)\]\s*(?P<who>.*?):\s*$")
@@ -753,9 +754,10 @@ def _undrawn(n: int) -> str:
 async def read_chat(session, page_words: dict, chat: str, count: int, not_before: str, latest: str):
     """The chat named opened and read: (its name as the page shows it, its rows oldest first, whether scrolling up
     showed nothing more), or why not."""
-    name = await find_open(session, chats.clean(chat), page_words)
-    if isinstance(name, ToolResult):
-        return name
+    found = await find_open(session, chats.clean(chat), page_words)
+    if isinstance(found, ToolResult):
+        return found
+    name, _ = found
     got = json.loads(await _run(session, read_code(count, page_words, latest, not_before)))
     if got.get("error"):
         raise Unusable(ToolResult(FAILED.format(what=got["error"]), error=True))
@@ -929,7 +931,7 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
     opened = await open_chat(ctx, str(args.get("chat", "")), "whatsapp_send")
     if isinstance(opened, ToolResult):
         return opened
-    session, name, page_words = opened
+    session, name, kind, page_words = opened
     try:
         footer = json.loads(await _run(session, FOOTER))
     except Exception as e:
@@ -943,13 +945,14 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
             "Nothing was sent.",
             error=True,
         )
-    action = Action("send", SITE, chat=name)  # the chat the page named, never the model's words
+    who = CHAT_NAMES.get(kind, UNKNOWN_KIND).format(name=name)
+    action = Action("send", SITE, chat=who)  # the chat the page named, never the model's words
     verdict = guard.check(ctx, action, "whatsapp_send")
     if verdict.outcome == "block":
         return guard.blocked(verdict.why)
     signed = messages.signed(text, ctx.account.label, medium="chat")  # in code, with or without its card
-    if verdict.outcome != "run":
-        fields = [Field("Text", signed, "longtext"), Field("To", name, "info")]
+    if verdict.outcome != "run" or not kind:
+        fields = [Field("Text", signed, "longtext"), Field("To", who, "info")]
         title = f"Send this message to {name} on {SITE}?"
         _, refused = await guard.ask(
             ctx, "browser", title, fields, why=explain(verdict.why, SITE), allow=guard.allow_key(action), action=action
@@ -960,7 +963,9 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
         again = await open_chat(ctx, name, "whatsapp_send")
         if isinstance(again, ToolResult):
             return again
-        session, name, page_words = again
+        if (chats.norm(again[1]), again[2]) != (chats.norm(name), kind):
+            return ToolResult(f"The chat “{name}” changed while the card waited. Nothing was sent.", error=True)
+        session, name, _, page_words = again
 
     async def write() -> dict:
         return json.loads(await _run(session, send_code(name, signed, page_words)))

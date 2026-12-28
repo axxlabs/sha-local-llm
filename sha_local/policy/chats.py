@@ -132,6 +132,14 @@ def box_names(page_words: dict, label: str) -> list[str]:
     return [clean(m.group(1)) for m in found if m]
 
 
+def box_kind(page_words: dict, label: str) -> str:
+    """ "group" or "person" by the message box's label; "" when the label doesn't tell."""
+    group, person = (bool(re.match(p, plain(label), re.I)) for p in box_patterns(page_words))
+    if group and page_words["group"] != page_words["person"]:
+        return "group"
+    return "person" if person and not group else ""
+
+
 def box_is(names: list[str], name: str) -> bool:
     return norm(name) in {norm(n) for n in names}
 
