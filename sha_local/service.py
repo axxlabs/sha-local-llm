@@ -12,7 +12,7 @@ import os
 import time
 
 from . import __version__, actions, logs, messages, skills, topics, update
-from .accounts import Accounts
+from .accounts import NAME_TAKEN, Accounts
 from .agent import Agent
 from .certs import public_b64
 from .config import Config
@@ -262,7 +262,10 @@ class Service:
             name = str(req.get("name", "")).strip()
             if not name:
                 return {"ok": False, "error": "give the person's name: sha pair <name>"}
-            acct = self.accounts.find(name) or self.accounts.create(name)
+            acct = self.accounts.find(name)
+            if acct is None and self.accounts.named(name):
+                return {"ok": False, "error": f"several accounts are named {name}: rename one (see `sha accounts`)"}
+            acct = acct or self.accounts.create(name)
             code = await self.tunnel.pair_code()
             state = self.channel.new_pairing(code, acct)
             return {
@@ -332,7 +335,8 @@ class Service:
             await self.channel.revoke(acct, matches[0])
             return {"ok": True}
         if cmd == "rename":
-            self.accounts.rename(acct, str(req.get("name", "")))
+            if not self.accounts.rename(acct, str(req.get("name", ""))):
+                return {"ok": False, "error": NAME_TAKEN}
             return {"ok": True}
         if cmd == "export":
             target = self.config.data_dir / "exports" / f"{acct.id}.zip"

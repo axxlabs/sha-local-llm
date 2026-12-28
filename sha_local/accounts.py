@@ -111,6 +111,13 @@ def _starts_a_prompt(record: dict) -> bool:
     return "gist" in record or record["message"].get("role") == "user"
 
 
+NAME_TAKEN = "another account has that name (see `sha accounts`)"
+
+
+def account_name(name: str) -> str:
+    return name.strip()[:60]
+
+
 def device_file_id(dev: str) -> str:
     return hashlib.sha256(dev.encode()).hexdigest()[:20]
 
@@ -451,9 +458,11 @@ class Accounts:
             self._cache[acct.id] = acct
 
     def create(self, name: str) -> Account:
+        if self.named(name):
+            raise ValueError(NAME_TAKEN)
         account_id = secrets.token_hex(16)
         tag = base64.b64encode(secrets.token_bytes(16)).decode()
-        acct = Account(account_id, self.root / account_id, name.strip()[:60], tag, self.vault)
+        acct = Account(account_id, self.root / account_id, account_name(name), tag, self.vault)
         acct.save()
         self._cache[acct.id] = acct
         return acct
@@ -461,11 +470,15 @@ class Accounts:
     def get(self, account_id: str) -> Account | None:
         return self._cache.get(account_id)
 
+    def named(self, name: str) -> list[Account]:
+        wanted = account_name(name).casefold()
+        return [a for a in self._cache.values() if wanted and a.name.casefold() == wanted]
+
     def find(self, key: str) -> Account | None:
         """By id, id prefix (8+ characters) or exact name (case-insensitive)."""
         if key in self._cache:
             return self._cache[key]
-        matches = [a for a in self._cache.values() if a.name.lower() == key.lower()]
+        matches = self.named(key)
         if not matches and len(key) >= 8:
             matches = [a for a in self._cache.values() if a.id.startswith(key)]
         return matches[0] if len(matches) == 1 else None
@@ -491,9 +504,12 @@ class Accounts:
     def certs(self) -> list[Cert]:
         return [d.certificate for a in self._cache.values() for d in a.devices.values() if d.cert]
 
-    def rename(self, acct: Account, name: str) -> None:
-        acct.name = name.strip()[:60]
+    def rename(self, acct: Account, name: str) -> bool:
+        if any(a is not acct for a in self.named(name)):
+            return False
+        acct.name = account_name(name)
         acct.save()
+        return True
 
     def delete(self, account_id: str) -> Account | None:
         acct = self._cache.pop(account_id, None)
