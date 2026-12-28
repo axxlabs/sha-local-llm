@@ -148,6 +148,7 @@ class Running:
     waits: str = ""
     lanes: int = 1
     blocked: int = 0
+    titling: bool = False
 
 
 @dataclass
@@ -589,6 +590,8 @@ class Agent:
                 topics.answered(account, topic)
                 background.resume(account, topic)
         if topic in live.runs:  # the run never reads it: it runs after it, in the order sent
+            if live.runs[topic].titling:
+                live.runs[topic].task.cancel()
             live.queue.append(message)
             await self._waiting_frame(account)
             return
@@ -639,8 +642,9 @@ class Agent:
     async def stop_topic(self, account: Account, topic: int) -> bool:
         cancelled = await self.cancel_waiting(account, topic)
         if self.runs_in(account, topic):
+            answered = self.session(account).runs[topic].titling
             await self.stop(account, topic)
-            return True
+            return cancelled or not answered
         return cancelled
 
     def _take_waiting(self, account: Account, topic: int | None) -> list[Waiting]:
@@ -698,7 +702,7 @@ class Agent:
         run = self.session(account).runs.get(topic)
         if run is None:
             return
-        run.stop_says = None if quiet or not topic else said
+        run.stop_says = None if quiet or not topic or run.titling else said
         if not run.task.cancelling():
             run.task.cancel()
         if quiet or (run.wake and not run.posted):
@@ -900,7 +904,7 @@ class Agent:
             account.transcript({"kind": "answer", "text": answer, **({"why": why} if why else {})})
             if topic and runs and runs[0].compressed:  # the bar: what its next request starts with
                 await self._bar(runs[0], self._topic_bar(account, topic, runs[0].prompt.window))
-            if answer and topic and runs and runs[0].called:
+            if answer and not why and topic and runs and runs[0].called:
                 await self._title(account, topic, runs[0])
         except asyncio.CancelledError:
             await self._say_stopped(account, topic, runs[0] if runs else None)
@@ -999,7 +1003,7 @@ class Agent:
     async def _title(self, account: Account, topic: int, run: Run, woke: bool = False) -> None:
         entry = topics.get(account, topic) or {}
         title = entry.get("title", "")
-        if entry.get("named") or (woke and title):
+        if entry.get("named") or (woke and title) or not run.prompt.fits():
             return
         answers = entry.get("answers_since_title", 0) + 1
         asks = not title or answers >= titles.REQUESTS_BETWEEN_ASKS
@@ -1007,6 +1011,8 @@ class Agent:
         if not asks:
             return
         question = {"role": "user", "content": titles.ask(title)}
+        if live := self.session(account).runs.get(topic):
+            live.titling = True
         try:
             reply = await self.llm.of(scopes.TOPIC).chat([*run.prompt.messages(), question], run.tools)
         except (ModelUnavailable, ContextOverflow):
