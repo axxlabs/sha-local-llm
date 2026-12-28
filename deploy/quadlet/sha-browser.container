@@ -22,10 +22,13 @@ Entrypoint=["/usr/bin/tini", "-s", "--", "/etc/sha-browser/start.sh"]
 # The container's user is the person running sha (keep-id), so every file is theirs. start.sh begins as root only
 # to step down: gocryptfs mounts the profiles as the person with the one capability it needs (SYS_ADMIN, inside
 # this user namespace only), and the browsers run as the person with no capabilities and Chromium's sandbox on.
+# Kept for start.sh: making /profiles (CHOWN, DAC_OVERRIDE), stepping down (SETUID, SETGID, SETPCAP), tini passing
+# the stop signal to the person's processes (KILL); SYS_CHROOT for Chromium's sandbox.
 UserNS=keep-id
 User=root
 AddDevice=/dev/fuse
-AddCapability=SYS_ADMIN
+DropCapability=ALL
+AddCapability=SYS_ADMIN CHOWN DAC_OVERRIDE SETUID SETGID SETPCAP KILL SYS_CHROOT
 Volume=@PROFILES_ENC@:/profiles.enc
 Volume=@KEY_RUN@/profiles-key:/run/sha/profiles-key:ro
 Volume=@DEPLOY@/browser/start.sh:/etc/sha-browser/start.sh:ro

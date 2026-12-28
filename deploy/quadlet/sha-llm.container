@@ -21,7 +21,7 @@ Volume=@MODELS_INI@:/config/models.ini:ro
 Volume=@LLM_NAME@-log.volume:/logs
 Exec=--host 0.0.0.0 --port 8081 --models-preset /config/models.ini --models-max 1@CPU_ARGS@
 # Under memory pressure the model is what goes, not the desktop, the browser or the agent.
-PodmanArgs=--oom-score-adj=900
+PodmanArgs=--oom-score-adj=900 --pids-limit=1024
 
 [Service]
 Restart=on-failure
