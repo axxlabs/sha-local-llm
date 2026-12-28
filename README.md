@@ -61,6 +61,20 @@ The packages:
 
 `sha doctor` checks what's missing and says how to fix it.
 
+### On a Mac (not tested yet)
+
+A Mac with Apple silicon, macOS 14 or later and 16 GB of memory or more. The model runs on the Mac with Metal;
+the other services run in a Podman machine. The keys are sealed to the Mac's Secure Enclave.
+
+| | |
+|---|---|
+| Podman 5 or later | [podman.io](https://podman.io) |
+| Xcode command line tools (git, curl, the key helper's compiler) | `xcode-select --install` |
+| uv | `brew install uv` |
+
+Then `sudo deploy/macos/setup-key.sh` (a release install: `sudo deploy/macos/setup-sha-user.sh`) and the steps below.
+With less than 32 GB, lower Requests at once in the app's Settings: `sha preflight` says to what.
+
 ## Install
 
 ```sh

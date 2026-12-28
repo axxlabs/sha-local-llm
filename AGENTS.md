@@ -62,6 +62,10 @@ Steps:
 7. **Optional: email.** Ask whether anyone wants sha to use their Gmail. If so, follow "Connecting email"
    below; if not, skip it.
 
+**On a Mac** (Apple silicon, not tested yet): the same steps, with `sudo deploy/macos/setup-sha-user.sh` in step 2.
+`sha preflight` lists what to install (Podman, the Xcode command line tools, uv). There is no CDI step.
+`sha install` makes a Podman machine named `sha` and downloads the model server builds.
+
 Updates then come by themselves: sha matches its gateway's release. The gateway says which release
 it runs each time sha connects; when that is newer, sha fetches that release from GitHub, checks its signature
 with the keys of the release it runs, and installs it when nobody is using it. It never goes back to an older
@@ -152,6 +156,7 @@ Never read, search or send their email to check the setup.
 
 # Changing this repo
 
-`deploy/sha-key`, `deploy/sha-key.service` and `deploy/setup-key.sh` are the root side: any edit to them, even
+`deploy/sha-key`, `deploy/sha-key.service` and `deploy/setup-key.sh` (on a Mac `deploy/macos/sha-key`,
+`deploy/macos/sha-key.swift` and `deploy/macos/setup-key.sh`) are the root side: any edit to them, even
 a comment, blocks the next release until `SETUP_VERSION` and `ROOT_SETUP` go up, and then every computer waits
 for a person to run `sudo deploy/setup-key.sh`. Leave them alone unless the root side really changes.
