@@ -183,11 +183,17 @@ def notice(account: Account, topic: int, kind: str, title: str, fields: list[Fie
     return {**card(p), "topic": topic}
 
 
+@dataclass
+class Turn:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    queued: int = 0
+
+
 class Approvals:
     def __init__(self, out: Out) -> None:
         self.out = out
         self._pending: dict[str, Pending] = {}
-        self._turns: dict[tuple[str, int], asyncio.Lock] = {}
+        self._turns: dict[tuple[str, int], Turn] = {}
 
     def pending(self, address: str) -> list[Pending]:
         return [p for p in self._pending.values() if p.account.address == address]
@@ -197,8 +203,16 @@ class Approvals:
 
     async def ask(self, account: Account, *args, **kw) -> Decision:
         topic = topics.TOPIC.get() or 0
-        async with self._turns.setdefault((account.address, topic), asyncio.Lock()):
-            return await self._ask(account, topic, *args, **kw)
+        key = (account.address, topic)
+        turn = self._turns.setdefault(key, Turn())
+        turn.queued += 1
+        try:
+            async with turn.lock:
+                return await self._ask(account, topic, *args, **kw)
+        finally:
+            turn.queued -= 1
+            if not turn.queued:
+                del self._turns[key]
 
     async def _ask(
         self,
