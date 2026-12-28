@@ -21,7 +21,7 @@ PROMPTS = (Path(__file__).parent / "prompts").glob("*.md")
 PROMPT_TAGS = sorted({*(t for p in PROMPTS for t in re.findall(r"</?([a-z_-]+)>", p.read_text())), "preferences"})
 
 _MARKERS = [
-    *((re.compile(rf"<\s*(/?)\s*{re.escape(tag)}\s*>", re.I), rf"‹\1{tag}›") for tag in PROMPT_TAGS),
+    *((re.compile(rf"<\s*(/?)\s*{re.escape(tag)}\b[^<>]*>", re.I), rf"‹\1{tag}›") for tag in PROMPT_TAGS),
     (re.compile(r"\[\s*this\s+topic\s+woke\s+up", re.I), "(quoted text) this topic woke up"),
     (re.compile(r"\[\s*sha['’]s\s+record", re.I), "(quoted text) sha's record"),
     (re.compile(r"\[\s*sha\s+added\s+the", re.I), "(quoted text) sha added the"),
@@ -31,14 +31,16 @@ _MARKERS = [
 ]
 
 
-# Look-alikes a model reads as the marker's letters: invisible characters dropped, full-width and other
-# compatibility forms folded (NFKC, one character at a time), and the Cyrillic and Greek letters that look Latin.
-_INVISIBLE = set(
-    "\u00ad\u034f\u061c\u115f\u1160\u180e\u200b\u200c\u200d\u200e\u200f\u2060\u2061\u2062\u2063\u2064\ufeff"
-)
+# Look-alikes a model reads as the marker's letters: format, combining and other invisible characters dropped,
+# compatibility forms and accents folded (NFKD, one character at a time), and the Cyrillic, Greek and small-capital
+# letters that look Latin, and the brackets that look like the markers' own.
+_DROPPED = {"Cf", "Mn", "Me"}
+_INVISIBLE = set("\u115f\u1160\u3164\uffa0")
 _LOOKALIKE = str.maketrans(
-    "аеорсуххіјѕԁһкмнтвАЕОРСУХІЈЅКМНТВαεορτυνικΑΕΟΡΤΥΝΙΚΜΗΒ",
-    "aeopcyxxijsdhkmhtbAEOPCYXIJSKMHTBaeoptuvikAEOPTYNIKMHB",
+    "аеорсуххіјѕԁһкмнтвАЕОРСУХІЈЅКМНТВαεορτυνικΑΕΟΡΤΥΝΙΚΜΗΒᴀʙᴄᴅᴇɢʜɪᴊᴋʟᴍɴᴏᴘʀꜱᴛᴜᴠᴡʏᴢ"
+    "⟦〚【〔〖〘⁅❲❨❪⦋⦍⦏⦗⟨〈〈❬❮⟪《«‹⟧〛】〕〗〙⁆❳❩❫⦌⦎⦐⦘⟩〉〉❭❯⟫》»›",
+    "aeopcyxxijsdhkmhtbAEOPCYXIJSKMHTBaeoptuvikAEOPTYNIKMHBabcdeghijklmnoprstuvwyz"
+    "[[[[[[[[[[[[[[<<<<<<<<<]]]]]]]]]]]]]]>>>>>>>>>",
 )
 
 
@@ -47,9 +49,14 @@ def _shadow(text: str) -> tuple[str, list[int]]:
     out: list[str] = []
     origin: list[int] = []
     for i, ch in enumerate(text):
-        if ch in _INVISIBLE:
+        if ord(ch) < 128:
+            out.append(ch)
+            origin.append(i)
             continue
-        folded = unicodedata.normalize("NFKC", ch).translate(_LOOKALIKE) if ord(ch) > 127 else ch
+        if ch in _INVISIBLE or unicodedata.category(ch) in _DROPPED:
+            continue
+        folded = "".join(c for c in unicodedata.normalize("NFKD", ch) if unicodedata.category(c) not in _DROPPED)
+        folded = folded.translate(_LOOKALIKE)
         out.append(folded)
         origin.extend([i] * len(folded))
     return "".join(out), origin
