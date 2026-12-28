@@ -45,7 +45,7 @@ from .approvals import ON_PAGE, Approvals, Decision
 from .config import Config
 from .items import Image
 from .live import call_numbers
-from .llm import READER_SAMPLING, REPLY_TOKENS, ContextOverflow, ModelFailed, ModelUnavailable, Reply, reader_tokens
+from .llm import ANSWER_TOKENS, READER_SAMPLING, REPLY_TOKENS, ContextOverflow, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
 from .remote import WEB_EFFORT, Backends, RemoteFailed
 from .tools import background, scopes
@@ -1466,7 +1466,6 @@ class Agent:
 
         async def one(n: int, piece: str) -> str:
             llm = self.llm.of(scopes.READER)
-            thinking = llm is not self.llm.local or llm.reader_thinking
             msgs = reading.message(piece, n, len(parts), brief, changes, date)
             for last in (False, True):
                 async with run.gate:
@@ -1478,10 +1477,10 @@ class Agent:
                         reply = await llm.chat(
                             msgs,
                             [reading.DONE],
-                            max_tokens=reader_tokens(piece, thinking),
+                            max_tokens=ANSWER_TOKENS,
                             seat=seat,
                             tool_choice="none",
-                            thinking=thinking,
+                            thinking=False,
                             sampling=READER_SAMPLING,
                         )
                     except BaseException:

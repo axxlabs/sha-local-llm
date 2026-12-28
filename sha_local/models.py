@@ -132,7 +132,6 @@ MAX_SLOTS = 10
 SLOTS = tuple(str(n) for n in range(1, MAX_SLOTS + 1))
 OPTIONS = {"slots": {s: "" if s == "1" else f"-{s}-slots" for s in SLOTS}}
 DEFAULTS = {"slots": "8"}
-OFF_ON = ("off", "on")
 
 
 def preset_settings(model: str, chosen: dict[str, str]) -> list[str]:
@@ -345,7 +344,6 @@ class ModelChoice:
         }
         self.llm.preset = preset_id(self.llm.model, self.options)
         self.llm.seats.size = self.slots
-        self.llm.reader_thinking = saved.get("thinking") == "on"
 
     def slots(self) -> int:
         return int(self.options["slots"]) if self.llm.preset == preset_id(self.llm.model, self.options) else 1
@@ -428,7 +426,6 @@ class ModelChoice:
                 out[key]["want"] = self.want[key]
         if "slots" in out:
             out["slots"]["max"] = MAX_SLOTS
-        out["thinking"] = {"value": OFF_ON[self.llm.reader_thinking]}
         if (live := self.live_cache()) is not None and (most := self.cache_max()) is not None:
             out["cache"] = {"value": live, "max": most}
             if self.cache_want is not None:
@@ -453,14 +450,7 @@ class ModelChoice:
 
     def _save(self) -> None:
         model = {"model": self.saved} if self.saved else {}
-        self.vault.write_json(self.path, {**model, **self.options, "thinking": OFF_ON[self.llm.reader_thinking]})
-
-    def set_reader_thinking(self, value: object) -> bool:
-        if value not in OFF_ON:
-            return False
-        self.llm.reader_thinking = value == "on"
-        self._save()
-        return True
+        self.vault.write_json(self.path, {**model, **self.options})
 
     def choose(self, key: str, value: str) -> bool:
         if value not in OPTIONS.get(key, {}):

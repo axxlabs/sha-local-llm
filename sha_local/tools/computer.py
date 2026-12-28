@@ -56,8 +56,6 @@ def _settings(listing: dict) -> list[str]:
         out[-1] += f", most {_gb(listing['cache']['max'])} RAM"
         if short := listing["cache"].get("short_days"):
             out.append(f"Short of RAM on {short} of the last 7 days")
-    if "thinking" in listing:
-        out.append(_setting("Reader thinking", listing["thinking"], str.capitalize))
     if remote := listing.get("remote"):
         out.append(
             "Agents: "

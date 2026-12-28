@@ -43,7 +43,6 @@ Changes to Prompt cache and Requests at once wait until sha is idle ("Changes wh
 - [Model](#sha/settings/model) has the Privatemode key and the settings of the local model. The local model needs a 16 GB graphics card with 8 requests at once, 16 GB RAM and 3 GB disk.
 - [Prompt cache](#sha/settings/model/cache) is RAM that keeps the prompt of each user. The range is 0 GB to the RAM less 5 GB, and that top is a minimum of 2 GB and a maximum of 16 GB. A larger Prompt cache gives fewer long waits before an answer. With a Prompt cache that is too large, the system runs out of RAM and stops the model. When the model stops or crashes, the fix is a lower Prompt cache.
 - [Requests at once](#sha/settings/model/requests) is 1 to 10, default 8. Requests at once is how many requests the local model serves together, and how many web agents work side by side for each user. Each request holds its own context of 65,536 tokens in VRAM, which takes about 1.1 GB. With too many requests at once, layers move to RAM and answers slow down.
-- [Reader thinking](#sha/settings/model/thinking) is Off by default. With Off, the reader of the local model writes its report without thinking first. The change needs no idle time and no reload.
 - [Privatemode key](#sha/settings/model/remote/key) has Save, Replace and Remove. The computer keeps the key encrypted. The app never shows the key.
 - [Devices](#sha/settings/devices) lists the devices of this user, each with last seen. The user removes one device there, or unpairs this device. A new device joins with `sha pair <name>` on the computer.
 - [Computer](#sha/settings/computer) shows the name and the fingerprint of the computer. The fingerprint matches `sha status` on the computer.
@@ -111,4 +110,3 @@ computer_state gives the numbers of the popup and the model settings.
 - settings/model/cache: Prompt cache.
 - settings/model/remote/key: Privatemode key.
 - settings/model/requests: Requests at once.
-- settings/model/thinking: Reader thinking.
