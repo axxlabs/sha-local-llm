@@ -196,7 +196,7 @@ class Model(Protocol):
 class LLM:
     """The local model servers: one call for each seat at a time."""
 
-    images = True
+    images = False
 
     def __init__(self, url: str, model: str, timeout: float = 600, upstream: str = "") -> None:
         # The model servers: Prism ML's llama.cpp, then upstream llama.cpp's, if any.

@@ -44,7 +44,6 @@ CHANGED = (
     "[sha: the call did its action. The result is the page after the action. These lines are new on the page.]\n"
     "{lines}\n\n"
 )
-IMAGE = "[sha: the result is the image.]\n\n[sha: the next line says what to extract from the image.]\nExtract: {brief}"
 DONE = {
     "type": "function",
     "function": {

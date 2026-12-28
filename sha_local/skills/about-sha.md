@@ -34,14 +34,13 @@ Write each step in the app as a Markdown link to the place of the step. The targ
 
 ## Settings
 
-Changes to Read images in RAM, Prompt cache and Requests at once wait until sha is idle ("Changes when sha is idle."). These changes reload the local model. The first answer after the reload is slower. The household shares these settings.
+Changes to Prompt cache and Requests at once wait until sha is idle ("Changes when sha is idle."). These changes reload the local model. The first answer after the reload is slower. The household shares these settings.
 
 - [Appearance](#sha/settings/appearance) has Theme (Auto, Light, Dark), Text size (chat only) and Colour.
 - [This device](#sha/settings/device) has [Notifications](#sha/settings/device/notifications), [Send with Enter](#sha/settings/device/enter) and [Links](#sha/settings/device/links). A notification shows only "New message from sha". With Send with Enter, Shift+Enter makes a new line. Links is in the installed phone app only, and sets whether links open in the app or in the browser of the phone.
 - [History](#sha/settings/history) has Keep history (Forever, 1 year, 3 months, 1 month, 1 week, 1 day). A shorter Keep history deletes the older history immediately. Clear chat history deletes every topic and stops the scheduled checks. The sign-ins stay.
 - [Accounts](#sha/settings/accounts) lists the connected Google accounts, each with Disconnect. [Google account → Add](#sha/settings/accounts/google) connects Gmail, Calendar and Drive, each optional. Add needs the Google app of the household, which is set up once on the computer with `sha mail setup`.
 - [Model](#sha/settings/model) has the Privatemode key and the settings of the local model. The local model needs a 16 GB graphics card with 8 requests at once, 16 GB RAM and 3 GB disk.
-- [Read images in RAM](#sha/settings/model/vision) keeps the image reader of the local model out of VRAM (0.6 GB). It is On by default. With Read images in RAM, images read slower.
 - [Prompt cache](#sha/settings/model/cache) is RAM that keeps the prompt of each user. The range is 0 GB to the RAM less 5 GB, and that top is a minimum of 2 GB and a maximum of 16 GB. A larger Prompt cache gives fewer long waits before an answer. With a Prompt cache that is too large, the system runs out of RAM and stops the model. When the model stops or crashes, the fix is a lower Prompt cache.
 - [Requests at once](#sha/settings/model/requests) is 1 to 10, default 8. Requests at once is how many requests the local model serves together, and how many web agents work side by side for each user. Each request holds its own context of 65,536 tokens in VRAM, which takes about 1.1 GB. With too many requests at once, layers move to RAM and answers slow down.
 - [Reader thinking](#sha/settings/model/thinking) is Off by default. With Off, the reader of the local model writes its report without thinking first. The change needs no idle time and no reload.
@@ -70,7 +69,7 @@ The [Computer popup](#sha/computer) opens when the user taps or hovers the "sha"
 computer_state gives the numbers of the popup and the model settings.
 
 - Measured on one 16 GB card, 8 requests at once fit whole on the card, and 9 requests at once put 4 of 33 layers in RAM.
-- When answers are slow and Layers in RAM is above 0, Requests at once is too high for the VRAM. The fix is a lower [Requests at once](#sha/settings/model/requests), then [Read images in RAM](#sha/settings/model/vision) On.
+- When answers are slow and Layers in RAM is above 0, Requests at once is too high for the VRAM. The fix is a lower [Requests at once](#sha/settings/model/requests).
 - When answers are slow, Layers in RAM is 0 and Slots in use is full, requests wait for a slot. The fix is more Requests at once if the VRAM allows.
 - When the local model stops or crashes, the fix is a lower [Prompt cache](#sha/settings/model/cache) and a check of RAM in [Memory](#sha/computer/memory).
 - When [Temperature](#sha/computer/temperature) shows high highs, the cause is the cooling of the computer.
@@ -113,4 +112,3 @@ computer_state gives the numbers of the popup and the model settings.
 - settings/model/remote/key: Privatemode key.
 - settings/model/requests: Requests at once.
 - settings/model/thinking: Reader thinking.
-- settings/model/vision: Read images in RAM.

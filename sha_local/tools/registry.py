@@ -18,7 +18,6 @@ from .. import logs
 from ..accounts import Account
 from ..approvals import Approvals
 from ..config import Config
-from ..items import Image
 from ..llm import ModelUnavailable
 from ..markers import neutralise
 from ..policy import addresses
@@ -58,7 +57,6 @@ class Outside:
 @dataclass
 class ToolResult:
     text: str
-    images: list[Image] = field(default_factory=list)
     kind: str = "text"  # "page": a page, an email, a file as the model reads it
     error: bool = False
     full: str = field(default="", repr=False)  # a page before it was cut to fit, for the harness's own checks

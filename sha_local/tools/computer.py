@@ -49,8 +49,6 @@ def _setting(name: str, entry: dict, show: Callable = str) -> str:
 def _settings(listing: dict) -> list[str]:
     names = {c["id"]: c["name"] for c in listing["choices"]}
     out = [f"Model setting: {names.get(listing['current'], listing['current'])}"]
-    if "vision" in listing:
-        out.append(_setting("Read images in RAM", listing["vision"], lambda v: "On" if v == "ram" else "Off"))
     if "slots" in listing:
         out.append(_setting("Requests at once", listing["slots"]))
     if "cache" in listing:

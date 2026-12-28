@@ -15,7 +15,6 @@ from urllib.parse import urlsplit
 
 import mcp.types as mt
 
-from ..items import IMAGE_TYPES, Image
 from ..policy.urls import host_of, site_of
 from . import human
 from .page_view import for_model
@@ -28,14 +27,8 @@ OPEN_TABS = re.compile(r"^### Open tabs\n(?:(?!### ).*(?:\n|$))*", re.M)
 
 
 def to_result(r: mt.CallToolResult) -> ToolResult:
-    texts, images = [], []
-    for c in r.content:
-        if isinstance(c, mt.TextContent):
-            texts.append(c.text)
-        elif isinstance(c, mt.ImageContent) and c.mimeType in IMAGE_TYPES:
-            images.append(Image(mime=c.mimeType, b64=c.data))
-    text = OPEN_TABS.sub("", "\n".join(texts))
-    return ToolResult(text, images, kind="page", error=bool(r.isError), full=text)
+    text = OPEN_TABS.sub("", "\n".join(c.text for c in r.content if isinstance(c, mt.TextContent)))
+    return ToolResult(text, kind="page", error=bool(r.isError), full=text)
 
 
 FACTS = "async (page) => page.url()"  # fixed harness code: the page's address, as the browser has it

@@ -40,16 +40,13 @@ BONSAI2 = "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/8226
 LOCAL_MODEL = "bonsai-2-9b-ptq1"
 FILE_SHA256 = {
     "Ternary-Bonsai-2-9B-PTQ1_0.gguf": "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b",
-    "Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf": "e0cb6f6988cea323ef798cd77d019bbb819af75582f034eaab0e7232314953db",
 }
 FILE_SIZE = {  # bytes, at the same revision: progress, and the disk check before a download
     "Ternary-Bonsai-2-9B-PTQ1_0.gguf": 1_997_486_976,
-    "Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf": 624_229_664,
 }
-MODEL_FILES = {  # the model, then its vision projector: ternary weights, which only Prism ML's llama.cpp reads
+MODEL_FILES = {  # ternary weights, which only Prism ML's llama.cpp reads
     LOCAL_MODEL: {
         "Ternary-Bonsai-2-9B-PTQ1_0.gguf": f"{BONSAI2}/Ternary-Bonsai-2-9B-PTQ1_0.gguf",
-        "Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf": f"{BONSAI2}/Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf",
     },
 }
 
@@ -98,11 +95,10 @@ SERVER_GIB = 1  # RAM the model server uses besides weights and the prompt cache
 CACHE_RAM_MIB = (2048, 16384)  # the prompt cache in RAM: at least an entry's worth, at most this
 
 
-def cache_ram(size: int, vram: int, ram: int, device: str, vision_in_ram: int = 0) -> int | None:
+def cache_ram(size: int, vram: int, ram: int, device: str) -> int | None:
     """The model server's prompt cache in RAM for a model of `size` bytes on this machine (`--cache-ram`, MiB):
     what the RAM has left after the system's share (SYSTEM_GIB), the server's own
-    (SERVER_GIB), the weights that don't fit on the card and run from RAM, and the vision projector when it stays in
-    RAM (`vision_in_ram`, bytes of `size`). The cache is what a topic, a person or
+    (SERVER_GIB) and the weights that don't fit on the card and run from RAM. The cache is what a topic, a person or
     a `for_each`'s parent comes back to instead of reading its prompt again, so it's as large as the machine allows,
     up to 16 GB; never under 2 GB, because an entry is 1.5-6 GB (its slot's state and context checkpoints) and one
     that doesn't fit the limit is skipped (seen: a 1 GB cache kept nothing). It's anonymous memory in the model
@@ -111,7 +107,7 @@ def cache_ram(size: int, vram: int, ram: int, device: str, vision_in_ram: int = 
     if ram <= 0:
         return None
     card = max(vram / 1024 - CARD_KEPT_GIB, 0) if device != "cpu" else 0
-    in_ram = max((size - vision_in_ram) / 1024**3 - card, 0) + vision_in_ram / 1024**3
+    in_ram = max(size / 1024**3 - card, 0)
     left = int((ram - SYSTEM_GIB - SERVER_GIB - in_ram) * 1024)
     return min(max(left, CACHE_RAM_MIB[0]), CACHE_RAM_MIB[1])
 
@@ -134,19 +130,14 @@ def household_cache(data_dir: Path, most: int | None) -> int | None:
 SLOT_TOKENS = 65536
 MAX_SLOTS = 10
 SLOTS = tuple(str(n) for n in range(1, MAX_SLOTS + 1))
-VISION_RAM = "mmproj-offload = off"
-OPTIONS = {
-    "vision": {"card": "", "ram": "-vision-ram"},
-    "slots": {s: "" if s == "1" else f"-{s}-slots" for s in SLOTS},
-}
-DEFAULTS = {"vision": "ram", "slots": "8"}
+OPTIONS = {"slots": {s: "" if s == "1" else f"-{s}-slots" for s in SLOTS}}
+DEFAULTS = {"slots": "8"}
 OFF_ON = ("off", "on")
 
 
 def preset_settings(model: str, chosen: dict[str, str]) -> list[str]:
     slots = int(chosen["slots"])
-    vision = [VISION_RAM] if chosen["vision"] == "ram" else []
-    return [f"c = {SLOT_TOKENS * slots}", f"parallel = {slots}", *vision]
+    return [f"c = {SLOT_TOKENS * slots}", f"parallel = {slots}"]
 
 
 def variants() -> list[dict[str, str]]:
@@ -155,10 +146,6 @@ def variants() -> list[dict[str, str]]:
 
 def preset_id(model: str, chosen: dict[str, str]) -> str:
     return model + "".join(OPTIONS[key][chosen.get(key, DEFAULTS[key])] for key in OPTIONS)
-
-
-def projector_size(model: str) -> int:
-    return sum(FILE_SIZE[f] for f in MODEL_FILES[model] if "mmproj" in f)
 
 
 def stamp_mark(path: Path, digest: str) -> str:
@@ -297,7 +284,7 @@ def read_log(url: str, listed: dict) -> dict:
 
 
 def saved_choice(vault: Vault, data_dir: Path) -> dict:
-    """The household's saved choice (model.json): {"model", "vision", "slots"}; {} when there is none."""
+    """The household's saved choice (model.json): {"model", "slots"}; {} when there is none."""
     path = data_dir / FILE
     saved = vault.read_json(path, None) if path.exists() else None
     return saved if isinstance(saved, dict) else {}
@@ -695,7 +682,7 @@ class ModelChoice:
         log.warning("the model servers listed nothing in %d s", RESTART_TIMEOUT)
 
     async def start(self) -> None:
-        """At start, the household's saved model, vision and slots are loaded once the model servers list their
+        """At start, the household's saved model and slots are loaded once the model servers list their
         presets: a model server loads nothing on its own. A choice that doesn't load is kept and told, and no other
         model is loaded in its place; one this release doesn't have is told, and the default runs."""
         await self._servers_up()

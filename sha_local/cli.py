@@ -536,7 +536,7 @@ def local_presets(text: str) -> list[str]:
 
 
 PRESET = re.compile(r"^\[([^*\]]+)\]$")
-PRESET_FILE = re.compile(r"^(model|mmproj)\s*=\s*(\S+)$")
+PRESET_FILE = re.compile(r"^model\s*=\s*(\S+)$")
 
 
 def sections(text: str) -> list[list[str]]:
@@ -549,7 +549,7 @@ def sections(text: str) -> list[list[str]]:
     return out
 
 
-OPTION_SETTING = re.compile(r"^(?:c|ctx-size|parallel|mmproj-offload|no-mmproj-offload)\s*=")
+OPTION_SETTING = re.compile(r"^(?:c|ctx-size|parallel|mmproj|mmproj-url|mmproj-offload|no-mmproj-offload)\s*=")
 COPY_TITLE = "; {} with {} (Settings → Model)."
 COPY_NOTE = re.compile(r"^; \S+ (?:at \d+k|with .+) \(Settings → Model(?: → Context)?\)\.$")
 
@@ -605,14 +605,11 @@ def cache_ram(text: str, config: Config) -> str:
             continue
         at = {models.preset_id(m, v): m for m in MODEL_FILES for v in models.variants()}
         if shipped := at.get(name.group(1)):
-            size, projector = models.model_size(shipped), models.projector_size(shipped)
+            size = models.model_size(shipped)
         else:
-            files = {m[1]: config.models_dir / Path(m[2]).name for x in section if (m := PRESET_FILE.match(x.strip()))}
-            here = files and all(f.is_file() for f in files.values())
-            size = sum(f.stat().st_size for f in files.values()) if here else 0
-            projector = files["mmproj"].stat().st_size if here and "mmproj" in files else 0
-        in_ram = projector if models.VISION_RAM in (x.strip() for x in section) else 0
-        mib = models.cache_ram(size, vram, ram, config.models_device, in_ram) if size else None
+            files = [config.models_dir / Path(m[1]).name for x in section if (m := PRESET_FILE.match(x.strip()))]
+            size = sum(f.stat().st_size for f in files) if files and all(f.is_file() for f in files) else 0
+        mib = models.cache_ram(size, vram, ram, config.models_device) if size else None
         mib = household if household is not None else mib
         if mib is not None:
             section.insert(settings[-1] + 1, f"cache-ram = {mib}")
@@ -632,7 +629,7 @@ IDLE_SECONDS = 30  # quiet before a deploy restarts the agent (2026-12-04, the o
 
 
 def idle_now(quiet_seconds: int) -> bool:
-    """Nobody's task is running, no topic is checking on its own, no card waits for anyone, no model, vision, slots or
+    """Nobody's task is running, no topic is checking on its own, no card waits for anyone, no model, slots or
     prompt cache change loads, and nothing happened
     for `quiet_seconds`. (2026-11-30: a restart cut a topic's check off two seconds before it reported: checks run
     exactly when the household is idle, so idle alone isn't enough.) Stopped is idle."""
@@ -721,7 +718,7 @@ def install() -> None:
     config = Config.load(HOME_CONFIG)
     missing = [f for f in model_files(config) if not f.exists()]
     if missing:
-        die(f"Model not found: {missing[0]}\nDownload the model and its vision file with:\n  sha models download")
+        die(f"Model not found: {missing[0]}\nDownload the model with:\n  sha models download")
     if not shutil.which("podman"):
         die("Podman is needed: sudo dnf install podman")
     print("Building the agent image…")
@@ -1393,10 +1390,8 @@ def cmd_doctor(a) -> None:
         )
     else:
         print("ok   the model runs on the CPU ([models] device = cpu): slower replies")
-    *parts, vision = model_files(config)
-    for part in parts:
+    for part in model_files(config):
         check(f"model {part.name}", file_ok(part), "sha models download (missing, or not the file this release names)")
-    check("vision file", file_ok(vision), "sha models download (missing, or not the file this release names)")
     check("units installed", all((QUADLET_DIR / u).exists() for u in UNITS), "sha install")
     installed = BROWSER_CONFIG.read_text() if BROWSER_CONFIG.exists() else ""
     check(

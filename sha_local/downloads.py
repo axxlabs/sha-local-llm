@@ -130,8 +130,8 @@ async def get_file(
     on_bytes: Callable[[int], None],
     on_checking: Callable[[], Awaitable[None]],
 ) -> None:
-    """One file of a model, fetched and checked; skipped when it's here and checked already (a shared vision
-    file). A file that isn't the one this release names is deleted."""
+    """One file of a model, fetched and checked; skipped when it's here and checked already. A file that isn't the
+    one this release names is deleted."""
     target = models_dir / name
     if stamped(target):
         return

@@ -214,7 +214,6 @@ class CacheStats:
 
 
 READER_CALLS = 600
-IMAGE_RETURNED = "[Image returned by"
 NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: nothing is posted
 NO_CALLS = "this request has no reader calls left"
 NO_TEXT = "the reader gave no text"
@@ -1370,11 +1369,6 @@ class Agent:
                 await self.out.act(account, messages.skill_line(k.name))
         told = f"{FAILED}{text}" if result.error else text
         step.append({"role": "tool", "tool_call_id": call.id, "content": told + (f"\n\n{after}" if after else "")})
-        if not fetched:
-            step += [
-                {"role": "user", "content": with_images(f"{IMAGE_RETURNED} {call.name}]", [image])}
-                for image in result.images
-            ]
 
     async def _fetch(self, run: Run, name: str, called: dict, turn: tuple | None = None, brief: bool = True) -> Fetched:
         """Run a fetch tool with the assistant's exact arguments, in its tab when it has one."""
@@ -1423,7 +1417,7 @@ class Agent:
                 await self.out.act_state(run.account, line, messages.reading(why, len(parts)), running=True)
             said = ""
             if text.strip() and brief:
-                said, flagged = await self._read(run, parts, got.result.images, brief, got.changes)
+                said, flagged = await self._read(run, parts, brief, got.changes)
             said = got.result.found or said
             if got.result.found and len(said) / context.CHARS_PER_TOKEN > run.prompt.ceiling - run.prompt.tokens():
                 said = reading.ARTICLE_TOO_LARGE.format(chars=len(said))
@@ -1461,9 +1455,7 @@ class Agent:
         tree.flagged.add(page)
         await self.out.card(account, blacklist.card(account, run.ctx.task.topic, address, quotes))
 
-    async def _read(
-        self, run: Run, parts: list[str], images: list[Image], brief: str, changes: str
-    ) -> tuple[str, list[str]]:
+    async def _read(self, run: Run, parts: list[str], brief: str, changes: str) -> tuple[str, list[str]]:
         """The reader's text for one result: one call for each piece, at the same time, each knowing only its piece and
         the brief."""
         account, tree, topic = run.account, run.ctx.task.tree, run.ctx.task.topic
@@ -1476,8 +1468,6 @@ class Agent:
             llm = self.llm.of(scopes.READER)
             thinking = llm is not self.llm.local or llm.reader_thinking
             msgs = reading.message(piece, n, len(parts), brief, changes, date)
-            if images and n == 1:
-                msgs[1]["content"] = with_images(msgs[1]["content"], images)
             for last in (False, True):
                 async with run.gate:
                     if tree.budget.left <= 0:
@@ -1611,7 +1601,7 @@ def noted(text: str, cut: bool, between: str = " ") -> str:
 
 
 def with_images(text: str, images: list[Image]) -> list[dict]:
-    """A message's content with pictures for the vision model: the person's photos, or a tool's screenshot."""
+    """A message's content with the person's photos, for a model that takes images."""
     parts = [{"type": "text", "text": text}]
     return parts + [{"type": "image_url", "image_url": {"url": f"data:{i.mime};base64,{i.b64}"}} for i in images]
 
