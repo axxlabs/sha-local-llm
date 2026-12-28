@@ -325,8 +325,10 @@ class ModelChoice:
         models_dir: Path | None = None,
         machine: tuple[int, int] | None = None,
         device: str = "gpu",
+        reader: str = "",
     ) -> None:
         self.vault = vault
+        self.reader = reader
         self.path = data_dir / FILE
         self.llm = llm
         self.models_dir = models_dir  # None: files aren't checked (no models folder here)
@@ -356,7 +358,7 @@ class ModelChoice:
         }
         self.llm.preset = preset_id(self.llm.model, self.options)
         self.llm.seats.size = self.slots
-        self.llm.reader_thinking = saved.get("reader_thinking") != "off"
+        self.llm.reader_thinking = saved.get("thinking") == "on"
 
     def slots(self) -> int:
         return int(self.options["slots"]) if self.llm.preset == preset_id(self.llm.model, self.options) else 1
@@ -454,9 +456,6 @@ class ModelChoice:
             out["load"] = {**self.notice, "state": "failed"}
         return out
 
-    def _preset(self, model: str, options: dict[str, str]) -> str:
-        return model if model in self.local else preset_id(model, options)
-
     def changing(self) -> bool:
         return any(task is not None for task in (self._changing, self._caching))
 
@@ -467,7 +466,7 @@ class ModelChoice:
 
     def _save(self) -> None:
         model = {"model": self.saved} if self.saved else {}
-        self.vault.write_json(self.path, {**model, **self.options, "reader_thinking": OFF_ON[self.llm.reader_thinking]})
+        self.vault.write_json(self.path, {**model, **self.options, "thinking": OFF_ON[self.llm.reader_thinking]})
 
     def set_reader_thinking(self, value: object) -> bool:
         if value not in OFF_ON:
@@ -700,10 +699,10 @@ class ModelChoice:
         presets: a model server loads nothing on its own. A choice that doesn't load is kept and told, and no other
         model is loaded in its place; one this release doesn't have is told, and the default runs."""
         await self._servers_up()
-        if self.saved in self.local:
-            self.llm.model = self.saved
+        if local := next((m for m in (self.reader, self.saved) if m in self.local), None):
+            self.llm.model = local
         chosen = self.llm.model
-        self.llm.preset = preset = self._preset(chosen, self.options)
+        self.llm.preset = preset = preset_id(chosen, self.options)
         async with self.llm.seats.exclusive():
             failed = await self.load(preset)
         if failed:

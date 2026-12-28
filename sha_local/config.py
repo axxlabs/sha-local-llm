@@ -126,6 +126,7 @@ class Config:
     language: str = "en-GB"  # the browser's language, a BCP 47 tag
     models_dir: Path = Path.home() / "sha-models"
     models_device: str = "gpu"  # "gpu" or "cpu"
+    models_reader: str = ""
     max_model_calls: int = _default("max_model_calls")
     source_url: str = "https://github.com/axxlabs/sha-local-llm"
     app_url: str = "https://app.sha.axxlabs.ai"  # where pairing links open the app
@@ -167,6 +168,7 @@ class Config:
             # In the agent's container the folder is mounted at SHA_MODELS_DIR.
             models_dir=Path(os.environ.get("SHA_MODELS_DIR") or models.get("dir", "~/sha-models")).expanduser(),
             models_device=_device(models.get("device", "gpu")),
+            models_reader=str(models.get("reader", "")),
             source_url=str(agent.get("source_url", d["source_url"])),
             app_url=str(gw.get("app", d["app_url"])),
             device_url=str(gw.get("device_url", "")),

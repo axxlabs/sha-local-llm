@@ -204,7 +204,7 @@ class LLM:
         self.where: dict[str, str] = {}  # preset → the server that lists it (`ModelChoice.available`)
         self.model = model  # the household's model (its prompt file, its records)
         self.preset: str | None = None
-        self.reader_thinking = True
+        self.reader_thinking = False
         self.client = httpx.AsyncClient(timeout=timeout)
         self.seats = Pool("model")
         self.contexts: dict[str, int] = {}  # model → its context size, from its preset

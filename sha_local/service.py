@@ -79,6 +79,7 @@ class Service:
             config.models_dir,
             machine_facts(),
             config.models_device,
+            config.models_reader,
         )
         self.channel = Channel(
             self.accounts,
