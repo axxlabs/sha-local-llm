@@ -14,7 +14,7 @@ import re
 import http_ece
 from cryptography.hazmat.primitives.asymmetric import ec
 
-ENDPOINT = re.compile(r"^https://[A-Za-z0-9.-]+(:\d+)?/\S{1,900}$")
+ENDPOINT = re.compile(r"^https://[A-Za-z0-9.-]+(:443)?/\S{1,900}$")
 
 
 def _b64url_d(text: str) -> bytes:
