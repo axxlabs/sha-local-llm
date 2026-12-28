@@ -17,10 +17,7 @@ MAX_TITLE = 60
 REQUESTS_BETWEEN_ASKS = 4
 NEW = "what the user asked about in this topic"
 KEPT = "copy “{title}”, or, only if the user clearly moved to another subject, what the user asks about now"
-ASK = (
-    "[sha app. One line, no tool call.\n"
-    "TITLE: {what}, at most 6 words, in their language, no quotes, no full stop]"
-)
+ASK = "[sha app. One line, no tool call.\nTITLE: {what}, at most 6 words, in their language, no quotes, no full stop]"
 TITLE = re.compile(r"^\W*TITLE\W*[:\-]\s*", re.I)
 
 

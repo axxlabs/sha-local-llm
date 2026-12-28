@@ -448,9 +448,7 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult(f"No schedule made: {calls}", error=True)
     watch = watch_words(calls)
     unasked = trust.switches(ctx.account)["schedule_without_card"]
-    for url in (
-        [] if unasked else _urls(" ".join([prompt, *watch]))
-    ):  # one nothing showed asks now, on its own card
+    for url in [] if unasked else _urls(" ".join([prompt, *watch])):  # one nothing showed asks now, on its own card
         if refused := (await guard.open_address(ctx, url, "create_scheduled_topic", later=True))[2]:
             return refused
     # Called again in a topic that checks: a rewrite, through the same card. Its count and start carry on.

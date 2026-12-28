@@ -39,7 +39,6 @@ def remote_failed(provider: str, status: int | str | None) -> str:
     return f"{provider} is down" if status >= 500 else f"{provider} refused the request (HTTP {status})"
 
 
-
 RESTARTING = (
     "sha is restarting on your computer, so anything I was working on has stopped. Give it a minute, then ask again."
 )
