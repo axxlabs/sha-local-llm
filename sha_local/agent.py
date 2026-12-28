@@ -868,6 +868,7 @@ class Agent:
         self.run_mark(account, topic, {"task": TASK.get() or "", "by": by, "since": int(time.time()), "waits": ""})
         try:
             try:
+                await self._load_spent(account, {topic})
                 answer, text, why = await self.solve(
                     account, text, kind, topic, record, check if wake else None, steps, runs, at, photos, typed
                 )
@@ -963,6 +964,7 @@ class Agent:
 
         self.run_mark(account, topic, {"task": TASK.get() or "", "by": "user", "since": int(time.time()), "waits": ""})
         try:
+            await self._load_spent(account, {topic})
             await record({"kind": "compress", "text": instruction})
             await self.out.act(account, messages.call_start("topic_compress", {}), line=line, running=True)
             given: dict = {"root": "request", "topic": topic, "record": [], "photos": []}
@@ -1110,7 +1112,7 @@ class Agent:
         for _ in range(self.config.max_model_calls):
             if not run.called:  # what the model is given, for the run's full record
                 names = [str((t.get("function") or {}).get("name", "")) for t in tools if isinstance(t, dict)]
-                await record(context.prompt_record(prompt.messages(), prompt.first, names))
+                await record(context.prompt_record(prompt, names))
             reply, _ = await self._model(run)
             if not reply.tool_calls:  # it completes; a message that came meanwhile starts its own
                 return noted(reply.content or "", reply.cut, "\n\n"), text, ""
@@ -1393,20 +1395,34 @@ class Agent:
             self.histories[key] = [list(p) for p in stored.get("history") or []][-live.HISTORY :]
         return self.histories[key]
 
-    def _spent(self, account: Account) -> dict[int, live.Spent]:
-        if account.id not in self.spent:
-            self.spent[account.id] = live.spent_of(account.read_transcript())
-        return self.spent[account.id]
+    def _spent(self, account: Account, topic: int) -> live.Spent:
+        """The counts of a topic, from its transcript: read here only if no run or sync read it before
+        (`_load_spent`)."""
+        kept = self.spent.setdefault(account.id, {})
+        if topic not in kept:
+            kept[topic] = live.spent_of(account.transcript_records({topic})).get(topic, live.Spent())
+        return kept[topic]
+
+    async def _load_spent(self, account: Account, wanted: set[int]) -> None:
+        """The counts of these topics, read from their transcripts in another thread. A topic counted meanwhile
+        keeps what it has."""
+        kept = self.spent.setdefault(account.id, {})
+        if missing := {n for n in wanted if n} - kept.keys():
+            loaded = await asyncio.to_thread(lambda: live.spent_of(account.transcript_records(missing)))
+            for n in missing:
+                kept.setdefault(n, loaded.get(n, live.Spent()))
 
     def _count(self, run: Run, model: str, usage: dict) -> None:
         main = run.top or run
         main.spent.add(model, usage)
         main.counts_unsent = True
         if topic := main.ctx.task.topic:
-            self._spent(run.account).setdefault(topic, live.Spent()).add(model, usage)
+            self._spent(run.account, topic).add(model, usage)
 
-    def usage(self, account: Account, topics: set[int]) -> list[dict]:
-        return [{"topic": n, "models": s.rows()} for n, s in self._spent(account).items() if n in topics]
+    async def usage(self, account: Account, topics: set[int]) -> list[dict]:
+        await self._load_spent(account, topics)
+        kept = self.spent.get(account.id, {})
+        return [{"topic": n, "models": kept[n].rows()} for n in sorted(topics) if n in kept and kept[n].models]
 
     def _topic_prompt(self, account: Account, topic: int, window: int, own_log: str = "") -> context.Prompt:
         """The assistant's prompt on a topic's log, or on a log of its own (`own_log`: a timed scheduled run's)."""
@@ -1490,7 +1506,7 @@ class Agent:
             **main.bar,
             "model": self.llm.of(scopes.TOPIC).model,
             "history": [list(p) for p in self._history(main.account, topic)],
-            **({"usage": spent.rows()} if (spent := self._spent(main.account).get(topic)) else {}),
+            **({"usage": spent.rows()} if (spent := self._spent(main.account, topic)).models else {}),
         }
         try:
             await self.out.context(main.account, value)

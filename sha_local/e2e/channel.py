@@ -754,7 +754,7 @@ class Channel:
             "topics": known,
             # Each topic's latest model call: the context bar of a task running now
             "context": self.live.of(r.account, {t["topic"] for t in known}),
-            **({"usage": self.agent.usage(r.account, {t["topic"] for t in known})} if self.agent else {}),
+            **({"usage": await self.agent.usage(r.account, {t["topic"] for t in known})} if self.agent else {}),
         }
         if after == 0:
             items = fit(r.account.items(window[-SYNC_LIMIT:]), REPLY_BYTES - sent_bytes(reply))
@@ -913,7 +913,8 @@ class Channel:
         """A run's full record: what the model wrote, thought and called, with times."""
         seq = r.msg.get("seq")
         if isinstance(seq, int) and seq > 0:
-            await r.reply({"t": "trace", "seq": seq, "events": trace(r.account.read_transcript(), seq)})
+            records = await r.account.read_transcript(r.account.shown_topics(seq))
+            await r.reply({"t": "trace", "seq": seq, "events": await asyncio.to_thread(trace, records, seq)})
 
     async def _full_result(self, r: Request) -> None:
         topic, result_id, at = r.msg.get("topic"), r.msg.get("id"), r.msg.get("at", 0)
@@ -1110,7 +1111,10 @@ class Channel:
         app = clean_text(r.msg.get("app"), 20) or ""
         versions = reports.versions(app, __version__, self.models.current if self.models else "")
         count = reports.parse_count(r.msg.get("count"))
-        draft = reports.build(r.account.read_transcript(), count, note, r.msg.get("details") is True, versions)
+        records = await r.account.read_transcript(
+            r.account.shown_topics(kinds=reports.SHOWN, last=max(1, min(reports.MAX_COUNT, count)))
+        )
+        draft = reports.build(records, count, note, r.msg.get("details") is True, versions)
         self.drafts[r.account.id] = draft
         await r.reply({"t": "report_draft", "id": draft.id, "text": draft.text})
 

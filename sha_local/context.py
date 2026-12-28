@@ -392,15 +392,18 @@ def _text(m: dict) -> str:
 ROLES = {"user": "You", "assistant": "sha", "tool": "Tool result"}
 
 
-def prompt_record(msgs: list[dict], start: int, tools: list[str]) -> dict:
+def prompt_record(prompt: Prompt, tools: list[str]) -> dict:
+    """What a run's model is given, for its full record: each part's label and size, and the text only of what the
+    run adds, as its log has it (without the person's texts): the topic before it is in the records of earlier runs."""
+    msgs, start = prompt.messages(), prompt.first
     sections = [{"label": "System prompt (the same on every request)", "chars": len(_text(msgs[0])), "text": ""}]
     if before := msgs[1:start]:
-        text = "\n\n".join(f"[{ROLES.get(str(m.get('role')), m.get('role'))}]\n{_text(m)}" for m in before)
+        chars = len("\n\n".join(f"[{ROLES.get(str(m.get('role')), m.get('role'))}]\n{_text(m)}" for m in before))
         n = sum(m.get("role") == "user" for m in before)
         label = f"The topic so far ({n} message{'s' if n != 1 else ''} from the person)"
-        sections.append({"label": label, "text": text, "chars": len(text)})
-    for m in msgs[start:]:
-        sections.append({"label": "This message", "text": _text(m), "chars": len(_text(m))})
+        sections.append({"label": label, "text": "", "chars": chars})
+    for sent, kept in zip(msgs[start:], prompt.log.messages[prompt.start :], strict=True):
+        sections.append({"label": "This message", "text": _text(kept), "chars": len(_text(sent))})
     return {"kind": "prompt", "messages": sections, "tools": tools, "tokens": estimate(msgs)}
 
 

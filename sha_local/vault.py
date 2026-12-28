@@ -170,16 +170,17 @@ class Vault:
         if not path.exists():
             state = (0, 0)
         else:
-            raw = path.read_bytes()
-            if not raw.startswith(LOG):
-                raise RestError(f"{self._rel(path)} isn't an encrypted log")
-            offset = len(LOG)
-            while offset + 4 <= len(raw):
-                (n,) = struct.unpack(">I", raw[offset : offset + 4])
-                if offset + 4 + n > len(raw):
-                    break  # cut short at the end
-                starts.append(offset)
-                offset += 4 + n
+            with path.open("rb") as f:
+                if f.read(len(LOG)) != LOG:
+                    raise RestError(f"{self._rel(path)} isn't an encrypted log")
+                size, offset = os.fstat(f.fileno()).st_size, len(LOG)
+                while offset + 4 <= size:
+                    f.seek(offset)
+                    (n,) = struct.unpack(">I", f.read(4))
+                    if offset + 4 + n > size:
+                        break  # cut short at the end
+                    starts.append(offset)
+                    offset += 4 + n
             state = (offset, len(starts))
         self._logs[path], self._starts[path] = state, starts
         return state
@@ -221,6 +222,40 @@ class Vault:
     def records(self, path: Path) -> list[bytes]:
         return [record for _, record in self.numbered(path)]
 
+    def stream(self, path: Path) -> Iterator[bytes]:
+        """The log's records, one at a time, as far as it was written when it opened. Safe from another thread while
+        this one adds records or replaces the log."""
+        try:
+            f = path.open("rb")
+        except FileNotFoundError:
+            return
+        with f:
+            yield from self._stream(f, path, self._file_key(path), os.fstat(f.fileno()).st_size)
+
+    def _stream(self, f, path: Path, key: bytes, size: int) -> Iterator[bytes]:
+        if f.read(len(LOG)) != LOG:
+            raise RestError(f"{self._rel(path)} isn't an encrypted log")
+        offset, i = len(LOG), 0
+        while offset + 4 <= size:
+            (n,) = struct.unpack(">I", f.read(4))
+            if offset + 4 + n > size:
+                return
+            blob = f.read(n)
+            try:
+                yield self._open(key, blob, struct.pack(">Q", i), path)
+            except RestError:
+                if (path, i) not in self._skipped:
+                    self._skipped.add((path, i))
+                    log.warning("skipped record %d of %s: it doesn't decrypt", i, self._rel(path))
+            offset, i = offset + 4 + n, i + 1
+
+    def first(self, path: Path) -> bytes | None:
+        return next(self.stream(path), None)
+
+    def writer(self, path: Path) -> LogWriter:
+        """A new log at `path`, written one record at a time under a temporary name and renamed when it's done."""
+        return LogWriter(self, path)
+
     def rewrite(self, path: Path, records: list[bytes]) -> None:
         """Replace a log with these records, sealed again at their new positions."""
         if not records:
@@ -253,11 +288,48 @@ class Vault:
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
-        dfd = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(dfd)
-        finally:
-            os.close(dfd)
+        sync_folder(path.parent)
+
+
+def sync_folder(folder: Path) -> None:
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+class LogWriter:
+    """A new log written one record at a time under a temporary name; `pause` closes its file until the next record,
+    `done` syncs it and puts it in place."""
+
+    def __init__(self, vault: Vault, path: Path) -> None:
+        self.vault, self.path, self.count = vault, path, 0
+        self.key = vault._file_key(path)
+        self.tmp = path.with_name(path.name + ".tmp")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.file = os.fdopen(os.open(self.tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb")
+        self.file.write(LOG)
+
+    def append(self, data: bytes) -> None:
+        if self.file.closed:
+            self.file = self.tmp.open("ab")
+        record = self.vault._seal(self.key, data, struct.pack(">Q", self.count))
+        self.file.write(struct.pack(">I", len(record)) + record)
+        self.count += 1
+
+    def pause(self) -> None:
+        self.file.close()
+
+    def done(self) -> None:
+        if self.file.closed:
+            self.file = self.tmp.open("ab")
+        self.file.flush()
+        os.fsync(self.file.fileno())
+        self.file.close()
+        os.replace(self.tmp, self.path)
+        self.vault.forget(self.path)
+        sync_folder(self.path.parent)
 
 
 def load_or_create_instance_key(vault: Vault, path: Path):

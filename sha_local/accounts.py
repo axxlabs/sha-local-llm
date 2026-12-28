@@ -12,9 +12,11 @@ ratchet state.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import datetime as dt
 import hashlib
+import heapq
 import json
 import os
 import re
@@ -23,6 +25,7 @@ import shutil
 import time
 import unicodedata
 import zipfile
+from collections.abc import Iterable, Iterator
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -40,6 +43,7 @@ TASK: ContextVar[str | None] = ContextVar("sha_task", default=None)
 VERSION = 2
 FULL_RESULTS = "full-results"
 ITEMS = "items.jsonl"
+TRANSCRIPT = "transcript"
 LOGS = "logs"
 # The person's texts, by the key each is kept and sent under: Personality and Writing style, in
 # every topic and wakeup; Topics only (`text`); Wakeups only (`wakeups`).
@@ -93,18 +97,27 @@ def _older(record: bytes, cutoff: float) -> bool:
     return _before(item.get("ts", entry.get("ts")), cutoff)
 
 
-def _entry(record: bytes) -> dict:
-    try:
-        entry = json.loads(record)
-    except json.JSONDecodeError:
-        return {}
-    return entry if isinstance(entry, dict) else {}
+def parsed(records: Iterable[bytes]) -> Iterator[dict]:
+    for record in records:
+        try:
+            entry = json.loads(record)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(entry, dict):
+            yield entry
 
 
-def _topic_of(entry: dict) -> int | None:
+def topic_of(entry: dict) -> int:
+    """The topic a transcript record belongs to: a chat item's own, else the record's; 0 for none."""
     item = entry.get("item") if entry.get("kind") == "item" else None
     topic = item.get("topic") if isinstance(item, dict) and "topic" in item else entry.get("topic")
-    return topic if isinstance(topic, int) else None
+    return topic if isinstance(topic, int) and not isinstance(topic, bool) and topic > 0 else 0
+
+
+def in_time_order(streams: list[Iterator[dict]]) -> list[dict]:
+    if len(streams) == 1:
+        return list(streams[0])
+    return list(heapq.merge(*streams, key=lambda e: epoch(e.get("ts")) or 0.0))
 
 
 def _starts_a_prompt(record: dict) -> bool:
@@ -116,7 +129,6 @@ EXPORTED = frozenset(
         "account.json",
         "rules.json",
         ITEMS,
-        "transcript.jsonl",
         "audit.jsonl",
         "topics.json",
         "cards.json",
@@ -172,12 +184,14 @@ class Kept(NamedTuple):
     topic: int | None
     text: str
     cid: str
+    kind: str
 
 
 def kept(number: int, item: dict) -> Kept:
     ts = item.get("ts")
     at = ts if isinstance(ts, int | float) else 0
-    return Kept(number, item["seq"], at, item.get("topic"), fold(item_text(item)), item.get("cid") or "")
+    topic, cid = item.get("topic"), item.get("cid") or ""
+    return Kept(number, item["seq"], at, topic, fold(item_text(item)), cid, str(item.get("t") or ""))
 
 
 def shown_item(entry: dict) -> dict | None:
@@ -275,7 +289,29 @@ class Account:
 
         entry = {**entry, "task": task} if (task := TASK.get()) else entry
         entry = {**entry, "topic": topic} if (topic := TOPIC.get()) and "topic" not in entry else entry
-        self.vault.append(self.dir / "transcript.jsonl", _log_line(entry))
+        self.vault.append(self.transcript_file(topic_of(entry)), _log_line(entry))
+
+    def transcript_file(self, topic: int) -> Path:
+        return self.dir / TRANSCRIPT / f"{topic}.jsonl"
+
+    def transcript_files(self) -> list[Path]:
+        folder = self.dir / TRANSCRIPT
+        return sorted(folder.glob("*.jsonl")) if folder.exists() else []
+
+    def shown_topics(self, seq: int = 0, kinds: tuple[str, ...] = (), last: int = 0) -> set[int]:
+        """The topics (0: none) of chat item `seq`, or of the `last` chat items of these kinds."""
+        index = self.item_index()
+        chosen = [e for e in index if e.seq == seq] if seq else [e for e in index if e.kind in kinds][-last:]
+        return {e.topic if isinstance(e.topic, int) and e.topic > 0 else 0 for e in chosen}
+
+    def transcript_records(self, topics: set[int] | None = None) -> list[dict]:
+        """The records of these topics (None: all, with those of no topic), oldest first."""
+        paths = self.transcript_files() if topics is None else [self.transcript_file(n) for n in sorted(topics)]
+        return in_time_order([parsed(self.vault.stream(p)) for p in paths])
+
+    async def read_transcript(self, topics: set[int] | None = None) -> list[dict]:
+        """`transcript_records`, read in another thread: a long transcript holds up no other work."""
+        return await asyncio.to_thread(self.transcript_records, topics)
 
     def echo(self, cid: str) -> dict | None:
         self.item_index()
@@ -320,15 +356,6 @@ class Account:
     def audit(self, entry: dict) -> None:
         self.vault.append(self.dir / "audit.jsonl", _log_line(entry))
 
-    def read_transcript(self) -> list[dict]:
-        out = []
-        for line in self.vault.records(self.dir / "transcript.jsonl"):
-            try:
-                out.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
-        return out
-
     def keep_item(self, item: dict) -> None:
         index, path = self.item_index(), self.dir / ITEMS
         self.vault.append(path, json.dumps(item, ensure_ascii=False).encode())
@@ -342,8 +369,8 @@ class Account:
             path = self.dir / ITEMS
             index = [kept(i, json.loads(r)) for i, r in self.vault.numbered(path)]
             last = index[-1].seq if index else 0
-            behind = self.read_transcript() if last < self.seq else []
-            missing = [i for e in behind if (i := shown_item(e)) and i["seq"] > last]
+            behind = self.transcript_records() if last < self.seq else []
+            missing = sorted((i for e in behind if (i := shown_item(e)) and i["seq"] > last), key=lambda i: i["seq"])
             lines = [json.dumps(i, ensure_ascii=False).encode() for i in missing]
             if lines and not index:
                 self.vault.rewrite(path, lines)
@@ -377,6 +404,8 @@ class Account:
         return index[0].seq if index else self.seq + 1
 
     def _keep_log(self, path: Path, cutoff: float) -> bool:
+        if not _older(self.vault.first(path) or b"{}", cutoff):
+            return False
         records = self.vault.records(path)
         kept = [r for r in records if not _older(r, cutoff)]
         if len(kept) == len(records):
@@ -390,7 +419,7 @@ class Account:
             return False
         cutoff = (time.time() if now is None else now) - self.history_days * 86400
         changed = False
-        for path in (self.dir / ITEMS, self.dir / "transcript.jsonl", self.dir / "audit.jsonl"):
+        for path in (self.dir / ITEMS, self.dir / "audit.jsonl", *self.transcript_files()):
             changed = self._keep_log(path, cutoff) or changed
         for path in self.full_results_files():
             changed = self._keep_log(path, cutoff) or changed
@@ -401,6 +430,8 @@ class Account:
         return changed
 
     def _keep_messages(self, path: Path, cutoff: float) -> bool:
+        if not _older(self.vault.first(path) or b"{}", cutoff):
+            return False
         records = self.vault.records(path)
         kept = [r for r in records if not _older(r, cutoff)]
         while kept and not _starts_a_prompt(json.loads(kept[0])):
@@ -417,18 +448,18 @@ class Account:
 
         grants.clear(self)
         self.kept_items = None
-        for path in (self.dir / ITEMS, self.dir / "transcript.jsonl", self.dir / "audit.jsonl"):
+        for path in (self.dir / ITEMS, self.dir / "audit.jsonl"):
             self.vault.rewrite(path, [])
         for path in self.full_results_files():
             self.vault.rewrite(path, [])
-        shutil.rmtree(self.dir / LOGS, ignore_errors=True)
-        self.vault.forget(self.dir / LOGS)
+        for folder in (self.dir / LOGS, self.dir / TRANSCRIPT):
+            shutil.rmtree(folder, ignore_errors=True)
+            self.vault.forget(folder)
         topics.clear(self)
         cards.clear(self)
 
     def forget_topic(self, n: int) -> None:
-        """Delete topic n's records from the transcript, its chat items, its full results and its logs (Delete
-        topic)."""
+        """Delete topic n's transcript, its chat items, its full results and its logs (Delete topic)."""
         from . import grants
 
         grants.forget(self, n)
@@ -438,13 +469,7 @@ class Account:
         self.vault.rewrite(shown, [r for r in self.vault.records(shown) if json.loads(r).get("topic") != n])
         shutil.rmtree(self.log_file(n).parent, ignore_errors=True)
         self.vault.forget(self.log_file(n).parent)
-        path = self.dir / "transcript.jsonl"
-        records = [(line, _entry(line)) for line in self.vault.records(path)]
-        tasks = {e["task"] for _, e in records if e.get("task") and _topic_of(e) == n}
-        kept = [
-            line for line, e in records if not (_topic_of(e) == n or (_topic_of(e) is None and e.get("task") in tasks))
-        ]
-        self.vault.rewrite(path, kept)
+        self.vault.rewrite(self.transcript_file(n), [])
 
 
 class Accounts:
@@ -554,7 +579,7 @@ class Accounts:
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as out, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
             kept = [f for f in sorted(acct.dir.iterdir()) if f.name in EXPORTED]
-            for f in [*kept, *acct.full_results_files(), *acct.log_files()]:
+            for f in [*kept, *acct.transcript_files(), *acct.full_results_files(), *acct.log_files()]:
                 if not f.is_file() or f.name.endswith((".tmp", DAMAGED)):
                     continue
                 name = f.relative_to(acct.dir).as_posix()

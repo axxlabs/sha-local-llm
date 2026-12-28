@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass, field
 
 MAX_COUNT = 20
+SHOWN = ("msg", "approval")
 MAX_NOTE = 2000
 MAX_MESSAGE = 2000
 MAX_TOOL_RESULT = 500
@@ -84,9 +85,7 @@ def build(
         for e in transcript
         if e.get("kind") == "item" and e["item"].get("t") == "approval_state"
     }
-    shown = [
-        i for i, e in enumerate(transcript) if e.get("kind") == "item" and e["item"].get("t") in ("msg", "approval")
-    ][-count:]
+    shown = [i for i, e in enumerate(transcript) if e.get("kind") == "item" and e["item"].get("t") in SHOWN][-count:]
     start = shown[0] if shown else len(transcript)
     out = [
         f"Problem report, {_when(time.time() if now is None else now)} UTC",

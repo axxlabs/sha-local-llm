@@ -5,6 +5,7 @@ user and current_time."""
 
 from __future__ import annotations
 
+import asyncio
 import bisect
 import datetime as dt
 
@@ -55,14 +56,9 @@ def _lines(text: str, pattern) -> list[str]:
 def _entries(account, wanted: set[int]):
     """(time, topic, kind, text, position) of each searchable entry of the topics in `wanted`: the messages, the
     model's thinking and tool calls, the tool results as the transcript keeps them. None of a sub-task's: only its
-    result. A message's position counts the messages of its topic from 1; the other entries have 0."""
-    records = account.read_transcript()
-    # A run's records carry its topic; older ones only its task id, whose chat items carry the topic
-    of_task = {
-        e["task"]: e["item"]["topic"]
-        for e in records
-        if e.get("kind") == "item" and e.get("task") and isinstance((e.get("item") or {}).get("topic"), int)
-    }
+    result. A message's position counts the messages of its topic from 1; the other entries have 0. It reads the
+    transcript: call it in another thread."""
+    records = account.transcript_records(wanted)
     not_sent = {
         e["item"].get("msg")
         for e in records
@@ -72,13 +68,10 @@ def _entries(account, wanted: set[int]):
     }
     said: dict[int, int] = {}
     for e in records:
-        kind = e.get("kind")
-        if kind == "item":
-            item = e.get("item") or {}
-            n, when = item.get("topic"), item.get("ts", 0)
-        else:
-            n, when = e.get("topic", of_task.get(e.get("task"))), e.get("ts")
-        if n not in wanted or e.get("sub"):
+        kind, n = e.get("kind"), accounts.topic_of(e)
+        item = (e.get("item") or {}) if kind == "item" else {}
+        when = item.get("ts", 0) if kind == "item" else e.get("ts")
+        if not n or e.get("sub"):
             continue
         when = accounts.epoch(when) or 0.0
         if kind == "item" and item.get("t") == "msg" and item.get("seq") not in not_sent:
@@ -119,6 +112,18 @@ def _stamp(when: float, ctx: ToolContext) -> str:
     return dt.datetime.fromtimestamp(when, tz).strftime("%d/%m/%Y %H:%M") if when else "?"
 
 
+def _search(account, wanted: set[int], pattern) -> tuple[dict[int, int], list[tuple]]:
+    """The number of messages of each topic, and the entries that hold the text with their lines, the newest first."""
+    messages: dict[int, int] = {}
+    found = []
+    for entry in _entries(account, wanted):
+        messages[entry[1]] = max(messages.get(entry[1], 0), entry[4])
+        if lines := _lines(entry[3], pattern):
+            found.append((*entry, lines))
+    found.sort(key=lambda f: -f[0])
+    return messages, found
+
+
 async def topic_search(args: dict, ctx: ToolContext) -> ToolResult:
     """The entries of a topic of the account, or of all of them, that hold a text: compared as
     the app's filter does, the newest first. Only this account's topics; no address in it counts as shown."""
@@ -140,12 +145,7 @@ async def topic_search(args: dict, ctx: ToolContext) -> ToolResult:
     pattern = search.phrase_re(search.phrase_of(text))
     if pattern is None:
         return ToolResult("The argument `text` is empty. Give the text to find.", error=True)
-    entries = list(_entries(ctx.account, {n} if n else live))
-    messages: dict[int, int] = {}
-    for _, t, _, _, position in entries:
-        messages[t] = max(messages.get(t, 0), position)
-    found = [(*entry, lines) for entry in entries if (lines := _lines(entry[3], pattern))]
-    found.sort(key=lambda f: -f[0])
+    messages, found = await asyncio.to_thread(_search, ctx.account, {n} if n else live, pattern)
     if not found:
         return ToolResult(f"No entry of {f'topic {n}' if n else 'the topics'} holds the text.", empty=True)
     out, size = [], 0
@@ -187,7 +187,7 @@ async def topic_read(args: dict, ctx: ToolContext) -> ToolResult:
     count = bounded(args, "count", 1, MAX_READ, 10)
     if isinstance(count, ToolResult):
         return count
-    said = [e for e in _entries(ctx.account, {n}) if e[4]]
+    said = await asyncio.to_thread(lambda: [e for e in _entries(ctx.account, {n}) if e[4]])
     if not said:
         return ToolResult(f"Topic {n} has no messages.", empty=True)
     first = args.get("first")
