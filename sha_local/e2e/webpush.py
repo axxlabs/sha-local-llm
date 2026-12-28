@@ -28,7 +28,8 @@ def valid_subscription(sub: object) -> bool:
     if not isinstance(keys, dict):
         return False
     try:
-        return len(_b64url_d(keys["p256dh"])) == 65 and len(_b64url_d(keys["auth"])) == 16
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), _b64url_d(keys["p256dh"]))
+        return len(_b64url_d(keys["auth"])) == 16
     except (KeyError, TypeError, ValueError):
         return False
 
