@@ -18,6 +18,7 @@ import logging
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -39,6 +40,7 @@ ARCHIVE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$")
 # files, so it refuses to switch to a release that needs a newer one.
 ROOT_SETUP = 2
 ROOT_HELPER = Path("/usr/local/libexec/sha-key")
+ROOT_SETUP_SCRIPT = Path("deploy/macos/setup-key.sh" if sys.platform == "darwin" else "deploy/setup-key.sh")
 HEALTH_SECONDS = 300
 KEEP_BACKUPS = 2
 
@@ -192,7 +194,7 @@ def check_root_setup(release: int, needed: int, installed: int, target: Path) ->
         raise Blocked(
             f"release {release} needs sha's root setup updated (version {needed}, installed {installed}); "
             f"nothing was changed and release {RELEASE_NUMBER} keeps running. Run: "
-            f"sudo {target / 'deploy' / 'setup-key.sh'} --owner sha, then `sha update`"
+            f"sudo {target / ROOT_SETUP_SCRIPT} --owner sha, then `sha update`"
         )
 
 

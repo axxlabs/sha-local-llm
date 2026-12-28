@@ -7,9 +7,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Protocol
 
 import httpx
@@ -193,6 +195,17 @@ class Model(Protocol):
     async def context_tokens(self, cap: int) -> int: ...
 
 
+LLM_KEY_FILE = Path(os.environ.get("SHA_LLM_KEY_FILE", "/run/sha/llm-key"))
+
+
+def model_server_headers() -> dict[str, str]:
+    try:
+        key = LLM_KEY_FILE.read_text().strip()
+    except OSError:
+        return {}
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
 class LLM:
     """The local model servers: one call for each seat at a time."""
 
@@ -205,7 +218,7 @@ class LLM:
         self.model = model  # the household's model (its prompt file, its records)
         self.preset: str | None = None
         self.reader_thinking = True
-        self.client = httpx.AsyncClient(timeout=timeout)
+        self.client = httpx.AsyncClient(timeout=timeout, headers=model_server_headers())
         self.seats = Pool("model")
         self.contexts: dict[str, int] = {}  # model → its context size, from its preset
         self.windows: dict[str, int] = {}  # model → what one request may hold, as the server itself says

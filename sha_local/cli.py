@@ -27,11 +27,15 @@ from urllib.parse import urlsplit
 
 from .config import DEFAULT_TOML, HOME_CONFIG, HOME_DATA, Config, host_language, language_tag, settings_toml
 from .models import MODEL_FILES, MODEL_NEEDS, TIERS, file_ok, fit, fits
-from .update import ROOT_HELPER
+from .update import ROOT_HELPER, ROOT_SETUP_SCRIPT
+
+if sys.platform == "darwin":
+    from . import macos
 
 REPO = Path(__file__).resolve().parents[1]
 DEPLOY = REPO / "deploy"
-QUADLET_DIR = Path.home() / ".config" / "containers" / "systemd"
+MACOS = sys.platform == "darwin"
+QUADLET_DIR = HOME_CONFIG.parent / "vm-units" if MACOS else Path.home() / ".config" / "containers" / "systemd"
 UNITS = [
     "sha-internal.network",
     "sha-egress.network",
@@ -50,8 +54,11 @@ LLM_UPSTREAM_IMAGE = "localhost/sha-llm-upstream:latest"  # the second one, from
 # The keys: sealed by root in KEY_DIR, published unsealed for this account in KEY_RUN (memory).
 ACCOUNT = getpass.getuser()  # a release install's `sha`, or the developer's own login: both can share a computer
 KEY_DIR = Path(os.environ.get("SHA_KEY_DIR", "/etc/sha")) / ACCOUNT
-KEY_RUN = Path(os.environ.get("SHA_KEY_RUN", "/run/sha")) / ACCOUNT
+KEY_RUN = Path(os.environ.get("SHA_KEY_RUN", "/private/var/run/sha" if MACOS else "/run/sha")) / ACCOUNT
+KEY_LOAD = "sudo launchctl kickstart -k system/ai.axxlabs.sha-key" if MACOS else "sudo systemctl start sha-key"
 KEY_HELPER = ROOT_HELPER
+KEY_SERVICE = "ai.axxlabs.sha-key" if MACOS else "sha-key.service"
+KEY_STATUS = "sudo launchctl print system/ai.axxlabs.sha-key" if MACOS else "sudo systemctl status sha-key"
 PROFILES_KEY_CRED = KEY_DIR / "profiles-key.cred"
 PROFILES_ENC = HOME_DATA / "browser-profiles.enc"  # each person's browser profile, encrypted
 AGENT_IMAGE = "localhost/sha-agent:latest"
@@ -61,7 +68,7 @@ MODELS_INI = HOME_CONFIG.parent / "models.ini"  # deploy/models.ini's presets fo
 MODELS_UPSTREAM_INI = HOME_CONFIG.parent / "models-upstream.ini"  # and those for sha-llm-upstream
 LOCAL_PRESETS = HOME_CONFIG.parent / "models.local.ini"  # hot-staging only: presets added to models.ini
 BROWSER_CONFIG = HOME_CONFIG.parent / "browser.json"  # the browser's Playwright MCP configuration
-PRIVATEMODE_KEY = Path(f"/run/user/{os.getuid()}") / "sha-privatemode-key"
+PRIVATEMODE_KEY = (KEY_RUN / "run" if MACOS else Path(f"/run/user/{os.getuid()}")) / "sha-privatemode-key"
 
 
 def die(message: str) -> None:
@@ -125,7 +132,7 @@ def seal_data_key(key: bytes, name: str = "data-key") -> str:
     """Seal a key to this computer (host key + TPM, or host key only without a TPM) and publish it for this
     account in KEY_RUN; returns which."""
     if not KEY_HELPER.exists():
-        die(f"The key helper isn't installed: run `sudo {DEPLOY / 'setup-key.sh'}`.")
+        die(f"The key helper isn't installed: run `sudo {REPO / ROOT_SETUP_SCRIPT}`.")
     cmd = [str(KEY_HELPER), "seal", ACCOUNT, name]
     r = subprocess.run(cmd if os.geteuid() == 0 else ["sudo", "-n", *cmd], input=key, capture_output=True)
     if r.returncode != 0:
@@ -219,7 +226,7 @@ def ensure_profiles(data_key: bytes | None = None, force: bool = False) -> None:
         return
     key = data_key or unseal_data_key()
     if key is None:
-        die(f"No data key in {KEY_RUN} (`sudo systemctl start sha-key`), so the browser profiles' key can't be made.")
+        die(f"No data key in {KEY_RUN} (`{KEY_LOAD}`), so the browser profiles' key can't be made.")
     seal_data_key(profiles_password(key).encode(), "profiles-key")
     PROFILES_ENC.mkdir(mode=0o700, parents=True, exist_ok=True)
 
@@ -231,7 +238,7 @@ def cmd_recovery_key(a) -> None:
         die(f"This prints the key that decrypts all your sha data, so only to a terminal: {OWN_TERMINAL}.")
     key = unseal_data_key()
     if key is None:
-        die(f"No data key in {KEY_RUN}: is sha-key.service running (`sudo systemctl start sha-key`)?")
+        die(f"No data key in {KEY_RUN}: is {KEY_SERVICE} running (`{KEY_LOAD}`)?")
     from .vault import recovery_code
 
     print(recovery_code(key))
@@ -308,6 +315,8 @@ def coredump_storage() -> str:
 def exposure_warnings(data: Path) -> list[tuple[str, str]]:
     """Where memory or data can reach a disk unencrypted: label, what to do. Warnings, never
     failures."""
+    if MACOS:
+        return macos.exposure_warnings()
     out: list[tuple[str, str]] = []
     for line in read_host("/proc/swaps").splitlines()[1:]:
         name = line.split()[0].replace("\\040", " ") if line.split() else ""
@@ -510,6 +519,8 @@ def split_models_ini(text: str) -> dict[str, str]:
 def models_inis(config: Config) -> dict[Path, str]:
     """Each model server's presets file → its text."""
     split = split_models_ini(render_models_ini(config))
+    if MACOS:
+        return macos.presets_files(config, split)
     return {ini: split[server] for _, _, ini, server in llm_servers().values()}
 
 
@@ -669,7 +680,7 @@ def cmd_install(a) -> None:
             break
         print("Someone started using sha while it was building; waiting again.", flush=True)
     servers = stale_services()
-    subprocess.run(["systemctl", "--user", "restart", *[f"{s}.service" for s in [*servers, "sha-agent"]]], check=True)
+    service_action("restart", [*servers, "sha-agent"])
     print(f"Restarted {', '.join([*servers, 'the agent'])} with the new build.")
 
 
@@ -678,7 +689,7 @@ def cmd_presets(a) -> None:
     for path, text in models_inis(config).items():
         write_changed(path, text)
     if servers := [s for s in stale_services() if s in llm_servers()]:
-        subprocess.run(["systemctl", "--user", "restart", *[f"{s}.service" for s in servers]], check=True)
+        service_action("restart", servers)
         print(f"Restarted {', '.join(servers)}.")
 
 
@@ -691,6 +702,8 @@ def write_changed(path: Path, text: str) -> None:
 def stale_services() -> list[str]:
     """The model servers and the browser running since before their image, their unit or a file mounted into them
     last changed: each reads them only when it starts."""
+    if MACOS:
+        return macos.stale_services()
     out = []
     for name in [*llm_servers(), "sha-browser"]:
         unit = QUADLET_DIR / f"{name}.container"
@@ -722,6 +735,8 @@ def install() -> None:
     missing = [f for f in model_files(config) if not f.exists()]
     if missing:
         die(f"Model not found: {missing[0]}\nDownload the model and its vision file with:\n  sha models download")
+    if MACOS:
+        return macos.install(config)
     if not shutil.which("podman"):
         die("Podman is needed: sudo dnf install podman")
     print("Building the agent image…")
@@ -872,6 +887,8 @@ def install_update_units() -> None:
 
 
 def cmd_uninstall(a) -> None:
+    if MACOS:
+        return macos.uninstall()
     stopped = [*SERVICES, "sha-privatemode"]
     subprocess.run(["systemctl", "--user", "stop", *[f"{s}.service" for s in stopped]], check=False)
     update_units = ["sha-update.timer", "sha-update.path", "sha-update.service", *PRESETS_UNITS, *PRIVATEMODE_UNITS]
@@ -886,15 +903,32 @@ def cmd_uninstall(a) -> None:
 
 
 def systemctl(action: str) -> None:
-    subprocess.run(["systemctl", "--user", action, *[f"{s}.service" for s in SERVICES]], check=True)
+    service_action(action, SERVICES)
+
+
+def service_action(action: str, names: list[str]) -> None:
+    if MACOS:
+        return macos.service_action(action, names)
+    subprocess.run(["systemctl", "--user", action, *[f"{s}.service" for s in names]], check=True)
+
+
+def service_state(name: str) -> str:
+    if MACOS:
+        return macos.service_state(name)
+    return subprocess.run(
+        ["systemctl", "--user", "is-active", f"{name}.service"], capture_output=True, text=True
+    ).stdout.strip()
+
+
+def service_active(name: str) -> bool:
+    if MACOS:
+        return macos.service_state(name) == "active"
+    return subprocess.run(["systemctl", "--user", "is-active", "-q", f"{name}.service"]).returncode == 0
 
 
 def cmd_status(a) -> None:
     for s in reversed(SERVICES):
-        state = subprocess.run(
-            ["systemctl", "--user", "is-active", f"{s}.service"], capture_output=True, text=True
-        ).stdout.strip()
-        print(f"{s:17} {state}")
+        print(f"{s:17} {service_state(s)}")
     try:
         st = admin({"cmd": "status"})
     except NotRunning:
@@ -945,6 +979,8 @@ def cmd_privatemode_key(a) -> None:
 
 
 def cmd_logs(a) -> None:
+    if MACOS:
+        return macos.logs(a.service)
     os.execvp("journalctl", ["journalctl", "--user", "-u", f"sha-{a.service}.service", "-n", "100", "-f"])
 
 
@@ -1140,9 +1176,7 @@ def services_healthy(seconds: int) -> bool:
     """Every service active and the tunnel connected within `seconds`."""
     deadline = time.time() + seconds
     while time.time() < deadline:
-        active = all(
-            subprocess.run(["systemctl", "--user", "is-active", "-q", f"{s}.service"]).returncode == 0 for s in SERVICES
-        )
+        active = all(service_active(s) for s in SERVICES)
         if active:
             try:
                 if admin({"cmd": "status"}, timeout=10)["tunnel"].startswith("connected"):
@@ -1228,6 +1262,8 @@ def cmd_update(a) -> None:
 
 def machine() -> tuple[int, int]:
     """This computer's graphics memory (MiB, the biggest card; 0 without nvidia-smi) and RAM (whole GiB)."""
+    if MACOS:
+        return macos.machine()
     vram = 0
     if shutil.which("nvidia-smi"):
         q = subprocess.run(
@@ -1265,6 +1301,8 @@ def preflight_checks(models: Path, device: str = "gpu") -> list[tuple[str, bool,
     """What the machine needs before sha is installed: label, ok, how to fix, and
     whether it blocks. The card's and the RAM's size only warn: fewer requests at once fit a smaller card.
     No NVIDIA card blocks, unless the model runs on the CPU."""
+    if MACOS:
+        return macos.preflight_checks(models, device)
     out: list[tuple[str, bool, str, bool]] = []
     out.append(("systemd-creds", bool(shutil.which("systemd-creds")), "a Linux with systemd 255 or later", True))
     rootless = (
@@ -1359,24 +1397,15 @@ def cmd_preflight(a) -> None:
     checks = preflight_checks(Path(a.models).expanduser(), getattr(a, "device", "gpu"))
     for label, ok, fix, hard in checks:
         print(f"{'ok  ' if ok else 'FAIL' if hard else 'warn'} {label}" + (f"\n     {fix}" if not ok else ""))
-    tpm = subprocess.run(["systemd-analyze", "has-tpm2", "-q"], capture_output=True).returncode == 0
-    hint = "" if tpm else "\n     without one, the data key is sealed to the disk only"
-    print(f"{'ok  ' if tpm else 'warn'} TPM{hint}")
+    if not MACOS:
+        tpm = subprocess.run(["systemd-analyze", "has-tpm2", "-q"], capture_output=True).returncode == 0
+        hint = "" if tpm else "\n     without one, the data key is sealed to the disk only"
+        print(f"{'ok  ' if tpm else 'warn'} TPM{hint}")
     print_warnings(exposure_warnings(HOME_DATA))
     raise SystemExit(0 if all(ok or not hard for _, ok, _, hard in checks) else 1)
 
 
-def cmd_doctor(a) -> None:
-    checks = []
-
-    def check(label: str, ok: bool, hint: str = "") -> None:
-        checks.append(ok)
-        print(f"{'ok  ' if ok else 'FAIL'} {label}" + (f"\n     {hint}" if hint and not ok else ""))
-
-    check("config", HOME_CONFIG.exists(), "run `sha init`")
-    if not HOME_CONFIG.exists():
-        raise SystemExit(1)
-    config = Config.load(HOME_CONFIG)
+def linux_doctor_checks(check, config: Config) -> None:
     check("podman", bool(shutil.which("podman")), "sudo dnf install podman  (Debian/Ubuntu: sudo apt install podman)")
     check("key helper installed", KEY_HELPER.exists(), f"sudo {DEPLOY / 'setup-key.sh'}")
     check("git and curl", bool(shutil.which("git") and shutil.which("curl")), "sudo dnf install git curl")
@@ -1393,11 +1422,30 @@ def cmd_doctor(a) -> None:
         )
     else:
         print("ok   the model runs on the CPU ([models] device = cpu): slower replies")
+
+
+def cmd_doctor(a) -> None:
+    checks = []
+
+    def check(label: str, ok: bool, hint: str = "") -> None:
+        checks.append(ok)
+        print(f"{'ok  ' if ok else 'FAIL'} {label}" + (f"\n     {hint}" if hint and not ok else ""))
+
+    check("config", HOME_CONFIG.exists(), "run `sha init`")
+    if not HOME_CONFIG.exists():
+        raise SystemExit(1)
+    config = Config.load(HOME_CONFIG)
+    if MACOS:
+        macos.doctor_checks(check, config)
+    else:
+        linux_doctor_checks(check, config)
     *parts, vision = model_files(config)
     for part in parts:
         check(f"model {part.name}", file_ok(part), "sha models download (missing, or not the file this release names)")
     check("vision file", file_ok(vision), "sha models download (missing, or not the file this release names)")
-    check("units installed", all((QUADLET_DIR / u).exists() for u in UNITS), "sha install")
+    check(
+        "units installed", all((QUADLET_DIR / u).exists() for u in (macos.VM_UNITS if MACOS else UNITS)), "sha install"
+    )
     installed = BROWSER_CONFIG.read_text() if BROWSER_CONFIG.exists() else ""
     check(
         "browser configuration up to date",
@@ -1412,7 +1460,7 @@ def cmd_doctor(a) -> None:
     check(
         "data key sealed to this computer",
         DATA_KEY_CRED.exists() and unseal_data_key() is not None,
-        "sha install creates it; `sudo systemctl status sha-key` says why it isn't unsealed; after a TPM reset or a"
+        f"sha install creates it; `{KEY_STATUS}` says why it isn't unsealed; after a TPM reset or a"
         " move, `sha restore` with your recovery code",
     )
     print_warnings(exposure_warnings(HOME_DATA))
