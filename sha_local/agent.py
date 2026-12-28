@@ -215,6 +215,7 @@ class CacheStats:
 
 READER_CALLS = 600
 IMAGE_RETURNED = "[Image returned by"
+NOT_TYPED = (IMAGE_RETURNED, "[This topic woke up on its own")
 NONE = "NONE"  # a scheduled run's reply when the report needs no follow-up: nothing is posted
 NO_CALLS = "this request has no reader calls left"
 NO_TEXT = "the reader gave no text"
@@ -848,11 +849,14 @@ class Agent:
             if topic and runs:  # what the topic was shown, opened and allowed, for its next run (stopped or not)
                 grants.save(account, topic, runs[0].ctx.task.grants)
 
-    async def _topic(self, account: Account, topic: int, answer: str, seat: pool.Claim, waits: bool = True) -> bool:
+    async def _topic(
+        self, account: Account, topic: int, answer: str, seat: pool.Claim, waits: bool = True, woke: bool = False
+    ) -> bool:
         asked = [
             text
             for m in context.log_of(account, topic).messages
-            if m.get("role") == "user" and not (text := context.unseen(m)["content"]).startswith(IMAGE_RETURNED)
+            if m.get("role") == "user"
+            and not (text := context.undated(context.unseen(m)["content"])).startswith(NOT_TYPED)
         ]
         llm = self.llm.of(scopes.READER)
         entry = topics.get(account, topic) or {}
@@ -865,7 +869,7 @@ class Agent:
             return False
         self.cache.add("title", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
         found = titles.parse("" if reply.calls else reply.content or "")
-        if found.title and not entry.get("named"):
+        if found.title and not entry.get("named") and not (woke and entry.get("title")):
             topics.set_title(account, topic, found.title)
         if waits and found.waiting:
             topics.wait_on_person(account, topic, answer)
@@ -1582,7 +1586,7 @@ class Agent:
             told = said + context.did_note(list(record))
             log = context.log_of(account, topic)
             context.exchange(log, WOKE.format(n=check.get("n", 0)), told, time.time(), self.config.timezone)
-        if said and not why and how and await self._topic(account, topic, said, seat) and goes_on:
+        if said and not why and how and await self._topic(account, topic, said, seat, woke=True) and goes_on:
             background.pause(account, topic)
 
 
