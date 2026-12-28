@@ -242,12 +242,13 @@ async def send(
 
 
 async def open_address(
-    ctx: ToolContext, url: str, tool: str, later: bool = False
+    ctx: ToolContext, url: str, tool: str, later: bool = False, own: bool = False
 ) -> tuple[str, Verdict, ToolResult | None]:
     """Opening an address, in the browser, through the gate: the gate's verdict,
     and the result to return instead when it doesn't open. `later`: an address written now for a later run (a
-    schedule's prompt): only one nothing showed asks now; a home page asks when it opens."""
-    if why := closed_here(ctx, url):
+    schedule's prompt): only one nothing showed asks now; a home page asks when it opens. `own`: the tool of a
+    private host opens its own host."""
+    if why := closed_here(ctx, url, own):
         return url, Verdict("block", why), blocked(why)
     action = open_action(url)
     # Later, with "open any" on: no address card now; the schedule's own card shows every address
@@ -293,10 +294,10 @@ async def hand_over(ctx: ToolContext, host: str) -> ToolResult | None:
     return refused
 
 
-def closed_here(ctx: ToolContext, url: str) -> str:
+def closed_here(ctx: ToolContext, url: str, own: bool = False) -> str:
     from .. import blacklist
 
-    if private_host(url):
+    if private_host(url) and not own:
         return PRIVATE_HOST.format(host=host_of(url))
     entry = blacklist.match(ctx.account, url)
     return blacklist.BLOCKED.format(entry=entry) if entry else ""

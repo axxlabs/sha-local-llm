@@ -498,7 +498,7 @@ async def loaded(ctx: ToolContext, tool: str) -> tuple[object, dict] | ToolResul
     if session is None:
         return ToolResult("The browser is not available at this time.", error=True)
     if place(await page_url(session))[0] != SITE:  # the page's address
-        _, _, refused = await guard.open_address(ctx, HOME, tool)  # a home page
+        _, _, refused = await guard.open_address(ctx, HOME, tool, own=True)  # a home page
         if refused:
             return refused
         await session.call("browser_navigate", {"url": HOME})
