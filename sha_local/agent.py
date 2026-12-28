@@ -352,6 +352,7 @@ class Run:
     compressed: bool = False
     spent: live.Spent = field(default_factory=live.Spent)
     last_prompt_tokens: int = 0
+    counts_unsent: bool = False
     answered: float = 0.0
 
     def answer_usage(self, answer: int, started: float) -> dict:
@@ -895,6 +896,8 @@ class Agent:
                     counts = (steps.count("model"), steps.count("tool"))
                     usage = runs[0].answer_usage(answer_seq, started) if runs and answer_seq else None
                     await self.out.steps(account, counts=counts, usage=usage)
+            if runs and runs[0].counts_unsent:
+                await self._show(runs[0])
 
     def _put_away(self, run: Run) -> None:
         """A run that ended, however: its seat and tabs go back, and its topic keeps the bar and the steps, for after
@@ -1369,6 +1372,7 @@ class Agent:
     def _count(self, run: Run, model: str, usage: dict) -> None:
         main = run.top or run
         main.spent.add(model, usage)
+        main.counts_unsent = True
         if topic := main.ctx.task.topic:
             self._spent(run.account).setdefault(topic, live.Spent()).add(model, usage)
 
@@ -1404,7 +1408,8 @@ class Agent:
     async def _step(self, run: Run, reply: Reply, window: int, model: str, msgs: list[dict] | None = None) -> None:
         """A model call in a topic: a step of its list, under its model's name and its maker (`msgs`: a call of the
         run itself, else the reader's). Only the assistant's call on the topic's log moves the bar; any other sends
-        the bar as it is with the longer list. The title question doesn't count."""
+        the bar as it is with the longer list. The title question is no step: its tokens go out with the bar as it
+        is, at the end of its run."""
         main = run.top or run
         topic = main.ctx.task.topic
         if not topic:
@@ -1450,6 +1455,7 @@ class Agent:
         topic = main.ctx.task.topic
         if not topic or not main.bar:
             return
+        main.counts_unsent = False
         value = {
             "topic": topic,
             **main.bar,
