@@ -352,10 +352,12 @@ class Run:
     compressed: bool = False
     spent: live.Spent = field(default_factory=live.Spent)
     last_prompt_tokens: int = 0
+    answered: float = 0.0
 
-    def answer_usage(self, answer: int) -> dict:
+    def answer_usage(self, answer: int, started: float) -> dict:
         return {
             "msg": answer,
+            **({"took": round(self.answered - started, 1)} if self.answered else {}),
             **({"context": self.last_prompt_tokens} if self.last_prompt_tokens else {}),
             "models": self.spent.rows(),
         }
@@ -847,6 +849,7 @@ class Agent:
         check: dict = {}  # a scheduled run's check, once its report is posted (`_wakeup`)
         runs: list[Run] = []  # the run, once it started
         answer_seq = 0
+        started = time.monotonic()
         # The topic's run, from now to its end: what the app shows, Stop included
         by = "schedule" if wake else "user"
         self.run_mark(account, topic, {"task": TASK.get() or "", "by": by, "since": int(time.time()), "waits": ""})
@@ -883,6 +886,8 @@ class Agent:
                 return
             if answer or record:
                 answer_seq = await self.send(account, answer)
+                if runs:
+                    runs[0].answered = time.monotonic()
             account.transcript({"kind": "answer", "text": answer, **({"why": why} if why else {})})
             if topic and runs and runs[0].compressed:  # the bar: what its next request starts with
                 await self._bar(runs[0], self._topic_bar(account, topic, runs[0].prompt.window))
@@ -895,7 +900,7 @@ class Agent:
             if steps:  # its record's numbers, kept for a device that wasn't there live
                 with contextlib.suppress(Exception):
                     counts = (steps.count("model"), steps.count("tool"))
-                    usage = runs[0].answer_usage(answer_seq) if runs and answer_seq else None
+                    usage = runs[0].answer_usage(answer_seq, started) if runs and answer_seq else None
                     await self.out.steps(account, counts=counts, usage=usage)
 
     def _put_away(self, run: Run) -> None:
@@ -1766,6 +1771,8 @@ class Agent:
         kept = {"why": why} if why else {}
         account.transcript({"kind": "answer", "text": said, "job": "wake", **({} if said else {"quiet": True}), **kept})
         answered = await self.send(account, said) if said else 0
+        if run:
+            run.answered = time.monotonic()
         if check.get("own") and (said or record):
             told = said + context.did_note(list(record))
             log = context.log_of(account, topic)
