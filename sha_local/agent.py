@@ -277,7 +277,7 @@ def why_ended(e: BaseException) -> str:
         (NoGist, messages.NO_GIST),
     ):
         if isinstance(e, kind):
-            log.error("run ended: %s: %s", why, e)
+            log.error("run ended: %s: %s", why, type(e).__name__)
             return why
     logs.failed(log, "run failed")
     return messages.FAILED
@@ -801,7 +801,7 @@ class Agent:
             log.info("model %s ready", self.llm.local.model)
             return True
         except Exception as e:
-            log.warning("warming the model failed: %s", e)
+            log.warning("warming the model failed: %s", type(e).__name__)
             return False
 
     async def start_wake(self, account: Account, n: int, text: str) -> None:

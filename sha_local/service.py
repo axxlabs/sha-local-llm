@@ -395,6 +395,8 @@ def main() -> None:
     )
     for noisy in ("httpx", "mcp", "websockets"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    for naming_pages in ("trafilatura", "htmldate", "courlan", "justext"):
+        logging.getLogger(naming_pages).setLevel(logging.CRITICAL + 1)
     try:
         service = Service(Config.load())
     except RestError as e:
