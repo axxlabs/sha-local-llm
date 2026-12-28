@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import random
 import re
@@ -14,7 +15,8 @@ from pathlib import Path
 
 import httpx
 
-from .llm import LLM, REPLY_TOKENS, ModelUnavailable, Reply, overflow, reply_of
+from .context import CHARS_PER_TOKEN, estimate
+from .llm import LLM, REPLY_TOKENS, ContextOverflow, ModelUnavailable, Reply, overflow, reply_of
 from .messages import remote_failed
 from .pool import Claim
 from .tools import scopes
@@ -27,6 +29,7 @@ KEYS_FILE = Path("keys") / "providers.json"
 KEY_CHARS = 200
 K = 1024
 CONTEXT_K = 256
+PROMPT_LIMIT = 900_000
 MODEL_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 
 
@@ -215,6 +218,9 @@ class Remote:
         key = self.hub.keys.get(self.provider)
         if not key:
             raise RemoteFailed(remote_failed(provider.name, 0))
+        tokens = estimate(messages) + int(len(json.dumps(tools or [], ensure_ascii=False)) / CHARS_PER_TOKEN)
+        if tokens > PROMPT_LIMIT:
+            raise ContextOverflow(f"about {tokens} tokens, above {PROMPT_LIMIT}")
         effort = (effort or self.about.effort) if thinking else "none" if self.about.thinking_off else ""
         body: dict = {
             "model": self.model,

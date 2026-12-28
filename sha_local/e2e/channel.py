@@ -217,6 +217,10 @@ def photo(value: object) -> Image | None:
     return Image(mime=value["mime"], b64=b64)
 
 
+def compress_failed(topic: int, text: str, why: str) -> dict:
+    return {"t": "compress_failed", "topic": topic, "text": text, **({"why": why} if why else {})}
+
+
 def clean_text(value: object, limit: int) -> str | None:
     if not isinstance(value, str):
         return None
@@ -352,6 +356,10 @@ class Channel:
         """The harness telling the person something about the topic, in the topic it's
         about, where it happened."""
         await self.publish(account, {"t": "note", "text": text})
+
+    async def uncompressed(self, account: Account, topic: int, text: str, why: str = "") -> None:
+        """A compress request that didn't compress: its text, for the message box of its topic."""
+        await self.to_devices(account, compress_failed(topic, text, why))
 
     def security_changed(self, account: Account) -> None:
         """Security changed (trust.WATCHERS: a card counted, a trust set, a link): every device of the person gets the
@@ -691,6 +699,16 @@ class Channel:
             return
         for n in list(self.agent.session(r.account).runs):
             await self.agent.stop_topic(r.account, n)
+
+    async def _compress(self, r: Request) -> None:
+        """Compress, in the message box of a full topic: the box's text says what to keep."""
+        topic, text = r.msg.get("topic"), (clean_text(r.msg.get("text"), MAX_TEXT) or "").strip()
+        if self.agent is None or isinstance(topic, bool) or not isinstance(topic, int):
+            return
+        if topics.get(r.account, topic) is None:
+            await r.reply({"t": "error", "code": "bad_value"})
+        elif why := await self.agent.compress(r.account, topic, text):
+            await r.reply(compress_failed(topic, text, why))
 
     async def _sync(self, r: Request) -> None:
         after = r.msg.get("after")
@@ -1282,6 +1300,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "topic_run": Channel._topic,
     "topic_edit": Channel._topic,
     "topic_delete": Channel._topic,
+    "topic_compress": Channel._compress,
     "topic_mark": Channel._topic_mark,
     "seen": Channel._seen,
     "browser_request": Channel._browser,

@@ -9,8 +9,9 @@ the topic continues, and one per run of a timed schedule. Kept on disk, encrypte
 before it with more at its end, within a run and from one run to the next, and the model server reuses all it read
 before.
 
-**A compression** (`compress`, the assistant's `topic_compress`, only when the person asks) is one more record at the
-log's end: the gist the assistant wrote and the last `KEPT_MESSAGES` messages. From the next request on the topic's
+**A compression** (`compress`: the assistant's `topic_compress`, only when the person asks, or the person's compress
+request on a full topic) is one more record at the log's end: the gist the assistant wrote and the last
+`KEPT_MESSAGES` messages. From the next request on the topic's
 prompt starts there (`log_of`): the gist, those messages, then what came after. The records before it stay in the
 file, and the run that compressed ends on the prompt it had.
 
@@ -53,6 +54,16 @@ KEPT_MESSAGES = 4
 COMPRESSED = (
     "[sha: this topic is compressed. The next message is the gist of the older messages. topic_read gives them.]"
 )
+GIST_ASK = (
+    "[sha: the user asks to compress this topic. Make no tool call. Reply with the gist only: what the user wants, "
+    "the decisions, the open tasks and the schedules, and each text in work word for word.]"
+)
+GIST_KEEP = "\n[sha: the next lines are the instruction of the user on what to keep.]\n{instruction}"
+
+
+def gist_ask(instruction: str) -> dict:
+    keep = GIST_KEEP.format(instruction=markers.neutralise(instruction)) if instruction else ""
+    return {"role": "user", "content": GIST_ASK + keep}
 
 
 class TooLong(Exception):
@@ -261,13 +272,14 @@ def spoken(messages: list[dict]) -> list[dict]:
 
 def compress(prompt: Prompt, gist: str) -> None:
     """One record at the end of the log of the run's topic: the gist, the last `KEPT_MESSAGES` messages before the
-    run, from a message of the person on, and the run's first message. The run's log in memory stays whole; the
-    results of the step that called it come next in the file, and `log_of` leaves them out."""
+    run, from a message of the person on, and the run's first message (a compress request has none). The run's log
+    in memory stays whole; the results of the step that called it come next in the file, and `log_of` leaves them
+    out."""
     log = prompt.log
     last = spoken(log.messages[log.gist_len : prompt.start])[-KEPT_MESSAGES:]
     while last and last[0]["role"] != "user":
         last.pop(0)
-    log.record({"gist": markers.neutralise(gist), "kept": [*last, log.messages[prompt.start]]})
+    log.record({"gist": markers.neutralise(gist), "kept": [*last, *log.messages[prompt.start : prompt.start + 1]]})
 
 
 def _last_said(log: Log) -> int:

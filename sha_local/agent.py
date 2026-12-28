@@ -120,6 +120,7 @@ class AgentOut(Protocol):
         self, account: Account, line: str, text: str, failed: bool = False, why: str = "", running: bool = False
     ) -> None: ...
     async def note(self, account: Account, text: str) -> None: ...  # the harness telling the person
+    async def uncompressed(self, account: Account, topic: int, text: str, why: str = "") -> None: ...
     async def step(self, account: Account, event: dict) -> None: ...  # one of its records, as it happens
     async def context(self, account: Account, value: dict) -> None: ...  # a model call, for the context bar
     async def waiting(self, account: Account, queued: list[int]) -> None: ...
@@ -251,7 +252,14 @@ WATCH_CALL = "Call {n}: {tool} {args}"
 RESTARTED = "Not read: sha restarted."
 
 
+COMPRESSION = "compression"
+
+
 class OutOfCalls(Exception):
+    pass
+
+
+class NoGist(Exception):
     pass
 
 
@@ -264,6 +272,8 @@ def why_ended(e: BaseException) -> str:
         (ModelFailed, messages.MODEL_FAILED),  # before ModelUnavailable: it is one
         (ModelUnavailable, messages.MODEL_DOWN),
         (context.TooLong, messages.TOO_LONG),
+        (ContextOverflow, messages.TOO_LARGE),
+        (NoGist, messages.NO_GIST),
     ):
         if isinstance(e, kind):
             log.error("run ended: %s: %s", why, e)
@@ -333,7 +343,7 @@ class Run:
     read: list[str] = field(default_factory=list)
     called: bool = False  # its first model call was made
     calls: int = 0  # its model calls so far: its steps
-    maker: str = "assistant"  # whose steps its model calls are in the topic's list: assistant, scheduled, web
+    maker: str = "assistant"  # whose steps its model calls are in the topic's list
     bar: dict = field(default_factory=dict)  # the topic's context bar: written by `_bar` alone
     gate: asyncio.Semaphore | None = None
     tabs: dict[int, Tab] = field(default_factory=dict)
@@ -879,23 +889,91 @@ class Agent:
             if answer and topic and runs and runs[0].called:
                 await self._title(account, topic, runs[0])
         finally:
-            if runs:
-                self.llm.local.seats.give(runs[0].seat)
-                for tab in runs[0].tabs.values():
-                    if tab.ctx.browser is not None:
-                        tab.ctx.browser.release()
             self.run_mark(account, topic, None)  # whatever ended it
-            if topic and runs and runs[0].bar:  # the bar and the steps, for after a restart
-                run = runs[0]
-                scale = run.prompt.scale if run.maker == "assistant" else None
-                topics.set_prompt(account, topic, run.bar, self._history(account, topic), scale, quiet=run.quiet)
+            if runs:
+                self._put_away(runs[0])
             if steps:  # its record's numbers, kept for a device that wasn't there live
                 with contextlib.suppress(Exception):
                     counts = (steps.count("model"), steps.count("tool"))
                     usage = runs[0].answer_usage(answer_seq) if runs and answer_seq else None
                     await self.out.steps(account, counts=counts, usage=usage)
-            if topic and runs:  # what the topic was shown, opened and allowed, for its next run (stopped or not)
-                grants.save(account, topic, runs[0].ctx.task.grants)
+
+    def _put_away(self, run: Run) -> None:
+        """A run that ended, however: its seat and tabs go back, and its topic keeps the bar and the steps, for after
+        a restart, and what it was shown, opened and allowed, for its next run."""
+        account, topic = run.account, run.ctx.task.topic
+        self.llm.local.seats.give(run.seat)
+        for tab in run.tabs.values():
+            if tab.ctx.browser is not None:
+                tab.ctx.browser.release()
+        if not topic:
+            return
+        if run.bar:
+            scale = run.prompt.scale if run.maker == "assistant" else None
+            topics.set_prompt(account, topic, run.bar, self._history(account, topic), scale, quiet=run.quiet)
+        grants.save(account, topic, run.ctx.task.grants)
+
+    async def compress(self, account: Account, topic: int, instruction: str) -> str:
+        """The person's compress request on a full topic: started as the topic's run, or why it isn't."""
+        if self.runs_in(account, topic):
+            return messages.TOPIC_BUSY
+        window = await self.llm.of(scopes.TOPIC).context_tokens(self.config.context_tokens)
+        stored = (topics.get(account, topic) or {}).get("prompt") or {}
+        if not (stored.get("full") or self._topic_bar(account, topic, window).get("full")):
+            return messages.NOT_FULL
+        self._input()
+        task = asyncio.create_task(self._compress(account, topic, instruction, window))
+        self.session(account).runs[topic] = Running(task)
+        task.add_done_callback(lambda done: self._ended(account, topic, done))
+        return ""
+
+    async def _compress(self, account: Account, topic: int, instruction: str, window: int) -> None:
+        """One call of the assistant's model on the topic's whole prompt, whatever its size, then the question for
+        the gist: what the model server read before, it reuses. The gist is kept as `topic_compress` keeps it. If
+        anything fails, the topic stays as it was and the person's text goes back to their message box."""
+        topic_set, task_set = topics.TOPIC.set(topic), TASK.set(secrets.token_hex(6))
+        line, ended = f"compress-{secrets.token_hex(6)}", messages.call_line("topic_compress", {})
+        run: Run | None = None
+
+        async def record(entry: dict) -> None:
+            account.transcript(entry)
+
+        self.run_mark(account, topic, {"task": TASK.get() or "", "by": "user", "since": int(time.time()), "waits": ""})
+        try:
+            await record({"kind": "compress", "text": instruction})
+            await self.out.act(account, messages.call_start("topic_compress", {}), line=line, running=True)
+            given: dict = {"root": "request", "topic": topic, "record": [], "photos": []}
+            given.update(budget=scopes.Budget(READER_CALLS), steps=scopes.Budget(WEB_STEP_BUDGET))
+            run = self._spawn("request", account, self._topic_prompt(account, topic, window), record, **given)
+            run.maker, run.prompt.start = COMPRESSION, len(run.prompt.log.messages)
+            llm = self.llm.of(scopes.TOPIC)
+            msgs = [*run.prompt.messages(), context.gist_ask(instruction)]
+            reply = await llm.chat(msgs, run.tools, seat=run.seat)
+            run.calls += 1
+            await self._called(run, COMPRESSION, llm.model, reply, msgs)
+            call = next((c for c in reply.tool_calls if c.name == "topic_compress"), None)
+            gist = _args(call.arguments).get("gist") if call else "" if reply.calls else reply.content
+            if reply.cut or not str(gist or "").strip():
+                raise NoGist
+            await run.ctx.compress(str(gist).strip())
+            await self.out.act_state(account, line, ended)
+        except BaseException as e:
+            self.run_mark(account, topic, None)
+            with contextlib.suppress(Exception):
+                await self.out.act_state(account, line, ended, failed=True, why=messages.cut_short(e))
+                await self.out.uncompressed(account, topic, instruction)
+                if not isinstance(e, asyncio.CancelledError):
+                    await self.send(account, messages.not_done(why_ended(e)))
+            if not isinstance(e, Exception):
+                raise
+        finally:
+            self.run_mark(account, topic, None)
+            if run:
+                with contextlib.suppress(Exception):
+                    await self._bar(run, self._topic_bar(account, topic, window))
+                self._put_away(run)
+            TASK.reset(task_set)
+            topics.TOPIC.reset(topic_set)
 
     async def _title(self, account: Account, topic: int, run: Run, woke: bool = False) -> None:
         entry = topics.get(account, topic) or {}
@@ -1235,13 +1313,17 @@ class Agent:
         kind = f"{run.kind} {'step' if run.called else 'first'}"
         run.called = True
         run.calls += 1
+        await self._called(run, kind, llm.model, reply, msgs)
+        return reply, msgs
+
+    async def _called(self, run: Run, kind: str, model: str, reply: Reply, msgs: list[dict]) -> None:
+        """A model call of a run, counted: the cache numbers, its record, the topic's tokens, its step."""
         self.cache.add(kind, reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
         if run.top is None:
             run.last_prompt_tokens = reply.prompt_tokens
-        self._count(run, llm.model, reply.usage)
-        await run.record(model_record(llm.model, reply))
-        await self._step(run, reply, prompt.window, llm.model, msgs)
-        return reply, msgs
+        self._count(run, model, reply.usage)
+        await run.record(model_record(model, reply))
+        await self._step(run, reply, run.prompt.window, model, msgs)
 
     @contextlib.asynccontextmanager
     async def _thinking(self, run: Run):
