@@ -1,50 +1,37 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""A topic's title, and whether its last answer waits for the person.
+"""A topic's title.
 
 Which topic a message goes to is the person's choice in the app (the topic open, or a new one), never the
-model's; at the end of each request the model only names the topic and says whether its answer waits for the
-person's reply.
+model's; the model only names the topic, after an answer.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 
 from .markers import neutralise
 
 SHOWN = ("msg", "approval", "steps", "act", "note")  # what the chat shows: each belongs to a topic
 MAX_TITLE = 60
+REQUESTS_BETWEEN_ASKS = 4
 NEW = "what the user asked about in this topic"
 KEPT = "copy “{title}”, or, only if the user clearly moved to another subject, what the user asks about now"
 ASK = (
-    "[sha app. Two lines, no tool call.\n"
-    "TITLE: {what}, at most 6 words, in their language, no quotes, no full stop\n"
-    "WAITING: yes if the last answer needs the user's reply to go on, else no]"
+    "[sha app. One line, no tool call.\n"
+    "TITLE: {what}, at most 6 words, in their language, no quotes, no full stop]"
 )
 TITLE = re.compile(r"^\W*TITLE\W*[:\-]\s*", re.I)
-WAITING = re.compile(r"^\W*WAITING\W*[:\-]\s*\W*yes\b", re.I)
 
 
 def ask(title: str = "") -> str:
     return ASK.format(what=KEPT.format(title=neutralise(title)) if title else NEW)
 
 
-@dataclass(frozen=True)
-class Topic:
-    """The model's reply to ASK."""
-
-    title: str
-    waiting: bool  # the last answer waits for the person's reply: the topic shows under Needs input
-
-
-def parse(text: str) -> Topic:
-    lines = [x for x in text.strip().splitlines() if x.strip()]
-    line = lines[0] if lines else ""
+def parse(text: str) -> str:
+    line = next((x for x in text.strip().splitlines() if x.strip()), "")
     m = TITLE.match(line)
-    waiting = any(WAITING.match(x) for x in lines[1:])
-    return Topic(clean(line[m.end() :] if m else line), waiting)
+    return clean(line[m.end() :] if m else line)
 
 
 def clean(text: str) -> str:

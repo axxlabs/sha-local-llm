@@ -64,13 +64,15 @@ WAKE = (
     "[This topic woke up on its own{late}. The user does not see this run.]\n"
     "Waiting for: {title}\n\nWhat to do: {prompt}\n\nDone when: {done_when}\n\n"
     "[sha: do the work in this run, from the sources and never from memory. When the end of the schedule is reached "
-    "or cannot be reached, call topic_stop. When there is nothing new for the user, answer NONE.]"
+    "or cannot be reached, call topic_stop. When the work needs the reply of the user to continue, call topic_pause, "
+    "then ask. When there is nothing new for the user, answer NONE.]"
 )
 CHECKED = (
     "[This topic woke up on its own, check {n}. The user does not see this run. The calls of the watch gave these "
     "results:]\n\n{read}\n\n"
     "[sha: continue from these results, as the schedule and this topic say. When the end of the schedule is reached "
-    "or cannot be reached, call topic_stop. When there is nothing new for the user, answer NONE.]"
+    "or cannot be reached, call topic_stop. When the work needs the reply of the user to continue, call topic_pause, "
+    "then ask. When there is nothing new for the user, answer NONE.]"
 )
 MAX_WATCH = 5
 WATCH_FORM = f"watch: a list of 1 to {MAX_WATCH} read calls, each with tool, args and {EXTRACT}."
@@ -496,6 +498,14 @@ async def topic_stop(args: dict, ctx: ToolContext) -> ToolResult:
     return ToolResult("Stopped.", did=f"Stopped topic {n} checking on its own ({entry['schedule']['title']})")
 
 
+async def topic_pause(args: dict, ctx: ToolContext) -> ToolResult:
+    n = ctx.task.topic
+    if not n or schedule_of(ctx.account, n) is None:
+        return ToolResult("This topic has no schedule.", error=True)
+    pause(ctx.account, n)
+    return ToolResult("Paused until the user replies.", did=f"Paused topic {n} checking on its own until you answer")
+
+
 async def topic_next_check(args: dict, ctx: ToolContext) -> ToolResult:
     """The model moves this topic's own next check: a time it learned (a reply promised by Friday, a
     sale opening at 10:00). Its schedule goes on from there, never sooner than the floor after the last check."""
@@ -573,6 +583,15 @@ def register(reg: Registry) -> None:
             "Stop the schedule of this topic.",
             params(),
             topic_stop,
+        ),
+        TOPIC,
+    )
+    reg.add(
+        Tool(
+            "topic_pause",
+            "Pause the schedule of this topic until the user replies.",
+            params(),
+            topic_pause,
         ),
         TOPIC,
     )

@@ -526,7 +526,7 @@ class Agent:
         if topic:
             topics.touch(account, topic)
             if not (topic in live.runs and live.runs[topic].wake):
-                topics.answered(account, topic)  # it no longer waits on them
+                topics.answered(account, topic)
                 background.resume(account, topic)
         if topic in live.runs:  # the run never reads it: it runs after it, in the order sent
             live.queue.append(message)
@@ -831,7 +831,7 @@ class Agent:
                 history = self._history(account, topic)
                 topics.set_prompt(account, topic, parts, window, last.cache, history, runs[0].prompt.scale)
             if answer and topic and last:
-                await self._topic(account, topic, answer, runs[0], waits=not why)
+                await self._title(account, topic, runs[0])
         finally:
             if runs:
                 self.llm.local.seats.give(runs[0].seat)
@@ -845,15 +845,21 @@ class Agent:
             if topic and runs:  # what the topic was shown, opened and allowed, for its next run (stopped or not)
                 grants.save(account, topic, runs[0].ctx.task.grants)
 
-    async def _topic(
-        self, account: Account, topic: int, answer: str, run: Run, waits: bool = True, woke: bool = False
-    ) -> bool:
+    async def _title(self, account: Account, topic: int, run: Run, woke: bool = False) -> None:
         entry = topics.get(account, topic) or {}
-        question = {"role": "user", "content": titles.ask(entry.get("title", ""))}
+        title = entry.get("title", "")
+        if entry.get("named") or (woke and title):
+            return
+        answers = entry.get("answers_since_title", 0) + 1
+        asks = not title or answers >= titles.REQUESTS_BETWEEN_ASKS
+        topics.update(account, topic, lambda e: {**e, "answers_since_title": 0 if asks else answers}, quiet=True)
+        if not asks:
+            return
+        question = {"role": "user", "content": titles.ask(title)}
         try:
             reply = await self.llm.of(scopes.TOPIC).chat([*run.prompt.messages(), question], run.tools)
         except (ModelUnavailable, ContextOverflow):
-            return False
+            return
         self.cache.add("title", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
         log.info(
             "title call: %d prompt tokens, %d cached, %d output, %.1f s",
@@ -863,11 +869,8 @@ class Agent:
             reply.ms / 1000,
         )
         found = titles.parse("" if reply.calls else reply.content or "")
-        if found.title and not entry.get("named") and not (woke and entry.get("title")):
-            topics.set_title(account, topic, found.title)
-        if waits and found.waiting:
-            topics.wait_on_person(account, topic, answer)
-        return waits and found.waiting
+        if found and not (topics.get(account, topic) or {}).get("named"):
+            topics.set_title(account, topic, found)
 
     async def solve(
         self,
@@ -1566,7 +1569,7 @@ class Agent:
         self, account: Account, topic: int, answer: str, why: str, check: dict, record: list[str], run: Run | None
     ) -> None:
         said = "" if check.get("quiet") or unsaid(answer) else answer.strip()
-        how, show = background.ran(account, topic, not why, bool(said) and not why, check.get("seen", ""))
+        _, show = background.ran(account, topic, not why, bool(said) and not why, check.get("seen", ""))
         goes_on = background.schedule_of(account, topic) is not None
         if why:
             said = messages.check_failed(why, goes_on) if show == "error" else ""
@@ -1580,8 +1583,8 @@ class Agent:
             told = said + context.did_note(list(record))
             log = context.log_of(account, topic)
             context.exchange(log, WOKE.format(n=check.get("n", 0)), told, time.time(), self.config.timezone)
-        if said and not why and how and run and await self._topic(account, topic, said, run, woke=True) and goes_on:
-            background.pause(account, topic)
+        if said and not why and run:
+            await self._title(account, topic, run, woke=True)
 
 
 class NoText(Exception):

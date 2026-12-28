@@ -8,11 +8,10 @@ send it to the background (a schedule: it wakes up on its own, inside the topic)
 topic's title, state and schedule live:
 
     {"next": N, "topics": {"<n>": {"n", "title", "first", "created", "last", "state", "seen", "news"?,
-                                    "open_card"?, "question"?, "schedule"?, "marked"?}}}
+                                    "open_card"?, "schedule"?, "marked"?, "answers_since_title"?}}}
 
-`state`: "" (a plain topic), "waiting" (it waits on the person: a question or a card), "done" or "failed" (its
-schedule ended). Scheduled isn't a state: a topic with a `schedule` not paused wakes on its own, whatever its state,
-so one can wait on the person and keep checking (`scheduled()`).
+`state`: "" (a plain topic), "done" or "failed" (its schedule ended). Scheduled isn't a state: a topic with a
+`schedule` not paused wakes on its own, whatever its state (`scheduled()`).
 `last`: when anything last happened in it (an item in it, or a change the app is told of: a card, a run's state, a
 schedule's check); `news`: the number of its latest item new to the person (sha's message or card);
 `open_card`: the card waiting on the person, written only by cards.py. The app is told every change with a `topic`
@@ -27,7 +26,6 @@ from contextvars import ContextVar
 
 FILE = "topics.json"
 MAX_TITLE = 60
-MAX_QUESTION = 200
 
 # The topic a run works in: every chat item published meanwhile belongs to it.
 TOPIC: ContextVar[int | None] = ContextVar("sha_topic", default=None)
@@ -171,22 +169,9 @@ def mark(account, n: int, marked: bool) -> dict | None:
     return entry
 
 
-def wait_on_person(account, n: int, question: str) -> dict | None:
-    """Its last answer needs the person's reply: it shows under Needs input, with the question's first line."""
-    first = next((x.strip() for x in question.strip().splitlines() if x.strip()), "")[:MAX_QUESTION]
-    return update(account, n, lambda e: {**e, "state": "waiting", "question": first})
-
-
 def answered(account, n: int) -> dict | None:
-    """The person wrote in it: it no longer waits on them, and a schedule's end is old news."""
-
-    def fn(e: dict) -> dict:
-        e = {k: v for k, v in e.items() if k != "question"}
-        if e.get("state") in ("waiting", "done", "failed"):
-            e["state"] = ""
-        return e
-
-    return update(account, n, fn)
+    """The person wrote in it: a schedule's end is old news."""
+    return update(account, n, lambda e: {**e, "state": ""} if e.get("state") in ("done", "failed") else e)
 
 
 def clear(account) -> None:
@@ -220,8 +205,6 @@ def for_app(entry: dict) -> dict:
         "news": entry.get("news", 0),
         "open_card": entry.get("open_card"),
     }
-    if entry.get("question"):
-        out["question"] = entry["question"]
     if entry.get("marked"):
         out["marked"] = True
     if isinstance(entry.get("run"), dict):  # what runs in it now
