@@ -1114,9 +1114,8 @@ class Agent:
             if said and not quiet:
                 await self.send(account, said)
             await self._tools(run, reply)
-        run.tools = []
         prompt.add({"role": "user", "content": LAST_STEP})
-        reply, _ = await self._model(run)
+        reply, _ = await self._model(run, last=True)
         answer = noted((reply.content or "").strip(), reply.cut, "\n\n")
         return answer, text, "" if answer else messages.STEP_LIMIT
 
@@ -1241,7 +1240,7 @@ class Agent:
                 await self._tools(run, reply)
             else:
                 prompt.add({"role": "user", "content": NO_STEPS_LEFT})
-                reply, _ = await self._model(run)
+                reply, _ = await self._model(run, last=True)
                 why = STEP_LIMIT_HIT
             text = noted((reply.content or "").strip(), reply.cut, "\n\n")
             why = why or ("" if text else NO_REPORT)
@@ -1299,10 +1298,11 @@ class Agent:
 
     # ---- the steps every run shares
 
-    async def _model(self, run: Run) -> tuple[Reply, list[dict]]:
+    async def _model(self, run: Run, last: bool = False) -> tuple[Reply, list[dict]]:
         """One model call of a run, and the request it was given; the reply goes to the run's log. A prompt over the
         budget isn't sent, and one the server refuses as too long corrects the counts: either way the run ends
-        (`context.TooLong`). Never "model down"."""
+        (`context.TooLong`). Never "model down". The `last` call after the step limit has the same tools, so the
+        cached prompt holds, and a tool call in its reply is dropped."""
         prompt, web = run.prompt, run.agent == scopes.WEB
         llm = self.llm.of(run.agent)
         steps = run.ctx.task.steps
@@ -1328,6 +1328,8 @@ class Agent:
             await self._refused(run, e.prompt_tokens or prompt.tokens(), llm.model)
             raise context.TooLong(str(e)) from e
         prompt.counted(reply.prompt_tokens, len(msgs))
+        if last:
+            reply.tool_calls, reply.unparsed_call = [], False
         if reply.content or reply.tool_calls:
             prompt.add(context.said(reply.message()))
         self.scale = prompt.scale
