@@ -793,15 +793,15 @@ class Agent:
             topics.TOPIC.reset(token)
 
     async def warm(self) -> bool:
-        """Load the chosen model and read the fixed start of every request (the system prompt and the tool
-        definitions) once, so the first message after a start or a model change doesn't wait for it. Whether the
-        model answered."""
+        """Load the local model and read the fixed start of every reader call once, as the reader sends it, so the
+        first reader call after a start or a model change doesn't wait for it. Whether the model answered."""
         if not self.llm.uses_local:
             return False
-        tools = self.tool_list()
-        msgs = [*context.head(), {"role": "user", "content": "."}]
+        msgs = [reading.message("", 1, 1, "", "", "")[0], {"role": "user", "content": "."}]
         try:
-            await self.llm.local.chat(msgs, tools, max_tokens=1)
+            await self.llm.local.chat(
+                msgs, [reading.DONE], max_tokens=1, tool_choice="none", thinking=False, sampling=READER_SAMPLING
+            )
             log.info("model %s ready", self.llm.local.model)
             return True
         except Exception as e:
