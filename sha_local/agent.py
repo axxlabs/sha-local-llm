@@ -1261,7 +1261,7 @@ class Agent:
             parent.ctx.task.record.extend(state.record)
         head = f"{n}. {'stopped: ' + why + '.' if why else 'done'}: {item[:ITEM_SHOWN]}"
         did = [f"Did: {d}" for d in action_lines(state.record)]
-        report = "\n".join(filter(None, [head, text, *did, *dict.fromkeys(run.read)]))
+        report = "\n".join(filter(None, [head, reading.unlabelled(text), *did, *dict.fromkeys(run.read)]))
         return scopes.brief("{report}", report=report)
 
     def preview(self, account: Account) -> list[dict]:
@@ -1661,10 +1661,10 @@ class Agent:
         page = reading.page_lines(got.address, text, changes) if got.number else ""
         unread = not found and (said == reading.NOTHING or (not brief and not got.changes))
         outline = reading.outline(text) if unread and got.address else ""
-        told = NOT_READ.format(why=cut) if cut else said
+        told = NOT_READ.format(why=cut) if cut else reading.unlabelled(said)
         told = reading.NO_ENTRY.format(text=wanted) if text.strip() and wanted and not held and not cut else told
         named = reading.checked(said, text) if got.number and not found else ""
-        read = reading.sources(name, arguments, text, got.address)
+        read = reading.sources(name, arguments, got.result.read, got.address)
         held = reading.HELD_INJECTION.format(source="page" if got.address else "result") if flagged else ""
         if flagged and got.address:
             await self._flag(run, got.address, flagged)

@@ -332,7 +332,7 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
     if isinstance(cals, ToolResult):
         return cals
     cals = cals if isinstance(cals, list) else [cals]
-    rows, empty, failed, outside, cut, busy = [], [], [], [], [], []
+    rows, empty, failed, outside, cut, busy, read = [], [], [], [], [], [], []
     for cal in cals:
         found = await call(ctx, "GET", cal.events, cal.conn, params=query)
         if isinstance(found, ToolResult):
@@ -344,6 +344,7 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
         for e in events:
             line = describe(e, tz)
             outside.append(Outside(line))  # the event as Google has it
+            read.append((f"event {e.get('id', '')}", from_api(e.get("start", {}), tz)))
             busy += filter(None, [timed(e, tz)])
             rows.append((from_api(e.get("start", {}), tz), f"{line}, {cal.where}"))
         if not events:
@@ -363,7 +364,7 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
         )
     if not words and end - start <= FREE_SPAN:
         out += free_time(busy, start, end, window)
-    return ToolResult("\n".join(out), outside=outside)
+    return ToolResult("\n".join(out), outside=outside, read=read)
 
 
 # ---- changing (a send: always a card)

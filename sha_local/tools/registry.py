@@ -75,6 +75,7 @@ class ToolResult:
     found: str = ""
     # It looked and found nothing: for the run's count of steps that gave nothing.
     empty: bool = False
+    read: list[tuple[str, str]] = field(default_factory=list)
 
 
 NOT_A_PARAMETER = "{param}: this tool has no such argument."

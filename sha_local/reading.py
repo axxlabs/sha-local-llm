@@ -28,10 +28,13 @@ TOO_LARGE = "The result has {chars:,} characters: too large for the reader. Get 
 ARTICLE_TOO_LARGE = "The article has {chars:,} characters: too large to return whole. Call web_page with extract."
 RAN_CODE = re.compile(r"### Ran Playwright code\n```js\n.*?```\n?", re.S)
 TITLE = re.compile(r"(?m)^- Page Title: (.*)$")
-MAIL = re.compile(r"(?m)^\s*id: (\S+)\n(?:.*\n){0,6}?\s*Date: (.+)$")
-LISTED = re.compile(r"(?m)^(?:File )?\[([^\]\n]+)\]\s*(.*)$")
 DATE = re.compile(r"\d{4}-\d\d-\d\d(?:[ T]\d\d:\d\d)?")
-SOURCE_KINDS = {"email": "email", "calendar": "event", "drive": "file", "whatsapp": "conversation"}
+MAIL_DATE = re.compile(r"(?:[A-Z][a-z]{2}, )?\d{1,2} [A-Z][a-z]{2} \d{4} \d\d:\d\d(?::\d\d)?(?: [+-]\d{4})?")
+CODE_LABEL = re.compile(
+    r"(?im)^(?=\s*(?:(?:read|page|changed|did|call \d+)\s*:|the page has:|the refs in this result"
+    r"|the (?:page|result) held))"
+)
+CHAT_SHOWN = 80
 PIECE = (
     "[sha: this is part {n} of {of} of the result. When this part holds nothing of what the line asks, reply NONE.]\n"
 )
@@ -269,12 +272,17 @@ def changed(tab: Tab, address: str, text: str) -> str:
     return "\n".join([*shown, *more, f"({gone} lines are gone.)"] if gone else [*shown, *more])
 
 
+def unlabelled(text: str) -> str:
+    """Outside text with each line that starts like a line the computer writes quoted, so it never reads as one."""
+    return CODE_LABEL.sub("> ", text)
+
+
 def page_lines(address: str, text: str, changes: str) -> str:
     title = TITLE.search(text)
     status = STATUS.search(text)
-    head = f"Page: {address or 'none open'}" + (f" “{title.group(1).strip()}”" if title else "")
+    head = f"Page: {address or 'none open'}" + (f" “{title.group(1).strip()[:LINE_SHOWN]}”" if title else "")
     head += f", HTTP status {status.group(1)}" if status else ""
-    return head + (f"\nChanged:\n{changes}" if changes else "")
+    return head + (f"\nChanged:\n{unlabelled(changes)}" if changes else "")
 
 
 def outline(text: str) -> str:
@@ -304,26 +312,23 @@ def outline(text: str) -> str:
     if not found:
         return ""
     left = [f"({len(found) - OUTLINE_LINES} more lines left out.)"] if len(found) > OUTLINE_LINES else []
-    return "\n".join(["The page has:", *found[:OUTLINE_LINES], *left])
+    return "\n".join(["The page has:", *map(unlabelled, found[:OUTLINE_LINES]), *left])
 
 
-def sources(name: str, arguments: str, text: str, address: str) -> list[str]:
+def sources(name: str, arguments: str, read: list[tuple[str, str]], address: str) -> list[str]:
+    """The Read lines of a report: from the address or the ids the tool itself read, never from the text it got."""
     if address:
         return [f"Read: {address}"]
-    kind = SOURCE_KINDS.get(name.split("_", 1)[0], "")
-    if kind == "email":
-        found = [f"email {i}, {when.strip()}" for i, when in MAIL.findall(text)]
-    elif kind == "conversation":
+    if name.startswith("whatsapp_"):
         try:
-            chat = json.loads(arguments or "{}").get("chat", "")
-        except json.JSONDecodeError:
+            chat = " ".join(str(json.loads(arguments or "{}").get("chat", "")).split())[:CHAT_SHOWN]
+        except (json.JSONDecodeError, AttributeError):
             chat = ""
-        found = [f"conversation {chat}"] if chat else []
-    else:
-        found = []
-        for i, rest in LISTED.findall(text) if kind else []:
-            when = DATE.search(rest)
-            found.append(f"{kind} {i}" + (f", {when.group(0)}" if when else ""))
+        read = [(f"conversation {chat}", "")] if chat else []
+    found = []
+    for what, when in read:
+        dated = DATE.search(when) or MAIL_DATE.search(when)
+        found.append(what + (f", {dated.group(0)}" if dated else ""))
     return [f"Read: {s}" for s in dict.fromkeys(found)]
 
 
