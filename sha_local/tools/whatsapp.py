@@ -6,7 +6,8 @@ The model names a chat; this code opens WhatsApp Web if it isn't open, types the
 box, clicks the one chat or contact result titled exactly that name, empties the box, and waits for the chat's
 header title and message box to name it. Reading gives the latest messages; sending is a card like any message typed
 on a site, then the text pasted in one piece and the Send button clicked (tools/chat_send.py); nothing looks for the
-message after. Listing reads the chat list's rows and opens no chat.
+message after. Listing reads the chat list's rows and opens no chat. A dialog that WhatsApp Web puts over the page is
+closed with its declining button, never its accepting one; one that stays is the result.
 
 The code runs through `browser_run_code_unsafe`, a tool the model can't call. Only validated values go into it:
 the chat's name and the text as JSON string literals, numbers made here. Its results echo the code, so they're
@@ -65,6 +66,27 @@ CHANGED = "WhatsApp Web changed: {what}. Nothing was {done}."
 NOT_CONFIRMED = (
     "Tool failed: the code clicked “{title}” but {seen}, so the chat is not confirmed. Do not call the tool again."
 )
+DIALOG_STAYS = "WhatsApp Web shows a dialog: “{heading}”{buttons}. Nothing was {done}."
+DECLINING = ("not now", "close", "cancel", "dismiss", "later", "no thanks")
+KEPT = (
+    "use here",
+    "log out",
+    "log in",
+    "link",
+    "delete",
+    "remove",
+    "discard",
+    "send",
+    "forward",
+    "block",
+    "report",
+    "leave",
+    "clear",
+    "exit",
+    "ok",
+    "got it",
+)
+DIALOG_TRIES = 3
 SEEN = {
     "unread": "WhatsApp showed no chat name",
     "disagree": "the header and the message box of the chat name different chats",
@@ -463,6 +485,86 @@ async def _run(session, code: str):
     return code_result(await session.call("browser_run_code_unsafe", {"code": code}, timeout=TIMEOUT))
 
 
+_DIALOG = (
+    chats.SHOWN_TEXT
+    + "const drawn = (e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0; }; "
+    'const dialog = Array.from(document.querySelectorAll(\'[role="dialog"], [role="alertdialog"]\'))'
+    ".filter(drawn).pop(); "
+    "const buttons = dialog ? Array.from(dialog.querySelectorAll('button, [role=\"button\"]')).filter(drawn) : []; "
+)
+DIALOG = (
+    "async (page) => JSON.stringify(await page.evaluate(() => { "
+    + _DIALOG
+    + "if (!dialog) return {}; const head = dialog.querySelector('h1, h2, h3, [role=\"heading\"]'); "
+    "return { heading: head ? shown(head) : dialog.getAttribute('aria-label') || shown(dialog, null, ' '), "
+    "names: buttons.map((b) => b.getAttribute('aria-label') || shown(b)) }; }))"
+)
+
+
+def decline_code(index: int, count: int, rng: random.Random | None = None) -> str:
+    rng = rng or random.Random()
+    return (
+        "async (page) => { const el = (await page.evaluateHandle(([index, count]) => { "
+        + _DIALOG
+        + f"return buttons.length === count ? buttons[index] : null; }}, {json.dumps([int(index), int(count)])}))"
+        ".asElement(); if (!el) return JSON.stringify({ clicked: false }); "
+        f"{human.move_to_element(rng)}await el.click({{ timeout: 5000 }}); "
+        f"await page.waitForTimeout({rng.randint(500, 900)}); return JSON.stringify({{ clicked: true }}); }}"
+    )
+
+
+def declining_button(names: list) -> int | None:
+    named = [chats.norm(n) for n in names]
+    offers = any(n and n not in DECLINING for n in named)
+    if not offers or any(n.startswith(KEPT) for n in named):
+        return None
+    return next((named.index(d) for d in DECLINING if d in named), None)
+
+
+async def decline_dialogs(session, done: str = "done") -> tuple[bool, ToolResult | None]:
+    declined = False
+    for left in range(DIALOG_TRIES, -1, -1):
+        found = json.loads(await _run(session, DIALOG))
+        names = found.get("names")
+        if not isinstance(names, list):
+            return declined, None
+        index = declining_button(names) if left else None
+        if index is None:
+            log.warning("whatsapp dialog stays: %d buttons, %d declined before", len(names), DIALOG_TRIES - left)
+            shown = ", ".join(f"“{n}”" for n in dict.fromkeys(chats.clean(n) for n in names) if n)
+            heading = chats.clean(found.get("heading"))
+            buttons = f" with the buttons {shown}" if shown else ""
+            return declined, ToolResult(DIALOG_STAYS.format(heading=heading, buttons=buttons, done=done), error=True)
+        await _run(session, decline_code(index, len(names)))
+        declined = True
+    return declined, None
+
+
+def _failed(out) -> bool:
+    return (
+        isinstance(out, Exception)
+        or (isinstance(out, ToolResult) and out.error)
+        or (isinstance(out, dict) and bool(out.get("error") or out.get("changed")))
+    )
+
+
+async def past_dialogs(session, step, done: str = "done"):
+    await decline_dialogs(session)
+    try:
+        out = await step()
+    except Exception as e:
+        out = e
+    if _failed(out):
+        declined, stays = await decline_dialogs(session, done)
+        if stays:
+            raise Unusable(stays)
+        if declined:
+            return await step()
+    if isinstance(out, Exception):
+        raise out
+    return out
+
+
 async def opened(session, chat: str, page_words: dict, wait_ms: int = OPEN_WAIT_MS) -> tuple[str, str, str]:
     n = json.loads(await _run(session, opened_code(chat, page_words, wait_ms)))
     header = chats.clean(n.get("header"))
@@ -513,7 +615,7 @@ async def loaded(ctx: ToolContext, tool: str) -> tuple[object, dict] | ToolResul
     if found.get("state") == "qr":
         return ToolResult(NOT_LINKED, error=True)
     if found.get("state") != "chats":
-        return ToolResult(NOT_LOADED, error=True)
+        return (await decline_dialogs(session))[1] or ToolResult(NOT_LOADED, error=True)
     page_words = chats.words(found)
     if page_words is None:
         return ToolResult(chats.UNKNOWN_LANGUAGE.format(language=chats.language(found)), error=True)
@@ -572,7 +674,8 @@ async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str
         if isinstance(ready, ToolResult):
             return ready
         session, page_words = ready
-        now = await find_open(session, name, page_words)
+        done = "sent" if tool == "whatsapp_send" else "done"
+        now = await past_dialogs(session, lambda: find_open(session, name, page_words), done)
     except Exception as e:
         return stopped(e)
     return now if isinstance(now, ToolResult) else (session, now, page_words)
@@ -794,7 +897,9 @@ async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
     latest = (today + dt.timedelta(days=1)).isoformat()
     for c in given:
         try:
-            done.append(await read_chat(session, page_words, c, count, not_before, latest))
+            done.append(
+                await past_dialogs(session, lambda c=c: read_chat(session, page_words, c, count, not_before, latest))
+            )
         except Exception as e:
             stop = stopped(e)
             break
@@ -856,8 +961,14 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
         if isinstance(again, ToolResult):
             return again
         session, name, page_words = again
+
+    async def write() -> dict:
+        return json.loads(await _run(session, send_code(name, signed, page_words)))
+
     try:
-        sent = json.loads(await _run(session, send_code(name, signed, page_words)))
+        sent = await past_dialogs(session, write, "sent")
+    except Unusable as e:
+        return e.result
     except Exception as e:
         log.warning("whatsapp send: %s", type(e).__name__)
         return ToolResult(
@@ -928,7 +1039,13 @@ async def _list(args: dict, ctx: ToolContext, archived: bool) -> ToolResult:
         if isinstance(ready, ToolResult):
             return ready
         session, page_words = ready
-        got = json.loads(await _run(session, list_code(count, page_words, archived)))
+
+        async def read_list() -> dict:
+            return json.loads(await _run(session, list_code(count, page_words, archived)))
+
+        got = await past_dialogs(session, read_list)
+    except Unusable as e:
+        return e.result
     except Exception as e:
         log.warning("%s: %s", tool, type(e).__name__)
         return ToolResult(FAILED.format(what="the code did not read the chat list"), error=True)
