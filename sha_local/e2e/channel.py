@@ -315,11 +315,11 @@ class Channel:
         account: Account,
         text: str,
         image: Image | None = None,
-    ) -> None:
+    ) -> int:
         item: dict = {"t": "msg", "role": "sha", "text": text}
         if image is not None:
             item["image"] = image.to_dict()
-        await self.publish(account, item, notify=True)
+        return (await self.publish(account, item, notify=True))["seq"]
 
     async def act(
         self,
@@ -369,13 +369,15 @@ class Channel:
         self._spawn(self.publish(account, {"t": "topic", **topics.for_app(entry)}))
         self.screens.changed(account)
 
-    async def steps(self, account: Account, counts: tuple[int, int] | None = None) -> None:
+    async def steps(self, account: Account, counts: tuple[int, int] | None = None, usage: dict | None = None) -> None:
         """A run's record: a chat item, no push, where its work starts; again at its end with its
-        steps and calls (`counts`), so a device that wasn't there live shows them. Its records come live (`step`);
-        opened later, the app asks for them (`trace_request`)."""
+        steps and calls (`counts`), so a device that wasn't there live shows them, and what its answer took
+        (`usage`). Its records come live (`step`); opened later, the app asks for them (`trace_request`)."""
         item: dict = {"t": "steps", "task": TASK.get() or ""}
         if counts is not None:
             item.update(steps=counts[0], calls=counts[1])
+        if usage:
+            item["usage"] = usage
         await self.publish(account, item)
 
     async def step(self, account: Account, event: dict) -> None:

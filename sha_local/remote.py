@@ -46,6 +46,22 @@ class Provider:
     models: dict[str, Known]
 
 
+@dataclass(frozen=True)
+class Price:
+    currency: str
+    new_input: float
+    cached_input: float
+    output: float
+    read_on: str
+
+    def of(self, usage: dict) -> dict:
+        rates = {"in": self.new_input, "cached": self.cached_input, "out": self.output}
+        if not all(isinstance(usage.get(k), int) for k in rates):
+            return {}
+        return {"cost": sum(usage[k] * rate for k, rate in rates.items()) / PRICED_TOKENS, "currency": self.currency}
+
+
+PRICED_TOKENS = 1_000_000
 TOP_EFFORT, LOWER_EFFORT = "max", "high"
 PRIVATEMODE = "privatemode"
 PROVIDERS = {
@@ -56,6 +72,7 @@ PROVIDERS = {
     ),
 }
 REMOTE_MODEL = f"{PRIVATEMODE}/glm-5.3-flash"
+PRICES = {REMOTE_MODEL: Price("EUR", 0.20, 0.05, 0.65, "2026-12-28")}
 AGENT_MODELS = {scopes.TOPIC: REMOTE_MODEL, scopes.WEB: REMOTE_MODEL, scopes.READER: LOCAL}
 UNVERIFIED = "getting latest secret"
 OVERLOADED = (429, 503, 529)
@@ -237,6 +254,8 @@ class Remote:
         reply = reply_of(data, ms)
         limiter.answered(entry, reply.cached_tokens)
         out = reply.usage.get("out", 0)
+        if price := PRICES.get(f"{self.provider}/{self.model}"):
+            reply.usage.update(price.of(reply.usage))
         reply.timings = {"predicted_n": out, "predicted_ms": ms} if out else {}
         used = self.hub.usage.setdefault((self.provider, self.model), Usage())
         used.prompt += reply.prompt_tokens

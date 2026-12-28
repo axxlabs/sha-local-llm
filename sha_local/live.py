@@ -50,23 +50,35 @@ def recorded_usage(record: dict) -> dict:
     return {"in": max(prompt - cached, 0), "cached": cached, **({"out": int(out)} if out is not None else {})}
 
 
+USED = ("model", "reader", "title")
+COST_DIGITS = 6
+
+
 class Spent:
     def __init__(self) -> None:
         self.models: dict[str, dict] = {}
+        self.currency: dict[str, str] = {}
 
     def add(self, model: str, usage: dict) -> None:
-        sums = self.models.setdefault(model, {"in": 0, "cached": 0, "out": 0})
+        sums = self.models.setdefault(model, {"in": 0, "cached": 0, "out": 0, "cost": 0.0})
         for k, v in sums.items():
-            sums[k] = v + usage[k] if v is not None and isinstance(usage.get(k), int) else None
+            sums[k] = v + usage[k] if v is not None and isinstance(usage.get(k), (int, float)) else None
+        if isinstance(usage.get("currency"), str):
+            self.currency[model] = usage["currency"]
 
     def rows(self) -> list[dict]:
-        return [{"model": m, **{k: v for k, v in sums.items() if v is not None}} for m, sums in self.models.items()]
+        return [self.row(m, {k: v for k, v in sums.items() if v is not None}) for m, sums in self.models.items()]
+
+    def row(self, model: str, sums: dict) -> dict:
+        if "cost" not in sums or model not in self.currency:
+            return {"model": model, **{k: v for k, v in sums.items() if k != "cost"}}
+        return {"model": model, **sums, "cost": round(sums["cost"], COST_DIGITS), "currency": self.currency[model]}
 
 
 def spent_of(records: list[dict]) -> dict[int, Spent]:
     out: dict[int, Spent] = {}
     for e in records:
-        if e.get("kind") == "model" and isinstance(e.get("topic"), int) and e["topic"] > 0:
+        if e.get("kind") in USED and isinstance(e.get("topic"), int) and e["topic"] > 0:
             out.setdefault(e["topic"], Spent()).add(str(e.get("model") or ""), recorded_usage(e))
     return out
 

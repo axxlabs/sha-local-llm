@@ -98,9 +98,11 @@ class AgentOut(Protocol):
         account: Account,
         text: str,
         image: Image | None = None,
-    ) -> None: ...
+    ) -> int: ...
     # A run's record: at its start, and at its end with its steps and calls (`counts`)
-    async def steps(self, account: Account, counts: tuple[int, int] | None = None) -> None: ...
+    async def steps(
+        self, account: Account, counts: tuple[int, int] | None = None, usage: dict | None = None
+    ) -> None: ...
     # One thing a request does, as it starts or happens. `line`: an id for a line updated later (`act_state`);
     # `under`: the line it's nested under (a sub-task's step). `running`: it hasn't ended yet;
     # `failed`: the call didn't work
@@ -338,6 +340,15 @@ class Run:
     seat: pool.Claim = field(default_factory=pool.Claim)
     stall: Stall = field(default_factory=Stall)
     compressed: bool = False
+    spent: live.Spent = field(default_factory=live.Spent)
+    last_prompt_tokens: int = 0
+
+    def answer_usage(self, answer: int) -> dict:
+        return {
+            "msg": answer,
+            **({"context": self.last_prompt_tokens} if self.last_prompt_tokens else {}),
+            "models": self.spent.rows(),
+        }
 
     @property
     def names(self) -> set[str]:
@@ -509,11 +520,11 @@ class Agent:
         account: Account,
         text: str,
         image: Image | None = None,
-    ) -> None:
+    ) -> int:
         self.last_activity = time.monotonic()
         self.heard(account)
         account.transcript({"kind": "out", "text": text, "image": bool(image)})
-        await self.out.message(account, text[:20_000], image)
+        return await self.out.message(account, text[:20_000], image) or 0
 
     # ---- inbound
 
@@ -825,6 +836,7 @@ class Agent:
         steps: list[str] = []
         check: dict = {}  # a scheduled run's check, once its report is posted (`_wakeup`)
         runs: list[Run] = []  # the run, once it started
+        answer_seq = 0
         # The topic's run, from now to its end: what the app shows, Stop included
         by = "schedule" if wake else "user"
         self.run_mark(account, topic, {"task": TASK.get() or "", "by": by, "since": int(time.time()), "waits": ""})
@@ -857,10 +869,10 @@ class Agent:
                 answer = "" if heard or record else "…"
             self.run_mark(account, topic, None)  # ended: before the answer, so no refresh can land after it
             if wake:
-                await self._woke(account, topic, answer, why, check, record, runs[0] if runs else None)
+                answer_seq = await self._woke(account, topic, answer, why, check, record, runs[0] if runs else None)
                 return
             if answer or record:
-                await self.send(account, answer)
+                answer_seq = await self.send(account, answer)
             account.transcript({"kind": "answer", "text": answer, **({"why": why} if why else {})})
             if topic and runs and runs[0].compressed:  # the bar: what its next request starts with
                 await self._bar(runs[0], self._topic_bar(account, topic, runs[0].prompt.window))
@@ -879,7 +891,9 @@ class Agent:
                 topics.set_prompt(account, topic, run.bar, self._history(account, topic), scale, quiet=run.quiet)
             if steps:  # its record's numbers, kept for a device that wasn't there live
                 with contextlib.suppress(Exception):
-                    await self.out.steps(account, counts=(steps.count("model"), steps.count("tool")))
+                    counts = (steps.count("model"), steps.count("tool"))
+                    usage = runs[0].answer_usage(answer_seq) if runs and answer_seq else None
+                    await self.out.steps(account, counts=counts, usage=usage)
             if topic and runs:  # what the topic was shown, opened and allowed, for its next run (stopped or not)
                 grants.save(account, topic, runs[0].ctx.task.grants)
 
@@ -898,6 +912,8 @@ class Agent:
             reply = await self.llm.of(scopes.TOPIC).chat([*run.prompt.messages(), question], run.tools)
         except (ModelUnavailable, ContextOverflow):
             return
+        self._count(run, self.llm.of(scopes.TOPIC).model, reply.usage)
+        account.transcript({"kind": "title", "model": self.llm.of(scopes.TOPIC).model, "usage": reply.usage})
         self.cache.add("title", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
         log.info(
             "title call: %d prompt tokens, %d cached, %d output, %.1f s",
@@ -1220,10 +1236,10 @@ class Agent:
         run.called = True
         run.calls += 1
         self.cache.add(kind, reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
-        topic, spent = run.ctx.task.topic, self._spent(run.account)
+        if run.top is None:
+            run.last_prompt_tokens = reply.prompt_tokens
+        self._count(run, llm.model, reply.usage)
         await run.record(model_record(llm.model, reply))
-        if topic:
-            spent.setdefault(topic, live.Spent()).add(llm.model, reply.usage)
         await self._step(run, reply, prompt.window, llm.model, msgs)
         return reply, msgs
 
@@ -1269,6 +1285,12 @@ class Agent:
         if account.id not in self.spent:
             self.spent[account.id] = live.spent_of(account.read_transcript())
         return self.spent[account.id]
+
+    def _count(self, run: Run, model: str, usage: dict) -> None:
+        main = run.top or run
+        main.spent.add(model, usage)
+        if topic := main.ctx.task.topic:
+            self._spent(run.account).setdefault(topic, live.Spent()).add(model, usage)
 
     def usage(self, account: Account, topics: set[int]) -> list[dict]:
         return [{"topic": n, "models": s.rows()} for n, s in self._spent(account).items() if n in topics]
@@ -1585,8 +1607,7 @@ class Agent:
                     finally:
                         self.llm.local.seats.give(seat)
                 self.cache.add("reader", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
-                if topic:
-                    self._spent(account).setdefault(topic, live.Spent()).add(llm.model, reply.usage)
+                self._count(run, llm.model, reply.usage)
                 await self._step(run, reply, await llm.context_tokens(self.config.context_tokens), llm.model)
                 said, quotes, dropped = reading.flags((reply.content or "").strip(), piece)
                 await run.record(
@@ -1652,7 +1673,7 @@ class Agent:
 
     async def _woke(
         self, account: Account, topic: int, answer: str, why: str, check: dict, record: list[str], run: Run | None
-    ) -> None:
+    ) -> int:
         said = "" if check.get("quiet") or unsaid(answer) else answer.strip()
         _, show = background.ran(account, topic, not why, bool(said) and not why, check.get("seen", ""))
         goes_on = background.schedule_of(account, topic) is not None
@@ -1662,8 +1683,7 @@ class Agent:
             said = messages.CHECK_WORKS
         kept = {"why": why} if why else {}
         account.transcript({"kind": "answer", "text": said, "job": "wake", **({} if said else {"quiet": True}), **kept})
-        if said:
-            await self.send(account, said)
+        answered = await self.send(account, said) if said else 0
         if check.get("own") and (said or record):
             told = said + context.did_note(list(record))
             log = context.log_of(account, topic)
@@ -1672,6 +1692,7 @@ class Agent:
             await self._bar(run, self._topic_bar(account, topic, run.prompt.window))
         if said and not why and run:
             await self._title(account, topic, run, woke=True)
+        return answered
 
 
 class NoText(Exception):
