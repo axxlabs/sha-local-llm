@@ -47,6 +47,7 @@ from . import (
     m0034_watch_web_tool_names,
     m0035_one_model_line,
     m0036_model_json_slots_only,
+    m0037_log_compressions,
 )
 
 if TYPE_CHECKING:
@@ -99,6 +100,7 @@ MIGRATIONS: tuple[Migration, ...] = tuple(
         m0034_watch_web_tool_names,
         m0035_one_model_line,
         m0036_model_json_slots_only,
+        m0037_log_compressions,
     )
 )
 LATEST = MIGRATIONS[-1].number if MIGRATIONS else BASELINE

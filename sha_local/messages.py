@@ -18,6 +18,7 @@ STEP_LIMIT = "it ran out of steps"
 FAILED = "something went wrong on this computer"
 STOPPED_BY_USER = "the user stopped it"
 RESTARTED = "sha restarted"  # a run left on a topic by a process that ended
+COMPRESSED = "sha shortened what it keeps in mind of this topic"
 
 
 def not_done(why: str) -> str:
@@ -183,6 +184,7 @@ CALL_WORDS = {
     "message_user": lambda a: "Sent you a message",
     "knowledge_search": lambda a: f"Searched the knowledge for “{a.get('text', '')}”",
     "topic_rename": lambda a: f"Renamed this topic to “{' '.join(str(a.get('title', '')).split())}”",
+    "topic_compress": lambda a: "Compressed this topic",
     "create_scheduled_topic": lambda a: f"Set this topic to check on its own: {a.get('waiting_for', '')}",
     "topic_stop": lambda a: "Stopped this topic checking on its own",
     "topic_pause": lambda a: "Paused this topic until you answer",
@@ -220,6 +222,7 @@ ONGOING = {
     "Sent": "Sending",
     "Checked": "Checking",
     "Renamed": "Renaming",
+    "Compressed": "Compressing",
     "Set": "Setting",
     "Stopped": "Stopping",
     "Moved": "Moving",

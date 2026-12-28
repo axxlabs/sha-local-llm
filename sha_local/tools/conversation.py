@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""topic_search and topic_read over the account's own topics, the topic's name, messages to the user
-and current_time."""
+"""topic_search and topic_read over the account's own topics, the topic's name and its compression, messages to the
+user and current_time."""
 
 from __future__ import annotations
 
 import bisect
 import datetime as dt
 
-from .. import accounts, dates, markers, search, topics
+from .. import accounts, context, dates, markers, search, topics
 from .registry import TOPIC, Registry, Tool, ToolContext, ToolResult, bounded, integer, params, string
 
 MAX_FOUND = 100
@@ -230,6 +230,24 @@ async def topic_rename(args: dict, ctx: ToolContext) -> ToolResult:
     return ToolResult(f"The topic is renamed to “{title}”.")
 
 
+async def topic_compress(args: dict, ctx: ToolContext) -> ToolResult:
+    """The topic this run works in, from its next request on: the gist and its last messages in place of the older
+    ones. Only in a request of the person; the topic's messages stay for topic_read and topic_search."""
+    gist = str(args.get("gist", "")).strip()
+    if not gist:
+        return ToolResult("The argument `gist` is empty. Give the gist of the topic.", error=True)
+    if ctx.compress is None or not ctx.task.attended or not ctx.task.topic:
+        return ToolResult("Only a request of the user compresses its topic.", error=True)
+    try:
+        await ctx.compress(gist)
+    except OSError:
+        return ToolResult("The topic is not compressed, because the computer could not write the gist.", error=True)
+    return ToolResult(
+        f"The topic is compressed. From the next request, the prompt has the gist and the last "
+        f"{context.KEPT_MESSAGES} messages. topic_read gives the older messages."
+    )
+
+
 async def message_user(args: dict, ctx: ToolContext) -> ToolResult:
     text = str(args.get("text", "")).strip()
     if not text:
@@ -285,6 +303,23 @@ def register(reg: Registry) -> None:
             "Rename the topic of this request. Call only when the user asks for a new name.",
             params(["title"], title=string("The new title of the topic")),
             topic_rename,
+        ),
+        TOPIC,
+    )
+    reg.add(
+        Tool(
+            "topic_compress",
+            "Compress the topic of this request: from the next request, the prompt has the gist and the last "
+            f"{context.KEPT_MESSAGES} messages in place of the older messages. Call only when the user asks to "
+            "compress or shorten the topic.",
+            params(
+                ["gist"],
+                gist=string(
+                    "What the user wants, the decisions, the open tasks and the schedules. "
+                    "Each text in work, word for word"
+                ),
+            ),
+            topic_compress,
         ),
         TOPIC,
     )

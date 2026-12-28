@@ -21,7 +21,7 @@ import time
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 from . import (
@@ -346,6 +346,7 @@ class Run:
     seat: pool.Claim = field(default_factory=pool.Claim)
     last: LastCall | None = None
     stall: Stall = field(default_factory=Stall)
+    compressed: bool = False
 
     @property
     def names(self) -> set[str]:
@@ -871,6 +872,8 @@ class Agent:
                 await self.send(account, answer)
             account.transcript({"kind": "answer", "text": answer, **({"why": why} if why else {})})
             last = runs[0].last if runs else None
+            if last and runs[0].compressed:
+                last = await self._compressed(runs[0])
             if topic and last and last.tokens:
                 parts = context.prompt_parts(last.prompt, last.start, self.tool_list(), last.tokens)
                 window = await self.llm.of(scopes.TOPIC).context_tokens(self.config.context_tokens)
@@ -1053,7 +1056,12 @@ class Agent:
         async def work(do: str, items: list[str]) -> ToolResult:
             return await self._work(run, do, items)
 
-        ctx.work = work
+        async def compress(gist: str) -> None:
+            context.compress(prompt, gist)
+            run.compressed = True
+            await self.out.note(account, messages.COMPRESSED)
+
+        ctx.work, ctx.compress = work, compress
         return run
 
     def _browser(self, account: Account, topic: int, rank: int, seat: pool.Claim):
@@ -1304,19 +1312,33 @@ class Agent:
             }
         history.append(live.step_point(reply.prompt_tokens, window, numbers, model, first, who))
         del history[: -live.HISTORY]
-        if not main.bar:
-            return
+        if main.bar:
+            await self._bar_out(main)
+
+    async def _compressed(self, run: Run) -> LastCall:
+        """The topic's prompt as its next request starts with it, after a run that compressed the topic: the bar
+        shows it, by the estimate."""
+        kept = replace(run.prompt, log=context.log_of(run.account, run.ctx.task.topic), sent=0, sent_tokens=0)
+        msgs = kept.messages()
+        last = LastCall(msgs, kept.tokens(), len(msgs), {})
+        parts = context.prompt_parts(msgs, last.start, self.tool_list(), last.tokens)
+        run.bar = {"tokens": last.tokens, "window": kept.window, "parts": parts}
+        await self._bar_out(run)
+        return last
+
+    async def _bar_out(self, main: Run) -> None:
+        topic = main.ctx.task.topic
         value = {
             "topic": topic,
             **main.bar,
             "step": main.calls,
             "steps": self.config.max_model_calls,
             "model": self.llm.of(scopes.TOPIC).model,
-            "history": [list(p) for p in history],
-            **({"usage": spent.rows()} if (spent := self._spent(run.account).get(topic)) else {}),
+            "history": [list(p) for p in self._history(main.account, topic)],
+            **({"usage": spent.rows()} if (spent := self._spent(main.account).get(topic)) else {}),
         }
         try:
-            await self.out.context(run.account, value)
+            await self.out.context(main.account, value)
         except Exception:  # the bar is never a reason for a task to fail
             logs.failed(log, "context bar not sent")
 

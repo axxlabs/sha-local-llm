@@ -9,6 +9,11 @@ the topic continues, and one per run of a timed schedule. Kept on disk, encrypte
 before it with more at its end, within a run and from one run to the next, and the model server reuses all it read
 before.
 
+**A compression** (`compress`, the assistant's `topic_compress`, only when the person asks) is one more record at the
+log's end: the gist the assistant wrote and the last `KEPT_MESSAGES` messages. From the next request on the topic's
+prompt starts there (`log_of`): the gist, those messages, then what came after. The records before it stay in the
+file, and the run that compressed ends on the prompt it had.
+
 Two things are applied as the log is sent, the same way every time: the person's texts for the run at the
 start of the first user message (`with_custom`), and, for a model that takes no images, a line for each image.
 
@@ -44,6 +49,10 @@ IMAGE_TOKENS = 1200
 SCALE = (0.5, 3.0)  # real tokens per estimated one: what the server's counts may move the estimate to
 IMAGE_NOT_SHOWN = "[image not shown]"
 NO_RESULT = "[sha: this call has no result, because the run ended.]"
+KEPT_MESSAGES = 4
+COMPRESSED = (
+    "[sha: this topic is compressed. The next message is the gist of the older messages. topic_read gives them.]"
+)
 
 
 class TooLong(Exception):
@@ -190,6 +199,7 @@ class Log:
     account: Account | None = None
     path: Path | None = None
     messages: list[dict] = field(default_factory=list)
+    gist_len: int = 0
 
     held: int | None = None
 
@@ -199,8 +209,11 @@ class Log:
             self._write(message)
 
     def _write(self, message: dict) -> None:
+        self.record({"message": message})
+
+    def record(self, record: dict) -> None:
         if self.account is not None and self.path is not None:
-            line = json.dumps({"ts": time.time(), "message": message}, ensure_ascii=False).encode()
+            line = json.dumps({"ts": time.time(), **record}, ensure_ascii=False).encode()
             self.account.vault.append(self.path, line)
 
     def hold(self) -> None:
@@ -221,8 +234,40 @@ def log_of(account: Account, topic: int, name: str = "") -> Log:
     if not topic:
         return Log()
     path = account.log_file(topic, name)
-    messages = [json.loads(r)["message"] for r in account.vault.records(path)]
-    return Log(account, path, messages)
+    log = Log(account, path)
+    step_cut = False
+    for record in map(json.loads, account.vault.records(path)):
+        if "gist" in record:
+            log.messages = [*gist_messages(record["gist"]), *record["kept"]]
+            log.gist_len, step_cut = len(log.messages) - len(record["kept"]), True
+        elif not (step_cut and record["message"].get("role") == "tool"):
+            step_cut = False
+            log.messages.append(record["message"])
+    return log
+
+
+def gist_messages(gist: str) -> list[dict]:
+    return [{"role": "user", "content": COMPRESSED}, {"role": "assistant", "content": gist}]
+
+
+def spoken(messages: list[dict]) -> list[dict]:
+    """The person's messages and sha's answers, whole, with nothing of the steps between them."""
+    return [
+        {"role": m["role"], "content": m["content"]}
+        for m in messages
+        if m.get("content") and (m.get("role") == "user" or (m.get("role") == "assistant" and not m.get("tool_calls")))
+    ]
+
+
+def compress(prompt: Prompt, gist: str) -> None:
+    """One record at the end of the log of the run's topic: the gist, the last `KEPT_MESSAGES` messages before the
+    run, from a message of the person on, and the run's first message. The run's log in memory stays whole; the
+    results of the step that called it come next in the file, and `log_of` leaves them out."""
+    log = prompt.log
+    last = spoken(log.messages[log.gist_len : prompt.start])[-KEPT_MESSAGES:]
+    while last and last[0]["role"] != "user":
+        last.pop(0)
+    log.record({"gist": markers.neutralise(gist), "kept": [*last, log.messages[prompt.start]]})
 
 
 def _last_said(log: Log) -> int:

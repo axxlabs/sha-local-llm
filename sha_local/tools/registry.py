@@ -91,6 +91,7 @@ class ToolContext:
     send: Callable[..., Awaitable[None]] | None = None  # message the person now (text, image=None), mid-task
     reading: Callable[[str], dict] = lambda name: {}
     work: Callable[[str, list[str]], Awaitable[ToolResult]] | None = None
+    compress: Callable[[str], Awaitable[None]] | None = None
 
 
 Handler = Callable[[dict, ToolContext], Awaitable[ToolResult]]

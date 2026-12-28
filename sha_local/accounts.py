@@ -88,6 +88,10 @@ def _older(record: bytes, cutoff: float) -> bool:
     return _before(item.get("ts", entry.get("ts")), cutoff)
 
 
+def _starts_a_prompt(record: dict) -> bool:
+    return "gist" in record or record["message"].get("role") == "user"
+
+
 def device_file_id(dev: str) -> str:
     return hashlib.sha256(dev.encode()).hexdigest()[:20]
 
@@ -334,7 +338,7 @@ class Account:
     def _keep_messages(self, path: Path, cutoff: float) -> bool:
         records = self.vault.records(path)
         kept = [r for r in records if not _older(r, cutoff)]
-        while kept and json.loads(kept[0])["message"].get("role") != "user":
+        while kept and not _starts_a_prompt(json.loads(kept[0])):
             kept.pop(0)
         if len(kept) == len(records):
             return False
