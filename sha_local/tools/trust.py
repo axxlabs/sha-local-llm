@@ -19,7 +19,7 @@ from collections.abc import Callable
 from ..accounts import Account
 from ..policy import chats
 from ..policy.chats import user_driven
-from ..policy.gate import Action
+from ..policy.gate import Action, chat_key, site_key
 
 FILE = "security.json"
 MAX_DESTS = 500
@@ -52,18 +52,18 @@ def dests(action: Action) -> list[tuple[str, str]]:
     """Where an action goes, each with the trust it needs: [("site:waitrose.com", "write")]. [] when it can't be
     trusted at all (typing on a chat site, a message whose chat the page didn't name)."""
     if action.kind == "send" and action.what == "post" and action.site:  # a public post: the site's highest level
-        return [(f"site:{action.host or action.site}", "post")]
+        return [(f"site:{site_key(action)}", "post")]
     if action.kind == "send" and action.site:  # a message typed on a site
         who = action.chat
         if not who and chats.anyone(action.site):
             who = chats.ANYONE
-        return [(f"chat:{action.site}:{who}", "message")] if who else []
+        return [(f"chat:{chat_key(action)}:{who}", "message")] if who else []
     if user_driven(action.kind, action.site, action.what):
         return []
     if action.kind == "open" and action.site:  # an address nothing showed carries what sha wrote: a private write
-        return [(f"site:{action.host or action.site}", "write" if action.what == "address" else "read")]
+        return [(f"site:{site_key(action)}", "write" if action.what == "address" else "read")]
     if action.kind in ("type", "other") and action.site:
-        return [(f"site:{action.host or action.site}", "write")]
+        return [(f"site:{site_key(action)}", "write")]
     if action.kind == "search":
         return [("search", "allow")]
     if action.kind != "send" or action.what == "task":
@@ -108,8 +108,8 @@ def _save(account: Account, found: dict, **changed: bool) -> None:
 
 def opens_any(account: Account) -> bool:
     """Security's "Open websites to read without asking" (2026-12-03): no "Open site?" card for a
-    site's plain home page sha typed (links it read never ask). A path or extra host labels sha wrote still ask:
-    they can carry data."""
+    site's own home page sha typed (links it read never ask). A path, a query or host labels before the site sha
+    wrote still ask: they can carry data."""
     return switches(account)["open_any"]
 
 

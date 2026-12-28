@@ -57,6 +57,16 @@ class Verdict:
     url: str = ""  # run: the shown address to open instead of the one asked for (addresses.shown_for)
 
 
+def site_key(a: Action) -> str:
+    """The site a grant or a trust level of the action is for: the page's exact host."""
+    return a.host or a.site
+
+
+def chat_key(a: Action) -> str:
+    """The site a chat message's grant or trust is for: a chat site's own name, else the exact host."""
+    return a.site if is_chat_site(a.site) else site_key(a)
+
+
 def typed_in_chat(a: Action) -> bool:
     return a.kind == "type" and a.what != "search_box" and is_chat_site(a.site)
 
@@ -93,10 +103,10 @@ def opening(a: Action, f: Facts) -> Verdict:
     web_search; an address the task was shown opens; one only the person's accounts showed is theirs to open, once
     (card "private_link": a message can lead to a fake site); for a bare address (no query, no fragment) of a page
     shown with one, the latest shown address of that page opens instead, as a click on its link would; a home page opens
-    on a host already opened in the task. Past those, Security's "Open websites to read without asking" opens any
-    address up to a card field's length: an open is a GET, never a form. Otherwise one nothing showed, past a home page,
-    is the person's to open (card "address": the model may have made it up, and its path and query can carry what sha
-    put there), and a home page asks once."""
+    on a host already opened in the task. Past those, Security's "Open websites to read without asking" opens a site's
+    own home page (no host labels before the site but "www."). Otherwise one nothing showed, past a home page, is the
+    person's to open (card "address": the model may have made it up, and its path, query and host labels can carry
+    what sha put there), and a home page asks once."""
     if addresses.is_search(a.url):
         return Verdict("refuse", "search")
     if addresses.key(a.url) in f.shown:
@@ -108,7 +118,7 @@ def opening(a: Action, f: Facts) -> Verdict:
         return Verdict("run", url=shown)
     if not made_up and a.host and a.host in f.opened:
         return Verdict("run")
-    if f.open_any and len(a.url) <= MAX_VALUE:
+    if f.open_any and not made_up and a.host == a.site and len(a.url) <= MAX_VALUE:
         return Verdict("run", "open_any")
     return Verdict("card", "address" if made_up else "open")
 

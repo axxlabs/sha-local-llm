@@ -27,7 +27,7 @@ from ..messages import DECLINED
 from ..policy import addresses, chats
 from ..policy.browser import open_action
 from ..policy.chats import user_driven
-from ..policy.gate import Action, Facts, Verdict, decide, explain
+from ..policy.gate import Action, Facts, Verdict, chat_key, decide, explain, site_key
 from ..policy.urls import check_url, host_of, private_host
 from . import trust
 from .registry import ToolContext, ToolResult
@@ -53,7 +53,7 @@ def allow_key(action: Action) -> str:
         who = action.chat
         if not who and chats.anyone(action.site):
             who = chats.ANYONE
-        return f"message:{action.site}:{who}" if who else ""
+        return f"message:{chat_key(action)}:{who}" if who else ""
     if user_driven(action.kind, action.site, action.what):  # typing on a chat site, but its search box: never
         return ""
     if action.kind == "send" and action.what == "task":  # each deferral is its own decision (2026-11-27)
@@ -63,18 +63,18 @@ def allow_key(action: Action) -> str:
     if action.kind == "search":
         return "search"
     if action.what == "search_box":
-        return f"search_box:{action.site}"
+        return f"search_box:{site_key(action)}"
     if action.kind == "open" and action.what == "address":  # this address only, never its site
         return f"address:{addresses.canon(action.url)}"
     if action.kind in ("type", "other"):
-        return f"{action.kind}:{action.site}:{'\x1f'.join(sorted(action.named))}" if named_on(action) else ""
-    return f"{action.kind}:{action.site}" if action.site else action.kind
+        return f"{action.kind}:{site_key(action)}:{'\x1f'.join(sorted(action.named))}" if named_on(action) else ""
+    return f"{action.kind}:{site_key(action)}" if action.site else action.kind
 
 
 def named_on(action: Action) -> str:
     if not action.site or not action.named or not all(action.named):
         return ""
-    return ", ".join(f"“{label}”" for label in action.named) + f" on {action.site}"
+    return ", ".join(f"“{label}”" for label in action.named) + f" on {site_key(action)}"
 
 
 def decided(action: Action, verdict: Verdict) -> Action:
@@ -275,9 +275,9 @@ async def open_address(
                 ctx.task.seen_urls.note(url)
                 keep_grants(ctx)
             return url, verdict, refused
-        title, fields = f"Open {action.site}?", [Field("Address", url, "info")]
-        why = explain(verdict.why, action.site)
-        covers = THIS_ADDRESS if action.what == "address" else action.site  # named on the tick
+        title, fields = f"Open {site_key(action)}?", [Field("Address", url, "info")]
+        why = explain(verdict.why, site_key(action))
+        covers = THIS_ADDRESS if action.what == "address" else site_key(action)  # named on the tick
         _, refused = await ask(ctx, "action", title, fields, why=why, allow=allow_key(action), allow_for=covers)
         if refused:
             return url, verdict, refused
