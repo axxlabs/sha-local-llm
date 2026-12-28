@@ -24,14 +24,23 @@ from pathlib import Path
 import httpx
 
 from . import logs
-from .models import FILE_SHA256, FILE_SIZE, MODEL_FILES, READER, file_ok, sha256_of, stamped, write_stamp
+from .models import (
+    DOWNLOAD_SPARE,
+    FILE_SHA256,
+    FILE_SIZE,
+    MODEL_FILES,
+    READER,
+    file_ok,
+    sha256_of,
+    stamped,
+    write_stamp,
+)
 from .vault import Vault
 
 log = logging.getLogger("sha.downloads")
 
 FILE = "download.json"
 LOCK = ".download.lock"
-SPARE = 2 * 1024**3  # free space left over after a download
 EVERY = 1.0  # seconds between progress messages, at most
 TRIES = 5  # attempts at one file before it fails; any progress starts the count again
 BACKOFF = (2, 5, 15, 30, 60)
@@ -74,8 +83,8 @@ def lock(models_dir: Path):
 
 def check_space(models_dir: Path, need: int) -> None:
     free = shutil.disk_usage(models_dir).free
-    if free < need + SPARE:
-        raise DownloadError("no_space", need=need + SPARE, free=free)
+    if free < need + DOWNLOAD_SPARE:
+        raise DownloadError("no_space", need=need + DOWNLOAD_SPARE, free=free)
 
 
 async def fetch(client: httpx.AsyncClient, url: str, part: Path, size: int, on_bytes: Callable[[int], None]) -> None:

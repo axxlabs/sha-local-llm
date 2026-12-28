@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .config import DEFAULT_TOML, HOME_CONFIG, HOME_DATA, Config, host_language, language_tag, settings_toml
-from .models import MODELS, READER, file_ok, fit, fits
+from .models import DOWNLOAD_SPARE, MODELS, READER, file_ok, fit, fits
 from .update import ROOT_HELPER
 
 REPO = Path(__file__).resolve().parents[1]
@@ -355,7 +355,6 @@ UPDATES = {  # `sha init --updates`: whether a release install matches its gatew
 }
 
 
-DOWNLOAD_SPARE = 2  # GB free after a download (downloads.SPARE)
 FIT_WORDS = {"slow": "may be slow on this computer", "wont_fit": "probably won't fit this computer"}
 
 
@@ -1349,11 +1348,11 @@ def preflight_checks(models: Path, device: str = "gpu") -> list[tuple[str, bool,
         )
     )
     where = existing(models)
-    free = shutil.disk_usage(where).free // 1024**3
+    free, want = shutil.disk_usage(where).free, need.size + DOWNLOAD_SPARE
     out.append(
         (
-            f"{need.disk + DOWNLOAD_SPARE} GB free for the models in {where}, found {free} GB",
-            free >= need.disk + DOWNLOAD_SPARE,
+            f"{-(-want // 10**9)} GB free for the models in {where}, found {free // 10**9} GB",
+            free >= want,
             "free some disk space, or --models",
             True,
         )

@@ -114,6 +114,9 @@ def model_size(model: str) -> int:
     return sum(FILE_SIZE[f] for f in MODEL_FILES[model])
 
 
+DOWNLOAD_SPARE = 2 * 10**9  # bytes of disk left free after a download
+
+
 CARD_KEPT_GIB = 3  # of the card, not for weights: the context's KV cache, compute buffers, the desktop
 SERVER_GIB = 1  # RAM the model server uses besides weights and the prompt cache (compute buffers)
 CACHE_RAM_MIB = (2048, 16384)  # the prompt cache in RAM: at least an entry's worth, at most this
@@ -245,7 +248,7 @@ LOAD_POLL = 2
 RESTART_TIMEOUT = 60
 UNLOAD_TIMEOUT = 60  # seconds the other server may take to stop its model before a load goes on anyway
 HELD = ("loaded", "loading", "sleeping")  # states in which a preset's process holds memory
-IDLE_POLL = 5
+BUSY_POLL = 5  # seconds between looks at the model's requests while a change of slots or cache waits for none
 MODEL_LOGS = Path("/model-logs")
 OFFLOADED = re.compile(r"offloaded (\d+)/(\d+) layers to GPU")
 FIT_LINE = re.compile(r"common_params_fit_impl: +- (\S+) \(.*?\): +(\d+) layers(?: \((\d+) overflowing\))?")
@@ -532,7 +535,7 @@ class ModelChoice:
         try:
             while self.want:
                 if self.busy():
-                    await asyncio.sleep(IDLE_POLL)
+                    await asyncio.sleep(BUSY_POLL)
                     continue
                 async with self.llm.seats.exclusive():
                     if self.busy():
@@ -577,7 +580,7 @@ class ModelChoice:
         try:
             while self.cache_want is not None:
                 if self.busy():
-                    await asyncio.sleep(IDLE_POLL)
+                    await asyncio.sleep(BUSY_POLL)
                     continue
                 async with self.llm.seats.exclusive():
                     if self.busy():
