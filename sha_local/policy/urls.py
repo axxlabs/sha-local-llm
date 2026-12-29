@@ -210,8 +210,15 @@ class Lan:
     kept: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
     own: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
 
+    def entry(self, host: str, port: int) -> str:
+        return next((entry for entry in (host, f"{host}:{port}") if entry in self.entries), "")
+
     def lists(self, host: str, port: int) -> bool:
-        return host in self.entries or f"{host}:{port}" in self.entries
+        return bool(self.entry(host, port))
+
+    def entry_of(self, url: str) -> str:
+        address = parse_web_address(url)
+        return self.entry(address.host, address.port) if address is not None else ""
 
     def reaches(self, ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
         at_home = any(ip in network for network in LAN_NETWORKS)

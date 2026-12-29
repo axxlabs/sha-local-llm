@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """The home-network list: the addresses at home a person lets the browser open, none until they add one. Each
-person's own list is kept with their account; the browser's proxy, a container with no key, reads every person's
-entries from one file in a volume in memory that the agent writes (`publish`), and with them the household's address
-on the internet, which never opens."""
+person's own list is kept with their account and never leaves the agent. A tab that opens an entry gets a home port
+of the browser's proxy for as long as it shows that host; the proxy, a container with no key, reads which host each
+home port opens from one file in a volume in memory that the agent writes (`publish`), and with it the household's
+address on the internet, which never opens."""
 
 from __future__ import annotations
 
@@ -12,11 +13,10 @@ import functools
 import ipaddress
 import json
 import socket
-from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .browser_proxy import LAN_FILE, host_addresses
+from .browser_proxy import HOME_PORTS, LAN_FILE, host_addresses
 from .policy.urls import Lan, lan_entry, own_networks, parse_web_address, public_ip, resolved
 from .tools.trust import WATCHERS
 
@@ -31,6 +31,8 @@ REFUSED = "lan_refused"
 UNRESOLVED = "lan_unresolved"
 FULL = "lan_full"
 SEEN: dict[int, str] = {}
+HOMES: dict[int, tuple[str, str]] = {}
+NO_HOME_PORT = "every home port is taken"
 
 
 def household_address(address: str) -> None:
@@ -76,8 +78,26 @@ def of(account: Account | None) -> Lan:
     return Lan(listed, container_networks(), own_networks([*host_addresses(), *SEEN.values()]))
 
 
+def take_home(account_id: str, entry: str) -> int:
+    """A home port of the proxy that opens this entry and nothing else, until `give_home`."""
+    port = next((port for port in HOME_PORTS if port not in HOMES), None)
+    if port is None:
+        raise RuntimeError(NO_HOME_PORT)
+    HOMES[port] = (account_id, entry)
+    publish()
+    return port
+
+
+def give_home(port: int) -> None:
+    if HOMES.pop(port, None) is not None:
+        publish()
+
+
 def _save(account: Account, found: list[str]) -> None:
     account.vault.write_json(account.dir / FILE, {"entries": found})
+    for port, (account_id, entry) in HOMES.items():
+        if account_id == account.id and entry not in found:
+            HOMES[port] = (account_id, "")
     for watcher in WATCHERS:
         watcher(account)
 
@@ -111,10 +131,9 @@ def remove(account: Account, entry: str) -> bool:
     return True
 
 
-def publish(accounts: Iterable[Account]) -> None:
-    """Every person's entries, the container networks and the household's address, for the proxy: written only
+def publish() -> None:
+    """The host of each home port, the container networks and the household's address, for the proxy: written only
     when they changed. The address a file from before a restart holds stays until the gateway says the next."""
-    listed = sorted({entry for account in accounts for entry in entries(account)})
     try:
         before = LAN_FILE.read_text() if LAN_FILE.exists() else ""
         if not SEEN:
@@ -123,7 +142,8 @@ def publish(accounts: Iterable[Account]) -> None:
                     household_address(address)
         seen = [SEEN[version] for version in sorted(SEEN)]
         kept = [str(network) for network in container_networks()]
-        text = json.dumps({"entries": listed, "kept": kept, "seen": seen})
+        homes = {str(port): entry for port, (_, entry) in sorted(HOMES.items()) if entry}
+        text = json.dumps({"homes": homes, "kept": kept, "seen": seen})
         if before != text:
             fresh = LAN_FILE.with_name(LAN_FILE.name + ".new")
             fresh.write_text(text)

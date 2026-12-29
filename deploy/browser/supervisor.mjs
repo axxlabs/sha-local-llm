@@ -25,8 +25,11 @@
 //                                                             bad event; 410: no stream of T)
 //   POST /screen/stop  {"id": ..., "target": T, "by": B} → {} B no longer streams T; T stops when no one does
 //   POST /window       {"id": ..., "url": "about:blank#sha-…"} → {"target": T}  opens a window of the first window's
-//                                                             size and place on that address
-//   POST /window/close {"id": ..., "target": T} → {}          closes the page T
+//                                                             size and place on that address; with "proxy": P (a
+//                                                             home port of the proxy), in a browser context of its
+//                                                             own whose every request goes to that port
+//   POST /window/close {"id": ..., "target": T} → {}          closes the page T, and its context if /window made one
+//   POST /homes/close  {"id": ...}              → {}          closes every context /window made in that browser
 // Only the agent is served: a request a web page sent (it has an Origin header, or another Host) is refused.
 import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -42,6 +45,7 @@ const ID = /^(?:[a-f0-9]{8,64}|probe)$/;
 const TARGET = /^[A-F0-9]{32}$/;
 const HOST = "sha-browser:8930"; // the only Host the agent sends
 const browsers = new Map(); // id → { port, child, ready }
+const homes = new Map(); // id → Map(target → browser context that /window made for it)
 const freePorts = [];
 let nextPort = FIRST_PORT;
 
@@ -54,6 +58,8 @@ Object.assign(config.browser.contextOptions, require("/etc/sha-browser/device.cj
 writeFileSync(CONFIG, JSON.stringify(config));
 
 // The browsers never open sha's own services: the search, the model, this supervisor, each other.
+const PROXY = new URL(config.browser.launchOptions.args.find((a) => a.startsWith("--proxy-server=")).split("=")[1]);
+const HOME_PORTS = [3200, 3231];
 const BLOCKED = ["http://sha-llm:8081", "http://sha-llm-upstream:8081", "http://sha-privatemode:8080", "http://sha-browser:8930"]
   .concat(Array.from({ length: PORTS }, (_, i) => `http://sha-browser:${FIRST_PORT + i}`))
   .join(";");
@@ -105,6 +111,7 @@ async function start(id) {
   })();
   child.on("exit", () => {
     endScreens(id);
+    homes.delete(id);
     if (browsers.get(id) === entry) browsers.delete(id);
     freePorts.push(port);
   });
@@ -447,21 +454,49 @@ async function browserCall(id, work) {
   }
 }
 
-function newWindow(id, url) {
+function newWindow(id, url, proxy) {
   if (typeof url !== "string" || !MARK.test(url)) throw Object.assign(new Error("bad url"), { code: 400 });
+  if (proxy !== undefined && !int(proxy, ...HOME_PORTS)) throw Object.assign(new Error("bad proxy"), { code: 400 });
   return browserCall(id, async (send) => {
     const first = (await send("Target.getTargets")).targetInfos.find((t) => t.type === "page");
     if (!first) throw Object.assign(new Error("no window"), { code: 409 });
     const { bounds } = await send("Browser.getWindowForTarget", { targetId: first.targetId });
     const { left, top, width, height } = bounds;
-    const { targetId } = await send("Target.createTarget", { url, newWindow: true, left, top, width, height });
-    return { target: targetId };
+    const place = { url, newWindow: true, left, top, width, height };
+    if (proxy === undefined) return { target: (await send("Target.createTarget", place)).targetId };
+    // No bypass: loopback goes to the proxy too, as in the profile's context.
+    const { browserContextId } = await send("Target.createBrowserContext", {
+      proxyServer: `http://${PROXY.hostname}:${proxy}`, proxyBypassList: "<-loopback>", disposeOnDetach: false,
+    });
+    try {
+      const { targetId } = await send("Target.createTarget", { ...place, browserContextId });
+      if (!homes.has(id)) homes.set(id, new Map());
+      homes.get(id).set(targetId, browserContextId);
+      return { target: targetId };
+    } catch (e) {
+      await send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
+      throw e;
+    }
   });
 }
 
 function closeWindow(id, target) {
   if (typeof target !== "string" || !TARGET.test(target)) throw Object.assign(new Error("bad target"), { code: 400 });
-  return browserCall(id, (send) => send("Target.closeTarget", { targetId: target }));
+  const browserContextId = homes.get(id)?.get(target);
+  homes.get(id)?.delete(target);
+  return browserCall(id, (send) =>
+    browserContextId
+      ? send("Target.disposeBrowserContext", { browserContextId })
+      : send("Target.closeTarget", { targetId: target }));
+}
+
+async function closeHomes(id) {
+  const made = [...(homes.get(id)?.values() ?? [])];
+  homes.delete(id);
+  if (!made.length) return;
+  await browserCall(id, async (send) => {
+    for (const browserContextId of made) await send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
+  });
 }
 
 async function screenNext(q, res) {
@@ -536,8 +571,9 @@ const server = http.createServer(async (req, res) => {
     if (path === "/stop") return reply(200, (await stop(id), {}));
     if (path === "/forget") return reply(200, (await forget(id), {}));
     if (path === "/screen/start") return reply(200, (await screenStart(id, body.target, body.by), {}));
-    if (path === "/window") return reply(200, await newWindow(id, body.url));
+    if (path === "/window") return reply(200, await newWindow(id, body.url, body.proxy));
     if (path === "/window/close") return reply(200, (await closeWindow(id, body.target), {}));
+    if (path === "/homes/close") return reply(200, (await closeHomes(id), {}));
     if (path === "/screen/input") return reply(200, (await screenInput(id, body.ev, body.target), {}));
     if (path === "/screen/stop") return reply(200, (screenStop(id, body.target, body.by), {}));
     return reply(404, { error: "unknown" });

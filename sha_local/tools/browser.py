@@ -287,7 +287,7 @@ def make_handler(name: str, schema: dict):
             if refused:
                 return refused
             action = open_action(url, home)
-            await session.incognito(incognito)  # after every check: the same rules for either context
+            await session.incognito(incognito, lan.of(ctx.account).entry_of(url))  # after every check
             result = await ran(session, name, {**args, "url": url}, action, ctx)
             result.url = url if url != asked.strip() else ""
             return result

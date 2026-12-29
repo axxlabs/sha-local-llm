@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """The browser's only way out: an HTTP forward proxy (CONNECT for https and websockets, absolute-form requests for
-plain http, one to a connection) that resolves each name, refuses every address that isn't on the public internet
-or, under a host of the home-network list, at home, refuses the household's own addresses, and connects to the very
-address it checked. Runs in a container of its own, on the browser's internal network and the egress one."""
+plain http, one to a connection) that resolves each name, refuses the household's own addresses, and connects to the
+very address it checked. Its main port opens the public internet only. Each home port opens one host of the
+home-network list and nothing else, while the agent has a tab on that host: the tab's page is in a browser context
+of its own whose proxy is that port, so no page of another site can send a request to the device. Runs in a
+container of its own, on the browser's internal network and the egress one."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import ipaddress
 import json
 import os
@@ -19,6 +22,7 @@ from urllib.parse import urlsplit
 from .policy.urls import Lan, own_networks
 
 PORT = 3128
+HOME_PORTS = range(3200, 3232)
 MAX_HEAD = 64 * 1024
 HEAD_SECONDS = 30
 CONNECT_SECONDS = 15
@@ -32,14 +36,15 @@ def host_addresses() -> frozenset[str]:
 
 
 class HomeNetwork:
-    """The home-network list and the household's address on the internet as the agent published them: read again
-    when the file changed, empty while it can't be read."""
+    """What the agent published: the host each home port opens, the container networks and the household's address
+    on the internet. Read again when the file changed; no home port opens while it can't be read."""
 
     def __init__(self) -> None:
         self.stamp: tuple[int, int] | None = None
         self.lan = Lan(own=own_networks(host_addresses()))
+        self.homes: dict[int, str] = {}
 
-    def read(self) -> Lan:
+    def read(self) -> tuple[Lan, dict[int, str]]:
         try:
             stat = LAN_FILE.stat()
             stamp = (stat.st_mtime_ns, stat.st_ino)
@@ -47,11 +52,11 @@ class HomeNetwork:
                 data = json.loads(LAN_FILE.read_text())
                 kept = tuple(ipaddress.ip_network(network) for network in data["kept"])
                 own = own_networks([*host_addresses(), *map(str, data.get("seen", []))])
-                self.lan = Lan(frozenset(map(str, data["entries"])), kept, own)
-                self.stamp = stamp
+                homes = {int(port): str(entry) for port, entry in data["homes"].items()}
+                self.lan, self.homes, self.stamp = Lan(kept=kept, own=own), homes, stamp
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            self.stamp, self.lan = None, Lan(own=own_networks(host_addresses()))
-        return self.lan
+            self.stamp, self.lan, self.homes = None, Lan(own=own_networks(host_addresses())), {}
+        return self.lan, self.homes
 
 
 HOME_NETWORK = HomeNetwork()
@@ -66,19 +71,26 @@ def named(host: str) -> str:
     return f"[{ip}]" if ip.version == 6 else str(ip)
 
 
-async def checked_addresses(host: str, port: int) -> list[str]:
-    """Every address the name has, when all may be opened: one that may not refuses the name."""
+async def checked_addresses(host: str, port: int, door: int) -> list[str]:
+    """Every address the name has, when all may be opened through this door: one that may not refuses the name.
+    The main door opens public addresses; a home port opens its one host, at home, and resolves no other name."""
+    lan, homes = HOME_NETWORK.read()
+    name = named(host)
+    if door != PORT:
+        lan = dataclasses.replace(lan, entries=frozenset({homes[door]} if door in homes else ()))
+        if not lan.lists(name, port):
+            return []
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError):
         return []
     found = list(dict.fromkeys(info[4][0] for info in infos))
-    lan, name = HOME_NETWORK.read(), named(host)
-    return found if found and all(lan.opens(name, port, ipaddress.ip_address(a.split("%")[0])) for a in found) else []
+    opens = lan.reaches if door != PORT else lambda ip: lan.opens(name, port, ip)
+    return found if found and all(opens(ipaddress.ip_address(a.split("%")[0])) for a in found) else []
 
 
-async def open_checked(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter] | None:
-    for address in await checked_addresses(host.strip("[]"), port):
+async def open_checked(host: str, port: int, door: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter] | None:
+    for address in await checked_addresses(host.strip("[]"), port, door):
         with contextlib.suppress(OSError, TimeoutError):
             return await asyncio.wait_for(asyncio.open_connection(address, port, limit=MAX_HEAD), CONNECT_SECONDS)
     return None
@@ -159,7 +171,7 @@ async def serve(client_reader: asyncio.StreamReader, client_writer: asyncio.Stre
         length = body_length(headers.split(b"\r\n")) if method != b"CONNECT" else 0
         if length is None:
             return refuse(client_writer, b"411 Length Required", b"A request body needs one Content-Length.\n")
-        opened = await open_checked(host, port)
+        opened = await open_checked(host, port, client_writer.get_extra_info("sockname")[1])
         if opened is None:
             return refuse(client_writer, b"403 Forbidden", b"This address is not opened.\n")
         upstream_reader, upstream_writer = opened
@@ -193,9 +205,8 @@ async def main() -> None:
         async with clients:
             await serve(reader, writer)
 
-    server = await asyncio.start_server(limited, "0.0.0.0", PORT, limit=MAX_HEAD)
-    async with server:
-        await server.serve_forever()
+    doors = [await asyncio.start_server(limited, "0.0.0.0", port, limit=MAX_HEAD) for port in (PORT, *HOME_PORTS)]
+    await asyncio.gather(*(door.serve_forever() for door in doors))
 
 
 if __name__ == "__main__":

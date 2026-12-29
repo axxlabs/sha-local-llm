@@ -119,8 +119,8 @@ class Service:
         self.background.capped = self.backends.capped
         topics.WATCHERS.append(self.channel.topic_changed)
         trust.WATCHERS.append(self.channel.security_changed)
-        trust.WATCHERS.append(lambda _: lan.publish(self.accounts.all()))
-        lan.publish(self.accounts.all())
+        trust.WATCHERS.append(lambda _: lan.publish())
+        lan.publish()
         knowledge.WATCHERS.append(self.channel.knowledge_changed)
         computer.READ = self.channel.computer
         self.channel.background = self.background  # Run now starts a check at once
@@ -384,7 +384,7 @@ class Service:
             await google.disconnect(acct)
             await self.browser.forget(acct.id)  # their browser profile goes with them
             deleted = self.accounts.delete(acct.id) is not None
-            lan.publish(self.accounts.all())
+            lan.publish()
             return {"ok": deleted}
         return {"ok": False, "error": f"unknown command {cmd!r}"}
 

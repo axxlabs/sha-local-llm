@@ -23,6 +23,7 @@ from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.shared.exceptions import McpError
 
+from .. import lan
 from ..models import MAX_SLOTS
 from ..pool import EXTRA, Claim, Pool
 from .browser_page import code_result
@@ -115,6 +116,10 @@ class BrowserSession:
         self.target = ""
         self.home = ""
         self.mark = ""
+        self.entry = ""
+        self.home_port = 0
+        self.account_id = ""
+        self.supervise: Callable[..., Awaitable[dict]] | None = None  # set by its pool
         self.stalls = 0
 
     def start(self) -> None:
@@ -192,6 +197,7 @@ class BrowserSession:
     def _end(self) -> None:
         """The connection is over: nothing waits on it, and a lost one tells its pool."""
         self.ready.clear()
+        self._leave_home()
         waiting = [self._current] if self._current is not None else []
         while not self.queue.empty():
             if (item := self.queue.get_nowait()) is not None:
@@ -217,15 +223,22 @@ class BrowserSession:
         wait = timedelta(seconds=timeout)
         return await self.run(lambda s: s.call_tool(name, args, read_timeout_seconds=wait), timeout)
 
-    async def incognito(self, on: bool) -> bool:
-        """The tab's page for its next load: a new context with nothing of the profile (`on`), or the profile's own
-        page. The context it leaves is closed, and nothing of it stays. False: the tab was on the profile and stays."""
-        if not on and not self.home:
+    def _leave_home(self) -> None:
+        if self.home_port:
+            lan.give_home(self.home_port)
+        self.entry, self.home_port = "", 0
+
+    async def incognito(self, on: bool, entry: str = "") -> bool:
+        """The tab's page for its next load: a new context with nothing of the profile (`on`), the context of a
+        home-network entry, whose only way out is a home port of the proxy that opens that host alone, or the
+        profile's own page. The context it leaves is closed, and nothing of it stays; a tab already on the entry
+        keeps its context. False: the tab stays as it is."""
+        if entry == self.entry and (entry or not (on or self.home)):
             return False
-        await self.run(lambda s: self._switch(s, on), SWITCH_TIMEOUT)
+        await self.run(lambda s: self._switch(s, on, entry), SWITCH_TIMEOUT)
         return True
 
-    async def _switch(self, s: ClientSession, on: bool) -> mt.CallToolResult:
+    async def _switch(self, s: ClientSession, on: bool, entry: str) -> mt.CallToolResult:
         """One queued step, so no other call sees the tab between two pages. The profile's page waits on a marked
         blank address while the tab shows the other context, and is found again by that mark."""
 
@@ -250,8 +263,32 @@ class BrowserSession:
             else:
                 raise RuntimeError("the profile's page couldn't be selected")
             left, self.target, self.home, self.mark = self.target, self.home, "", ""
-            await tool("browser_run_code_unsafe", code=CLOSE_CONTEXT_OF % json.dumps(left))
-        if on:
+            if self.home_port:
+                await self.supervise("/window/close", self.account_id, target=left)
+                self._leave_home()
+            else:
+                await tool("browser_run_code_unsafe", code=CLOSE_CONTEXT_OF % json.dumps(left))
+        if entry:
+            mark, door = MARK + secrets.token_hex(8), MARK + secrets.token_hex(8)
+            await tool("browser_navigate", url=mark)
+            self.entry, self.home_port = entry, lan.take_home(self.account_id, entry)
+            made = (await self.supervise("/window", self.account_id, url=door, proxy=self.home_port))["target"]
+            try:
+                for _ in range(LIST_TRIES):
+                    listed = LISTED.findall(text_of(await tool("browser_tabs", action="list")))
+                    if (index := next((int(n) for n, page in listed if page == door), None)) is not None:
+                        await tool("browser_tabs", action="select", index=index)
+                        if await shown() == made:
+                            break
+                    await asyncio.sleep(0.2)
+                else:
+                    raise RuntimeError("the home page couldn't be selected")
+            except BaseException:
+                with contextlib.suppress(Exception):
+                    await self.supervise("/window/close", self.account_id, target=made)
+                raise
+            self.home, self.mark, self.target = self.target, mark, made
+        elif on:
             mark = MARK + secrets.token_hex(8)
             await tool("browser_navigate", url=mark)
             await tool("browser_tabs", action="new", isolatedContext=mark.removeprefix(MARK))
@@ -318,6 +355,9 @@ class BrowserPool:
                 await asyncio.gather(*self._stopping.get(account_id, ()), return_exceptions=True)
             s = self._session(self._address(account_id))
             s.on_lost = lambda: self._lost(account_id, s)
+            s.account_id, s.supervise = account_id, self._supervise
+            if not sessions:
+                await self._supervise("/homes/close", account_id)
             s.start()
             try:
                 if not sessions:
@@ -423,10 +463,10 @@ class BrowserPool:
             await (await self.tab(account_id, claim.unit)).call("browser_navigate", {"url": "about:blank"})
         shows[claim.unit] = claim.topic
 
-    async def incognito(self, account_id: str, n: int, on: bool) -> None:
+    async def incognito(self, account_id: str, n: int, on: bool, entry: str = "") -> None:
         s = await self.tab(account_id, n)
         try:
-            changed = await s.incognito(on)
+            changed = await s.incognito(on, entry)
         except BrowserLost:
             raise
         except Exception:
@@ -440,7 +480,14 @@ class BrowserPool:
             self.forget_tab(account_id, n)
 
     def incognito_tabs(self, account_id: str) -> set[int]:
-        return {n for n, s in self._sessions.get(account_id, {}).items() if s.home}
+        return {n for n, s in self._sessions.get(account_id, {}).items() if s.home and not s.entry}
+
+    def parked_pages(self, account_id: str) -> int:
+        return sum(1 for s in self._sessions.get(account_id, {}).values() if s.home)
+
+    def entry(self, account_id: str, n: int) -> str:
+        s = self._sessions.get(account_id, {}).get(n)
+        return s.entry if s is not None else ""
 
     def taken(self, account_id: str, claim: Claim, page: Page) -> None:
         n, primary = claim.unit, claim.rank != EXTRA
@@ -559,9 +606,9 @@ class AccountBrowser:
         await self.hold()
         return await (await self._pool.tab(self._account_id, self.tab)).call(name, args, timeout)
 
-    async def incognito(self, on: bool) -> None:
+    async def incognito(self, on: bool, entry: str = "") -> None:
         await self.hold()
-        await self._pool.incognito(self._account_id, self.tab, on)
+        await self._pool.incognito(self._account_id, self.tab, on, entry)
 
     def is_open(self) -> bool:
         return self._pool.is_open(self._account_id, self.tab)

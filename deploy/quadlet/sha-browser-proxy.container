@@ -1,6 +1,6 @@
-# The browser's only way out: resolves each name, refuses every address not on the public internet or, under a host
-# of the home-network list, at home, and connects to the address it checked. From the agent's image, with no key;
-# its one volume, in memory and read-only, holds the list that the agent writes.
+# The browser's only way out: resolves each name and connects to the address it checked. Its main port opens the
+# public internet only; each home port opens the one home-network host of the tab that is on it. From the agent's
+# image, with no key; its one volume, in memory and read-only, holds the host of each home port, written by the agent.
 [Unit]
 Description=sha browser proxy
 

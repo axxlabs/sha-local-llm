@@ -175,7 +175,7 @@ class Tunnel:
                 self._gateway_said(frame.version)
             case Source():
                 lan.household_address(frame.address)
-                lan.publish(self.accounts.all())
+                lan.publish()
             case Ping():
                 await self.send(Pong())
             case Pong() | None:  # None: a frame type this version doesn't know

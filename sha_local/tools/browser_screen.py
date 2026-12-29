@@ -285,12 +285,25 @@ class Screens:
                 continue
             stream.input_at = time.monotonic()
             try:
-                body = {"id": aid, "target": stream.target, "ev": ev}
-                (await http.post("/screen/input", json=body)).raise_for_status()
+                if ev := await self._entered(stream, ev):
+                    body = {"id": aid, "target": stream.target, "ev": ev}
+                    (await http.post("/screen/input", json=body)).raise_for_status()
             except Exception:
                 logs.failed(log, "the person's input didn't reach the browser")
                 continue
             self.pool.forget_tab(aid, stream.tab)
+
+    async def _entered(self, stream: Stream, ev: list) -> list:
+        """The events left for the streamer. A typed address on the other side of the home-network list than the
+        tab's context opens here: the tab changes its context first, as for the model's `browser_navigate`."""
+        aid, home, rest = stream.account.id, lan.of(stream.account), []
+        for e in ev:
+            if e[:1] == ["n"] and (entry := home.entry_of(e[1])) != self.pool.entry(aid, stream.tab):
+                await self.pool.incognito(aid, stream.tab, False, entry)
+                await (await self.pool.tab(aid, stream.tab)).call("browser_navigate", {"url": e[1]})
+            else:
+                rest.append(e)
+        return rest
 
     async def _shown(self, stream: Stream, url: str) -> bool:
         """A page the panel may show: none, an error page, or a web address that is public or of the person's
@@ -377,7 +390,7 @@ class Screens:
             "forward": stream.page.get("forward") is True,
             "control": self._control(stream),
             "handover": self._handover(stream),
-            "tabs": max(0, pages - len(incognito)) if isinstance(pages, int) else 0,
+            "tabs": max(0, pages - self.pool.parked_pages(stream.account.id)) if isinstance(pages, int) else 0,
             "incognito": stream.tab in incognito,
         }
         if targets := self.pool.targets(stream.account.id):
