@@ -32,6 +32,8 @@ from ..policy import addresses
 from . import guard, trust
 from .registry import (
     EXTRACT,
+    FILTER,
+    FROM,
     READING_PARAMS,
     TOPIC,
     Registry,
@@ -94,7 +96,8 @@ def watch_of(value, ctx: ToolContext) -> list[dict] | str:
             return WATCH_FORM
         if not ctx.reading(tool) or (tool.startswith("web_") and tool not in WATCHED_WEB):
             return NOT_WATCHED.format(tool=tool)
-        calls.append({"tool": tool, "args": args or {}, "brief": _prompt(said)})
+        narrowing = {k: call[k].strip() for k in (FROM, FILTER) if isinstance(call.get(k), str) and call[k].strip()}
+        calls.append({"tool": tool, "args": args or {}, "brief": _prompt(said), **narrowing})
     return calls
 
 

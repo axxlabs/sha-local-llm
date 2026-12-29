@@ -1793,7 +1793,9 @@ class Agent:
                 if fetched.result.error:
                     return scopes.brief("{error}", error=fetched.result.text)
                 did = action_lines([f"{call['tool']}: {fetched.result.did}"] if fetched.result.did else [])
-                return await self._report(run, call["tool"], json.dumps(call["args"]), fetched, call["brief"], did)
+                narrowing = {k: call[k] for k in (FROM, FILTER) if call.get(k)}
+                arguments = json.dumps({**call["args"], **narrowing})
+                return await self._report(run, call["tool"], arguments, fetched, call["brief"], did)
 
             reports = await gather_all(told(c, f, asked) for c, (f, asked) in zip(calls, got, strict=True))
         finally:
