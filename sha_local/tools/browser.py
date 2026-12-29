@@ -160,6 +160,68 @@ async def submitter_of(session, args: dict) -> str:
     return found if isinstance(found, str) else "Submit"
 
 
+OWN_TEXT = (
+    "async (page) => { try { return await page.locator('aria-ref=' + %s).evaluate((e) => "
+    "(e.getAttribute('aria-label') || e.innerText || e.value || e.getAttribute('title') || '').trim().slice(0, 80), "
+    "null, { timeout: 2000 }); } catch { return 'Submit'; } }"
+)
+
+
+async def labels_on(session, name: str, args: dict, ctx: ToolContext) -> list[str]:
+    """`labels_of`, and for a click on an element the page gives no name, the element's own text, read by fixed
+    code: "Submit" when it can't be read."""
+    labels = labels_of(name, args, ctx)
+    if name != "browser_click" or labels != [""]:
+        return labels
+    try:
+        found = code_result(
+            await session.call("browser_run_code_unsafe", {"code": OWN_TEXT % json.dumps(str(args.get("target", "")))})
+        )
+    except Exception:
+        found = "Submit"
+    return [found if isinstance(found, str) else "Submit"]
+
+
+FRAME_ORIGINS = (
+    "async (page) => Promise.all(%s.map((ref) => page.locator('aria-ref=' + ref)"
+    ".evaluate(() => origin, null, { timeout: 2000 }).catch(() => '')))"
+)
+NO_FRAME = "Not done: the site of the frame of {ref} couldn't be read."
+FRAMES_APART = "Not done: the elements are on different sites."
+MOVED = "Not done: the page changed while the card waited."
+
+
+async def standing(session, args: dict, ctx: ToolContext) -> tuple[str, str, str] | ToolResult:
+    """Where an action lands, from the browser: the page's address, and the (site, host) its elements are on. An
+    element in a frame is on the frame's own host, read by fixed code."""
+    url = await read_page(session, ctx)
+    if not url:
+        return ToolResult(NO_FACTS, error=True)
+    refs = [ref for _, ref in element_args(args)]
+    framed = sorted({ref for ref in refs if ref.startswith("f")})
+    if not framed:
+        return (url, *place(url))
+    try:
+        origins = code_result(
+            await session.call("browser_run_code_unsafe", {"code": FRAME_ORIGINS % json.dumps(framed)})
+        )
+    except Exception:
+        origins = []
+    if not isinstance(origins, list) or len(origins) != len(framed):
+        return ToolResult(NO_FRAME.format(ref=framed[0]), error=True)
+    on = dict.fromkeys(url for ref in refs if not ref.startswith("f"))
+    for ref, origin in zip(framed, origins, strict=True):
+        if not isinstance(origin, str) or not host_of(origin):
+            return ToolResult(NO_FRAME.format(ref=ref), error=True)
+        on[origin] = None
+    if len({host_of(address) for address in on}) != 1:
+        return ToolResult(FRAMES_APART, error=True)
+    frame = next(iter(on))
+    if why := guard.closed_here(ctx, frame) or check_url(frame, lan.of(ctx.account))[1]:
+        return guard.blocked(why)
+    return (url, *place(frame))
+
+
 def labelled(name: str, args: dict, ctx: ToolContext) -> dict:
     """Replace the model's element descriptions with the page's own labels, for the approval."""
     snap = ctx.task.last_snapshot
@@ -203,13 +265,15 @@ def make_handler(name: str, schema: dict):
             result.url = url if url != asked.strip() else ""
             return result
         site = host = ""
+        here = None
         submitter = await submitter_of(session, args) if submits(name, args) else ""
-        if classify(name, args, "", labels_of(name, args, ctx), submitter).kind in ("type", "other", "send"):
-            url = await read_page(session, ctx)  # from the browser, never the model's words or the page's title
-            if not url:
-                return ToolResult(NO_FACTS, error=True)
-            site, host = place(url)
-        labels = labels_of(name, args, ctx)
+        labels = await labels_on(session, name, args, ctx)
+        if classify(name, args, "", labels, submitter).kind in ("type", "other", "send"):
+            here = await standing(session, args, ctx)  # from the browser, never the model's words or the page's title
+            if isinstance(here, ToolResult):
+                return here
+            _, site, host = here
+            labels = await labels_on(session, name, args, ctx)
         action = replace(classify(name, args, site, labels, submitter), host=host)
         if action.kind == "send" and action.what == "post":  # everyone: a destination of its own
             action = replace(action, chat=chats.PUBLIC)
@@ -241,7 +305,10 @@ def make_handler(name: str, schema: dict):
                 return result
             return await ran(session, name, args, action, ctx)
         send = action.kind == "send"
-        form = form_for(name, labelled(name, args, ctx), action.site, send, action.chat, action.what == "post")
+        shown = labelled(name, args, ctx)
+        if name == "browser_click" and any(labels):
+            shown["element"] = labels[0]
+        form = form_for(name, shown, action.site, send, action.chat, action.what == "post")
         why = explain(verdict.why, action.site)
         allow = guard.allow_key(action)
         anyone = f"anyone on {chat_key(action)}" if allow.endswith(":" + chats.ANYONE) else ""  # named on the tick
@@ -251,6 +318,12 @@ def make_handler(name: str, schema: dict):
         )
         if refused:
             return refused
+        if await standing(session, args, ctx) != here:  # a card can wait for hours
+            return ToolResult(MOVED, error=True)
+        if action.chat not in ("", chats.PUBLIC) and (
+            chats.resolve(await open_chat(session, action.site), labels) != action.chat
+        ):
+            return ToolResult(MOVED, error=True)
         return await ran(session, name, args, action, ctx)
 
     return handler

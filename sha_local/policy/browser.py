@@ -88,6 +88,7 @@ COMMIT_BUTTON = re.compile(
     r"subscription|account|plan)|close\s+(my\s+)?account|unsubscribe|allow\b|authori[sz]e|grant\b|approve\b|"
     r"accept\s+(the\s+)?(invitation|invite|offer|terms)|transfer\b|donate|subscribe\b|check\s*out\b|order(?=\W*$|\s+now\b)|"
     r"remove\b|yes\b|(i\s+)?agree\b|(continue|proceed|go)\s+to\s+(checkout|payment|pay)\b|sign\s+(the\s+)?contract|"
+    r"(complete|finish)(?=\W*$)|"
     r"remover|eliminar|borrar|entfernen|zahlungspflichtig|retirer|valider|"
     r"pagar|comprar|confirmar|enviar|publicar|excluir|apagar|reservar|bezahlen|kaufen|bestellen|senden|löschen|"
     r"payer|acheter|commander|envoyer|supprimer|réserver)",
