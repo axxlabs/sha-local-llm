@@ -151,7 +151,7 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "knowledge_add",
-            "Save a fact about the user.",
+            "Save a lasting fact about the user.",
             params(
                 ["value", "tags"],
                 value=string("The fact to keep"),
