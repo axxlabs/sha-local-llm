@@ -44,8 +44,8 @@ can't read your messages: they're end-to-end encrypted) or one you host yourself
 ## What you need
 
 - Linux with systemd 255 or later (Fedora, Debian 13, Ubuntu 24.04 and later, DGX OS). Tested on Fedora 44.
-- An NVIDIA GPU with 16 GB of VRAM (12 GB with 4 requests at once, 8 GB with 2), the NVIDIA driver and the NVIDIA Container Toolkit (CDI)
-- 16 GB of RAM or more; 3 GB of disk for the model
+- An NVIDIA GPU with 8 GB of VRAM, the NVIDIA driver and the NVIDIA Container Toolkit (CDI)
+- 16 GB of RAM or more; 2 GB of disk for the model
 - A [Privatemode](https://www.privatemode.ai) API key: the assistant and the web agents run on Privatemode, the reader on a small local model
 - A TPM 2.0 is used when there is one, to seal the keys to this computer (without one they're sealed to the host
   key only)
@@ -81,7 +81,7 @@ To keep it running while you're logged out: `loginctl enable-linger $USER`.
 
 | Container | What | Network |
 |---|---|---|
-| `sha-llm` | Prism ML's llama.cpp: the reader's model, sha reader 4B ([MODEL-NOTICE.md](MODEL-NOTICE.md)) | internal only: no internet, no LAN |
+| `sha-llm` | Prism ML's llama.cpp: the reader's model, sha reader 2B ([MODEL-NOTICE.md](MODEL-NOTICE.md)) | internal only: no internet, no LAN |
 | `sha-llm-upstream` | upstream llama.cpp: no model runs on it now | internal only: no internet, no LAN |
 | `sha-browser` | Playwright MCP, Chromium in a virtual display (Xvfb) with your household's language and timezone, so sites see an ordinary browser; a separate browser per person, each with its own profile (cookies, site data, everything a site stores) in an encrypted folder (gocryptfs, unlocked from sha's data key) | the browser's own, no way out but `sha-browser-proxy` |
 | `sha-browser-proxy` | the browser's only way out: resolves each name and connects only to public internet addresses; a home-network address a person added (Settings → Security → Home network: an IP address, with a port to allow only that port; `.local` names don't resolve here) opens only as a tab's own page, in a browser context of its own that reaches that device and nothing else, so no other page can send it a request; its sign-in (cookies and the page's local storage) is kept encrypted with the person's account and put back only into that device's context, never with incognito; never the rest of the LAN, this computer, another container or your household's own address on the internet | the browser's and internet |

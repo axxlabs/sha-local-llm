@@ -62,6 +62,15 @@ class Model:
 # The model list: each preset of deploy/models.ini with its one file at a fixed address, never a moving branch,
 # checked against its hash after download. The release that names them is signed, so the files are as good as signed.
 MODELS: dict[str, Model] = {
+    "sha-reader-2b": Model(
+        "sha reader 2B v1",
+        "sha-reader-2B-v1-Q4_K_M.gguf",
+        f"{APP_FILES}/sha-reader-2B-v1-Q4_K_M.gguf",
+        1_312_164_928,
+        "31b34efcb643b3ad1e710ed201639e1d24880d7deb04fa6c2f6a900c06f7b79a",
+        8,
+        16,
+    ),
     "sha-reader-4b": Model(
         "sha reader 4B v2",
         "sha-reader-4B-v2-Q4_K_M.gguf",
@@ -82,7 +91,7 @@ MODELS: dict[str, Model] = {
     ),
 }
 # The reader's model of this release: the one line that a release changes to change the model.
-READER = "sha-reader-4b"
+READER = "sha-reader-2b"
 
 FILE_SHA256 = {m.file: m.sha256 for m in MODELS.values()}
 FILE_SIZE = {m.file: m.size for m in MODELS.values()}
