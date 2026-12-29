@@ -18,9 +18,9 @@ from types import SimpleNamespace
 
 import httpx
 
-from .. import logs
+from .. import lan, logs
 from ..accounts import Account, Device
-from ..policy.urls import check_url, parse_web_address, resolves_privately
+from ..policy.urls import Lan, check_url, parse_web_address, resolves_privately
 from .browser_pool import WHATSAPP_TAB, BrowserPool
 
 log = logging.getLogger("sha.screen")
@@ -103,7 +103,7 @@ class Screens:
         if viewer is None or not isinstance(ev, list) or (tab is not None and tab != viewer.tab) or not viewer.sent:
             return
         stream = self._streams.get((account.id, viewer.tab))
-        ev = [e for e in ev if not (isinstance(e, list) and e[:1] == ["n"]) or _opens(e)]
+        ev = [e for e in ev if not (isinstance(e, list) and e[:1] == ["n"]) or _opens(e, lan.of(account))]
         if stream is not None and ev and self._control(stream):
             stream.events.put_nowait(ev)
 
@@ -293,20 +293,21 @@ class Screens:
             self.pool.forget_tab(aid, stream.tab)
 
     async def _shown(self, stream: Stream, url: str) -> bool:
-        """A page the panel may show: none, an error page, or a public web address, as its name resolves now.
-        A host's lookup is kept LOOKUP_FOR seconds."""
+        """A page the panel may show: none, an error page, or a web address that is public or of the person's
+        home-network list, as its name resolves now. A lookup is kept LOOKUP_FOR seconds."""
         if url in ("", "about:blank") or url.startswith("chrome-error://"):
             return True
-        if check_url(url)[1] is not None:
+        home = lan.of(stream.account)
+        if check_url(url, home)[1] is not None:
             return False
-        host, private = _host(url), self._private.setdefault(stream.account.id, {})
-        at, _ = private.get(host, (0.0, True))
+        address, private = parse_web_address(url), self._private.setdefault(stream.account.id, {})
+        at, _ = private.get(address.origin, (0.0, True))
         if time.monotonic() - at > LOOKUP_FOR:
-            private.pop(host, None)
-            private[host] = (time.monotonic(), await resolves_privately(host))
+            private.pop(address.origin, None)
+            private[address.origin] = (time.monotonic(), await resolves_privately(address.host, address.port, home))
             while len(private) > MAX_LOOKUPS:
                 del private[next(iter(private))]
-        return not private[host][1]
+        return not private[address.origin][1]
 
     async def _push(self, stream: Stream) -> None:
         """To each viewer the newest image, once it drew the one before: at most one a second, or one each 150 ms
@@ -395,9 +396,10 @@ class Screens:
         return state
 
     def _site(self, stream: Stream, url: str) -> str:
-        host = _host(url)
-        shown = check_url(url)[1] is None
-        return host if shown and not self._private.get(stream.account.id, {}).get(host, (0.0, False))[1] else ""
+        address = parse_web_address(url)
+        if address is None or check_url(url, lan.of(stream.account))[1] is not None:
+            return ""
+        return "" if self._private.get(stream.account.id, {}).get(address.origin, (0.0, False))[1] else address.host
 
     async def _tell(self, stream: Stream) -> None:
         """Each device that views the tab gets the state when it changed."""
@@ -419,7 +421,8 @@ def _host(url: str) -> str:
     return address.host if address else ""
 
 
-def _opens(e: list) -> bool:
+def _opens(e: list, home: Lan) -> bool:
     """A typed address (`["n", url]`) passes the address rules of the model's `browser_navigate`: http
-    or https, no password in it, no local or private address. Not the gate: the person's input shows no card."""
-    return len(e) == 2 and isinstance(e[1], str) and check_url(e[1])[1] is None
+    or https, no password in it, no local or private address off the person's home-network list. Not the gate:
+    the person's input shows no card."""
+    return len(e) == 2 and isinstance(e[1], str) and check_url(e[1], home)[1] is None

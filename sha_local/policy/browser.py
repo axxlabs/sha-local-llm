@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from .. import messages
 from ..approvals import Field
 from .gate import Action
-from .urls import check_url, host_of
+from .urls import NO_LAN, Lan, check_url, host_of
 
 # The Playwright tools sha's web tools call, and only these: a tool a newer image adds isn't used until
 # it's added here. Every other one is blocked (browser_run_code_unsafe is the harness's own, for its fixed code).
@@ -253,9 +253,9 @@ def classify(
     return Action("other", page_site)
 
 
-def open_action(url: str) -> Action:
+def open_action(url: str, lan: Lan = NO_LAN) -> Action:
     """Opening an address: blocked, or an open (the gate decides which opens run)."""
-    site, why = check_url(url)
+    site, why = check_url(url, lan)
     if why:
         return Action("block", reason=why)
     return Action("open", site or "", url, host=host_of(url))

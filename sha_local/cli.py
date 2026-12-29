@@ -41,6 +41,7 @@ UNITS = [
     "sha-llm-upstream.container",  # from sha-llm.container (`render_units`)
     "sha-llm-log.volume",
     "sha-llm-upstream-log.volume",
+    "sha-browser-lan.volume",
     "sha-browser.container",
     "sha-browser-proxy.container",
     "sha-agent.container",
@@ -434,7 +435,7 @@ def render_units(config: Config) -> dict[str, str]:
         "@RELEASE@": "" if RELEASE_NUMBER is None else str(RELEASE_NUMBER),
         "@PRIVATEMODE_KEY@": str(PRIVATEMODE_KEY),
         "@SHA@": str(Path(sys.executable).with_name("sha")),
-        "@HOST_ADDRESSES@": " ".join(public_host_addresses()),
+        "@HOST_ADDRESSES@": " ".join(host_addresses()),
     }
     out = {}
     for unit in UNITS:
@@ -452,13 +453,11 @@ def render_units(config: Config) -> dict[str, str]:
     return out
 
 
-def public_host_addresses() -> list[str]:
-    """This computer's own public addresses, which the browser proxy refuses too."""
-    from .browser_proxy import connectable
-
+def host_addresses() -> list[str]:
+    """This computer's own addresses, which the browser proxy never opens."""
     shown = subprocess.run(["ip", "-j", "addr", "show", "scope", "global"], capture_output=True, text=True).stdout
     found = [a.get("local", "") for link in json.loads(shown or "[]") for a in link.get("addr_info", [])]
-    return [a for a in dict.fromkeys(found) if a and connectable(a)]
+    return [a for a in dict.fromkeys(found) if a]
 
 
 RAM_KEPT = 1  # GiB below the RAM (MemTotal, rounded down) where the model server's MemoryMax sits

@@ -1,19 +1,22 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """The browser's only way out: an HTTP forward proxy (CONNECT for https and websockets, absolute-form requests for
-plain http) that resolves each name, refuses every address that isn't on the public internet, and connects to the
-very address it checked. Runs in a container of its own, on the browser's internal network and the egress one."""
+plain http) that resolves each name, refuses every address that isn't on the public internet or, under a host of
+the home-network list, at home, and connects to the very address it checked. Runs in a container of its own, on the
+browser's internal network and the egress one."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import ipaddress
+import json
 import os
 import socket
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from .policy.urls import public_ip
+from .policy.urls import Lan
 
 PORT = 3128
 MAX_HEAD = 64 * 1024
@@ -21,30 +24,60 @@ HEAD_SECONDS = 30
 CONNECT_SECONDS = 15
 MAX_CLIENTS = 1024
 HOP_HEADERS = {b"proxy-connection", b"proxy-authorization", b"connection", b"keep-alive"}
+LAN_FILE = Path(os.environ.get("SHA_LAN_FILE", "/lan/allowed.json"))
 
 
 def host_addresses() -> frozenset[str]:
     return frozenset(os.environ.get("SHA_HOST_ADDRESSES", "").split())
 
 
-def connectable(address: str, own: frozenset[str] = frozenset()) -> bool:
-    ip = ipaddress.ip_address(address.split("%")[0])
-    return public_ip(ip) and str(ip) not in own
+class HomeNetwork:
+    """The home-network list as the agent published it: read again when the file changed, empty while it can't
+    be read."""
+
+    def __init__(self) -> None:
+        self.stamp: tuple[int, int] | None = None
+        self.lan = Lan(own=host_addresses())
+
+    def read(self) -> Lan:
+        try:
+            stat = LAN_FILE.stat()
+            stamp = (stat.st_mtime_ns, stat.st_ino)
+            if stamp != self.stamp:
+                data = json.loads(LAN_FILE.read_text())
+                kept = tuple(ipaddress.ip_network(network) for network in data["kept"])
+                self.lan = Lan(frozenset(map(str, data["entries"])), kept, host_addresses())
+                self.stamp = stamp
+        except (OSError, ValueError, KeyError, TypeError):
+            self.stamp, self.lan = None, Lan(own=host_addresses())
+        return self.lan
 
 
-async def public_addresses(host: str, port: int) -> list[str]:
-    """Every address the name has, when all are public: one private answer refuses the name."""
+HOME_NETWORK = HomeNetwork()
+
+
+def named(host: str) -> str:
+    """The host as an entry of the list writes it."""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host.lower().rstrip(".")
+    return f"[{ip}]" if ip.version == 6 else str(ip)
+
+
+async def checked_addresses(host: str, port: int) -> list[str]:
+    """Every address the name has, when all may be opened: one that may not refuses the name."""
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError):
         return []
     found = list(dict.fromkeys(info[4][0] for info in infos))
-    own = host_addresses()
-    return found if found and all(connectable(a, own) for a in found) else []
+    lan, name = HOME_NETWORK.read(), named(host)
+    return found if found and all(lan.opens(name, port, ipaddress.ip_address(a.split("%")[0])) for a in found) else []
 
 
 async def open_checked(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter] | None:
-    for address in await public_addresses(host.strip("[]"), port):
+    for address in await checked_addresses(host.strip("[]"), port):
         with contextlib.suppress(OSError, TimeoutError):
             return await asyncio.wait_for(asyncio.open_connection(address, port), CONNECT_SECONDS)
     return None
@@ -92,7 +125,7 @@ async def serve(client_reader: asyncio.StreamReader, client_writer: asyncio.Stre
         host, port, path = where
         opened = await open_checked(host, port)
         if opened is None:
-            return refuse(client_writer, b"403 Forbidden", b"Only public internet addresses can be opened.\n")
+            return refuse(client_writer, b"403 Forbidden", b"This address is not opened.\n")
         upstream_reader, upstream_writer = opened
         if method == b"CONNECT":
             client_writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")

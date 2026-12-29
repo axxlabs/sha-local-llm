@@ -11,7 +11,7 @@ import logging
 import os
 import time
 
-from . import __version__, actions, logs, messages, skills, topics, update
+from . import __version__, actions, lan, logs, messages, skills, topics, update
 from .accounts import NAME_TAKEN, Accounts, prune_exports
 from .agent import Agent
 from .certs import public_b64
@@ -119,6 +119,8 @@ class Service:
         self.background.capped = self.backends.capped
         topics.WATCHERS.append(self.channel.topic_changed)
         trust.WATCHERS.append(self.channel.security_changed)
+        trust.WATCHERS.append(lambda _: lan.publish(self.accounts.all()))
+        lan.publish(self.accounts.all())
         knowledge.WATCHERS.append(self.channel.knowledge_changed)
         computer.READ = self.channel.computer
         self.channel.background = self.background  # Run now starts a check at once
@@ -379,7 +381,9 @@ class Service:
                 await self.channel.revoke(acct, dev)
             await google.disconnect(acct)
             await self.browser.forget(acct.id)  # their browser profile goes with them
-            return {"ok": self.accounts.delete(acct.id) is not None}
+            deleted = self.accounts.delete(acct.id) is not None
+            lan.publish(self.accounts.all())
+            return {"ok": deleted}
         return {"ok": False, "error": f"unknown command {cmd!r}"}
 
 

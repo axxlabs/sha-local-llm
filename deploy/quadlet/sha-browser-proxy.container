@@ -1,5 +1,6 @@
-# The browser's only way out: resolves each name, refuses every address not on the public internet, and connects
-# to the address it checked. From the agent's image, with no volume and no key.
+# The browser's only way out: resolves each name, refuses every address not on the public internet or, under a host
+# of the home-network list, at home, and connects to the address it checked. From the agent's image, with no key;
+# its one volume, in memory and read-only, holds the list that the agent writes.
 [Unit]
 Description=sha browser proxy
 
@@ -13,6 +14,7 @@ RunInit=true
 DropCapability=ALL
 NoNewPrivileges=true
 ReadOnly=true
+Volume=sha-browser-lan.volume:/lan:ro,z
 Environment=SHA_HOST_ADDRESSES=@HOST_ADDRESSES@
 PodmanArgs=--memory=256m --pids-limit=64
 

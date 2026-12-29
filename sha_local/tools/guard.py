@@ -20,6 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
+from .. import lan
 from ..accounts import Account
 from ..approvals import MAX_VALUE, Decision, Field
 from ..items import Image
@@ -251,7 +252,7 @@ async def open_address(
     private host opens its own host."""
     if why := closed_here(ctx, url, own):
         return url, Verdict("block", why), blocked(why)
-    action = open_action(url)
+    action = open_action(url, lan.of(ctx.account))
     # Later, with "open any" on: no address card now; the schedule's own card shows every address
     if later and decide(action, facts(ctx)).why in ("open", "open_any"):
         return url, Verdict("run"), None
@@ -308,7 +309,7 @@ def opened(ctx: ToolContext, url: str) -> None:
     """An address that was opened (it ran, or the person approved it): its host counts as opened in the topic, so
     its home page doesn't ask again. The address itself is shown only if something showed it: then it
     is the newest. One the person approved with no tick asks again."""
-    site, _ = check_url(url)
+    site, _ = check_url(url, lan.of(ctx.account))
     if site:
         ctx.task.opened_hosts.add(host_of(url))
     if isinstance(ctx.task.seen_urls, addresses.Seen) and addresses.key(url) in ctx.task.seen_urls:

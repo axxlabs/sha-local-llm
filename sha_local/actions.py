@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from . import blacklist, cards
+from . import blacklist, cards, lan
 from . import topics as topic_list
 from .accounts import Account
 from .tools import background, google, signins, trust
@@ -56,6 +56,18 @@ def set_blacklisted(account: Account, entry: str, on: bool, via: str) -> str:
         return ""
     if not (why := blacklist.add(account, entry)):
         account.audit({"blacklisted": entry, "via": via})
+    return why
+
+
+async def set_lan(account: Account, address: str, on: bool, via: str) -> str:
+    if not on:
+        if lan.remove(account, address):
+            account.audit({"lan_removed": address, "via": via})
+        return ""
+    before = lan.entries(account)
+    why = await lan.add(account, address)
+    for entry in set(lan.entries(account)) - set(before):
+        account.audit({"lan_added": entry, "via": via})
     return why
 
 

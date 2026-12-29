@@ -135,6 +135,7 @@ EXPORTED = frozenset(
         "knowledge.json",
         "security.json",
         "blacklist.json",
+        "lan.json",
     }
 )
 EXPORT_KEPT = 86400

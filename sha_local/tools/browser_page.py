@@ -14,6 +14,7 @@ import re
 
 import mcp.types as mt
 
+from .. import lan
 from ..policy.urls import host_of, parse_web_address, site_of
 from . import human
 from .page_view import YAML, for_model
@@ -210,8 +211,9 @@ async def landed_privately(session, url: str, ctx: ToolContext) -> ToolResult | 
     elif why := closed_here(ctx, url):
         refused = blocked(why)
     else:
-        _, why = check_url(url)
-        if why is None and not await resolves_privately(host):
+        home = lan.of(ctx.account)
+        _, why = check_url(url, home)
+        if why is None and not await resolves_privately(host, address.port, home):
             return None
         refused = ToolResult(LANDED_PRIVATELY.format(host=host or url), error=True)
     with contextlib.suppress(Exception):

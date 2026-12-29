@@ -25,6 +25,10 @@ Volume=@MODELS@:/models
 Volume=@CONFIG@:/config/config.toml:ro
 Volume=sha-llm-log.volume:/model-logs/sha-llm:ro
 Volume=sha-llm-upstream-log.volume:/model-logs/sha-llm-upstream:ro
+# The home-network list, written here for the browser proxy, which mounts it read-only. In memory.
+Volume=sha-browser-lan.volume:/lan
+# This computer's own addresses: never on the home-network list.
+Environment=SHA_HOST_ADDRESSES=@HOST_ADDRESSES@
 # The data key: unsealed at boot by sha-key.service into memory, readable only by this account.
 Volume=@KEY_RUN@/data-key:/run/sha/data-key:ro
 @GATEWAY_VOLUME@

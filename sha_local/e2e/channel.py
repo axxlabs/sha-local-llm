@@ -34,6 +34,7 @@ from .. import (
     actions,
     blacklist,
     diagnostics,
+    lan,
     live,
     logs,
     messages,
@@ -124,6 +125,7 @@ def security_list(account: Account) -> dict:
         "t": "security",
         "items": trust.listing(account),
         "blacklist": blacklist.entries(account),
+        "lan": lan.entries(account),
         **trust.switches(account),
     }
 
@@ -1065,6 +1067,11 @@ class Channel:
             entry = (blacklist.typed(address) if on else address) if ok else ""
             if why := actions.set_blacklisted(r.account, entry, on, via="security") if entry else blacklist.BAD:
                 await r.reply({"t": "error", "code": why})
+        if r.msg.get("t") == "security_lan":
+            address, on = r.msg.get("address"), r.msg.get("on")
+            ok = isinstance(address, str) and isinstance(on, bool) and len(address) <= lan.MAX_ENTRY
+            if why := await actions.set_lan(r.account, address, on, via="security") if ok else lan.BAD:
+                await r.reply({"t": "error", "code": why})
         await r.reply(security_list(r.account))
 
     async def _seen(self, r: Request) -> None:
@@ -1361,6 +1368,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "security_set": Channel._security,
     "security_link": Channel._security,
     "security_blacklist": Channel._security,
+    "security_lan": Channel._security,
     "security_open_any": Channel._security,
     "security_message_on_approval": Channel._security,
     "security_schedule_without_card": Channel._security,

@@ -21,6 +21,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
+from .. import lan
 from ..policy import chats
 from ..policy.browser import TYPING, classify, form_for, offered, open_action, opens, signed, submits
 from ..policy.gate import chat_key, explain
@@ -192,12 +193,13 @@ def make_handler(name: str, schema: dict):
             return refused
         if opens(name):  # the same rules as fetch_url
             asked = str(args.get("url", ""))
-            if (address := parse_web_address(asked)) and await resolves_privately(address.host):
+            home = lan.of(ctx.account)
+            if (address := parse_web_address(asked)) and await resolves_privately(address.host, address.port, home):
                 return guard.blocked("that name resolves to a local or private network address")
             url, _, refused = await guard.open_address(ctx, asked, name)
             if refused:
                 return refused
-            action = open_action(url)
+            action = open_action(url, home)
             await session.incognito(incognito)  # after every check: the same rules for either context
             result = await ran(session, name, {**args, "url": url}, action, ctx)
             result.url = url if url != asked.strip() else ""
@@ -328,7 +330,7 @@ async def web_hand_to_user(args: dict, ctx: ToolContext) -> ToolResult:
     url = await read_page(session, ctx) if session.is_open() else ""
     if not url.startswith("http"):
         return ToolResult(NO_PAGE, error=True)
-    site, why = check_url(url)
+    site, why = check_url(url, lan.of(ctx.account))
     if why or not site:
         return guard.blocked(why)
     host = host_of(url)
