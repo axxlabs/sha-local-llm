@@ -2,8 +2,9 @@
 # Copyright (C) 2026 Axxlabs Limited
 """The knowledge database: each account's entries, in `knowledge.json`: {"last": the last id given,
 "entries": [{"id", "value", "tags"}]}. Ids count up from 1 and are never given again. The model adds, searches by
-words and deletes by id, with no card; the app's Memory pane only shows the entries. The model deletes only ids
-that a search or an add showed it in the run, or that the person's message of the run gives."""
+words and deletes by id; the app's Memory pane only shows the entries. The model deletes only ids that a search or
+an add showed it in the run, or that the person's message of the run gives, and a run's deletes past its fifth
+entry show a card."""
 
 from __future__ import annotations
 
@@ -11,6 +12,8 @@ import re
 from collections.abc import Callable
 
 from .. import search
+from ..approvals import Field
+from . import guard
 from .registry import TOPIC, Registry, Tool, ToolContext, ToolResult, bounded, integer, params, string
 
 FILE = "knowledge.json"
@@ -19,6 +22,8 @@ TAGS = 10  # tags of one entry, at most
 TAG_CHARS = 40  # of one tag
 MAX_FOUND = 100
 QUOTED_CHARS = 80
+UNASKED_DELETES = 5  # entries a run deletes with no card
+MANY_TITLE = "Delete these from Memory?"
 _WORD = re.compile(r"\w+")
 _NUMBER = re.compile(r"\d+")
 # Told of every change: the channel sends the entries to the person's devices, so an open Memory pane stays current.
@@ -141,7 +146,13 @@ async def knowledge_delete(args: dict, ctx: ToolContext) -> ToolResult:
         else:
             gone.append(by_id[eid])
             lines.append(f"Deleted [{eid}]: {_quoted(by_id[eid]['value'])}")
+    if gone and ctx.task.knowledge_deleted + len(gone) > UNASKED_DELETES:
+        fields = [Field("Entries", "\n".join(_quoted(e["value"]) for e in gone), "info")]
+        _, refused = await guard.ask(ctx, "knowledge_delete", MANY_TITLE, fields)
+        if refused:
+            return refused
     if gone:
+        ctx.task.knowledge_deleted += len(gone)
         _save(ctx.account, {**data, "entries": [e for e in data["entries"] if e not in gone]})
     did = "; ".join(e["value"] for e in gone)
     return ToolResult("\n".join(lines), error=not gone, did=f"Deleted from knowledge: {did}" if gone else "")

@@ -119,6 +119,11 @@ KINDS = {
         ("Move to trash", "Keep it"),
         "This moves the file to the trash, and Drive deletes it after 30 days. Check that it is the right file.",
     ),
+    "knowledge_delete": Kind(
+        "🧠",
+        ("Delete", "Keep"),
+        "This deletes entries from Memory for good. Check the list.",
+    ),
     "task": Kind(
         "⏳",
         ("Start", "Don't"),
