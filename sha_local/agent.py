@@ -1000,7 +1000,9 @@ class Agent:
             self.run_mark(account, topic, None)
             with contextlib.suppress(Exception):
                 await self.out.act_state(account, line, ended, failed=True, why=messages.cut_short(e))
+            with contextlib.suppress(Exception):
                 await self.out.uncompressed(account, topic, instruction)
+            with contextlib.suppress(Exception):
                 if isinstance(e, asyncio.CancelledError):
                     await self._say_stopped(account, topic, run)
                 else:
