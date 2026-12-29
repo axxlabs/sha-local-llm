@@ -1141,6 +1141,7 @@ class Agent:
         # addresses its schedule's card or the person approved among them (`_spawn`).
         if not quiet:
             addresses.remember(ctx.task.seen_urls, typed)
+            ctx.task.knowledge_ids.update(knowledge.named_in(typed))
         if quiet and not timed:
             seen, read = await self._check(run, schedule)
             if check is not None:
@@ -1202,7 +1203,6 @@ class Agent:
         state = scopes.spawn(kind, page=getattr(browser, "page", None), grants=held, **given)
         state.skills = skills.in_log(prompt.log.messages)
         state.reading = asyncio.Semaphore(max(seats.size(), 1))
-        state.knowledge_ids = knowledge.shown_in(prompt.log.messages)
         ctx = ToolContext(account, approvals, self.config, state, browser, send, self.registry.reading)
         run = Run(account, ctx, prompt, self.tool_list(), write, seat=seat)
         run.tabs[1] = Tab(ctx)

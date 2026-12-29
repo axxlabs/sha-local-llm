@@ -3,7 +3,7 @@
 """The knowledge database: each account's entries, in `knowledge.json`: {"last": the last id given,
 "entries": [{"id", "value", "tags"}]}. Ids count up from 1 and are never given again. The model adds, searches by
 words and deletes by id, with no card; the app's Memory pane only shows the entries. The model deletes only ids
-that a search or an add showed it, in the run or in the topic's log."""
+that a search or an add showed it in the run, or that the person's message of the run gives."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ TAG_CHARS = 40  # of one tag
 MAX_FOUND = 100
 QUOTED_CHARS = 80
 _WORD = re.compile(r"\w+")
-SHOWN_IDS = {"knowledge_search": re.compile(r"^\[(\d+)\] ", re.M), "knowledge_add": re.compile(r"entry with id (\d+)")}
+_NUMBER = re.compile(r"\d+")
 # Told of every change: the channel sends the entries to the person's devices, so an open Memory pane stays current.
 WATCHERS: list[Callable[[object], None]] = []
 
@@ -49,17 +49,9 @@ def words(text: str) -> set[str]:
     return set(_WORD.findall(search.fold(text)))
 
 
-def shown_in(messages: list[dict]) -> set[int]:
-    """The ids that knowledge_search and knowledge_add results in a log show."""
-    names = {c.get("id"): (c.get("function") or {}).get("name") for m in messages for c in m.get("tool_calls") or []}
-    return {
-        int(n)
-        for m in messages
-        if m.get("role") == "tool"
-        and isinstance(m.get("content"), str)
-        and (pattern := SHOWN_IDS.get(names.get(m.get("tool_call_id"))))
-        for n in pattern.findall(m["content"])
-    }
+def named_in(text: str) -> set[int]:
+    """The ids a message of the person gives: the Memory pane shows each entry's id."""
+    return {int(n) for n in _NUMBER.findall(text)}
 
 
 async def knowledge_add(args: dict, ctx: ToolContext) -> ToolResult:
