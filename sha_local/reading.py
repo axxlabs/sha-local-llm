@@ -124,6 +124,23 @@ def without(body: str, gone) -> str:
 NO_ENTRY = "No entry of the result holds “{text}”."
 
 
+HEADING = re.compile(r"\s*- '?heading\b")
+LEVEL = re.compile(r"\[level=(\d)\]")
+
+
+def sections(lines: list[str], wanted: str) -> set[int]:
+    """The lines of each section whose heading holds `wanted`: from the heading to the next heading of its level or
+    above."""
+    heads = [
+        (i, int(m.group(1)) if (m := LEVEL.search(line)) else 1) for i, line in enumerate(lines) if HEADING.match(line)
+    ]
+    under: set[int] = set()
+    for n, (i, level) in enumerate(heads):
+        if wanted in lines[i].lower():
+            under.update(range(i, next((j for j, other in heads[n + 1 :] if other <= level), len(lines))))
+    return under
+
+
 def only(text: str, needle: str, most: int = 0) -> str:
     """The result with only its entries that hold `needle`; whole when none holds it, or more than `most` do."""
     found, kept = entries(text, needle)
@@ -143,10 +160,11 @@ def entries(text: str, needle: str) -> tuple[str, int]:
 
     m = page_view.YAML.search(text)
     if m:
+        under = sections(m.group(1).splitlines(), wanted)
 
         def gone(lines: list[str], i: int) -> bool:
             entry = "\n".join(lines[i : below(lines, i)])
-            return bool(ENTRY.match(lines[i])) and HEADER_ROW not in entry and not held(entry)
+            return bool(ENTRY.match(lines[i])) and i not in under and HEADER_ROW not in entry and not held(entry)
 
         found = text[: m.start(1)] + without(m.group(1), gone) + "\n" + text[m.end(1) :]
     elif MAIL_BLOCK in text:
