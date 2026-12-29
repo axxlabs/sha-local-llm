@@ -447,11 +447,7 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
     if isinstance(calls, str):
         return ToolResult(f"No schedule made: {calls}", error=True)
     watch = watch_words(calls)
-    unasked = (
-        ctx.task.attended
-        and not ctx.task.read_outside
-        and trust.switches(ctx.account)["schedule_without_card"]
-    )
+    unasked = ctx.task.attended and not ctx.task.read_outside and trust.switches(ctx.account)["schedule_without_card"]
     for url in [] if unasked else _urls(" ".join([prompt, *watch])):  # one nothing showed asks now, on its own card
         if refused := (await guard.open_address(ctx, url, "create_scheduled_topic", later=True))[2]:
             return refused
