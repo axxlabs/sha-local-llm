@@ -1604,7 +1604,7 @@ class Agent:
             log.info("stall line after step %d: %s", run.calls, stalled)
             told[-1] = {**told[-1], "content": f"{told[-1]['content']}\n\n{stalled}"}
         for message in told:
-            run.prompt.add(message)
+            run.prompt.add(fitted(run.prompt, message) if run.agent == scopes.TOPIC else message)
         if failed is not None:
             raise failed
 
@@ -1889,6 +1889,19 @@ class Agent:
 
 class NoText(Exception):
     pass
+
+
+RESULT_TOO_LARGE = (
+    "[sha: the result has {chars:,} characters: too large for what is left of this topic. Get a smaller part of it.]"
+)
+
+
+def fitted(prompt: context.Prompt, message: dict) -> dict:
+    """A tool result that would leave the topic's prompt over its budget: in its place, its size. The log keeps only
+    what still fits, so one large result never makes a topic full for good."""
+    if not prompt.window or prompt.tokens() + math.ceil(context.estimate([message]) * prompt.scale) <= prompt.ceiling:
+        return message
+    return {**message, "content": RESULT_TOO_LARGE.format(chars=len(str(message.get("content") or "")))}
 
 
 def counts_of(account: Account, topic: int, checkpoint: dict | None) -> live.Spent:
