@@ -101,6 +101,7 @@ class Tree:
     budget: Budget = field(default_factory=Budget)
     steps: Budget = field(default_factory=Budget)  # the steps its web agents have left
     flagged: set[str] = field(default_factory=set)
+    read_outside: bool = False  # a web tool or a private read tool gave it a result
     reading: asyncio.Semaphore = field(default_factory=asyncio.Semaphore)
 
     @property
@@ -150,6 +151,7 @@ TABLE: dict[str, str] = {
     "budget": FRESH,
     "steps": FRESH,
     "flagged": FRESH,
+    "read_outside": FRESH,
     "reading": FRESH,
     "photos": FRESH,
     "topic": FRESH,

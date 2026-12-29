@@ -284,6 +284,8 @@ class Registry:
             return ToolResult(neutralise(f"{name} failed: {type(e).__name__}: {why}"), error=True)
         result.text = neutralise(result.text)  # no harness marker comes from outside
         result.did = neutralise(" ".join(result.did.split()))
+        if self.fetches(name) or result.outside:
+            ctx.task.read_outside = True
         if not result.error:
             # The one place that records shown addresses: from outside parts only
             seen = ctx.task.private_urls if self.private(name) else ctx.task.seen_urls
