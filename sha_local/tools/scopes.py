@@ -114,6 +114,7 @@ class Own:
     kind: str = "request"  # request | scheduled
     side: str = "topic"  # the agent of the run: topic | web
     skills: set[str] = field(default_factory=set)  # skills read or added in this run (sha_local/skills.py)
+    knowledge_ids: set[int] = field(default_factory=set)
     # What it changed, one line per action that worked, set by the registry from each result's `did`: kept with
     # the request's answer, so a later request knows, even when this one stopped before saying so.
     record: list[str] = field(default_factory=list)
@@ -149,6 +150,7 @@ TABLE: dict[str, str] = {
     "kind": FRESH,
     "side": FRESH,
     "skills": FRESH,
+    "knowledge_ids": FRESH,
     "record": FRESH,
 }
 

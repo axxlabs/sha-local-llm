@@ -48,7 +48,7 @@ from .items import Image
 from .llm import ANSWER_TOKENS, READER_SAMPLING, REPLY_TOKENS, ContextOverflow, ModelFailed, ModelUnavailable, Reply
 from .policy import addresses
 from .remote import WEB_EFFORT, Backends, RemoteFailed
-from .tools import background, scopes
+from .tools import background, knowledge, scopes
 from .tools.registry import (
     EXTRACT_FORM,
     FAILED,
@@ -1197,6 +1197,7 @@ class Agent:
         addresses.remember(held.seen_urls, " ".join((schedule or {}).get("addresses") or []))
         state = scopes.spawn(kind, page=getattr(browser, "page", None), grants=held, **given)
         state.skills = skills.in_log(prompt.log.messages)
+        state.knowledge_ids = knowledge.shown_in(prompt.log.messages)
         ctx = ToolContext(account, approvals, self.config, state, browser, send, self.registry.reading)
         run = Run(account, ctx, prompt, self.tool_list(), write, seat=seat)
         run.tabs[1] = Tab(ctx)

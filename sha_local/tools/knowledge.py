@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Axxlabs Limited
 """The knowledge database: each account's entries, in `knowledge.json`: {"last": the last id given,
 "entries": [{"id", "value", "tags"}]}. Ids count up from 1 and are never given again. The model adds, searches by
-words and deletes by id, with no card; the app's Memory pane only shows the entries."""
+words and deletes by id, with no card; the app's Memory pane only shows the entries. The model deletes only ids
+that a search or an add showed it, in the run or in the topic's log."""
 
 from __future__ import annotations
 
@@ -17,7 +18,9 @@ VALUE_CHARS = 2_000
 TAGS = 10  # tags of one entry, at most
 TAG_CHARS = 40  # of one tag
 MAX_FOUND = 100
+QUOTED_CHARS = 80
 _WORD = re.compile(r"\w+")
+SHOWN_IDS = {"knowledge_search": re.compile(r"^\[(\d+)\] ", re.M), "knowledge_add": re.compile(r"entry with id (\d+)")}
 # Told of every change: the channel sends the entries to the person's devices, so an open Memory pane stays current.
 WATCHERS: list[Callable[[object], None]] = []
 
@@ -46,6 +49,19 @@ def words(text: str) -> set[str]:
     return set(_WORD.findall(search.fold(text)))
 
 
+def shown_in(messages: list[dict]) -> set[int]:
+    """The ids that knowledge_search and knowledge_add results in a log show."""
+    names = {c.get("id"): (c.get("function") or {}).get("name") for m in messages for c in m.get("tool_calls") or []}
+    return {
+        int(n)
+        for m in messages
+        if m.get("role") == "tool"
+        and isinstance(m.get("content"), str)
+        and (pattern := SHOWN_IDS.get(names.get(m.get("tool_call_id"))))
+        for n in pattern.findall(m["content"])
+    }
+
+
 async def knowledge_add(args: dict, ctx: ToolContext) -> ToolResult:
     value = str(args.get("value", "")).strip()
     if not value or len(value) > VALUE_CHARS:
@@ -62,6 +78,7 @@ async def knowledge_add(args: dict, ctx: ToolContext) -> ToolResult:
     data = _load(ctx.account)
     n = data["last"] + 1
     _save(ctx.account, {"last": n, "entries": [*data["entries"], {"id": n, "value": value, "tags": tags}]})
+    ctx.task.knowledge_ids.add(n)
     return ToolResult(f"The fact is saved as the entry with id {n}.", did=f"Added to knowledge: {value}")
 
 
@@ -85,10 +102,9 @@ async def knowledge_search(args: dict, ctx: ToolContext) -> ToolResult:
     found = sorted((f for f in found if f[0]), key=lambda f: -f[0])
     if not found:
         return ToolResult("No entry has a word of the text.", empty=True)
-    out = [
-        f"[{e['id']}] {e['value']}" + (f" (tags: {', '.join(e['tags'])})" if e["tags"] else "")
-        for _, e in found[skip : skip + count]
-    ]
+    page = [e for _, e in found[skip : skip + count]]
+    ctx.task.knowledge_ids.update(e["id"] for e in page)
+    out = [f"[{e['id']}] {e['value']}" + (f" (tags: {', '.join(e['tags'])})" if e["tags"] else "") for e in page]
     if skip + count < len(found):
         out.append(
             f"(The result holds entries {skip + 1} to {skip + len(out)} of {len(found)}. "
@@ -99,14 +115,36 @@ async def knowledge_search(args: dict, ctx: ToolContext) -> ToolResult:
     return ToolResult("\n".join(out))
 
 
+def _ids(args: dict) -> list[str]:
+    given = args.get("ids", args.get("id", ""))
+    given = given if isinstance(given, list) else str(given).split(",")
+    return list(dict.fromkeys(eid for g in given if (eid := str(g).strip().strip("[]").strip())))
+
+
+def _quoted(value: str) -> str:
+    return value if len(value) <= QUOTED_CHARS else value[:QUOTED_CHARS] + "…"
+
+
 async def knowledge_delete(args: dict, ctx: ToolContext) -> ToolResult:
-    eid = str(args.get("id", "")).strip().strip("[]")
+    wanted = _ids(args)
+    if not wanted:
+        return ToolResult("The argument `ids` is empty. Give the ids of the entries.", error=True)
     data = _load(ctx.account)
-    gone = next((e for e in data["entries"] if str(e["id"]) == eid), None)
-    if gone is None:
-        return ToolResult(f"No entry has the id {eid}. Find the id with knowledge_search.", error=True)
-    _save(ctx.account, {**data, "entries": [e for e in data["entries"] if e is not gone]})
-    return ToolResult(f"The entry with id {eid} is deleted.", did=f"Deleted from knowledge: {gone['value']}")
+    by_id = {str(e["id"]): e for e in data["entries"]}
+    shown = {str(n) for n in ctx.task.knowledge_ids}
+    lines, gone = [], []
+    for eid in wanted:
+        if eid not in shown:
+            lines.append(f"[{eid}] not shown. Find it with knowledge_search first.")
+        elif eid not in by_id:
+            lines.append(f"[{eid}] not found.")
+        else:
+            gone.append(by_id[eid])
+            lines.append(f"Deleted [{eid}]: {_quoted(by_id[eid]['value'])}")
+    if gone:
+        _save(ctx.account, {**data, "entries": [e for e in data["entries"] if e not in gone]})
+    did = "; ".join(e["value"] for e in gone)
+    return ToolResult("\n".join(lines), error=not gone, did=f"Deleted from knowledge: {did}" if gone else "")
 
 
 def register(reg: Registry) -> None:
@@ -140,8 +178,10 @@ def register(reg: Registry) -> None:
     reg.add(
         Tool(
             "knowledge_delete",
-            "Delete a saved fact.",
-            params(["id"], id={"type": "integer", "description": "The id of the entry"}),
+            "Delete saved facts.",
+            params(
+                ["ids"], ids={"type": "array", "items": {"type": "integer"}, "description": "The ids of the entries"}
+            ),
             knowledge_delete,
         ),
         TOPIC,
