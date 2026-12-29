@@ -37,6 +37,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
+from typing import NamedTuple
 
 from . import dates, markers
 from .accounts import Account
@@ -92,7 +93,11 @@ def _listed(text: str, name: str, lines: list[str]) -> str:
 
 
 def estimate(messages: list[dict]) -> int:
-    total = 0
+    return int(weight(messages))
+
+
+def weight(messages: list[dict]) -> float:
+    total = 0.0
     for m in messages:
         content = m.get("content")
         if isinstance(content, list):
@@ -105,7 +110,7 @@ def estimate(messages: list[dict]) -> int:
         total += len(m.get("reasoning_content") or "") / CHARS_PER_TOKEN
         for call in m.get("tool_calls") or []:
             total += len(call["function"]["arguments"]) / CHARS_PER_TOKEN
-    return int(total)
+    return total
 
 
 def date_line(t: float, timezone: str) -> str:
@@ -225,7 +230,11 @@ class Log:
     def record(self, record: dict) -> None:
         if self.account is not None and self.path is not None:
             line = json.dumps({"ts": time.time(), **record}, ensure_ascii=False).encode()
-            self.account.vault.append(self.path, line)
+            vault, before = self.account.vault, self.account.vault.end(self.path)
+            vault.append(self.path, line)
+            kept = MEASURED.pop(self.path, None)
+            if kept is not None and kept.place == before and "message" in record:
+                MEASURED[self.path] = kept.add(record["message"], vault.end(self.path))
 
     def hold(self) -> None:
         self.held = len(self.messages)
@@ -241,6 +250,53 @@ class Log:
             del self.messages[start:]
 
 
+class Measure(NamedTuple):
+    """A topic's log as estimated (`weight`) with its images and without (`unseen`), with its first message of the
+    person (its images left out) for the person's texts, and the place of the log's end it holds to."""
+
+    place: list[int] | None
+    seen: float
+    unseen: float
+    first: dict | None
+
+    def add(self, message: dict, place: list[int] | None) -> Measure:
+        first = self.first or (_bare(message) if message.get("role") == "user" else None)
+        return Measure(place, self.seen + weight([message]), self.unseen + weight([unseen(message)]), first)
+
+
+# The measure of each topic's log, by its file, as it was last read or added to: the context bar of a timed
+# scheduled run reads no log (`topic_weight`).
+MEASURED: dict[Path, Measure] = {}
+
+
+def _bare(message: dict) -> dict:
+    content = message.get("content")
+    if isinstance(content, list):
+        content = [p if p.get("type") != "image_url" else {"type": "image_url"} for p in content]
+    return {"role": message.get("role"), "content": content}
+
+
+def _measured(log: Log) -> Measure:
+    first = next((_bare(m) for m in log.messages if m.get("role") == "user"), None)
+    place = log.account.vault.end(log.path) if log.account and log.path else None
+    return Measure(place, weight(log.messages), weight([unseen(m) for m in log.messages]), first)
+
+
+def topic_weight(account: Account, topic: int, rules: str, images: bool) -> float:
+    """The estimate of a topic's log as a prompt sends it, with the person's texts: from its measure, when its log
+    hasn't changed on disk since, else read again."""
+    path = account.log_file(topic)
+    kept = MEASURED.get(path)
+    if kept is None or kept.place is None or kept.place != account.vault.end(path):
+        log_of(account, topic)
+        kept = MEASURED.get(path) or Measure(None, 0.0, 0.0, None)
+    total = kept.seen if images else kept.unseen
+    if rules and kept.first:
+        first = kept.first if images else unseen(kept.first)
+        total += weight(with_custom(rules, [first])) - weight([first])
+    return total
+
+
 def log_of(account: Account, topic: int, name: str = "") -> Log:
     if not topic:
         return Log()
@@ -254,6 +310,8 @@ def log_of(account: Account, topic: int, name: str = "") -> Log:
         elif not (step_cut and record["message"].get("role") == "tool"):
             step_cut = False
             log.messages.append(record["message"])
+    if not name:
+        MEASURED[path] = _measured(log)
     return log
 
 
@@ -413,10 +471,19 @@ PARTS = ("system", "tools", "topic", "request")
 def prompt_parts(msgs: list[dict], start: int, tools: list[dict], total: int) -> list[list]:
     est = {
         "system": float(estimate(msgs[:1])),
-        "tools": len(json.dumps(tools, ensure_ascii=False)) / CHARS_PER_TOKEN,
+        "tools": tool_weight(tools),
         "topic": float(estimate(msgs[1:start])),
         "request": float(estimate(msgs[start:])),
     }
+    return parts_of(est, total)
+
+
+def tool_weight(tools: list[dict]) -> float:
+    return len(json.dumps(tools, ensure_ascii=False)) / CHARS_PER_TOKEN
+
+
+def parts_of(est: dict[str, float], total: int) -> list[list]:
+    """`total` tokens shared out as the estimates of the parts (`PARTS`) are, in whole tokens that add up to it."""
     whole = sum(est.values())
     scale = total / whole if total > 0 and whole > 0 else 1.0
     exact = {k: est[k] * scale for k in PARTS}

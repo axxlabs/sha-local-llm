@@ -16,6 +16,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import math
 import secrets
 import time
 from collections import defaultdict
@@ -1484,10 +1485,20 @@ class Agent:
     def _topic_bar(self, account: Account, topic: int, window: int) -> dict:
         """What a request on the topic's log would hold now, estimated with the topic's ratio: the bar when no call
         of the assistant on that log says it."""
-        prompt = self._topic_prompt(account, topic, window)
-        msgs, tokens = prompt.messages(), prompt.tokens()
-        parts = context.prompt_parts(msgs, len(msgs), self.tool_list(), tokens)
-        return {"tokens": tokens, "window": window, "parts": parts, **({} if prompt.fits() else {"full": True})}
+        tools, rules = self.tool_list(), context.preferences(account.texts, "text")
+        system = float(context.estimate(context.head()))
+        logged = float(int(context.topic_weight(account, topic, rules, self.llm.of(scopes.TOPIC).images)))
+        scale = (topics.get(account, topic) or {}).get("scale") or self.scale
+        tool_tokens = int(context.tool_weight(tools))
+        tokens = math.ceil((int(system + logged) + tool_tokens) * scale)
+        est = {"system": system, "tools": context.tool_weight(tools), "topic": logged, "request": 0.0}
+        full = bool(window) and tokens > max(window - REPLY_TOKENS, 0)
+        return {
+            "tokens": tokens,
+            "window": window,
+            "parts": context.parts_of(est, tokens),
+            **({"full": True} if full else {}),
+        }
 
     def _point(self, account: Account, topic: int, point: list) -> None:
         history = self._history(account, topic)
