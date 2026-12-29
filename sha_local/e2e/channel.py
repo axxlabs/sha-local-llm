@@ -70,6 +70,9 @@ PAIR_LIFETIME = 600
 PAIRED_ALREADY = "that device is already paired with this computer"
 NO_CERT = "the gateway gave no certificate for the device"
 MAX_TEXT = 20_000
+MAX_ALERTS = 20
+MAX_ALERT_CHANGES = 10
+MAX_ALERT_TEXT = 200
 SYNC_LIMIT = 500
 SYNC_PAGE = 100
 SYNC_PAGE_BYTES = 200_000
@@ -1046,20 +1049,22 @@ class Channel:
             dest, level = r.msg.get("dest"), r.msg.get("level")
             ok = isinstance(dest, str) and isinstance(level, str)
             if ok and actions.set_trust(r.account, dest, level, via="security"):
-                return  # every device gets the list (security_changed)
+                return await self._security_changed(r, dest, level)  # every device gets the list too
             return await r.reply({"t": "error", "code": "bad_value"})
         switch = str(r.msg.get("t")).removeprefix("security_")
         if switch in trust.SWITCHES:
             on = r.msg.get("on")
             if isinstance(on, bool):
-                actions.set_switch(r.account, switch, on, via="security")
+                if trust.switches(r.account)[switch] != on:
+                    actions.set_switch(r.account, switch, on, via="security")
+                    await self._security_changed(r, switch, "on" if on else "off")
                 return  # every device gets the list (security_changed)
             return await r.reply({"t": "error", "code": "bad_value"})
         if r.msg.get("t") == "security_link":  # "Same person as…"; `to` "" undoes it
             dest, to = r.msg.get("dest"), r.msg.get("to")
             ok = isinstance(dest, str) and isinstance(to, str)
             if ok and actions.link_person(r.account, dest, to, via="security"):
-                return
+                return await self._security_changed(r, dest, f"same as {to}" if to else "no longer the same")
             return await r.reply({"t": "error", "code": "bad_value"})
         if r.msg.get("t") == "security_blacklist":
             address, on = r.msg.get("address"), r.msg.get("on")
@@ -1067,11 +1072,13 @@ class Channel:
             entry = (blacklist.typed(address) if on else address) if ok else ""
             if why := actions.set_blacklisted(r.account, entry, on, via="security") if entry else blacklist.BAD:
                 return await r.reply({"t": "error", "code": why})
+            await self._security_changed(r, "blacklist", f"{entry} {'added' if on else 'removed'}")
         if r.msg.get("t") == "security_lan":
             address, on = r.msg.get("address"), r.msg.get("on")
             ok = isinstance(address, str) and isinstance(on, bool) and len(address) <= lan.MAX_ENTRY
             if why := await actions.set_lan(r.account, address, on, via="security") if ok else lan.BAD:
                 return await r.reply({"t": "error", "code": why})
+            await self._security_changed(r, "lan", f"{address} {'added' if on else 'removed'}")
         await r.reply(security_list(r.account))
 
     async def _seen(self, r: Request) -> None:
@@ -1121,7 +1128,9 @@ class Channel:
         dev = r.msg.get("device")
         if not isinstance(dev, str) or dev not in r.account.devices:
             return
+        name = r.account.devices[dev].name
         await self.revoke(r.account, dev)
+        await self._alert(r.account, "device_revoked", but=r.device.dev, by=r.device.name, name=name)
         if dev != r.device.dev:  # a device that revoked itself gets no answer
             await self._devices(r)
 
@@ -1279,20 +1288,30 @@ class Channel:
         if not state.done.done():
             state.done.set_exception(PairingRefused(why))
 
-    async def _alert(self, account: Account, kind: str, but: str) -> None:
+    async def _alert(self, account: Account, kind: str, but: str, **more) -> None:
         """A pop-up on every device of the account except `but`, kept until that device closes it.
-        Not a chat item: outside the transcript, no sequence number."""
+        Not a chat item: outside the transcript, no sequence number. With `what` (changes), a pop-up of this
+        kind from the same device that is still open takes them, and no second one is made."""
         for device in list(account.devices.values()):
             if device.dev == but:
                 continue
-            alert = {"id": secrets.token_hex(8), "kind": kind, "ts": int(time.time())}
-            device.alerts.append(alert)
+            alert = {"id": secrets.token_hex(8), "kind": kind, "ts": int(time.time()), **more}
+            same = lambda a: "what" in more and a.get("kind") == kind and a.get("dev") == more.get("dev")  # noqa: E731
+            if (open_one := next(filter(same, device.alerts), None)) is not None:
+                alert |= {"id": open_one["id"], "what": [*open_one["what"], *more["what"]][-MAX_ALERT_CHANGES:]}
+            device.alerts = [*(a for a in device.alerts if a is not open_one), alert][-MAX_ALERTS:]
             if not account.save_device(device):
                 continue
             if self.is_online(device):
                 await self._send(account, device, {"t": "alert", **alert})
-            if device.dev not in self.watching:
+            if open_one is None and device.dev not in self.watching:
                 await self._push(account, device, {"seq": account.seq})
+
+    async def _security_changed(self, r: Request, name: str, value: str) -> None:
+        change = [name[:MAX_ALERT_TEXT], value[:MAX_ALERT_TEXT]]
+        await self._alert(
+            r.account, "security_changed", but=r.device.dev, dev=r.device.dev, by=r.device.name, what=[change]
+        )
 
     async def _alert_seen(self, r: Request) -> None:
         alert_id = r.msg.get("id")
