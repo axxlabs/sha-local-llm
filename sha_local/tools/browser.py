@@ -189,7 +189,13 @@ FRAME_ORIGINS = (
     "async (page) => Promise.all(%s.map((ref) => page.locator('aria-ref=' + ref)"
     ".evaluate(() => origin, null, { timeout: 2000 }).catch(() => '')))"
 )
+FOCUSED_FRAME = (
+    "async (page) => { try { let frame = page.mainFrame(); for (let depth = 0; depth < 20; depth++) { "
+    "const inner = await (await frame.evaluateHandle(() => document.activeElement)).asElement()?.contentFrame(); "
+    "if (!inner) return depth ? await frame.evaluate(() => origin) : 'top'; frame = inner; } } catch {} return ''; }"
+)
 NO_FRAME = "Not done: the site of the frame of {ref} couldn't be read."
+NO_FOCUS = "Not done: the site of the focused frame couldn't be read."
 FRAMES_APART = "Not done: the elements are on different sites."
 MOVED = "Not done: the page changed while the card waited."
 
@@ -202,6 +208,18 @@ async def standing(session, args: dict, ctx: ToolContext) -> tuple[str, str, str
         return ToolResult(NO_FACTS, error=True)
     refs = [ref for _, ref in element_args(args)]
     framed = sorted({ref for ref in refs if ref.startswith("f")})
+    if not refs and "key" in args:
+        try:
+            focused = code_result(await session.call("browser_run_code_unsafe", {"code": FOCUSED_FRAME}))
+        except Exception:
+            focused = ""
+        if focused == "top":
+            return (url, *place(url))
+        if not isinstance(focused, str) or not host_of(focused):
+            return ToolResult(NO_FOCUS, error=True)
+        if why := guard.closed_here(ctx, focused) or check_url(focused, lan.of(ctx.account))[1]:
+            return guard.blocked(why)
+        return (url, *place(focused))
     if not framed:
         return (url, *place(url))
     try:
