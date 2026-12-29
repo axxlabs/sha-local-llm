@@ -204,8 +204,18 @@ TYPING: dict[str, Typing] = {
     ),
     "browser_handle_dialog": Typing(
         types=lambda a: bool(a.get("promptText")),
-        form=lambda a, where: Form(f"Answer the page's pop-up{where}?", [Field("Text", str(a.get("promptText", "")))]),
-        entered=lambda a, _: f"Answered the pop-up: “{a.get('promptText', '')}”.",
+        form=lambda a, where: Form(
+            f"Accept the page's pop-up{where}?",
+            [
+                Field("Pop-up", str(a.get("dialog", "")), "info"),
+                *([Field("Text", str(a["promptText"]))] if a.get("promptText") else []),
+            ],
+        ),
+        entered=lambda a, _: (
+            (f"Answered the pop-up: “{a['promptText']}”." if a.get("promptText") else "Accepted the pop-up.")
+            if a.get("accept")
+            else "Closed the pop-up."
+        ),
     ),
 }
 
@@ -223,7 +233,12 @@ def submits(name: str, args: dict) -> bool:
 
 
 def classify(
-    name: str, args: dict, page_site: str = "", labels: list[str] | None = None, submitter: str = ""
+    name: str,
+    args: dict,
+    page_site: str = "",
+    labels: list[str] | None = None,
+    submitter: str = "",
+    leaving: bool = False,
 ) -> Action:
     """A browser tool call as an action for the gate. `page_site` is the current page's site, read
     from the browser's own address, `labels` the page's own labels of the elements it types into, and `submitter`
@@ -233,6 +248,8 @@ def classify(
         return Action("block", reason="this action is disabled")
     if opens(name):
         return open_action(str(args.get("url", "")))
+    if name == "browser_handle_dialog" and leaving:
+        return Action("read")
     if name == "browser_handle_dialog" and args.get("accept") is True and not args.get("promptText"):
         return Action("other", page_site, what="commit")
     commit = submits(name, args) and commits(submitter)

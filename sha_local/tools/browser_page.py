@@ -36,9 +36,63 @@ FACTS_TIMEOUT = 30  # seconds
 NO_FACTS = "Not done: the page's address couldn't be read."
 
 
+BLOCKED_BY_DIALOG = re.compile(r'\A### Error\nError: Tool "\w+" does not handle the modal state\.\n')
+MODAL = re.compile(
+    r'^### Modal state\n- \["(\w+)" dialog with message "(.*?)"\]: can be handled by browser_handle_dialog$',
+    re.M | re.S,
+)
+CURRENT_TAB = r"^- \d+: \(current\) \[\]\({url}\)(?: \[isolatedContext: [^\]\n]*\])?$"
+LEAVING = "beforeunload"
+DIALOG_SHOWN = 200
+DIALOG = "A dialog of the page is open: {what}. Call web_act with accept or dismiss."
+LEAVE_DIALOG = "the page asks before it is left (accept leaves it, dismiss stays)"
+NO_DIALOG = "The page has no dialog open."
+
+
+class DialogOpen(RuntimeError):
+    def __init__(self, dialog: tuple[str, str]) -> None:
+        super().__init__("a dialog of the page is open")
+        self.dialog = dialog
+
+
+def dialog_in(text: str) -> tuple[str, str] | None:
+    """The dialog a browser result says is open (its kind, its message), from the lines the browser itself writes:
+    before the snapshot, or as the whole of a refused call."""
+    m = MODAL.search(text)
+    page = text.find("\n### Snapshot")
+    if not m or -1 < page < m.start():
+        return None
+    return m.group(1), " ".join(m.group(2).split())[:DIALOG_SHOWN]
+
+
+async def dialog_stands(session, ctx: ToolContext, dialog: tuple[str, str]) -> None:
+    """A dialog stops the fixed code that reads the address. The address read last stands only while the browser
+    lists exactly it for the tab; else the page has no known address."""
+    ctx.task.dialog = dialog
+    try:
+        listed = "\n".join(
+            c.text
+            for c in (await session.call("browser_tabs", {"action": "list"})).content
+            if isinstance(c, mt.TextContent)
+        )
+    except Exception:
+        listed = ""
+    url = ctx.task.page_url
+    if not url or not re.search(CURRENT_TAB.format(url=re.escape(url)), listed, re.M):
+        _keep_url(ctx, "")
+
+
+def dialog_result(ctx: ToolContext) -> ToolResult:
+    kind, message = ctx.task.dialog or ("", "")
+    text = DIALOG.format(what=LEAVE_DIALOG if kind == LEAVING else f"{kind} “{message}”")
+    return ToolResult(text, kind="page", found=text)
+
+
 def code_result(r: mt.CallToolResult):
     """The value a `browser_run_code_unsafe` call returned: '### Result' then a JSON value."""
     text = "\n".join(c.text for c in r.content if isinstance(c, mt.TextContent))
+    if r.isError and BLOCKED_BY_DIALOG.match(text) and (dialog := dialog_in(text)):
+        raise DialogOpen(dialog)
     if r.isError or "### Result" not in text:
         raise RuntimeError("the browser didn't run the harness code")
     body = text.split("### Result", 1)[1].split("\n### ", 1)[0].strip()
@@ -67,9 +121,13 @@ async def read_page(session, ctx: ToolContext) -> str:
     refuses)."""
     try:
         url = await page_url(session)
+    except DialogOpen as e:
+        await dialog_stands(session, ctx, e.dialog)
+        return ctx.task.page_url
     except Exception:
         log.warning("couldn't read the page's address")
         url = ""
+    ctx.task.dialog = None
     return _keep_url(ctx, url)
 
 
@@ -105,6 +163,10 @@ async def page_facts(session, ctx: ToolContext, text: str) -> tuple[str, set[str
         url, secret, doc, tall = got["url"], set(got["secret"]), got["doc"], got["tall"] is True
         if not isinstance(url, str) or not isinstance(doc, str) or not secret <= set(refs):
             raise RuntimeError("the page facts aren't well formed")
+        ctx.task.dialog = None
+    except DialogOpen as e:
+        await dialog_stands(session, ctx, e.dialog)
+        return ctx.task.page_url, set(refs), "", False
     except Exception:
         log.warning("couldn't read the page's facts")
         url, secret, doc, tall = "", set(refs), "", False
@@ -225,6 +287,9 @@ async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext, c
     """Run a browser tool; when the result only links to its snapshot file, fetch the snapshot inline. No value of
     a secret field stays in it: cut before anything keeps or reads it."""
     result = to_result(await session.call(name, args))
+    if dialog := dialog_in(result.text):
+        await dialog_stands(session, ctx, dialog)
+        return dialog_result(ctx)
     if SNAPSHOT_LINK.search(result.text):
         snap = to_result(await session.call("browser_snapshot", {}))
         if not snap.error:
@@ -236,6 +301,8 @@ async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext, c
             )
     first = snapshot_of(result.full or result.text)
     url, secret, doc, tall = await page_facts(session, ctx, result.full or result.text)  # once per call
+    if ctx.task.dialog:
+        return dialog_result(ctx)
     if refused := await landed_privately(session, url, ctx):
         return refused
     result.text, result.full = hide_values(result.text, secret), hide_values(result.full, secret)

@@ -28,10 +28,13 @@ from ..policy.gate import chat_key, explain
 from ..policy.urls import check_url, host_of
 from . import chat_send, guard, human
 from .browser_page import (
+    LEAVING,
+    NO_DIALOG,
     NO_FACTS,
     SECRET_FIELD,
     call_with_snapshot,
     code_result,
+    dialog_result,
     element_label,
     landed_privately,
     place,
@@ -249,6 +252,12 @@ def make_handler(name: str, schema: dict):
         if session is None:
             return ToolResult("The browser is not available at this time.", error=True)
         now = await read_page(session, ctx) if session.is_open() else ""
+        dialog = ctx.task.dialog if session.is_open() else None
+        if name == "browser_handle_dialog" and not dialog:
+            return ToolResult(NO_DIALOG, error=True)
+        if dialog and name != "browser_handle_dialog":
+            return dialog_result(ctx)
+        leaving = bool(dialog) and dialog[0] == LEAVING
         if guard.closed_here(ctx, now) and (refused := await landed_privately(session, now, ctx)) and not opens(name):
             return refused
         if refused := check_targets(name, args, ctx):  # before any card: a call that would fail never asks
@@ -268,13 +277,13 @@ def make_handler(name: str, schema: dict):
         here = None
         submitter = await submitter_of(session, args) if submits(name, args) else ""
         labels = await labels_on(session, name, args, ctx)
-        if classify(name, args, "", labels, submitter).kind in ("type", "other", "send"):
+        if classify(name, args, "", labels, submitter, leaving).kind in ("type", "other", "send"):
             here = await standing(session, args, ctx)  # from the browser, never the model's words or the page's title
             if isinstance(here, ToolResult):
                 return here
             _, site, host = here
             labels = await labels_on(session, name, args, ctx)
-        action = replace(classify(name, args, site, labels, submitter), host=host)
+        action = replace(classify(name, args, site, labels, submitter, leaving), host=host)
         if action.kind == "send" and action.what == "post":  # everyone: a destination of its own
             action = replace(action, chat=chats.PUBLIC)
         elif action.kind == "send":  # who it goes to, from the page (chats.py)
@@ -300,12 +309,15 @@ def make_handler(name: str, schema: dict):
                 if name == "browser_click" and human.is_ref(args.get("target")):
                     await run_code(session, human.move_code(args["target"]))  # the mouse gets there first
                 result = await call_with_snapshot(session, name, args, ctx)
-                if clicked and not result.error:
-                    result.did = clicked
+                answered = entered(name, args, ctx) if name == "browser_handle_dialog" else ""
+                if (clicked or answered) and not result.error:
+                    result.did = clicked or answered
                 return result
             return await ran(session, name, args, action, ctx)
         send = action.kind == "send"
         shown = labelled(name, args, ctx)
+        if dialog:
+            shown["dialog"] = dialog[1]
         if name == "browser_click" and any(labels):
             shown["element"] = labels[0]
         form = form_for(name, shown, action.site, send, action.chat, action.what == "post")
@@ -337,7 +349,7 @@ async def ran(session, name: str, args: dict, action, ctx: ToolContext) -> ToolR
     what = entered(name, args, ctx)  # before the page changes: its labels are this page's
     result = await call_with_snapshot(session, name, args, ctx)
     if action.kind == "open":
-        if not result.error:
+        if not result.error and not ctx.task.dialog:
             guard.opened(ctx, str(args.get("url", "")))
         return result
     if what:
@@ -467,7 +479,9 @@ ACTS: dict[str, Act] = {
     ),
     "back": Act("browser_navigate_back", lambda ref, value: {}),
     "wait": Act("browser_wait_for", waited, value=True),
-    "accept": Act("browser_handle_dialog", lambda ref, value: {"accept": True}),
+    "accept": Act(
+        "browser_handle_dialog", lambda ref, value: {"accept": True, **({"promptText": value} if value else {})}
+    ),
     "dismiss": Act("browser_handle_dialog", lambda ref, value: {"accept": False}),
 }
 
@@ -499,6 +513,8 @@ def web_tools(reg: Registry) -> list[tuple[Tool, bool]]:
         if session is None or not session.is_open():
             return ToolResult(NO_PAGE, error=True)
         url = await read_page(session, ctx)
+        if ctx.task.dialog:
+            return dialog_result(ctx)
         if refused := await landed_privately(session, url, ctx):
             return refused
         try:
@@ -515,7 +531,7 @@ def web_tools(reg: Registry) -> list[tuple[Tool, bool]]:
         if not isinstance(text, str) or not text.strip():
             return ToolResult(FOUND_NOTHING, error=True)
         page = await reg.inner("browser_snapshot", {}, ctx)
-        if not page.error:
+        if not page.error and not page.found:
             page.found = reading.found(page.text, text)
         return page
 
@@ -531,7 +547,12 @@ def web_tools(reg: Registry) -> list[tuple[Tool, bool]]:
             return ToolResult(ACT_NEEDS.format(action=action, param="value"), error=True)
         if action == "wait" and value.isdigit() and not 1 <= int(value) <= MAX_WAIT:
             return ToolResult(WAIT_FORM, error=True)
-        return await reg.inner(act.tool, act.args(ref, typed if act.tool == "browser_type" else value), ctx)
+        result = await reg.inner(act.tool, act.args(ref, typed if act.tool == "browser_type" else value), ctx)
+        if act.tool != "browser_handle_dialog" or result.error or ctx.task.dialog:
+            return result
+        page = await reg.inner("browser_snapshot", {}, ctx)
+        page.did = result.did
+        return page
 
     async def web_fill(args: dict, ctx: ToolContext) -> ToolResult:
         fields = args.get("fields")
@@ -603,7 +624,7 @@ def web_tools(reg: Registry) -> list[tuple[Tool, bool]]:
                     ref=string("The element, for click, type, type_enter, select and hover"),
                     value=string(
                         "type, type_enter: the text. select: the option. press: the key. scroll: up or down. "
-                        "wait: seconds from 1 to 30, or a text to wait for. "
+                        "wait: seconds from 1 to 30, or a text to wait for. accept: the text for a prompt dialog. "
                         "A key is a name such as Enter, Escape, Tab or ArrowDown."
                     ),
                 ),

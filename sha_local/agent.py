@@ -1730,7 +1730,7 @@ class Agent:
             if line and brief and len(parts) > 1:
                 await self.out.act_state(run.account, line, messages.reading(why, len(parts)), running=True)
             said = ""
-            if text.strip() and brief:
+            if text.strip() and brief and not got.result.found:
                 said, flagged = await self._read(run, parts, brief, got.changes)
             said = got.result.found or said
             if got.result.found and len(said) / context.CHARS_PER_TOKEN > run.prompt.ceiling - run.prompt.tokens():

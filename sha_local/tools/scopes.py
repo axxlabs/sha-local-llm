@@ -37,6 +37,7 @@ class Page:
     ref_lines: dict[str, str] = field(default_factory=dict)  # elements seen on the current page: ref → its line
     banners_tried: set[tuple[str, str]] = field(default_factory=set)
     whole_page: str = ""
+    dialog: tuple[str, str] | None = None
 
 
 class Hosts(set):
@@ -139,6 +140,7 @@ TABLE: dict[str, str] = {
     "ref_lines": SHARED,
     "banners_tried": SHARED,
     "whole_page": SHARED,
+    "dialog": SHARED,
     "allowed": SHARED,
     "seen_urls": SHARED,
     "private_urls": SHARED,
