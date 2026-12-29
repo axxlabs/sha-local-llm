@@ -80,6 +80,7 @@ class ToolResult:
 
 NOT_A_PARAMETER = "{param}: this tool has no such argument."
 MAX_DID = 300  # characters of one line of a request's record
+MAX_FAILURE = 300
 
 
 @dataclass
@@ -279,13 +280,15 @@ class Registry:
             raise
         except Exception as e:  # a failing tool must not end the task; the model can adjust
             logs.failed(log, "tool %s failed", name)
-            return ToolResult(f"{name} failed: {type(e).__name__}: {e}", error=True)
+            why = " ".join(str(e).split())[:MAX_FAILURE]
+            return ToolResult(neutralise(f"{name} failed: {type(e).__name__}: {why}"), error=True)
         result.text = neutralise(result.text)  # no harness marker comes from outside
+        result.did = neutralise(" ".join(result.did.split()))
         if not result.error:
             # The one place that records shown addresses: from outside parts only
             seen = ctx.task.private_urls if self.private(name) else ctx.task.seen_urls
             for part in result.outside:
                 addresses.remember(seen, part.text, base=part.base, source=self._sources[name])
-            if line := " ".join(result.did.split()):
-                ctx.task.record.append(f"{name}: {line}"[:MAX_DID])
+            if result.did:
+                ctx.task.record.append(f"{name}: {result.did}"[:MAX_DID])
         return result
