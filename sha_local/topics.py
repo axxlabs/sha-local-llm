@@ -32,7 +32,7 @@ from pathlib import Path
 FILE = "topics.json"
 STEPS = "steps"
 MAX_TITLE = 60
-WRITE_WITHIN = 1.0  # seconds: a change only of when a topic was last active, seen or new waits this long to be written
+WRITE_WITHIN = 1.0  # seconds a change of a topic's last activity, seen mark, news or run's wait waits to be written
 
 # The topic a run works in: every chat item published meanwhile belongs to it.
 TOPIC: ContextVar[int | None] = ContextVar("sha_topic", default=None)
@@ -128,7 +128,7 @@ def update(account, n: int, fn: Callable[[dict], dict], quiet: bool = False, soo
     if told:
         entry["last"] = max(int(entry.get("last", 0)), int(time.time()))
     data["topics"][str(n)] = entry
-    save(account, data, soon=soon and not told)
+    save(account, data, soon=soon)
     entry = copy.deepcopy(entry)
     if told:
         for watcher in WATCHERS:

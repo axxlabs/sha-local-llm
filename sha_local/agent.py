@@ -766,7 +766,8 @@ class Agent:
             )
 
     def run_change(self, account: Account, topic: int, **changes) -> None:
-        """Change fields of the topic's run while it works; a None value removes the field."""
+        """Change fields of the topic's run while it works; a None value removes the field. The app is told now;
+        the file gets it within a second, as a restart drops the run anyway."""
 
         def fn(e: dict) -> dict:
             if not e.get("run"):
@@ -775,7 +776,7 @@ class Agent:
             return {**e, "run": {k: v for k, v in run.items() if v is not None}}
 
         if topic:
-            topics.update(account, topic, fn)
+            topics.update(account, topic, fn, soon=True)
 
     def run_lanes(self, account: Account, topic: int, lanes: int = 0, blocked: int = 0) -> None:
         if run := self.session(account).runs.get(topic):
