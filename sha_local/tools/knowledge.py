@@ -104,7 +104,10 @@ async def knowledge_search(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult("No entry has a word of the text.", empty=True)
     page = [e for _, e in found[skip : skip + count]]
     ctx.task.knowledge_ids.update(e["id"] for e in page)
-    out = [f"[{e['id']}] {e['value']}" + (f" (tags: {', '.join(e['tags'])})" if e["tags"] else "") for e in page]
+    out = [
+        f"[{e['id']}] {_one_entry(e['value'])}" + (f" (tags: {', '.join(e['tags'])})" if e["tags"] else "")
+        for e in page
+    ]
     if skip + count < len(found):
         out.append(
             f"(The result holds entries {skip + 1} to {skip + len(out)} of {len(found)}. "
@@ -113,6 +116,11 @@ async def knowledge_search(args: dict, ctx: ToolContext) -> ToolResult:
     elif not out:
         return ToolResult(f"The argument `skip` is past the last entry. Give 0 to {len(found) - 1}.", error=True)
     return ToolResult("\n".join(out))
+
+
+def _one_entry(value: str) -> str:
+    """A value whose later lines are indented: only the line of an entry starts with its id."""
+    return "\n  ".join(value.splitlines())
 
 
 def _ids(args: dict) -> list[str]:
