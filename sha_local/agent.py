@@ -238,19 +238,24 @@ WORK_ANSWER = (
 )
 NO_WEB_STEPS = "the web agents of this request have no calls left"
 NO_REPORT = "the web agent gave no report"
-STEP_LIMIT_HIT = "it ran out of steps"
 LAST_STEP = (
     "[sha: this request has no steps left. Make no tool call. Answer the user with what the results give, and say "
     "what is not done.]"
 )
 ALIKE_STEPS = 5
 EMPTY_STEPS = 3
+KNOWLEDGE_STEPS = 2
+STALLS_TO_END = 2
+KNOWLEDGE_WRITES = ("knowledge_add", "knowledge_delete")
 STALL_END = "answer with what the results give and say what is missing, or use a different tool.]"
 ALIKE = (
     "[sha: {n} steps in a row called {tool} with nearly the same arguments. When the results give nothing new, "
     "stop: " + STALL_END
 )
 NOTHING = "[sha: {n} steps in a row returned nothing. Stop: " + STALL_END
+KNOWLEDGE_ONLY = (
+    "[sha: {n} steps in a row only changed the knowledge. Change it only in a step with other calls. Now " + STALL_END
+)
 NO_APPROVAL = "Not run: the schedule has no approval for “{title}”."
 WATCH_CALL = "Call {n}: {tool} {args}"
 RESTARTED = "Not read: sha restarted."
@@ -304,27 +309,44 @@ class Fetched:
 @dataclass
 class Stall:
     """The one place that sees a run repeat itself. Each call of a step is told to it; at the end of the step it
-    gives the line for the model, once: at ALIKE_STEPS steps in a row whose calls are each like a call of the step
-    before (the same tool, one argument different at most), or at EMPTY_STEPS steps in a row whose calls all failed
-    or found nothing."""
+    gives the line for the model, and again after as many more steps of the same row: at ALIKE_STEPS steps in a
+    row whose calls are each like a call of the step before (the same tool, one argument different at most;
+    knowledge changes left out), at EMPTY_STEPS steps in a row whose calls all failed or found nothing, or at
+    KNOWLEDGE_STEPS steps in a row that only changed the knowledge. `fired`: how many lines it gave."""
 
     step: list[tuple[str, dict, bool]] = field(default_factory=list)
     before: list[tuple[str, dict]] = field(default_factory=list)
     alike: int = 1
     nothing: int = 0
+    knowledge: int = 0
+    fired: int = 0
 
     def saw(self, name: str, args: dict, nothing: bool) -> None:
         self.step.append((name, args, nothing))
 
     def line(self) -> str:
-        calls = [(name, args) for name, args, _ in self.step]
-        repeats = bool(calls) and all(any(alike(call, old) for old in self.before) for call in calls)
-        self.alike = self.alike + 1 if repeats else 1
+        calls = [(name, args) for name, args, _ in self.step if name not in KNOWLEDGE_WRITES]
+        only_knowledge = bool(self.step) and not calls
+        self.knowledge = self.knowledge + 1 if only_knowledge else 0
+        if not only_knowledge:
+            repeats = bool(calls) and all(any(alike(call, old) for old in self.before) for call in calls)
+            self.alike = self.alike + 1 if repeats else 1
+            self.before = calls
         self.nothing = self.nothing + 1 if self.step and all(nothing for *_, nothing in self.step) else 0
-        self.before, self.step = calls, []
-        if self.alike == ALIKE_STEPS:
-            return ALIKE.format(n=ALIKE_STEPS, tool=calls[0][0])
-        return NOTHING.format(n=EMPTY_STEPS) if self.nothing == EMPTY_STEPS else ""
+        self.step = []
+        said = ""
+        if self.alike % ALIKE_STEPS == 0 and not only_knowledge:
+            said = ALIKE.format(n=ALIKE_STEPS, tool=calls[0][0])
+        elif self.nothing and self.nothing % EMPTY_STEPS == 0:
+            said = NOTHING.format(n=EMPTY_STEPS)
+        elif self.knowledge and self.knowledge % KNOWLEDGE_STEPS == 0:
+            said = KNOWLEDGE_ONLY.format(n=KNOWLEDGE_STEPS)
+        self.fired += bool(said)
+        return said
+
+    @property
+    def ends(self) -> bool:
+        return self.fired >= STALLS_TO_END
 
 
 def alike(call: tuple[str, dict], old: tuple[str, dict]) -> bool:
@@ -1139,10 +1161,12 @@ class Agent:
             if said and not quiet:
                 await self.send(account, said)
             await self._tools(run, reply)
+            if run.stall.ends:
+                break
         prompt.add({"role": "user", "content": LAST_STEP})
         reply, _ = await self._model(run, last=True)
         answer = noted((reply.content or "").strip(), reply.cut, "\n\n")
-        return answer, text, "" if answer else messages.STEP_LIMIT
+        return answer, text, "" if answer else messages.STALLED if run.stall.ends else messages.STEP_LIMIT
 
     def _spawn(
         self, kind: str, account: Account, prompt: context.Prompt, write: Callable[..., Awaitable[None]], **given
@@ -1267,7 +1291,7 @@ class Agent:
             else:
                 prompt.add({"role": "user", "content": NO_STEPS_LEFT})
                 reply, _ = await self._model(run, last=True)
-                why = STEP_LIMIT_HIT
+                why = messages.STEP_LIMIT
             text = noted((reply.content or "").strip(), reply.cut, "\n\n")
             why = why or ("" if text else NO_REPORT)
         except asyncio.CancelledError:

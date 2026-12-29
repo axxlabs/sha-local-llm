@@ -19,6 +19,7 @@ NOT_FULL = "This topic is not full."
 TOPIC_BUSY = "This topic is working."
 ITEM_TOO_LONG = "the work on this item grew too large for the model"
 STEP_LIMIT = "it ran out of steps"
+STALLED = "it repeated its steps"
 FAILED = "something went wrong on this computer"
 STOPPED_BY_USER = "the user stopped it"
 RESTARTED = "sha restarted"  # a run left on a topic by a process that ended
