@@ -89,6 +89,7 @@ class Reply:
     unparsed_call: bool = False  # the content held a tool call the server didn't parse: cut from it (`split_call`)
     usage: dict = field(default_factory=dict)
     cut: bool = False
+    notices: list[str] = field(default_factory=list)
 
     @property
     def calls(self) -> bool:

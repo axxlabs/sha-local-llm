@@ -20,6 +20,7 @@ from .context import CHARS_PER_TOKEN, estimate
 from .llm import LLM, REPLY_TOKENS, ContextOverflow, ModelUnavailable, Reply, overflow, reply_of
 from .messages import remote_failed
 from .pool import Claim
+from .spend import SPEND_FILE, Spend
 from .tools import scopes
 from .vault import Vault
 
@@ -79,8 +80,12 @@ REMOTE_MODEL = f"{PRIVATEMODE}/glm-5.3-flash"
 PRICES = {REMOTE_MODEL: Price("EUR", 0.20, 0.05, 0.65, "2026-12-28")}
 
 
+def price_of(model: str) -> Price | None:
+    return next((p for name, p in PRICES.items() if name.partition("/")[2] == model), None)
+
+
 def list_price_cost(model: str, usage: dict) -> dict:
-    price = next((p for name, p in PRICES.items() if name.partition("/")[2] == model), None)
+    price = price_of(model)
     return price.of(usage) if price else {}
 
 
@@ -103,6 +108,10 @@ class RemoteFailed(ModelUnavailable):
     def __init__(self, why: str) -> None:
         super().__init__(why)
         self.why = why
+
+
+class CapReached(RemoteFailed):
+    pass
 
 
 def listed_model(entry: dict, known: Known | None) -> Known:
@@ -238,6 +247,8 @@ class Remote:
         tokens = estimate(messages) + int(len(json.dumps(tools or [], ensure_ascii=False)) / CHARS_PER_TOKEN)
         if tokens > PROMPT_LIMIT:
             raise ContextOverflow(f"about {tokens} tokens, above {PROMPT_LIMIT}")
+        if price_of(self.model) and (capped := self.hub.spend.reached()):
+            raise CapReached(capped)
         effort = (effort or self.about.effort) if thinking else "none" if self.about.thinking_off else ""
         body: dict = {
             "model": self.model,
@@ -279,6 +290,9 @@ class Remote:
         limiter.answered(entry, reply.cached_tokens)
         out = reply.usage.get("out", 0)
         reply.usage.update(list_price_cost(self.model, reply.usage))
+        if "cost" in reply.usage:
+            self.hub.spend.add(reply.usage["cost"])
+            reply.notices = self.hub.spend.notices()
         reply.timings = {"predicted_n": out, "predicted_ms": answered_ms} if out else {}
         used = self.hub.usage.setdefault((self.provider, self.model), Usage())
         used.prompt += reply.prompt_tokens
@@ -288,8 +302,9 @@ class Remote:
 
 
 class Backends:
-    def __init__(self, local: LLM, vault: Vault, data_dir: Path) -> None:
+    def __init__(self, local: LLM, vault: Vault, data_dir: Path, timezone: str = "UTC") -> None:
         self.local, self.vault = local, vault
+        self.spend = Spend(vault, data_dir / SPEND_FILE, timezone)
         self.keys_path = data_dir / KEYS_FILE
         self.client = httpx.AsyncClient(timeout=600)
         self.listed: dict[str, dict[str, Known]] = {}
@@ -353,10 +368,17 @@ class Backends:
                 and "tool_calling" in m["tasks"]
             }
 
+    @property
+    def priced(self) -> bool:
+        return any(self.choice(side) in PRICES for side in scopes.AGENTS)
+
+    def capped(self) -> str:
+        return self.spend.reached() if self.choice(scopes.TOPIC) in PRICES else ""
+
     def listing(self) -> dict:
         providers = [{"id": p, "name": provider.name, "key": p in self.keys} for p, provider in PROVIDERS.items()]
         agents = [{"id": s, "name": scopes.NAMES[s], "model": self.choice(s)} for s in scopes.AGENTS]
-        return {"providers": providers, "agents": agents}
+        return {"providers": providers, "agents": agents, **({"spend": self.spend.frame()} if self.priced else {})}
 
     def stats(self) -> list[dict]:
         out: dict[str, dict] = {}

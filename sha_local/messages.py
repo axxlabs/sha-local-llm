@@ -294,6 +294,7 @@ def failure_why(text: str, why: str = "") -> str:
 CHECK_FAILED = "This topic's check didn't finish: {why}."
 CHECK_AGAIN = " It tries again at its next time."
 CHECK_WORKS = "This topic's checks work again."
+CHECK_HELD = "This topic's check waits: {why}."
 
 
 def check_stopped(when: str, restarted: bool = False) -> str:

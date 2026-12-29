@@ -25,7 +25,7 @@ import re
 import time
 from zoneinfo import ZoneInfo
 
-from .. import dates, grants, logs, topics
+from .. import dates, grants, logs, messages, topics
 from ..accounts import Account
 from ..approvals import Field
 from ..policy import addresses
@@ -762,6 +762,8 @@ class Runner:
         self.agent = agent
         self.tz = dates.tz(timezone)
         self.paused = lambda: False  # wrong-version mode: nothing wakes; what's due waits
+        self.capped = lambda: ""
+        self.held: set[tuple[str, int]] = set()
         self._task: asyncio.Task | None = None
 
     def start(self) -> None:
@@ -798,7 +800,25 @@ class Runner:
                     due.append((s["next"], account, entry["n"], s))
         if not due:
             return
+        if why := self.capped():
+            await self._hold(due, why)
+            return
+        self.held.clear()
         _, account, n, s = min([d for d in due if d[3].get("now")] or due, key=lambda d: d[0])
         if s.get("now"):  # started: no longer waiting (its planned next keeps its time: `finish` keeps one ahead)
             change(account, n, lambda s: {k: v for k, v in s.items() if k != "now"})
         await self.agent.start_wake(account, n, wake_prompt(s, now))
+
+    async def _hold(self, due: list[tuple[float, Account, int, dict]], why: str) -> None:
+        """Due topics that a spending cap keeps waiting: each says why once."""
+        for _, account, n, s in due:
+            if s.get("now"):
+                change(account, n, lambda s: {k: v for k, v in s.items() if k != "now"})
+            elif (account.id, n) in self.held:
+                continue
+            self.held.add((account.id, n))
+            token = topics.TOPIC.set(n)
+            try:
+                await self.agent.out.note(account, messages.CHECK_HELD.format(why=why))
+            finally:
+                topics.TOPIC.reset(token)

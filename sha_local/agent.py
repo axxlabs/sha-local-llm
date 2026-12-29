@@ -1058,6 +1058,8 @@ class Agent:
         except (ModelUnavailable, ContextOverflow):
             return
         self._count(run, self.llm.of(scopes.TOPIC).model, reply.usage)
+        for notice in reply.notices:
+            await self.out.note(account, notice)
         account.transcript({"kind": "title", "model": self.llm.of(scopes.TOPIC).model, "usage": reply.usage})
         self.cache.add("title", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
         log.info(
@@ -1398,6 +1400,8 @@ class Agent:
             run.last_prompt_tokens = reply.prompt_tokens
         self._count(run, model, reply.usage)
         await run.record(model_record(model, reply))
+        for notice in reply.notices:
+            await self.out.note(run.account, notice)
         await self._step(run, reply, run.prompt.window, model, msgs)
 
     @contextlib.asynccontextmanager

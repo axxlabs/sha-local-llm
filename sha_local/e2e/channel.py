@@ -881,6 +881,18 @@ class Channel:
         r.account.audit({"provider_key": provider, "set": bool(key.strip()), "via": "settings"})
         await self.to_household(await self.models.listing(fresh=False))
 
+    async def _model_spend_cap(self, r: Request) -> None:
+        backends = getattr(self.models, "backends", None)
+        if backends is None:
+            await r.reply({"t": "error", "code": "unknown_type"})
+            return
+        period, cap = r.msg.get("period"), r.msg.get("cap")
+        if not backends.spend.set_cap(period, cap):
+            await r.reply({"t": "error", "code": "bad_cap"})
+            return
+        r.account.audit({"spend_cap": period, "cap": cap, "via": "settings"})
+        await self.to_household(await self.models.listing(fresh=False))
+
     async def _model_download(self, r: Request) -> None:
         """Settings → Model → Download: anyone in the household may start one; one at a time. Its
         progress goes to every connected device with the `model` listing; the model in use never changes."""
@@ -1322,6 +1334,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "model_cache": Channel._model_cache,
     "model_download": Channel._model_download,
     "model_key": Channel._model_remote,
+    "model_spend_cap": Channel._model_spend_cap,
     "model_download_cancel": Channel._model_download,
     "trace_request": Channel._trace,
     "full_result_request": Channel._full_result,

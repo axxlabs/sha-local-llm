@@ -19,6 +19,7 @@ from .config import Config
 from .downloads import DownloadError, Downloads, lock
 from .e2e import crypto
 from .e2e.channel import Channel, PairingRefused
+from .live import priced_calls
 from .llm import LLM
 from .models import ModelChoice
 from .remote import Backends
@@ -72,7 +73,7 @@ class Service:
             module.register(self.registry)
         self.browser = browser_pool.BrowserPool(config.browser_url)
         self.llm = LLM(config.llm_url, config.llm_model, upstream=config.llm_upstream_url)
-        self.backends = Backends(self.llm, self.vault, data)
+        self.backends = Backends(self.llm, self.vault, data, config.timezone)
         self.models = ModelChoice(
             self.vault,
             data,
@@ -115,6 +116,7 @@ class Service:
         self.models.busy = self.agent.working
         self.background = background.Runner(self.accounts, self.agent, config.timezone)
         self.background.paused = lambda: self.follower.mismatch() is not None  # wrong-version mode
+        self.background.capped = self.backends.capped
         topics.WATCHERS.append(self.channel.topic_changed)
         trust.WATCHERS.append(self.channel.security_changed)
         knowledge.WATCHERS.append(self.channel.knowledge_changed)
@@ -195,6 +197,7 @@ class Service:
             held.close()
 
     async def run(self) -> None:
+        await asyncio.to_thread(self.backends.spend.rebuild, priced_calls(self.accounts))
         await self._close_orphan_cards()
         self.models.downloads.resume()  # a download a restart cut off goes on
         self.agent.tools_ready.clear()

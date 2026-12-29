@@ -12,8 +12,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 
+from .accounts import epoch, parsed
 from .remote import list_price_cost
 
 EVERY = 1.0  # seconds between two `context` messages for one topic
@@ -90,6 +91,21 @@ def counted(spent: Spent, records) -> Spent:
         if e.get("kind") in USED:
             spent.add(str(e.get("model") or ""), recorded_usage(e))
     return spent
+
+
+def priced_calls(accounts) -> Iterator[tuple[float, float]]:
+    """(time, cost) of each priced model call in every transcript of the household."""
+    for account in accounts.all():
+        for path in account.transcript_files():
+            for e in parsed(account.vault.stream(path)):
+                if e.get("kind") not in USED or (at := epoch(e.get("ts"))) is None:
+                    continue
+                usage = recorded_usage(e)
+                cost = usage.get("cost")
+                if not isinstance(cost, int | float):
+                    cost = list_price_cost(str(e.get("model") or ""), usage).get("cost")
+                if cost:
+                    yield at, cost
 
 
 class Live:
