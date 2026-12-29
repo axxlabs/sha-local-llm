@@ -10,6 +10,7 @@ import random
 import re
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -86,6 +87,7 @@ def list_price_cost(model: str, usage: dict) -> dict:
 AGENT_MODELS = {scopes.TOPIC: REMOTE_MODEL, scopes.WEB: REMOTE_MODEL, scopes.READER: LOCAL}
 UNVERIFIED = "getting latest secret"
 OVERLOADED = (429, 503, 529)
+LIMIT_WAIT = "limit"
 OVERLOAD_WAIT = (2, 60)
 OVERLOAD_PATIENCE = 600
 MINUTE = 60.0
@@ -134,11 +136,13 @@ class Limiter:
         self.held, self.refusals, self.first = 0.0, 0, 0
 
     def _wait(self, first: bool) -> float:
+        """Seconds until the call may start: a negative value is a wait for the assistant's calls, not for the
+        provider's limits."""
         now = time.monotonic()
         if now < self.held:
             return self.held - now
         if self.first and not first:
-            return 0.2
+            return -0.2
         while self.sent and self.sent[0][0] <= now - MINUTE:
             self.sent.popleft()
         most = LIMIT_SHARE * self.limits["requests"]
@@ -153,13 +157,19 @@ class Limiter:
         )
         return self.sent[0][0] + MINUTE - now if full else 0.0
 
-    async def turn(self, first: bool) -> list[float]:
+    async def turn(self, first: bool, waiting: Callable[[str], None] = lambda what: None) -> list[float]:
         self.first += first
+        limited = False
         try:
-            while (wait := self._wait(first)) > 0:
-                await asyncio.sleep(wait + random.uniform(0, 0.05))
+            while wait := self._wait(first):
+                if wait > 0 and not limited:
+                    limited = True
+                    waiting(LIMIT_WAIT)
+                await asyncio.sleep(abs(wait) + random.uniform(0, 0.05))
         finally:
             self.first -= first
+            if limited:
+                waiting("")
         self.credit -= 1
         known = [entry[1] for entry in self.sent if entry[1]]
         entry = [time.monotonic(), sum(known) / len(known) if known else 0.0]
@@ -241,7 +251,7 @@ class Remote:
         try:
             limiter = self.hub.limiter
             while True:
-                entry = await limiter.turn(effort != WEB_EFFORT)
+                entry = await limiter.turn(effort != WEB_EFFORT, seat.waiting if seat else lambda what: None)
                 sent = time.monotonic()
                 r = await self.hub.client.post(
                     f"{provider.url}/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"}

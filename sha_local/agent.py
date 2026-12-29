@@ -1056,7 +1056,7 @@ class Agent:
         if live := self.session(account).runs.get(topic):
             live.titling = True
         try:
-            reply = await self.llm.of(scopes.TOPIC).chat([*run.prompt.messages(), question], run.tools)
+            reply = await self.llm.of(scopes.TOPIC).chat([*run.prompt.messages(), question], run.tools, seat=run.seat)
         except (ModelUnavailable, ContextOverflow):
             return
         self._count(run, self.llm.of(scopes.TOPIC).model, reply.usage)
