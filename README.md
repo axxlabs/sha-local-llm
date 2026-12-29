@@ -22,8 +22,9 @@ Each person in the household has their own account, browser and mail.
 
 This repo is the part that runs on your computer. Messages reach it through an
 [sha gateway](https://github.com/axxlabs/sha-gateway): the one Axxlabs hosts, or your own. Messages are
-end-to-end encrypted between your phone and your computer, so the gateway can't read anything you send and keeps
-none of it. Website: https://axxlabs.ai/sha/
+end-to-end encrypted between your phone and your computer, so the gateway can't read your messages and keeps
+none of them. A problem report is the one thing its operator can read: you see it first, and it goes only if you
+send it. Website: https://axxlabs.ai/sha/
 
 ## Install with a coding agent (easiest)
 
