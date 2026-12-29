@@ -242,6 +242,7 @@ class Remote:
             limiter = self.hub.limiter
             while True:
                 entry = await limiter.turn(effort != WEB_EFFORT)
+                sent = time.monotonic()
                 r = await self.hub.client.post(
                     f"{provider.url}/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"}
                 )
@@ -257,7 +258,7 @@ class Remote:
         except (httpx.HTTPError, ValueError) as e:
             log.warning("%s: %s", provider.name, type(e).__name__)
             raise RemoteFailed(remote_failed(provider.name, None)) from None
-        ms = int((time.monotonic() - start) * 1000)
+        ms, answered_ms = (int((time.monotonic() - at) * 1000) for at in (start, sent))
         if too_long := overflow(r.status_code, r.text):
             raise too_long
         if data is None:
@@ -268,7 +269,7 @@ class Remote:
         limiter.answered(entry, reply.cached_tokens)
         out = reply.usage.get("out", 0)
         reply.usage.update(list_price_cost(self.model, reply.usage))
-        reply.timings = {"predicted_n": out, "predicted_ms": ms} if out else {}
+        reply.timings = {"predicted_n": out, "predicted_ms": answered_ms} if out else {}
         used = self.hub.usage.setdefault((self.provider, self.model), Usage())
         used.prompt += reply.prompt_tokens
         used.cached += reply.cached_tokens
