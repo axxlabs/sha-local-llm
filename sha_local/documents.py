@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import io
+import threading
 from dataclasses import dataclass
 
 from .items import Image
@@ -20,6 +21,8 @@ MAX_SIDE = 1600  # pixels, the longest side of an image sent to the person (the 
 MIN_PAGE_TEXT = 40  # characters: a PDF page with less is a scan, which is not read
 MAX_BYTES = 30_000_000  # a bigger file isn't read
 SCAN = "[A scan with no text. Not read.]"
+
+PDFIUM_ONE_AT_A_TIME = threading.Lock()
 
 TEXT_TYPES = ("text/", "application/json", "application/xml", "application/csv")
 
@@ -78,7 +81,22 @@ def text_parts(text: str, number: int = 1, size: int = MAX_TEXT) -> Part:
 def _pdf_pages(data: bytes) -> list[str]:
     import pypdfium2 as pdfium
 
-    return [page.get_textpage().get_text_range().replace("\r\n", "\n").strip() for page in pdfium.PdfDocument(data)]
+    with PDFIUM_ONE_AT_A_TIME:
+        opened = []
+        try:
+            pdf = pdfium.PdfDocument(data)
+            opened.append(pdf)
+            pages = []
+            for index in range(len(pdf)):
+                page = pdf[index]
+                opened.append(page)
+                textpage = page.get_textpage()
+                opened.append(textpage)
+                pages.append(textpage.get_text_range().replace("\r\n", "\n").strip())
+            return pages
+        finally:
+            for held in reversed(opened):
+                held.close()
 
 
 def pdf_parts(data: bytes, number: int = 1, size: int = MAX_TEXT) -> Part:
