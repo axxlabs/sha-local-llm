@@ -1,6 +1,8 @@
 # The keys that sign sha releases, as OpenSSH allowed_signers lines; any of them is accepted:
-#   release@axxlabs.ai namespaces="sha-release" sk-ssh-ed25519@openssh.com AAAA…   (everyday, hardware key)
-#   release@axxlabs.ai namespaces="sha-release" sk-ssh-ed25519@openssh.com AAAA…   (backup, kept offline)
+#   release@axxlabs.ai namespaces="sha-release" <key type> AAAA…
+# Today both are software keys (ssh-ed25519). A hardware key is a line of type sk-ssh-ed25519@openssh.com.
+# These keys are good for this file's namespace only: the app and gateway servers check their tags against signer
+# files of their own, so each can hold a different key.
 # `sha update` checks a new release against this file in the release that's running, so a key added or removed
 # here takes effect from the release that carries the change. Keep the website's install.md the same.
 # The everyday key (prod), then the backup, kept offline elsewhere.
