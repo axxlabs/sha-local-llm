@@ -60,21 +60,18 @@ REPEATS = ("once", "daily", "weekly", "monthly")
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 SPAN = {"once": 1440, "daily": 1440, "weekly": 7 * 1440, "monthly": 30 * 1440}  # minutes, for "later than planned"
 NEVER = "never"
+WAKE_RULES = (
+    "End of the schedule reached or out of reach: topic_stop. Work that needs the user's reply: topic_pause, then "
+    "ask. Nothing new: NONE. Else only what changed, the most important first.]"
+)
 WAKE = (
     "[This topic woke up on its own{late}. The user does not see this run.]\n"
     "Waiting for: {title}\n\nWhat to do: {prompt}\n\nDone when: {done_when}\n\n"
-    "[sha: do the work in this run, from the sources and never from memory. When the end of the schedule is reached "
-    "or cannot be reached, call topic_stop. When the work needs the reply of the user to continue, call topic_pause, "
-    "then ask. When there is nothing new for the user, answer NONE. "
-    "Report only what changed, the most important first.]"
+    "[sha: do the work now, from the sources, never from memory. " + WAKE_RULES
 )
 CHECKED = (
-    "[This topic woke up on its own, check {n}. The user does not see this run. The calls of the watch gave these "
-    "results:]\n\n{read}\n\n"
-    "[sha: continue from these results, as the schedule and this topic say. When the end of the schedule is reached "
-    "or cannot be reached, call topic_stop. When the work needs the reply of the user to continue, call topic_pause, "
-    "then ask. When there is nothing new for the user, answer NONE. "
-    "Report only what changed, the most important first.]"
+    "[This topic woke up on its own, check {n}. The user does not see this run. The watch gave:]\n\n{read}\n\n"
+    "[sha: continue from these results, as the schedule and this topic say. " + WAKE_RULES
 )
 MAX_WATCH = 5
 WATCH_FORM = f"watch: a list of 1 to {MAX_WATCH} read calls, each with tool, args and {EXTRACT}."

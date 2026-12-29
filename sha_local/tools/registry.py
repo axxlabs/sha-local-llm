@@ -170,7 +170,7 @@ EXTRACT_FORM = (
     f"Give {EXTRACT} as a list of 1 to {EXTRACT_MAX} texts, and {FROM} as one text. "
     f"Each text of {EXTRACT} names one value that the result must hold."
 )
-FAILED = "The call failed and returned no result. This is not an empty result. The reason: "
+FAILED = "The call failed, which is not an empty result: "
 READING_PARAMS = {
     EXTRACT: {"type": "array", "items": {"type": "string"}, "minItems": 1},
     FROM: {"type": "string"},

@@ -51,8 +51,7 @@ The assistant gives one instruction and one item. Do the instruction for that it
         Add to basket [ref=e31]
         The refs in this result, as the page has them:
         e31: button "Add to basket" [ref=e31]
-        Read: https://shop.example/product/123
-    The lines after the Page line are the text of the reader. The line of each ref shows which element the ref is: read it before an action on that ref. The Read line gives the address that the reader read.
+    The lines after the Page line are the text of the reader. The line of each ref shows which element the ref is: read it before an action on that ref.
     A value that the result does not give is not on the page.
     A result of web_act has this form:
         Page: https://shop.example/product/123 “Oat Milk 1L | Shop”

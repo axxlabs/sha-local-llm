@@ -231,10 +231,9 @@ NO_STEPS_LEFT = (
     "not done.]"
 )
 WORK_ANSWER = (
-    "The rules for the answer from these reports: Give every thing that the reports give, one line for each thing, "
-    "with its source. Never put several things in one line, and never leave a thing out to make the answer short. "
-    "Say only what a report says: where a report says that the page does not state a thing, say that, and add no "
-    "guess. Where a report gives options, ask the user to select: never select for the user."
+    "The rules for the answer: each thing of the reports in a line of its own, with its source, none left out. Only "
+    "what a report says: a thing that a page does not state is said so, never guessed. Options of a report go to "
+    "the user to select."
 )
 NO_WEB_STEPS = "the web agents of this request have no calls left"
 NO_REPORT = "the web agent gave no report"
@@ -1742,7 +1741,7 @@ class Agent:
         told = NOT_READ.format(why=cut) if cut else reading.unlabelled(said)
         told = reading.NO_ENTRY.format(text=wanted) if text.strip() and wanted and not held and not cut else told
         named = reading.checked(said, text) if got.number and not found else ""
-        read = reading.sources(name, arguments, got.result.read, got.address)
+        read = [] if page else reading.sources(name, arguments, got.result.read, got.address)
         held = reading.HELD_INJECTION.format(source="page" if got.address else "result") if flagged else ""
         if flagged and got.address:
             await self._flag(run, got.address, flagged)

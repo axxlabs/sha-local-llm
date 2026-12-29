@@ -43,10 +43,7 @@ RESULT = (
     "[sha: the next line says what to extract from the result.]\n"
     "Extract: {brief}"
 )
-CHANGED = (
-    "[sha: these lines are new on the page.]\n"
-    "{lines}\n\n"
-)
+CHANGED = "[sha: these lines are new on the page.]\n{lines}\n\n"
 DONE = {
     "type": "function",
     "function": {
