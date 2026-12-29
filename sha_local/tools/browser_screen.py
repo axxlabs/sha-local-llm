@@ -193,9 +193,11 @@ class Screens:
             inputs = asyncio.create_task(self._inputs(stream, http))
             try:
                 while stream.viewers:
+                    ended = False
                     try:
                         await self._stream(stream, http)
                         stream.status = "starting"
+                        ended = True
                     except asyncio.CancelledError:
                         raise
                     except Exception:
@@ -204,7 +206,8 @@ class Screens:
                     stream.frame, stream.page = None, {}
                     await self._tell(stream)
                     targets = self.pool.targets(aid)
-                    if not targets or stream.tab in targets:
+                    moved = ended and stream.tab in targets and targets[stream.tab] != stream.target
+                    if not moved and (not targets or stream.tab in targets):
                         await asyncio.sleep(RETRY)
             finally:
                 push.cancel()
@@ -361,6 +364,8 @@ class Screens:
 
     def _state(self, stream: Stream) -> dict:
         url = str(stream.page.get("url") or "") if stream.status == "live" else ""
+        incognito = self.pool.incognito_tabs(stream.account.id)
+        pages = stream.page.get("tabs")
         state = {
             "t": "browser_state",
             "status": stream.status,
@@ -371,7 +376,8 @@ class Screens:
             "forward": stream.page.get("forward") is True,
             "control": self._control(stream),
             "handover": self._handover(stream),
-            "tabs": stream.page.get("tabs") if isinstance(stream.page.get("tabs"), int) else 0,
+            "tabs": max(0, pages - len(incognito)) if isinstance(pages, int) else 0,
+            "incognito": stream.tab in incognito,
         }
         if targets := self.pool.targets(stream.account.id):
             aid, urls = stream.account.id, dict(stream.page.get("pages") or [])

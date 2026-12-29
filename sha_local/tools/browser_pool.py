@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import copy
 import dataclasses
+import json
 import logging
 import re
 import secrets
@@ -38,8 +39,19 @@ TAB_ID = (
 )
 ONLY_TAB = (
     "async (page) => { for (const other of page.context().pages()) if (other !== page) await other.close(); "
+    "for (const context of page.context().browser()?.contexts() ?? []) "
+    "if (context !== page.context()) await context.close(); "
     "return await (" + TAB_ID + ")(page); }"
 )
+CLOSE_CONTEXT_OF = (
+    "async (page) => { const target = %s; const id = " + TAB_ID + "; "
+    "for (const context of page.context().browser().contexts()) { if (context === page.context()) continue; "
+    "for (const other of context.pages()) if ((await id(other)) === target) { await context.close(); break; } } "
+    "return await id(page); }"
+)
+MARK = "about:blank#sha-"
+SWITCH_STEP = 30
+SWITCH_TIMEOUT = 150
 LISTED = re.compile(r"^- (\d+): .*\((about:blank#sha-[0-9a-f]+)\)$", re.M)
 WHATSAPP_TAB = MAX_SLOTS
 LIST_TRIES = 15
@@ -101,6 +113,8 @@ class BrowserSession:
         self._closing = False
         self._current: asyncio.Future | None = None
         self.target = ""
+        self.home = ""
+        self.mark = ""
         self.stalls = 0
 
     def start(self) -> None:
@@ -190,15 +204,61 @@ class BrowserSession:
             if self.on_lost is not None:
                 self.on_lost()
 
-    async def call(self, name: str, args: dict, timeout: float = 90) -> mt.CallToolResult:
+    async def run(self, fn: Callable[[ClientSession], Awaitable], timeout: float) -> mt.CallToolResult:
         if self._task is None or self._task.done():
             raise BrowserLost()
         await asyncio.wait_for(self.ready.wait(), timeout=30)
         fut = asyncio.get_running_loop().create_future()
+        await self.queue.put((fn, fut))
+        return await asyncio.wait_for(fut, timeout)
+
+    async def call(self, name: str, args: dict, timeout: float = 90) -> mt.CallToolResult:
         # A call that gets no answer ends at its timeout, so one lost mid-call doesn't hold the calls after it
         wait = timedelta(seconds=timeout)
-        await self.queue.put((lambda s: s.call_tool(name, args, read_timeout_seconds=wait), fut))
-        return await asyncio.wait_for(fut, timeout)
+        return await self.run(lambda s: s.call_tool(name, args, read_timeout_seconds=wait), timeout)
+
+    async def incognito(self, on: bool) -> bool:
+        """The tab's page for its next load: a new context with nothing of the profile (`on`), or the profile's own
+        page. The context it leaves is closed, and nothing of it stays. False: the tab was on the profile and stays."""
+        if not on and not self.home:
+            return False
+        await self.run(lambda s: self._switch(s, on), SWITCH_TIMEOUT)
+        return True
+
+    async def _switch(self, s: ClientSession, on: bool) -> mt.CallToolResult:
+        """One queued step, so no other call sees the tab between two pages. The profile's page waits on a marked
+        blank address while the tab shows the other context, and is found again by that mark."""
+
+        async def tool(name: str, **args) -> mt.CallToolResult:
+            result = await s.call_tool(name, args, read_timeout_seconds=timedelta(seconds=SWITCH_STEP))
+            if result.isError:
+                raise RuntimeError(f"{name} failed while the tab changed its context")
+            return result
+
+        async def shown() -> str:
+            return code_result(await tool("browser_run_code_unsafe", code=TAB_ID))
+
+        if self.home:
+            for _ in range(LIST_TRIES):
+                listed = LISTED.findall(text_of(await tool("browser_tabs", action="list")))
+                index = next((int(n) for n, page in listed if page == self.mark), None)
+                if index is None:
+                    raise RuntimeError("the profile's page isn't in the browser's list")
+                await tool("browser_tabs", action="select", index=index)
+                if await shown() == self.home:
+                    break
+            else:
+                raise RuntimeError("the profile's page couldn't be selected")
+            left, self.target, self.home, self.mark = self.target, self.home, "", ""
+            await tool("browser_run_code_unsafe", code=CLOSE_CONTEXT_OF % json.dumps(left))
+        if on:
+            mark = MARK + secrets.token_hex(8)
+            await tool("browser_navigate", url=mark)
+            await tool("browser_tabs", action="new", isolatedContext=mark.removeprefix(MARK))
+            if (opened := await shown()) == self.target:
+                raise RuntimeError("the new context has no page")
+            self.home, self.mark, self.target = self.target, mark, opened
+        return await tool("browser_run_code_unsafe", code=TAB_ID)
 
 
 class BrowserPool:
@@ -272,7 +332,7 @@ class BrowserPool:
             return s
 
     async def _window(self, account_id: str, s: BrowserSession, sessions: dict) -> str:
-        mark, made = "about:blank#sha-" + secrets.token_hex(8), None
+        mark, made = MARK + secrets.token_hex(8), None
         try:
             made = (await self._supervise("/window", account_id, url=mark))["target"]
             for _ in range(LIST_TRIES):
@@ -319,6 +379,8 @@ class BrowserPool:
     def _stop(self, account_id: str, s: BrowserSession, close_tab: bool = False) -> None:
         async def stop() -> None:
             with contextlib.suppress(Exception):
+                if close_tab:
+                    await s.incognito(False)
                 own = (
                     close_tab and code_result(await s.call("browser_run_code_unsafe", {"code": TAB_ID}, 10)) == s.target
                 )
@@ -357,8 +419,28 @@ class BrowserPool:
     async def own_page(self, account_id: str, claim: Claim) -> None:
         shows = self._shows.setdefault(account_id, {})
         if shows.get(claim.unit, UNKNOWN) not in (None, claim.topic):
+            await self.incognito(account_id, claim.unit, False)
             await (await self.tab(account_id, claim.unit)).call("browser_navigate", {"url": "about:blank"})
         shows[claim.unit] = claim.topic
+
+    async def incognito(self, account_id: str, n: int, on: bool) -> None:
+        s = await self.tab(account_id, n)
+        try:
+            changed = await s.incognito(on)
+        except BrowserLost:
+            raise
+        except Exception:
+            log.warning("browser tab %d didn't change its context for an account", n)
+            if self._sessions.get(account_id, {}).get(n) is s:
+                del self._sessions[account_id][n]
+                self._stop(account_id, s, close_tab=True)
+            self.forget_tab(account_id, n)
+            raise BrowserLost() from None
+        if changed:
+            self.forget_tab(account_id, n)
+
+    def incognito_tabs(self, account_id: str) -> set[int]:
+        return {n for n, s in self._sessions.get(account_id, {}).items() if s.home}
 
     def taken(self, account_id: str, claim: Claim, page: Page) -> None:
         n, primary = claim.unit, claim.rank != EXTRA
@@ -476,6 +558,10 @@ class AccountBrowser:
     async def call(self, name: str, args: dict, timeout: float = 90) -> mt.CallToolResult:
         await self.hold()
         return await (await self._pool.tab(self._account_id, self.tab)).call(name, args, timeout)
+
+    async def incognito(self, on: bool) -> None:
+        await self.hold()
+        await self._pool.incognito(self._account_id, self.tab, on)
 
     def is_open(self) -> bool:
         return self._pool.is_open(self._account_id, self.tab)

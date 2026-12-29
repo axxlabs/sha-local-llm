@@ -178,6 +178,8 @@ def labelled(name: str, args: dict, ctx: ToolContext) -> dict:
 
 def make_handler(name: str, schema: dict):
     async def handler(args: dict, ctx: ToolContext) -> ToolResult:
+        args = dict(args)
+        incognito = args.pop(INCOGNITO, False) is True
         if refused := misfit(args, schema):
             return refused
         session = ctx.browser  # this account's own context, never another's
@@ -196,6 +198,7 @@ def make_handler(name: str, schema: dict):
             if refused:
                 return refused
             action = open_action(url)
+            await session.incognito(incognito)  # after every check: the same rules for either context
             result = await ran(session, name, {**args, "url": url}, action, ctx)
             result.url = url if url != asked.strip() else ""
             return result
@@ -335,6 +338,19 @@ async def web_hand_to_user(args: dict, ctx: ToolContext) -> ToolResult:
 
 
 NO_PAGE = "The tab holds no page. Call web_open first."
+INCOGNITO = "incognito"
+INCOGNITO_FORM = f"{INCOGNITO}: true or false."
+INCOGNITO_PARAM = {
+    "type": "boolean",
+    "description": "true: without the sign-ins and cookies of the user, for a public page. Nothing is kept",
+}
+
+
+def incognito_of(args: dict) -> bool | ToolResult:
+    value = args.get(INCOGNITO, False)
+    return value if isinstance(value, bool) else ToolResult(INCOGNITO_FORM, error=True)
+
+
 PAGE_HTML = "async (page) => page.content()"
 SCREEN = 800
 MAX_WAIT = 30
@@ -396,7 +412,9 @@ def web_tools(reg: Registry) -> list[tuple[Tool, bool]]:
     """sha's web tools on a tab, each with whether a reader reads its result."""
 
     async def web_open(args: dict, ctx: ToolContext) -> ToolResult:
-        return await reg.inner("browser_navigate", {"url": str(args.get("url", ""))}, ctx)
+        if isinstance(incognito := incognito_of(args), ToolResult):
+            return incognito
+        return await reg.inner("browser_navigate", {"url": str(args.get("url", "")), INCOGNITO: incognito}, ctx)
 
     async def web_page(args: dict, ctx: ToolContext) -> ToolResult:
         return await reg.inner("browser_snapshot", {}, ctx)
@@ -470,7 +488,7 @@ def web_tools(reg: Registry) -> list[tuple[Tool, bool]]:
             Tool(
                 "web_open",
                 "Load an address into the tab.",
-                params(["url"], url=string("A whole http or https address")),
+                params(["url"], url=string("A whole http or https address"), incognito=INCOGNITO_PARAM),
                 web_open,
             ),
             True,

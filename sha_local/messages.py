@@ -129,6 +129,10 @@ def _host(url: str) -> str:
     return rest[:80] + ("…" if len(rest) > 80 else "")
 
 
+def _incognito(args: dict) -> str:
+    return " in incognito" if args.get("incognito") is True else ""
+
+
 def _brief(text: str, limit: int = 80) -> str:
     """An instruction's first words, on one line; a list's, one after another."""
     text = " ".join(("; ".join(map(str, text)) if isinstance(text, list) else str(text)).split())
@@ -160,8 +164,8 @@ ACT_WORDS = {
     "dismiss": "Closed the page's pop-up",
 }
 CALL_WORDS = {
-    "web_search": lambda a: f"Searched Google for “{a.get('query', '')}”",
-    "web_open": lambda a: f"Opened {_host(a.get('url', ''))}",
+    "web_search": lambda a: f"Searched Google for “{a.get('query', '')}”{_incognito(a)}",
+    "web_open": lambda a: f"Opened {_host(a.get('url', ''))}{_incognito(a)}",
     "whatsapp_chats": lambda a: "Looked at your WhatsApp chat list",
     "whatsapp_archived_chats": lambda a: "Looked at your archived WhatsApp chats",
     "whatsapp_read": lambda a: (

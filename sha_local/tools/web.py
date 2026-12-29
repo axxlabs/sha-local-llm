@@ -15,6 +15,7 @@ from ..approvals import Field
 from ..policy.gate import Action, explain
 from ..policy.urls import check_url, parse_web_address, public_address
 from . import guard
+from .browser import INCOGNITO_PARAM, incognito_of
 from .registry import TOPIC, WEB, Registry, Tool, ToolContext, ToolResult, params, string
 
 RESULTS = "The results of Google for “{query}”. When Google gives an answer box, it is first.\n"
@@ -39,6 +40,8 @@ async def web_search(args: dict, ctx: ToolContext) -> ToolResult:
     query = " ".join(str(args.get("query", "")).split())
     if not query:
         return ToolResult("query: the search words.", error=True)
+    if isinstance(incognito := incognito_of(args), ToolResult):
+        return incognito
     if ctx.browser is None:
         return ToolResult("The browser is not available at this time, and a search needs it.", error=True)
     # Its own rule: one "Search Google for this?" card with the words; never google.com's site
@@ -55,6 +58,7 @@ async def web_search(args: dict, ctx: ToolContext) -> ToolResult:
     from .browser_page import call_with_snapshot
 
     url = google_url(query)
+    await ctx.browser.incognito(incognito)
     result = await call_with_snapshot(ctx.browser, "browser_navigate", {"url": url}, ctx)
     # A search opens nothing: Google's results page is shown, but google.com doesn't count as opened, or every
     # Google host (an attacker's Apps Script) would open without a card after any search. Its result links are
@@ -172,7 +176,7 @@ def register(reg: Registry) -> None:
             "web_search",
             "Search Google. Loads the results page of Google into the tab: an answer box when Google gives one, "
             "then the results.",
-            params(["query"], query=string("The search words")),
+            params(["query"], query=string("The search words"), incognito=INCOGNITO_PARAM),
             web_search,
         ),
         WEB,

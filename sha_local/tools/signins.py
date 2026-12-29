@@ -16,7 +16,8 @@ from ..accounts import Account
 from ..policy.urls import site_of
 
 TIMEOUT = 30  # seconds for the harness's own browser code
-COOKIE_DOMAINS = "async (page) => JSON.stringify([...new Set((await page.context().cookies()).map((c) => c.domain))])"
+PROFILE = "(page.context().browser()?.contexts()[0] ?? page.context())"
+COOKIE_DOMAINS = "async (page) => JSON.stringify([...new Set((await " + PROFILE + ".cookies()).map((c) => c.domain))])"
 
 
 def site_name(text: str) -> str:
@@ -42,12 +43,12 @@ def forget_code(site: str) -> str:
     workers), cleared in the person's own browser. The site goes in as a JSON string literal, never as code."""
     literal = json.dumps(json.dumps(site))
     return (
-        "async (page) => { const site = JSON.parse(" + literal + "); const ctx = page.context(); "
+        "async (page) => { const site = JSON.parse(" + literal + "); const ctx = " + PROFILE + "; "
         "const mine = (d) => { d = d.replace(/^\\./, ''); return d === site || d.endsWith('.' + site); }; "
         "const hosts = new Set([site, 'www.' + site, ...(await ctx.cookies()).map((c) => c.domain).filter(mine)"
         ".map((d) => d.replace(/^\\./, ''))]); "
         "await ctx.clearCookies({ domain: new RegExp('(^|\\\\.)' + site.replace(/\\./g, '\\\\.') + '$') }); "
-        "const cdp = await ctx.newCDPSession(page); "
+        "const cdp = await ctx.newCDPSession(ctx.pages()[0] ?? page); "
         "for (const h of hosts) for (const p of ['https://', 'http://']) { "
         "try { await cdp.send('Storage.clearDataForOrigin', { origin: p + h, storageTypes: 'all' }); } catch {} } "
         "await cdp.detach(); return JSON.stringify(hosts.size); }"
