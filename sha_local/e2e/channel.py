@@ -1230,8 +1230,7 @@ class Channel:
             try:
                 paired = crypto.computer_finish(self.identity, state.offer, frame.body)
             except crypto.CryptoError:
-                log.warning("a pairing attempt failed its proof; the code is now closed")
-                await self._refuse_pairing(frame.code, state, "proof", "pairing proof failed")
+                log.warning("a pairing attempt failed its proof; ignored, the code stays open")
                 return
             self.pairings.pop(frame.code, None)  # one device per code
             if "sig" not in frame.body:

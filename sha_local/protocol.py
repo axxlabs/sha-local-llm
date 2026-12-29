@@ -13,12 +13,13 @@ import base64
 import json
 from typing import Annotated, Any, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 PROTOCOL_VERSION = 2
 HANDSHAKE_CONTEXT = "sha-tunnel-v1"
 DEVICE_CONTEXT = "sha-device-v1"
 GATEWAY_PROOF_CONTEXT = "sha-gateway-v1"  # the gateway signs a device's nonce
+GATEWAY_HELLO_CONTEXT = "sha-gateway-hello-v1"  # and, with it, what its `hello` said
 # What each side supports. Optional frames are only sent to a side that lists them.
 # `gateway_release` in the gateway's list: it says its version after `ready`; one that doesn't list it
 # never says, so a computer forgets what an earlier gateway said.
@@ -114,6 +115,7 @@ class DeviceReady(Strict):
     t: Literal["ready"] = "ready"
     online: bool
     sig: B64 | None = None  # over GATEWAY_PROOF_CONTEXT|<device nonce>
+    hello_sig: B64 | None = None  # over GATEWAY_HELLO_CONTEXT|<device nonce>|<vapid>|<features, comma-separated>
 
 
 # ---- after the handshake
@@ -296,13 +298,16 @@ class Frames:
 
     def validate_json(self, raw: str | bytes):
         try:
-            tag = json.loads(raw).get("t")
-        except (ValueError, AttributeError, RecursionError):
-            tag = None
-        if isinstance(tag, str) and tag not in self.tags:
-            self.unknown += 1
-            return None
-        return self.adapter.validate_json(raw)
+            return self.adapter.validate_json(raw)
+        except ValidationError:
+            try:
+                tag = json.loads(raw).get("t")
+            except (ValueError, AttributeError, RecursionError):
+                tag = None
+            if isinstance(tag, str) and tag not in self.tags:
+                self.unknown += 1
+                return None
+            raise
 
 
 TO_COMPUTER = Frames(ToComputer)
