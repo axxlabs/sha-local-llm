@@ -421,4 +421,7 @@ def main() -> None:
     except RestError as e:
         log.error("can't open the data folder: %s", e)
         raise SystemExit(1) from None
-    asyncio.run(_run_until_stopped(service))
+    try:
+        asyncio.run(_run_until_stopped(service))
+    finally:
+        topics.write_all()

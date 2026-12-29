@@ -45,6 +45,10 @@ class RestError(Exception):
     """A data file that is missing its encryption, altered, or under another key."""
 
 
+class Moved(Exception):
+    """A place in a log that is no longer the start of a record there: the log was replaced since."""
+
+
 def _hkdf(key: bytes, info: bytes) -> bytes:
     return HKDF(hashes.SHA256(), KEY_BYTES, None, info).derive(key)
 
@@ -222,32 +226,49 @@ class Vault:
     def records(self, path: Path) -> list[bytes]:
         return [record for _, record in self.numbered(path)]
 
-    def stream(self, path: Path) -> Iterator[bytes]:
+    def stream(self, path: Path, place: list[int] | None = None, strict: bool = False) -> Iterator[bytes]:
         """The log's records, one at a time, as far as it was written when it opened. Safe from another thread while
-        this one adds records or replaces the log."""
+        this one adds records or replaces the log. `place`: [offset, record number] to start after (none: from the
+        start), moved on to the end as it reads. `strict`: a place that isn't the start of a record raises Moved."""
+        place = place if place is not None else [0, 0]
         try:
             f = path.open("rb")
         except FileNotFoundError:
+            if place[0] and strict:
+                raise Moved(self._rel(path)) from None
             return
         with f:
-            yield from self._stream(f, path, self._file_key(path), os.fstat(f.fileno()).st_size)
+            size, key = os.fstat(f.fileno()).st_size, self._file_key(path)
+            if not place[0]:
+                if f.read(len(LOG)) != LOG:
+                    raise RestError(f"{self._rel(path)} isn't an encrypted log")
+                place[:] = [len(LOG), 0]
+            elif place[0] < len(LOG) or place[0] > size:
+                raise Moved(self._rel(path))
+            f.seek(place[0])
+            while place[0] + 4 <= size:
+                (n,) = struct.unpack(">I", f.read(4))
+                if place[0] + 4 + n > size:
+                    return
+                blob, i = f.read(n), place[1]
+                try:
+                    record = self._open(key, blob, struct.pack(">Q", i), path)
+                except RestError:
+                    if strict:
+                        raise Moved(self._rel(path)) from None
+                    if (path, i) not in self._skipped:
+                        self._skipped.add((path, i))
+                        log.warning("skipped record %d of %s: it doesn't decrypt", i, self._rel(path))
+                    record = None
+                place[:] = [place[0] + 4 + n, i + 1]
+                if record is not None:
+                    yield record
 
-    def _stream(self, f, path: Path, key: bytes, size: int) -> Iterator[bytes]:
-        if f.read(len(LOG)) != LOG:
-            raise RestError(f"{self._rel(path)} isn't an encrypted log")
-        offset, i = len(LOG), 0
-        while offset + 4 <= size:
-            (n,) = struct.unpack(">I", f.read(4))
-            if offset + 4 + n > size:
-                return
-            blob = f.read(n)
-            try:
-                yield self._open(key, blob, struct.pack(">Q", i), path)
-            except RestError:
-                if (path, i) not in self._skipped:
-                    self._skipped.add((path, i))
-                    log.warning("skipped record %d of %s: it doesn't decrypt", i, self._rel(path))
-            offset, i = offset + 4 + n, i + 1
+    def end(self, path: Path) -> list[int] | None:
+        """[offset, record number] of the log's end, when this process knows it (it added a record or read it whole
+        since it started)."""
+        state = self._logs.get(path)
+        return [state[0], state[1]] if state else None
 
     def first(self, path: Path) -> bytes | None:
         return next(self.stream(path), None)

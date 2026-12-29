@@ -384,7 +384,7 @@ class Channel:
     def topic_changed(self, account: Account, entry: dict) -> None:
         """A topic's title, state or schedule changed (topics.WATCHERS): every device gets its `topic` item, which
         replaces the one before it. A run that started or ended changes the Browser panel's input."""
-        self._spawn(self.publish(account, {"t": "topic", **topics.for_app(entry)}))
+        self._spawn(self.publish(account, {"t": "topic", **topics.for_app(account, entry)}))
         self.screens.changed(account)
 
     async def steps(self, account: Account, counts: tuple[int, int] | None = None, usage: dict | None = None) -> None:
@@ -739,7 +739,7 @@ class Channel:
         start = r.account.history_start()
         # Every topic's title and state, whatever the device keeps: a topic scheduled long ago still shows its strip
         # and its state icon.
-        known = fit_topics([topics.for_app(e) for e in topics.all_topics(r.account)])
+        known = fit_topics([topics.for_app(r.account, e) for e in topics.all_topics(r.account)])
         page = {
             "t": "sync",
             "last": r.account.seq,

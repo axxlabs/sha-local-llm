@@ -419,8 +419,14 @@ class Account:
             return False
         cutoff = (time.time() if now is None else now) - self.history_days * 86400
         changed = False
-        for path in (self.dir / ITEMS, self.dir / "audit.jsonl", *self.transcript_files()):
+        from . import topics
+
+        for path in (self.dir / ITEMS, self.dir / "audit.jsonl"):
             changed = self._keep_log(path, cutoff) or changed
+        for path in self.transcript_files():
+            if self._keep_log(path, cutoff):
+                changed = True
+                topics.forget_spent(self, int(path.stem))
         for path in self.full_results_files():
             changed = self._keep_log(path, cutoff) or changed
         for path in self.log_files():

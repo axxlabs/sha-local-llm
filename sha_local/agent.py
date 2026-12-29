@@ -40,7 +40,7 @@ from . import (
     titles,
     topics,
 )
-from .accounts import TASK, Account, Accounts
+from .accounts import TASK, Account, Accounts, parsed
 from .approvals import ON_PAGE, Approvals, Decision
 from .config import Config
 from .items import Image
@@ -58,6 +58,7 @@ from .tools.registry import (
     ToolResult,
     brief_of,
 )
+from .vault import Moved
 
 log = logging.getLogger("sha.agent")
 UNASKED: ContextVar[list | None] = ContextVar("sha_unasked", default=None)
@@ -497,7 +498,6 @@ class Agent:
         self.sessions: dict[str, Session] = defaultdict(Session)  # each person's live state, by address
         self.last_activity = time.monotonic()  # a message in or out, a card: `sha install --when-idle` waits on it
         self.cache = CacheStats()  # the model server's cache hits, by kind of call
-        self.histories: dict[tuple[str, int], list[list]] = {}
         self.spent: dict[str, dict[int, live.Spent]] = {}
         self.scale = 1.0  # real prompt tokens per estimated one, from the server's latest count (context.Prompt)
         self.browser_actions = actions.Browser(self)  # Security → Browser, and the chat commands for it
@@ -948,7 +948,8 @@ class Agent:
             return
         if run.bar:
             scale = run.prompt.scale if run.maker == "assistant" else None
-            topics.set_prompt(account, topic, run.bar, self._history(account, topic), scale, quiet=run.quiet)
+            topics.set_prompt(account, topic, run.bar, scale, quiet=run.quiet)
+        topics.keep_steps(account, topic, spent=self._checkpoint(account, topic))
         grants.save(account, topic, run.ctx.task.grants)
 
     async def compress(self, account: Account, topic: int, instruction: str) -> str:
@@ -1405,28 +1406,31 @@ class Agent:
                     )
 
     def _history(self, account: Account, topic: int) -> list[list]:
-        key = (account.id, topic)
-        if key not in self.histories:
-            stored = (topics.get(account, topic) or {}).get("prompt") or {}
-            self.histories[key] = [list(p) for p in stored.get("history") or []][-live.HISTORY :]
-        return self.histories[key]
+        return topics.steps(account, topic)
 
     def _spent(self, account: Account, topic: int) -> live.Spent:
         """The counts of a topic, from its transcript: read here only if no run or sync read it before
         (`_load_spent`)."""
         kept = self.spent.setdefault(account.id, {})
         if topic not in kept:
-            kept[topic] = live.spent_of(account.transcript_records({topic})).get(topic, live.Spent())
+            kept[topic] = counts_of(account, topic, topics.kept_steps(account, topic).get("spent"))
         return kept[topic]
 
     async def _load_spent(self, account: Account, wanted: set[int]) -> None:
-        """The counts of these topics, read from their transcripts in another thread. A topic counted meanwhile
-        keeps what it has."""
+        """The counts of these topics: each topic's checkpoint and the records of its transcript after it, read in
+        another thread; a checkpoint that moved is kept. A topic counted meanwhile keeps what it has."""
         kept = self.spent.setdefault(account.id, {})
         if missing := {n for n in wanted if n} - kept.keys():
-            loaded = await asyncio.to_thread(lambda: live.spent_of(account.transcript_records(missing)))
-            for n in missing:
-                kept.setdefault(n, loaded.get(n, live.Spent()))
+            checkpoints = {n: topics.kept_steps(account, n).get("spent") for n in missing}
+            loaded = await asyncio.to_thread(lambda: {n: counts_of(account, n, c) for n, c in checkpoints.items()})
+            for n, spent in loaded.items():
+                if kept.setdefault(n, spent) is spent and (checkpoints[n] or {}).get("at") != spent.at:
+                    topics.keep_steps(account, n, spent=spent.checkpoint())
+
+    def _checkpoint(self, account: Account, topic: int) -> dict | None:
+        """The topic's counts and where in its transcript they end, as they are now."""
+        spent = self.spent.get(account.id, {}).get(topic)
+        return spent.checkpoint(account.vault.end(account.transcript_file(topic))) if spent else None
 
     def _count(self, run: Run, model: str, usage: dict) -> None:
         main = run.top or run
@@ -1756,12 +1760,12 @@ class Agent:
                     finally:
                         self.llm.local.seats.give(seat)
                 self.cache.add("reader", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
-                self._count(run, llm.model, reply.usage)
-                await self._step(run, reply, await llm.context_tokens(self.config.context_tokens), llm.model)
                 said, quotes, dropped = reading.flags((reply.content or "").strip(), piece)
+                self._count(run, llm.model, reply.usage)
                 await run.record(
                     {**model_record(llm.model, reply), "kind": "reader", "piece": n, "of": len(parts), "cut": reply.cut}
                 )
+                await self._step(run, reply, await llm.context_tokens(self.config.context_tokens), llm.model)
                 if last or not reading.echoes(said, brief):
                     break
             if dropped:
@@ -1850,6 +1854,20 @@ class Agent:
 
 class NoText(Exception):
     pass
+
+
+def counts_of(account: Account, topic: int, checkpoint: dict | None) -> live.Spent:
+    """A topic's counts: its checkpoint and the records of its transcript after it, or all its records when the
+    transcript was rewritten since. It only reads files: safe in another thread."""
+    path = account.transcript_file(topic)
+    if checkpoint:
+        spent = live.Spent(checkpoint)
+        try:
+            return live.counted(spent, parsed(account.vault.stream(path, spent.at, strict=True)))
+        except Moved:
+            pass
+    spent = live.Spent()
+    return live.counted(spent, parsed(account.vault.stream(path, spent.at)))
 
 
 async def gather_all(coroutines) -> list:

@@ -57,9 +57,15 @@ COST_DIGITS = 6
 
 
 class Spent:
-    def __init__(self) -> None:
-        self.models: dict[str, dict] = {}
-        self.currency: dict[str, str] = {}
+    def __init__(self, kept: dict | None = None) -> None:
+        """`kept`: a checkpoint (`checkpoint`) to go on from."""
+        kept = kept or {}
+        self.models: dict[str, dict] = {m: dict(v) for m, v in (kept.get("models") or {}).items()}
+        self.currency: dict[str, str] = dict(kept.get("currency") or {})
+        self.at: list[int] = list(kept.get("at") or [0, 0])  # the place in the transcript its records end
+
+    def checkpoint(self, at: list[int] | None = None) -> dict:
+        return {"models": self.models, "currency": self.currency, "at": list(at or self.at)}
 
     def add(self, model: str, usage: dict) -> None:
         sums = self.models.setdefault(model, {"in": 0, "cached": 0, "out": 0, "cost": 0.0})
@@ -78,12 +84,12 @@ class Spent:
         return {"model": model, **counts, **cost, **({"cost": round(cost["cost"], COST_DIGITS)} if cost else {})}
 
 
-def spent_of(records: list[dict]) -> dict[int, Spent]:
-    out: dict[int, Spent] = {}
+def counted(spent: Spent, records) -> Spent:
+    """`spent` with the model calls of these transcript records added."""
     for e in records:
-        if e.get("kind") in USED and isinstance(e.get("topic"), int) and e["topic"] > 0:
-            out.setdefault(e["topic"], Spent()).add(str(e.get("model") or ""), recorded_usage(e))
-    return out
+        if e.get("kind") in USED:
+            spent.add(str(e.get("model") or ""), recorded_usage(e))
+    return spent
 
 
 class Live:

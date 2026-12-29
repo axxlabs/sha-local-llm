@@ -20,12 +20,19 @@ item, and gets every topic at each sync: what the screen shows now comes from he
 
 from __future__ import annotations
 
+import asyncio
+import copy
+import json
+import shutil
 import time
 from collections.abc import Callable
 from contextvars import ContextVar
+from pathlib import Path
 
 FILE = "topics.json"
+STEPS = "steps"
 MAX_TITLE = 60
+WRITE_WITHIN = 1.0  # seconds: a change only of when a topic was last active, seen or new waits this long to be written
 
 # The topic a run works in: every chat item published meanwhile belongs to it.
 TOPIC: ContextVar[int | None] = ContextVar("sha_topic", default=None)
@@ -33,23 +40,59 @@ TOPIC: ContextVar[int | None] = ContextVar("sha_topic", default=None)
 WATCHERS: list[Callable[[object, dict], None]] = []
 
 
+# Each account's topics.json as read once (this process is its only writer), and the accounts whose last change
+# waits to be written, with the account to write it with.
+KEPT: dict[Path, dict] = {}
+UNWRITTEN: dict[Path, object] = {}
+# Each topic's steps file (`steps/<n>.json`) as read once: its list of steps and the checkpoint of its counts.
+STEPS_KEPT: dict[tuple[Path, int], dict] = {}
+
+
 def load(account) -> dict:
-    data = account.vault.read_json(account.dir / FILE, None) or {}
-    return {"next": int(data.get("next", 1)), "topics": dict(data.get("topics") or {})}
+    if account.dir not in KEPT:
+        data = account.vault.read_json(account.dir / FILE, None) or {}
+        KEPT[account.dir] = {"next": int(data.get("next", 1)), "topics": dict(data.get("topics") or {})}
+    return KEPT[account.dir]
 
 
-def save(account, data: dict) -> None:
-    account.vault.write_json(account.dir / FILE, data)
+def save(account, data: dict, soon: bool = False) -> None:
+    """`soon`: written within WRITE_WITHIN seconds with whatever changed meanwhile, or at the next save."""
+    KEPT[account.dir] = data
+    try:
+        loop = asyncio.get_running_loop() if soon else None
+    except RuntimeError:
+        loop = None
+    if loop is None:
+        UNWRITTEN.pop(account.dir, None)
+        account.vault.write(account.dir / FILE, _json(data))
+    elif account.dir not in UNWRITTEN:
+        UNWRITTEN[account.dir] = account
+        loop.call_later(WRITE_WITHIN, write, account)
+
+
+def _json(data: dict) -> bytes:
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def write(account) -> None:
+    """A change that waits, written now."""
+    if UNWRITTEN.pop(account.dir, None) is not None and account.dir.exists():
+        account.vault.write(account.dir / FILE, _json(KEPT[account.dir]))
+
+
+def write_all() -> None:
+    for account in list(UNWRITTEN.values()):
+        write(account)
 
 
 def get(account, n: int | None) -> dict | None:
     if not isinstance(n, int):
         return None
-    return load(account)["topics"].get(str(n))
+    return copy.deepcopy(load(account)["topics"].get(str(n)))
 
 
 def all_topics(account) -> list[dict]:
-    return sorted(load(account)["topics"].values(), key=lambda e: e["n"])
+    return sorted(copy.deepcopy(list(load(account)["topics"].values())), key=lambda e: e["n"])
 
 
 def new(account, first: int = 0, title: str = "", now: float | None = None) -> int:
@@ -66,16 +109,17 @@ def new(account, first: int = 0, title: str = "", now: float | None = None) -> i
     return n
 
 
-def update(account, n: int, fn: Callable[[dict], dict], quiet: bool = False) -> dict | None:
+def update(account, n: int, fn: Callable[[dict], dict], quiet: bool = False, soon: bool = False) -> dict | None:
     """Change one topic, with no await between read and write. Returns it as it is now, or None if there's none.
     A change the app is told of is something that happened in the topic: its `last` moves to now.
-    `quiet`: the app isn't told and `last` stays (a mark, or its last activity, which the app sees in its items)."""
+    `quiet`: the app isn't told and `last` stays (a mark, or its last activity, which the app sees in its items).
+    `soon`: written within a second (`save`)."""
     data = load(account)
-    entry = data["topics"].get(str(n))
+    entry = copy.deepcopy(data["topics"].get(str(n)))
     if entry is None:
         return None
-    before = dict(entry)
-    entry = fn(dict(entry))
+    before = copy.deepcopy(entry)
+    entry = fn(entry)
     if entry == before:
         return entry
     told = not quiet and {k: v for k, v in entry.items() if k != "last"} != {
@@ -84,7 +128,8 @@ def update(account, n: int, fn: Callable[[dict], dict], quiet: bool = False) -> 
     if told:
         entry["last"] = max(int(entry.get("last", 0)), int(time.time()))
     data["topics"][str(n)] = entry
-    save(account, data)
+    save(account, data, soon=soon and not told)
+    entry = copy.deepcopy(entry)
     if told:
         for watcher in WATCHERS:
             watcher(account, entry)
@@ -102,7 +147,7 @@ def route(account, wanted: object, first: int = 0) -> int:
 def see(account, n: int, seq: int) -> int | None:
     """The person saw topic n up to item `seq` on one of their devices: it only moves on. The new
     mark, or None if there's no such topic."""
-    entry = update(account, n, lambda e: {**e, "seen": max(int(e.get("seen", 0)), seq)}, quiet=True)
+    entry = update(account, n, lambda e: {**e, "seen": max(int(e.get("seen", 0)), seq)}, quiet=True, soon=True)
     return None if entry is None else int(entry["seen"])
 
 
@@ -123,13 +168,13 @@ def item_shown(account, item: dict) -> None:
             e = {**e, "news": max(int(e.get("news", 0)), int(item["seq"]))}
         return e
 
-    update(account, n, fn, quiet=True)
+    update(account, n, fn, quiet=True, soon=True)
 
 
 def touch(account, n: int, ts: float | None = None) -> None:
     """Something happened in topic n: it moves to the end of its day in the app."""
     stamp = int(time.time() if ts is None else ts)
-    update(account, n, lambda e: {**e, "last": stamp}, quiet=True)
+    update(account, n, lambda e: {**e, "last": stamp}, quiet=True, soon=True)
 
 
 def set_title(account, n: int, title: str, named: bool = False) -> dict | None:
@@ -141,12 +186,10 @@ def set_title(account, n: int, title: str, named: bool = False) -> dict | None:
     return update(account, n, lambda e: {**e, "title": title, **({"named": True} if named else {})})
 
 
-def set_prompt(
-    account, n: int, bar: dict, history: list | None, scale: float | None, quiet: bool = False
-) -> dict | None:
+def set_prompt(account, n: int, bar: dict, scale: float | None, quiet: bool = False) -> dict | None:
     """The topic's context bar as it stands (`bar`: its window, its tokens by part, its last call's prompt tokens
-    cached and read anew, whether its request was refused as full) and its steps, for after a restart. `scale`:
-    the topic's ratio of counted to estimated tokens; None keeps the one it has."""
+    cached and read anew, whether its request was refused as full), for after a restart. `scale`: the topic's ratio
+    of counted to estimated tokens; None keeps the one it has."""
     prompt: dict = {"window": int(bar["window"]), "parts": bar["parts"]}
     for k in ("cached", "new"):
         v = bar.get(k)
@@ -154,8 +197,6 @@ def set_prompt(
             prompt[k] = v
     if bar.get("full"):
         prompt["full"] = True
-    if history:
-        prompt["history"] = [list(p) for p in history]
     kept = {"prompt": prompt, **({} if scale is None else {"scale": scale})}
     return update(account, n, lambda e: {**{k: v for k, v in e.items() if k != "used"}, **kept}, quiet=quiet)
 
@@ -180,15 +221,61 @@ def answered(account, n: int) -> dict | None:
 def clear(account) -> None:
     """Every topic goes, and whatever they were checking on (Clear history); numbers carry on."""
     save(account, {"next": load(account)["next"], "topics": {}})
+    for key in [k for k in STEPS_KEPT if k[0] == account.dir]:
+        del STEPS_KEPT[key]
+    shutil.rmtree(account.dir / STEPS, ignore_errors=True)
 
 
 def remove(account, n: int) -> dict | None:
-    """Topic n goes from the list, with its schedule (the person's Delete topic). Returns it as it was."""
+    """Topic n goes from the list, with its schedule and its steps (the person's Delete topic). Returns it as it
+    was."""
     data = load(account)
     gone = data["topics"].pop(str(n), None)
     if gone is not None:
         save(account, data)
+        STEPS_KEPT.pop((account.dir, n), None)
+        steps_file(account, n).unlink(missing_ok=True)
     return gone
+
+
+def steps_file(account, n: int) -> Path:
+    return account.dir / STEPS / f"{n}.json"
+
+
+def kept_steps(account, n: int) -> dict:
+    """Topic n's steps file as kept: `steps`, its last steps for the context bar, oldest first, and `spent`, the
+    sums of its counts up to a place in its transcript (`at`: bytes and records)."""
+    key = (account.dir, n)
+    if key not in STEPS_KEPT:
+        data = account.vault.read_json(steps_file(account, n), None) or {}
+        STEPS_KEPT[key] = {
+            "steps": list(data.get("steps") or []),
+            **({"spent": data["spent"]} if "spent" in data else {}),
+        }
+    return STEPS_KEPT[key]
+
+
+def steps(account, n: int) -> list[list]:
+    """Topic n's last steps: the list itself, which the caller extends."""
+    return kept_steps(account, n)["steps"]
+
+
+def keep_steps(account, n: int, spent: dict | None = None) -> None:
+    """Topic n's steps, and the checkpoint of its counts when given, written to its file."""
+    if get(account, n) is None:
+        return
+    data = kept_steps(account, n)
+    if spent is not None:
+        data["spent"] = spent
+    steps_file(account, n).parent.mkdir(mode=0o700, exist_ok=True)
+    account.vault.write(steps_file(account, n), _json(data))
+
+
+def forget_spent(account, n: int) -> None:
+    """Topic n's transcript was rewritten: the checkpoint of its counts no longer applies."""
+    data = kept_steps(account, n)
+    if data.pop("spent", None) is not None:
+        account.vault.write(steps_file(account, n), _json(data))
 
 
 def scheduled(entry: dict) -> bool:
@@ -197,7 +284,7 @@ def scheduled(entry: dict) -> bool:
     return bool(s) and not s.get("paused")
 
 
-def for_app(entry: dict) -> dict:
+def for_app(account, entry: dict) -> dict:
     """A topic as the app's `topic` item carries it: its state and, if scheduled, when it wakes."""
     out = {
         "topic": entry["n"],
@@ -213,7 +300,8 @@ def for_app(entry: dict) -> dict:
     if isinstance(entry.get("run"), dict):  # what runs in it now
         out["run"] = entry["run"]
     if isinstance(entry.get("prompt"), dict):
-        out["prompt"] = entry["prompt"]
+        history = steps(account, entry["n"])
+        out["prompt"] = {**entry["prompt"], **({"history": [list(p) for p in history]} if history else {})}
     s = entry.get("schedule")
     if s:
         out["schedule"] = {
