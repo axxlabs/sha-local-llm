@@ -149,6 +149,7 @@ class Running:
     lanes: int = 1
     blocked: int = 0
     titling: bool = False
+    extra_waiting: int = 0
 
 
 @dataclass
@@ -766,6 +767,16 @@ class Agent:
             run.waits = "card" if self.approvals.pending_in(account.address, topic) else waits
             self.run_change(account, topic, waits=run.waits)
 
+    def _extra_waits(self, account: Account, topic: int) -> Callable[[str], None]:
+        """For the seat of a reader call or a web agent: the run waits while any of them waits for its seat."""
+
+        def waits(what: str) -> None:
+            if run := self.session(account).runs.get(topic):
+                run.extra_waiting += 1 if what else -1
+                self.run_waits(account, topic, what or ("model" if run.extra_waiting else ""))
+
+        return waits
+
     def check_stopped(self, account: Account, topic: int, restarted: bool = False) -> str:
         """What a topic says when its scheduled run stopped before it ended: with its next planned time, which
         `background.interrupted` moved past now."""
@@ -1220,7 +1231,7 @@ class Agent:
             tool_tokens=int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN),
             scale=self.scale,
         )
-        seat = pool.Claim(account.address, pool.EXTRA, topic)
+        seat = pool.Claim(account.address, pool.EXTRA, topic, self._extra_waits(account, topic))
         browser = self._browser(account, topic, pool.EXTRA, seat)
         state = scopes.spawn(
             parent.kind,
@@ -1726,7 +1737,7 @@ class Agent:
                     if tree.budget.left <= 0:
                         raise OutOfCalls
                     tree.budget.take()
-                    seat = pool.Claim(account.address, pool.EXTRA, topic)
+                    seat = pool.Claim(account.address, pool.EXTRA, topic, self._extra_waits(account, topic))
                     try:
                         reply = await llm.chat(
                             msgs,
