@@ -144,7 +144,6 @@ class Waiting:
 class Running:
     task: asyncio.Future
     wake: bool = False
-    posted: bool = False
     stop_says: str | None = None
     sent: int = 0
     waits: str = ""
@@ -482,13 +481,9 @@ class _Pausing:
     ) -> None:
         self._approvals, self._seats, self._seat, self._waits, self._blocked = approvals, seats, seat, waits, blocked
         self._browser = browser
-        self.tally = self
-        self.answered = 0
 
     def lent(self, seat: pool.Claim, browser) -> _Pausing:
-        other = _Pausing(self._approvals, self._seats, seat, self._waits, self._blocked, browser)
-        other.tally = self.tally
-        return other
+        return _Pausing(self._approvals, self._seats, seat, self._waits, self._blocked, browser)
 
     async def ask(self, account: Account, kind: str, *args, **kw):
         self._seats.give(self._seat)
@@ -500,7 +495,6 @@ class _Pausing:
         finally:
             self._blocked(-1)
             self._waits("")
-        self.tally.answered += 1
         return decision
 
     def __getattr__(self, name):
@@ -731,18 +725,17 @@ class Agent:
         run.stop_says = None if quiet or not topic or run.titling else said
         if not run.task.cancelling():
             run.task.cancel()
-        if quiet or (run.wake and not run.posted):
+        if quiet or run.wake:
             await asyncio.wait({run.task}, timeout=10)
 
     async def _say_stopped(self, account: Account, topic: int, run: Run | None) -> None:
         """A stopped run says its own closing line as it winds down, so its usage points at that line. A
-        scheduled run before its report was posted says its next planned time."""
+        scheduled run says its next planned time, which the stop moved past now."""
         live = self.session(account).runs.get(topic)
         if live is None or live.stop_says is None:
             return
-        scheduled = live.wake and not live.posted
         said, live.stop_says = live.stop_says, None
-        line = await self.send(account, said or (self.check_stopped(account, topic) if scheduled else messages.STOPPED))
+        line = await self.send(account, said or (self.next_words(account, topic) if live.wake else messages.STOPPED))
         if run:
             run.closed(line)
 
@@ -802,8 +795,12 @@ class Agent:
 
     def check_stopped(self, account: Account, topic: int, restarted: bool = False) -> str:
         """What a topic says when its scheduled run stopped before it ended: with its next planned time, which
-        `background.interrupted` moved past now."""
-        nxt = background.interrupted(account, topic)
+        `background.interrupted` moves past now."""
+        background.interrupted(account, topic)
+        return self.next_words(account, topic, restarted)
+
+    def next_words(self, account: Account, topic: int, restarted: bool = False) -> str:
+        nxt = (background.schedule_of(account, topic) or {}).get("next")
         when = background.next_words(nxt, dates.tz(self.config.timezone)) if nxt else ""
         return messages.check_stopped(when, restarted)
 
@@ -814,8 +811,7 @@ class Agent:
         for e in left:
             n = e["n"]
             self.run_mark(account, n, None)
-            # A check whose report was posted: only its follow-up was lost, and its schedule stays as it is
-            check = e["run"].get("by") == "schedule" and not e["run"].get("posted")
+            check = e["run"].get("by") == "schedule"
             said = self.check_stopped(account, n, True) if check else messages.not_done(messages.RESTARTED)
             context.settle(context.log_of(account, n), said)
             await self.say_in(account, n, said)
