@@ -1000,7 +1000,7 @@ def cmd_pair(a) -> None:
     try:
         name = admin({"cmd": "wait_paired", "code": reply["code"], "timeout": 600}, timeout=610)["name"]
         print(f"Paired a device for {name}.")
-    except (TimeoutError, OSError, SystemExit):
+    except (TimeoutError, OSError):
         print("No device paired; the link expires 10 minutes after it was made.")
 
 

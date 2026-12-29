@@ -296,6 +296,8 @@ class Service:
                 name = await asyncio.wait_for(asyncio.shield(state.done), float(req.get("timeout", 600)))
             except PairingRefused as e:
                 return {"ok": False, "error": str(e)}
+            except TimeoutError:
+                return {"ok": False, "error": "no device paired; the link expired"}
             return {"ok": True, "name": name}
         if cmd == "accounts":
             return {
