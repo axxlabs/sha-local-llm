@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
 """The browser's only way out: an HTTP forward proxy (CONNECT for https and websockets, absolute-form requests for
-plain http) that resolves each name, refuses every address that isn't on the public internet or, under a host of
-the home-network list, at home, and connects to the very address it checked. Runs in a container of its own, on the
-browser's internal network and the egress one."""
+plain http, one to a connection) that resolves each name, refuses every address that isn't on the public internet
+or, under a host of the home-network list, at home, refuses the household's own addresses, and connects to the very
+address it checked. Runs in a container of its own, on the browser's internal network and the egress one."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import socket
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .policy.urls import Lan
+from .policy.urls import Lan, own_networks
 
 PORT = 3128
 MAX_HEAD = 64 * 1024
@@ -32,12 +32,12 @@ def host_addresses() -> frozenset[str]:
 
 
 class HomeNetwork:
-    """The home-network list as the agent published it: read again when the file changed, empty while it can't
-    be read."""
+    """The home-network list and the household's address on the internet as the agent published them: read again
+    when the file changed, empty while it can't be read."""
 
     def __init__(self) -> None:
         self.stamp: tuple[int, int] | None = None
-        self.lan = Lan(own=host_addresses())
+        self.lan = Lan(own=own_networks(host_addresses()))
 
     def read(self) -> Lan:
         try:
@@ -46,10 +46,11 @@ class HomeNetwork:
             if stamp != self.stamp:
                 data = json.loads(LAN_FILE.read_text())
                 kept = tuple(ipaddress.ip_network(network) for network in data["kept"])
-                self.lan = Lan(frozenset(map(str, data["entries"])), kept, host_addresses())
+                own = own_networks([*host_addresses(), *map(str, data.get("seen", []))])
+                self.lan = Lan(frozenset(map(str, data["entries"])), kept, own)
                 self.stamp = stamp
-        except (OSError, ValueError, KeyError, TypeError):
-            self.stamp, self.lan = None, Lan(own=host_addresses())
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            self.stamp, self.lan = None, Lan(own=own_networks(host_addresses()))
         return self.lan
 
 

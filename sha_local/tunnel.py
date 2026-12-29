@@ -17,7 +17,7 @@ import websockets
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
-from . import __version__, logs
+from . import __version__, lan, logs
 from .accounts import Accounts
 from .certs import handshake_message, public_b64, sign, verify
 from .protocol import (
@@ -38,6 +38,7 @@ from .protocol import (
     Pong,
     Ready,
     ReportResult,
+    Source,
     b64,
 )
 
@@ -172,6 +173,9 @@ class Tunnel:
                     self.channel.on_cert_refused(frame.detail)
             case GatewayRelease():
                 self._gateway_said(frame.version)
+            case Source():
+                lan.household_address(frame.address)
+                lan.publish(self.accounts.all())
             case Ping():
                 await self.send(Pong())
             case Pong() | None:  # None: a frame type this version doesn't know

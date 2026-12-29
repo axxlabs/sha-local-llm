@@ -10,7 +10,7 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 import trafilatura
 
-from .. import RELEASE_NUMBER
+from .. import RELEASE_NUMBER, lan
 from ..approvals import Field
 from ..policy.gate import Action, explain
 from ..policy.urls import check_url, parse_web_address, public_address
@@ -109,11 +109,12 @@ async def get_public(url: str, ctx: ToolContext) -> tuple[Fetched | None, ToolRe
     The response, or the result to return instead."""
     page = None
     for _ in range(MAX_REDIRECTS + 1):
-        _, why = check_url(url)
+        own = lan.of(None)
+        _, why = check_url(url, own)
         if why := why or guard.closed_here(ctx, url):
             return None, guard.blocked(why)
         address = parse_web_address(url)
-        ip = await public_address(address.host)
+        ip = await public_address(address.host, own)
         if ip is None:
             return None, guard.blocked("that name doesn't resolve to a public address")
         page = await get_once(address.href, ip)

@@ -2,10 +2,12 @@
 # Copyright (C) 2026 Axxlabs Limited
 """The home-network list: the addresses at home a person lets the browser open, none until they add one. Each
 person's own list is kept with their account; the browser's proxy, a container with no key, reads every person's
-entries from one file in a volume in memory that the agent writes (`publish`)."""
+entries from one file in a volume in memory that the agent writes (`publish`), and with them the household's address
+on the internet, which never opens."""
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import ipaddress
 import json
@@ -15,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .browser_proxy import LAN_FILE, host_addresses
-from .policy.urls import Lan, lan_entry, parse_web_address, public_ip, resolved
+from .policy.urls import Lan, lan_entry, own_networks, parse_web_address, public_ip, resolved
 from .tools.trust import WATCHERS
 
 if TYPE_CHECKING:
@@ -28,6 +30,16 @@ BAD = "lan_bad"
 REFUSED = "lan_refused"
 UNRESOLVED = "lan_unresolved"
 FULL = "lan_full"
+SEEN: dict[int, str] = {}
+
+
+def household_address(address: str) -> None:
+    """The address this computer reaches the internet from, as the gateway sees it: the router's own, at home. The
+    last one of each IP version is kept."""
+    with contextlib.suppress(ValueError):
+        ip = ipaddress.ip_address(address)
+        if public_ip(ip):
+            SEEN[ip.version] = str(ip)
 
 
 @functools.cache
@@ -61,7 +73,7 @@ def entries(account: Account) -> list[str]:
 
 def of(account: Account | None) -> Lan:
     listed = frozenset(entries(account)) if account is not None else frozenset()
-    return Lan(listed, container_networks(), host_addresses())
+    return Lan(listed, container_networks(), own_networks([*host_addresses(), *SEEN.values()]))
 
 
 def _save(account: Account, found: list[str]) -> None:
@@ -100,11 +112,19 @@ def remove(account: Account, entry: str) -> bool:
 
 
 def publish(accounts: Iterable[Account]) -> None:
-    """Every person's entries and the container networks, for the proxy: written only when they changed."""
+    """Every person's entries, the container networks and the household's address, for the proxy: written only
+    when they changed. The address a file from before a restart holds stays until the gateway says the next."""
     listed = sorted({entry for account in accounts for entry in entries(account)})
-    text = json.dumps({"entries": listed, "kept": [str(network) for network in container_networks()]})
     try:
-        if not (LAN_FILE.exists() and LAN_FILE.read_text() == text):
+        before = LAN_FILE.read_text() if LAN_FILE.exists() else ""
+        if not SEEN:
+            with contextlib.suppress(ValueError, AttributeError, TypeError):
+                for address in json.loads(before or "{}").get("seen", []):
+                    household_address(address)
+        seen = [SEEN[version] for version in sorted(SEEN)]
+        kept = [str(network) for network in container_networks()]
+        text = json.dumps({"entries": listed, "kept": kept, "seen": seen})
+        if before != text:
             fresh = LAN_FILE.with_name(LAN_FILE.name + ".new")
             fresh.write_text(text)
             fresh.replace(LAN_FILE)

@@ -9,6 +9,7 @@ import contextlib
 import ipaddress
 import re
 import socket
+from collections.abc import Iterable
 from dataclasses import dataclass
 from urllib.parse import unquote
 
@@ -187,37 +188,60 @@ def public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
         return False
     if ip.version == 4:
         return True
-    if ip.is_site_local:
-        return False
+    return not ip.is_site_local and all(public_ip(v4) for v4 in carried_ipv4(ip))
+
+
+def carried_ipv4(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
+    if ip.version == 4:
+        return []
     embedded = [ip.ipv4_mapped, ip.sixtofour, ip.teredo[1] if ip.teredo else None]
     if ip in IPV4_COMPATIBLE or ip in NAT64:
         embedded.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
-    return all(public_ip(v4) for v4 in embedded if v4 is not None)
+    return [v4 for v4 in embedded if v4 is not None]
 
 
 @dataclass(frozen=True)
 class Lan:
     """The home-network addresses a person let the browser open: `entries` are hosts, `host` or `host:port`, as
-    WebAddress writes them. `kept` (the container networks) and `own` (this computer's addresses) never open."""
+    WebAddress writes them. `kept` (the container networks) and `own` (this computer's addresses and the household's
+    address on the internet, see `own_networks`) never open."""
 
     entries: frozenset[str] = frozenset()
     kept: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
-    own: frozenset[str] = frozenset()
+    own: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
 
     def lists(self, host: str, port: int) -> bool:
         return host in self.entries or f"{host}:{port}" in self.entries
 
     def reaches(self, ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
         at_home = any(ip in network for network in LAN_NETWORKS)
-        return at_home and str(ip) not in self.own and not any(ip in network for network in self.kept)
+        return at_home and not self.ours(ip) and not any(ip in network for network in self.kept)
+
+    def ours(self, ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+        return any(address in network for address in (ip, *carried_ipv4(ip)) for network in self.own)
 
     def opens(self, host: str, port: int, ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
         """The address a name gave may be connected to: public, or at home under a listed name. An address at home
         opens only under the host that is listed, so a name off the list can't point at it."""
-        return (public_ip(ip) and str(ip) not in self.own) or (self.lists(host, port) and self.reaches(ip))
+        return (public_ip(ip) and not self.ours(ip)) or (self.lists(host, port) and self.reaches(ip))
 
 
 NO_LAN = Lan()
+
+
+def own_networks(addresses: Iterable[str]) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    """The household's own addresses as what never opens: each address itself, and for a public IPv6 address its
+    whole /64, which is the home network's prefix (its devices, and this computer's next temporary address)."""
+    found = []
+    for text in addresses:
+        try:
+            ip = ipaddress.ip_address(text)
+        except ValueError:
+            continue
+        ip = ip.ipv4_mapped or ip if ip.version == 6 else ip
+        wide = ip.version == 6 and ip.is_global
+        found.append(ipaddress.ip_network(f"{ip}/{64 if wide else ip.max_prefixlen}", strict=False))
+    return tuple(dict.fromkeys(found))
 
 
 def lan_entry(text: str) -> str:
@@ -293,7 +317,7 @@ def check_url(url: str, lan: Lan = NO_LAN) -> tuple[str | None, str | None]:
         return None, "addresses with embedded passwords are not allowed"
     host = address.host
     if address.ip is not None:
-        if public_ip(address.ip) or lan.opens(host, address.port, address.ip):
+        if lan.opens(host, address.port, address.ip):
             return host, None
         return None, "local and private network addresses are blocked"
     if lan.lists(host, address.port):
@@ -317,11 +341,12 @@ async def resolved(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Addr
     return [ipaddress.ip_address(info[4][0].split("%")[0]) for info in infos]
 
 
-async def public_address(host: str) -> str | None:
-    """The address to connect to: the host's, when every address its name resolves to is public; None otherwise.
-    The caller connects to this one, so the name can't answer differently in between."""
+async def public_address(host: str, own: Lan = NO_LAN) -> str | None:
+    """The address to connect to: the host's, when every address its name resolves to is public and none is the
+    household's own; None otherwise. The caller connects to this one, so the name can't answer differently in
+    between."""
     found = await resolved(host)
-    return str(found[0]) if found and all(public_ip(ip) for ip in found) else None
+    return str(found[0]) if found and all(public_ip(ip) and not own.ours(ip) for ip in found) else None
 
 
 async def resolves_privately(host: str, port: int = 0, lan: Lan = NO_LAN) -> bool:

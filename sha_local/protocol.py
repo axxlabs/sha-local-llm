@@ -25,7 +25,8 @@ GATEWAY_PROOF_CONTEXT = "sha-gateway-v1"  # the gateway signs a device's nonce
 GATEWAY_FEATURES = ("report", "cert_code", "ready_sig", "gateway_release")
 # Listed besides those only while the gateway takes problem reports (a repository and a token): never which or whose.
 REPORTS_ON = "reports_on"
-COMPUTER_FEATURES: tuple[str, ...] = ("gateway_release",)
+# `source` in the computer's list: the gateway says, after `ready`, the address the computer connects from.
+COMPUTER_FEATURES: tuple[str, ...] = ("gateway_release", "source")
 MAX_BOX_B64 = 2_800_000  # a 2 MB ratchet message in base64
 MAX_FRAME_BYTES = 3_000_000
 MAX_PAIR_FIELD = 4_000
@@ -242,6 +243,14 @@ class GatewayRelease(Strict):
     version: Annotated[str, Field(min_length=1, max_length=60)]
 
 
+class Source(Strict):
+    """gateway → computer: the address this connection comes from, as the gateway sees it: the household's own
+    address on the internet, which the computer's browser must not open. Nothing is kept of it."""
+
+    t: Literal["source"] = "source"
+    address: Annotated[str, Field(min_length=2, max_length=45)]
+
+
 class Ping(Strict):
     t: Literal["ping"] = "ping"
 
@@ -261,6 +270,7 @@ ToComputer = Annotated[
     | ReportResult
     | Notice
     | GatewayRelease
+    | Source
     | Ping
     | Pong,
     Field(discriminator="t"),
