@@ -45,6 +45,7 @@ log = logging.getLogger("sha")
 ANNOUNCE_SECONDS = 4  # telling everyone sha is restarting, before it stops
 PRUNE_EVERY = 3600
 SWEEP_POLL = 60
+TOOLS_WAIT = 60
 
 
 def machine_facts() -> tuple[int, int] | None:
@@ -160,6 +161,12 @@ class Service:
             except Exception:
                 logs.failed(log, "clearing runs left on topics failed")
 
+    async def _tools_ready(self, browsing: asyncio.Task) -> None:
+        """Runs start once the browser's tools are in the list, or after TOOLS_WAIT without them, so the tool list
+        stays the same while sha runs."""
+        await asyncio.wait({browsing}, timeout=TOOLS_WAIT)
+        self.agent.tools_ready.set()
+
     async def _warm(self) -> None:
         """The reader's model loads, then warms; once it answered, the model files nothing uses are deleted."""
         await self.backends.refresh()
@@ -190,7 +197,9 @@ class Service:
     async def run(self) -> None:
         await self._close_orphan_cards()
         self.models.downloads.resume()  # a download a restart cut off goes on
+        self.agent.tools_ready.clear()
         browsing = asyncio.create_task(browser.register(self.registry, self.browser))
+        ready = asyncio.create_task(self._tools_ready(browsing))
         self.background.start()
         pruning = asyncio.create_task(self._prune_history())
         warming = asyncio.create_task(self._warm())
@@ -206,6 +215,7 @@ class Service:
         finally:
             sock.unlink(missing_ok=True)  # a socket left behind reads as "running" to anything that only looks
             browsing.cancel()
+            ready.cancel()
             pruning.cancel()
             warming.cancel()
             live.cancel()

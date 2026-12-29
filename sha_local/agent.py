@@ -501,6 +501,8 @@ class Agent:
         self.scale = 1.0  # real prompt tokens per estimated one, from the server's latest count (context.Prompt)
         self.browser_actions = actions.Browser(self)  # Security → Browser, and the chat commands for it
         self._following: set[asyncio.Task] = set()
+        self.tools_ready = asyncio.Event()
+        self.tools_ready.set()
 
     def session(self, account: Account) -> Session:
         return self.sessions[account.address]
@@ -825,6 +827,7 @@ class Agent:
         photos: list[Image] | None = None,
         typed: str = "",
     ) -> None:
+        await self.tools_ready.wait()
         token = topics.TOPIC.set(topic or None)
         try:
             await self._request(account, text, topic, "scheduled" if job else "request", photos or [], typed)
