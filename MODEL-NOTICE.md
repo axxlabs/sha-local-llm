@@ -2,10 +2,10 @@
 
 `sha models download` gets one file.
 
-## sha reader 4B v1
+## sha reader 4B v2
 
-`sha-reader-4B-v1-Q4_K_M.gguf`, 2,783,446,912 bytes, SHA-256
-`05a67a1ec8bc41e9fb01b00ab34ee521bdcb69660bae1892b37e6497c56a2209`.
+`sha-reader-4B-v2-Q4_K_M.gguf`, 2,783,447,008 bytes, SHA-256
+`ddec183c6773e49aceda99565a456c3a896b191333dd8f2eb37f1b69c78ef126`.
 
 A modified copy of Qwen 3.5 4B.
 
@@ -17,3 +17,8 @@ A modified copy of Qwen 3.5 4B.
 - Licence: Axxlabs offers the tuned weights under the
   [PolyForm Noncommercial License 1.0.0](LICENSE). The original, and each part of this file that is the original's,
   stays under the Apache License, Version 2.0.
+
+## sha reader 4B v1
+
+The reader of earlier releases: `sha-reader-4B-v1-Q4_K_M.gguf`, 2,783,446,912 bytes, SHA-256
+`05a67a1ec8bc41e9fb01b00ab34ee521bdcb69660bae1892b37e6497c56a2209`. The same original, changes and licence as v2.

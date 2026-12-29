@@ -63,11 +63,11 @@ class Model:
 # checked against its hash after download. The release that names them is signed, so the files are as good as signed.
 MODELS: dict[str, Model] = {
     "sha-reader-4b": Model(
-        "sha reader 4B v1",
-        "sha-reader-4B-v1-Q4_K_M.gguf",
-        f"{APP_FILES}/sha-reader-4B-v1-Q4_K_M.gguf",
-        2_783_446_912,
-        "05a67a1ec8bc41e9fb01b00ab34ee521bdcb69660bae1892b37e6497c56a2209",
+        "sha reader 4B v2",
+        "sha-reader-4B-v2-Q4_K_M.gguf",
+        f"{APP_FILES}/sha-reader-4B-v2-Q4_K_M.gguf",
+        2_783_447_008,
+        "ddec183c6773e49aceda99565a456c3a896b191333dd8f2eb37f1b69c78ef126",
         16,
         16,
     ),
