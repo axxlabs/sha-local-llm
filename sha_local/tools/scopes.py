@@ -18,6 +18,7 @@ Text from outside the harness is neutralised on the way to a reader and on the w
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from dataclasses import dataclass, field
 
@@ -99,6 +100,7 @@ class Tree:
     budget: Budget = field(default_factory=Budget)
     steps: Budget = field(default_factory=Budget)  # the steps its web agents have left
     flagged: set[str] = field(default_factory=set)
+    reading: asyncio.Semaphore = field(default_factory=asyncio.Semaphore)
 
     @property
     def attended(self) -> bool:
@@ -145,6 +147,7 @@ TABLE: dict[str, str] = {
     "budget": FRESH,
     "steps": FRESH,
     "flagged": FRESH,
+    "reading": FRESH,
     "photos": FRESH,
     "topic": FRESH,
     "kind": FRESH,

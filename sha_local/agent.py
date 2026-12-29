@@ -371,7 +371,6 @@ class Run:
     calls: int = 0  # its model calls so far: its steps
     maker: str = "assistant"  # whose steps its model calls are in the topic's list
     bar: dict = field(default_factory=dict)  # the topic's context bar: written by `_bar` alone
-    gate: asyncio.Semaphore | None = None
     tabs: dict[int, Tab] = field(default_factory=dict)
     seat: pool.Claim = field(default_factory=pool.Claim)
     stall: Stall = field(default_factory=Stall)
@@ -1193,6 +1192,7 @@ class Agent:
         addresses.remember(held.seen_urls, " ".join((schedule or {}).get("addresses") or []))
         state = scopes.spawn(kind, page=getattr(browser, "page", None), grants=held, **given)
         state.skills = skills.in_log(prompt.log.messages)
+        state.reading = asyncio.Semaphore(max(seats.size(), 1))
         state.knowledge_ids = knowledge.shown_in(prompt.log.messages)
         ctx = ToolContext(account, approvals, self.config, state, browser, send, self.registry.reading)
         run = Run(account, ctx, prompt, self.tool_list(), write, seat=seat)
@@ -1266,6 +1266,7 @@ class Agent:
             budget=tree.budget,
             steps=tree.steps,
             flagged=tree.flagged,
+            reading=tree.reading,
             topic=topic,
             side=scopes.WEB,
         )
@@ -1762,7 +1763,6 @@ class Agent:
         """The reader's text for one result: one call for each piece, at the same time, each knowing only its piece and
         the brief."""
         account, tree, topic = run.account, run.ctx.task.tree, run.ctx.task.topic
-        run.gate = run.gate or asyncio.Semaphore(max(self.llm.local.seats.size(), 1))
         date = context.date_line(time.time(), self.config.timezone)
         changes = scopes.brief("{lines}", lines=changes) if changes else ""
         flagged: list[str] = []
@@ -1771,7 +1771,7 @@ class Agent:
             llm = self.llm.of(scopes.READER)
             msgs = reading.message(piece, n, len(parts), brief, changes, date)
             for last in (False, True):
-                async with run.gate:
+                async with tree.reading:
                     if tree.budget.left <= 0:
                         raise OutOfCalls
                     tree.budget.take()
