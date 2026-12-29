@@ -678,7 +678,14 @@ def _run(
     while not idle():
         time.sleep(15)
     write_state(step={"release": release, "what": "installing"})
-    saved = backup(data, release) if needs_backup(manifest, data) else None
+    saved = None
+    if needs_backup(manifest, data):
+        stop()
+        try:
+            saved = backup(data, release)
+        except OSError:
+            install_and_restart(previous)
+            raise
     switch(str(release))
     try:
         install_and_restart(target)
