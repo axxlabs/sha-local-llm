@@ -1126,7 +1126,7 @@ class Agent:
         if check is not None:
             check.update(own=timed, n=int(schedule.get("checks", 0)) + 1)
         window = await llm.context_tokens(self.config.context_tokens)
-        prompt = self._topic_prompt(account, topic, window, f"{TASK.get() or 'run'}-wake" if timed else "")
+        prompt = self._topic_prompt(account, topic, window, own_log=timed)
         given: dict = {"root": kind, "topic": topic, "record": kept if kept is not None else [], "photos": photos_sent}
         given.update(budget=scopes.Budget(READER_CALLS), steps=scopes.Budget(WEB_STEP_BUDGET))
         run = self._spawn(kind, account, prompt, record, **given)
@@ -1251,7 +1251,7 @@ class Agent:
         return ToolResult("\n\n".join(told if failed else [*told, WORK_ANSWER]), error=failed)
 
     async def _web(self, parent: Run, n: int, of: int, do: str, item: str) -> str:
-        """A web agent's run for one item: its own log, its own tab, only the web tools. Its report with the
+        """A web agent's run for one item: its own log in memory, its own tab, only the web tools. Its report with the
         computer's lines, or why it stopped."""
         account, topic, tree = parent.account, parent.ctx.task.topic, parent.ctx.task.tree
         tools = self.tool_list(scopes.WEB)
@@ -1259,7 +1259,7 @@ class Agent:
         sub = {"n": n, "of": of, "item": item[:120], "word": "item"}
         prompt = context.Prompt(
             context.head(scopes.WEB),
-            context.log_of(account, topic, f"{TASK.get() or 'run'}-web-{secrets.token_hex(4)}"),
+            context.Log(),
             await llm.context_tokens(self.config.context_tokens),
             images=llm.images,
             tool_tokens=int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN),
@@ -1478,12 +1478,13 @@ class Agent:
         kept = self.spent.get(account.id, {})
         return [{"topic": n, "models": kept[n].rows()} for n in sorted(topics) if n in kept and kept[n].models]
 
-    def _topic_prompt(self, account: Account, topic: int, window: int, own_log: str = "") -> context.Prompt:
-        """The assistant's prompt on a topic's log, or on a log of its own (`own_log`: a timed scheduled run's)."""
+    def _topic_prompt(self, account: Account, topic: int, window: int, own_log: bool = False) -> context.Prompt:
+        """The assistant's prompt on a topic's log, or on a log of its own, kept in memory only (`own_log`: a timed
+        scheduled run's)."""
         tools = self.tool_list()
         return context.Prompt(
             context.head(),
-            context.log_of(account, topic, own_log),
+            context.Log() if own_log else context.log_of(account, topic),
             window,
             rules=context.preferences(account.texts, "wakeups" if own_log else "text"),
             images=self.llm.of(scopes.TOPIC).images,

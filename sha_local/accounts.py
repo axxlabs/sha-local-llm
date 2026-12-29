@@ -344,8 +344,8 @@ class Account:
                 return str(entry.get("text", ""))
         return None
 
-    def log_file(self, topic: int, name: str = "") -> Path:
-        return self.dir / LOGS / str(topic) / f"{name or 'topic'}.jsonl"
+    def log_file(self, topic: int) -> Path:
+        return self.dir / LOGS / str(topic) / "topic.jsonl"
 
     def log_folders(self) -> list[Path]:
         folder = self.dir / LOGS

@@ -306,10 +306,10 @@ def topic_weight(account: Account, topic: int, rules: str, images: bool) -> floa
     return total
 
 
-def log_of(account: Account, topic: int, name: str = "") -> Log:
+def log_of(account: Account, topic: int) -> Log:
     if not topic:
         return Log()
-    path = account.log_file(topic, name)
+    path = account.log_file(topic)
     log = Log(account, path)
     step_cut = False
     for record in map(json.loads, account.vault.records(path)):
@@ -319,8 +319,7 @@ def log_of(account: Account, topic: int, name: str = "") -> Log:
         elif not (step_cut and record["message"].get("role") == "tool"):
             step_cut = False
             log.messages.append(record["message"])
-    if not name:
-        MEASURED[path] = _measured(log)
+    MEASURED[path] = _measured(log)
     return log
 
 
