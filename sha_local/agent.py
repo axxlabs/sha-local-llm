@@ -138,6 +138,7 @@ class Waiting:
     image: Image | None = None
     seq: int = 0
     reply: bool = False
+    at: float = field(default_factory=time.time)
 
 
 @dataclass
@@ -620,7 +621,7 @@ class Agent:
         text = "\n\n".join(m.text for m in messages_of_topic)
         typed = "\n\n".join(m.text for m in messages_of_topic if not m.reply)
         photos = [m.image for m in messages_of_topic if m.image is not None]
-        task = asyncio.create_task(self.run(account, text, topic, job, photos, typed))
+        task = asyncio.create_task(self.run(account, text, topic, job, photos, typed, messages_of_topic[0].at))
         self.session(account).runs[topic] = Running(task, wake=job is not None)
         task.add_done_callback(lambda done: self._ended(account, topic, done))
 
@@ -854,11 +855,14 @@ class Agent:
         job: Job | None = None,
         photos: list[Image] | None = None,
         typed: str = "",
+        at: float = 0,
     ) -> None:
+        """`at`: when its first message came (its date line); now when not given."""
         await self.tools_ready.wait()
         token = topics.TOPIC.set(topic or None)
         try:
-            await self._request(account, text, topic, "scheduled" if job else "request", photos or [], typed)
+            kind = "scheduled" if job else "request"
+            await self._request(account, text, topic, kind, photos or [], typed, at or time.time())
         finally:
             topics.TOPIC.reset(token)
 
@@ -873,21 +877,20 @@ class Agent:
             log.warning("couldn't send a waiting message")
 
     async def _request(
-        self, account: Account, text: str, topic: int, kind: str, photos: list[Image], typed: str
+        self, account: Account, text: str, topic: int, kind: str, photos: list[Image], typed: str, at: float
     ) -> None:
         # The task's records in the transcript carry its id, so a message's details can be found.
         token = TASK.set(secrets.token_hex(6))
         try:
-            await self._request_body(account, text, topic, kind, photos, typed)
+            await self._request_body(account, text, topic, kind, photos, typed, at)
         finally:
             TASK.reset(token)
 
     async def _request_body(
-        self, account: Account, text: str, topic: int, kind: str, photos: list[Image], typed: str
+        self, account: Account, text: str, topic: int, kind: str, photos: list[Image], typed: str, at: float
     ) -> None:
         """One request or scheduled run (`kind`), from its first model call to what's kept of it. A scheduled run's
         `text` is its wakeup's brief."""
-        at = time.time()  # the message's time: its date line's, in this run and as its turn is kept
         wake = kind == "scheduled"
         record: list[str] = []  # what it changed
         steps: list[str] = []
