@@ -79,6 +79,7 @@ class Cal:
     name: str
     writable: bool = True
     conn: dict = field(default_factory=dict, compare=False)  # the connected account it's in
+    of_others: bool = False
 
     @property
     def events(self) -> str:
@@ -156,7 +157,8 @@ async def calendars(ctx: ToolContext, conns: list[dict]) -> list[Cal] | ToolResu
                 cals.append(own(conn))
                 continue
             title = c.get("summaryOverride") or c.get("summary") or c["id"]
-            cals.append(Cal(c["id"], title, c.get("accessRole") in ("owner", "writer"), conn))
+            role = c.get("accessRole")
+            cals.append(Cal(c["id"], title, role in ("owner", "writer"), conn, of_others=role != "owner"))
     return cals
 
 
@@ -179,8 +181,10 @@ async def which(ctx: ToolContext, args: dict) -> Cal | ToolResult:
     ):
         if len(match) == 1:
             return match[0]
-    names = "; ".join(c.where for c in cals) or "none"
-    return ToolResult(f"calendar “{name}” does not name exactly one calendar. The calendars are: {names}.", error=True)
+    return ToolResult(
+        f"calendar “{name}” does not name exactly one of the {len(cals)} calendars. calendar_list names them.",
+        error=True,
+    )
 
 
 FREE_FORM = (
@@ -370,6 +374,13 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
 # ---- changing (a send: always a card)
 
 
+def calendar_fields(cal: Cal) -> list[Field]:
+    fields = [Field("Calendar", cal.name, "info")]
+    if cal.of_others:
+        fields.append(Field("Shared", "Yes: a calendar of other people, who will see the change", "info"))
+    return fields
+
+
 def event_fields(title, start, end, where, notes, guests) -> list[Field]:
     return [
         Field("What", title),
@@ -420,9 +431,11 @@ async def calendar_add(args: dict, ctx: ToolContext) -> ToolResult:
         messages.signed(str(args.get("notes", "") or ""), medium="event"),
         str(args.get("guests", "") or "").strip(),
     )
-    fields += [Field("Calendar", cal.name, "info"), day_field(fields[1].value)]
+    fields += [*calendar_fields(cal), day_field(fields[1].value)]
     invite = " and invite the guests" if fields[5].value else ""
-    decision, refused = await guard.send(ctx, "calendar", f"Add this to {cal.label}{invite}?", fields, build=guests)
+    decision, refused = await guard.send(
+        ctx, "calendar", f"Add this to {cal.label}{invite}?", fields, build=guests, card=cal.of_others
+    )
     if refused:
         return refused
     body = event_body(decision.values, tz, decision.built)
@@ -499,10 +512,12 @@ async def calendar_update(args: dict, ctx: ToolContext) -> ToolResult:
         dates.editable(start) if start else from_api(event.get("start", {}), tz),
         dates.editable(end) if end else from_api(event.get("end", {}), tz),
         new("location", event.get("location", "")),
-        str(args.get("notes") or event.get("description", "") or "").strip(),
+        messages.signed(str(args["notes"]), medium="event")
+        if args.get("notes")
+        else str(event.get("description", "") or "").strip(),
         new("guests", current_guests),
     )
-    fields += [Field("Calendar", cal.name, "info"), day_field(fields[1].value)]
+    fields += [*calendar_fields(cal), day_field(fields[1].value)]
     title = f"Change “{event.get('summary', 'this event')}”?"
 
     def all_told(values: list[str]) -> guard.Outgoing:
@@ -510,7 +525,9 @@ async def calendar_update(args: dict, ctx: ToolContext) -> ToolResult:
         to = tuple(dict.fromkeys([*kept.to, *current_guests.split(", ")])) if current_guests else kept.to
         return replace(kept, to=to)
 
-    decision, refused = await guard.send(ctx, "calendar", title, fields, what="calendar_change", build=all_told)
+    decision, refused = await guard.send(
+        ctx, "calendar", title, fields, what="calendar_change", build=all_told, card=cal.of_others
+    )
     if refused:
         return refused
     body = event_body(decision.values, tz, decision.built)
@@ -531,12 +548,17 @@ async def calendar_delete(args: dict, ctx: ToolContext) -> ToolResult:
         return found
     cal, event = found
     guests = [a.get("email", "") for a in event.get("attendees", []) if not a.get("self")]
-    fields = [Field("Event", describe(event, tz).split("] ", 1)[-1], "info"), Field("Calendar", cal.name, "info")]
+    fields = [Field("Event", describe(event, tz).split("] ", 1)[-1], "info"), *calendar_fields(cal)]
     if guests:
         fields.append(Field("Guests told", ", ".join(guests), "info"))
     told = guard.Outgoing(to=tuple(guests)) if guests else guard.Outgoing()
     _, refused = await guard.send(
-        ctx, "calendar_delete", f"Delete this event from {cal.label}?", fields, build=lambda values: told
+        ctx,
+        "calendar_delete",
+        f"Delete this event from {cal.label}?",
+        fields,
+        build=lambda values: told,
+        card=cal.of_others,
     )
     if refused:
         return refused

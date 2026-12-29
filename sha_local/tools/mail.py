@@ -164,9 +164,9 @@ def pick_file(files: list[dict], args: dict, mid: str) -> dict | ToolResult:
     name = str(args.get("name", "") or "")
     same = [f for f in files if f["filename"] == name]
     if not same:
-        listed = files_line(files).split(": ", 1)[-1] if files else "none"
         return ToolResult(
-            f"Email {mid} has no attachment “{name}”. The email has these attachments: {listed}.", error=True
+            f"Email {mid} has no attachment “{name}”. The email has {len(files)} attachment(s). email_read names them.",
+            error=True,
         )
     if len(same) > 1 and args.get("number") is None:
         return ToolResult(f"{len(same)} attachments have the name “{name}”. Give number, 1 to {len(same)}.", error=True)

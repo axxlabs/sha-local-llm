@@ -92,7 +92,7 @@ DIALOG_TRIES = 3
 SEEN = {
     "unread": "WhatsApp showed no chat name",
     "disagree": "the header and the message box of the chat name different chats",
-    "other": "WhatsApp shows “{shown}”",
+    "other": "WhatsApp shows another chat",
 }
 
 
@@ -649,18 +649,17 @@ async def find_open(session, name: str, page_words: dict) -> tuple[str, str] | T
     if found.get("error"):
         return ToolResult(FAILED.format(what=found["error"]), error=True)
     if not found.get("title"):
-        titles = ", ".join(f"“{t}”" for t in dict.fromkeys(chats.clean(t) for t in found.get("titles") or []) if t)
         if found.get("hits"):
             return ToolResult(
                 f"{found['hits']} chats have the name “{name}”. Ask the user which chat to use.", error=True
             )
-        seen = f"The search results are {titles}." if titles else "The search found no chats."
-        return ToolResult(f"No chat has the name “{name}”. {seen}", error=True)
+        others = len({chats.clean(t) for t in found.get("titles") or []} - {""})
+        return ToolResult(f"No chat has the name “{name}”. The search shows {others} other chat(s).", error=True)
     outcome, now, kind, facts = await opened(session, name, page_words)
     if outcome != "ok":
         log.warning("whatsapp open-check %s: %s", outcome, facts)
         seen = SEEN[outcome].format(shown=now)
-        return ToolResult(NOT_CONFIRMED.format(title=chats.clean(found["title"]), seen=seen), error=True)
+        return ToolResult(NOT_CONFIRMED.format(title=name, seen=seen), error=True)
     return now, kind
 
 
