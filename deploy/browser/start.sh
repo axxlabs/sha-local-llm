@@ -17,6 +17,8 @@ if [ ! -f /profiles.enc/gocryptfs.conf ]; then  # the first start: an empty, enc
 fi
 as_person --inh-caps=+sys_admin --ambient-caps=+sys_admin \
   gocryptfs -q -noprealloc -nosyslog -passfile "$PASS" /profiles.enc /profiles </dev/null >/dev/null 2>&1
-export HOME=/tmp/home
-exec setpriv --reuid="$U" --regid="$G" --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
-  xvfb-run -a -s "-screen 0 520x1000x24 -nolisten tcp" node /etc/sha-browser/supervisor.mjs
+export HOME=/tmp/home DISPLAY=:99
+bare="setpriv --reuid=$U --regid=$G --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs"
+$bare Xvfb :99 -screen 0 520x1000x24 -nolisten tcp </dev/null >/dev/null 2>&1 &
+for _ in $(seq 100); do [ -S /tmp/.X11-unix/X99 ] && break; sleep 0.1; done
+exec $bare node /etc/sha-browser/supervisor.mjs
