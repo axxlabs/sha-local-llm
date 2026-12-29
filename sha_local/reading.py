@@ -40,11 +40,11 @@ PIECE = (
 )
 RESULT = (
     "[sha: the result of the tool call starts here.]\n{result}\n[sha: the result ends here.]\n\n"
-    "[sha: the next line says what to extract from the result. The call did each action that the line names.]\n"
+    "[sha: the next line says what to extract from the result.]\n"
     "Extract: {brief}"
 )
 CHANGED = (
-    "[sha: the call did its action. The result is the page after the action. These lines are new on the page.]\n"
+    "[sha: these lines are new on the page.]\n"
     "{lines}\n\n"
 )
 DONE = {
