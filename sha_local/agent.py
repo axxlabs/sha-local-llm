@@ -1049,9 +1049,10 @@ class Agent:
         title = entry.get("title", "")
         if entry.get("named") or (woke and title) or run.compressed or not run.prompt.fits():
             return
-        answers = entry.get("answers_since_title", 0) + 1
-        asks = not title or answers >= titles.REQUESTS_BETWEEN_ASKS
-        topics.update(account, topic, lambda e: {**e, "answers_since_title": 0 if asks else answers}, quiet=True)
+        answers, asked = entry.get("answers_since_title", 0) + 1, entry.get("title_asks", 0)
+        asks = not title or answers >= titles.requests_between_asks(asked)
+        counts = {"answers_since_title": 0 if asks else answers, "title_asks": asked + (asks and bool(title))}
+        topics.update(account, topic, lambda e: {**e, **counts}, quiet=True)
         if not asks:
             return
         question = {"role": "user", "content": titles.ask(title)}

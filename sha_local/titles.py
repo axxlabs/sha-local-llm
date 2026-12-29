@@ -15,14 +15,25 @@ from .markers import neutralise
 SHOWN = ("msg", "approval", "steps", "act", "note")  # what the chat shows: each belongs to a topic
 MAX_TITLE = 60
 REQUESTS_BETWEEN_ASKS = 4
-NEW = "what the user asked about in this topic"
-KEPT = "copy “{title}”, or, only if the user clearly moved to another subject, what the user asks about now"
-ASK = "[sha app. One line, no tool call.\nTITLE: {what}, at most 6 words, in their language, no quotes, no full stop]"
+MAX_DOUBLINGS = 4
+NEW = "the subject of the user's messages in this topic"
+KEPT = "copy “{title}”, or, only if the user's messages left that subject, their new subject"
+ASK = (
+    "[sha app. One line, no tool call.\nTITLE: {what}, at most 6 words, in their language, no quotes, no full stop. "
+    "{same}Never an option that sha offered.]"
+)
+SAME = "A new part of the same work is the same subject. "
 TITLE = re.compile(r"^\W*TITLE\W*[:\-]\s*", re.I)
 
 
 def ask(title: str = "") -> str:
-    return ASK.format(what=KEPT.format(title=neutralise(title)) if title else NEW)
+    return ASK.format(what=KEPT.format(title=neutralise(title)) if title else NEW, same=SAME if title else "")
+
+
+def requests_between_asks(asked: int) -> int:
+    """The requests of a titled topic between two asks: twice as many after each ask, so an old topic is asked
+    rarely."""
+    return REQUESTS_BETWEEN_ASKS << min(asked, MAX_DOUBLINGS)
 
 
 def parse(text: str) -> str:
