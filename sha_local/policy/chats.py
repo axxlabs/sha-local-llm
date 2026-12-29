@@ -40,11 +40,15 @@ WHATSAPP = (
 )
 UNSHOWN = r"[\x00-\x1f\x7f-\x9f\xad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]"
 QUOTES = {"'": "‘’‛ʼ", '"': "“”„‟"}
-FOLD_QUOTES = str.maketrans({mark: same for same, marks in QUOTES.items() for mark in marks})
+VARIATION_SELECTORS = "\ufe0e\ufe0f"
+FOLD_QUOTES = str.maketrans(
+    {mark: same for same, marks in QUOTES.items() for mark in marks} | dict.fromkeys(VARIATION_SELECTORS, "")
+)
 NORM = (
     f"const unshown = new RegExp({json.dumps(UNSHOWN)}, 'g'); const QUOTES = {json.dumps(QUOTES)}; "
     "const norm = (t) => Object.entries(QUOTES).reduce((s, [same, marks]) => s.replace(new RegExp('[' + marks + ']', "
-    "'g'), same), (t || '').replace(unshown, '').normalize('NFC')).replace(/\\s+/g, ' ').trim().toLowerCase(); "
+    "'g'), same), (t || '').replace(unshown, '').replace(/[\\ufe0e\\ufe0f]/g, '').normalize('NFC'))"
+    ".replace(/\\s+/g, ' ').trim().toLowerCase(); "
     "const plain = (t) => (t || '').replace(unshown, '').replace(/\\s+/g, ' ').trim(); "
 )
 

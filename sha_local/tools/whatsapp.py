@@ -179,7 +179,8 @@ def opened_code(chat: str, page_words: dict, wait_ms: int = OPEN_WAIT_MS) -> str
         "const from = b ? ['aria-label', 'aria-placeholder', 'title'].find((a) => b.getAttribute(a)) || '' : ''; "
         "return { main: !!h, titled: !!t, header: t ? shown(t) : '', all: h ? shown(h) : '', input: !!b, from, "
         f"box: from ? b.getAttribute(from) : '' }}; }}, {json.dumps(chats.WHATSAPP_TITLE)}); "
-        "const named = (n) => norm(n.header) === norm(want) || boxNames(n.box).some((x) => norm(x) === norm(want)); "
+        "const named = (n) => { const box = boxNames(n.box); return !!(n.header || box.length) && "
+        "(!n.header || norm(n.header) === norm(want)) && (!box.length || box.some((x) => norm(x) === norm(want))); }; "
         f"const until = Date.now() + {int(wait_ms)}; let n = await read(); "
         f"while (!named(n) && Date.now() < until) {{ await page.waitForTimeout({OPEN_POLL_MS}); n = await read(); }} "
         "return JSON.stringify(n); }"
@@ -567,6 +568,10 @@ async def past_dialogs(session, step, done: str = "done"):
     return out
 
 
+def _letters(name: str) -> str:
+    return "".join(c for c in chats.norm(name) if c.isalnum())
+
+
 async def opened(session, chat: str, page_words: dict, wait_ms: int = OPEN_WAIT_MS) -> tuple[str, str, str, str]:
     n = json.loads(await _run(session, opened_code(chat, page_words, wait_ms)))
     header = chats.clean(n.get("header"))
@@ -579,7 +584,8 @@ async def opened(session, chat: str, page_words: dict, wait_ms: int = OPEN_WAIT_
         f"box: in page {bool(n.get('input'))}, label from {n.get('from') or 'none'}, "
         f"label form matched {bool(box)}, length {len(box)}; header=box {same}, "
         f"header=wanted {chats.norm(header) == want}, box=wanted {chats.box_is(names, chat)}, "
-        f"wanted in header text {want in chats.norm(str(n.get('all') or ''))}"
+        f"wanted in header text {want in chats.norm(str(n.get('all') or ''))}, "
+        f"header=box in letters and digits {_letters(header) in {_letters(x) for x in names}}"
     )
     if not header and not box:
         return "unread", "", "", facts
