@@ -80,8 +80,40 @@ async def checked_addresses(host: str, port: int) -> list[str]:
 async def open_checked(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter] | None:
     for address in await checked_addresses(host.strip("[]"), port):
         with contextlib.suppress(OSError, TimeoutError):
-            return await asyncio.wait_for(asyncio.open_connection(address, port), CONNECT_SECONDS)
+            return await asyncio.wait_for(asyncio.open_connection(address, port, limit=MAX_HEAD), CONNECT_SECONDS)
     return None
+
+
+def body_length(headers: list[bytes]) -> int | None:
+    """How many bytes follow a plain request's head; None for a body this proxy can't measure."""
+    lengths = {h.split(b":", 1)[1].strip() for h in headers if h.split(b":")[0].strip().lower() == b"content-length"}
+    chunked = any(h.split(b":")[0].strip().lower() == b"transfer-encoding" for h in headers)
+    if chunked or len(lengths) > 1 or not all(n.isdigit() for n in lengths):
+        return None
+    return int(lengths.pop()) if lengths else 0
+
+
+async def pipe_exactly(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, count: int) -> None:
+    with contextlib.suppress(OSError):
+        while count and (data := await reader.read(min(count, 65536))):
+            count -= len(data)
+            writer.write(data)
+            await writer.drain()
+
+
+async def pipe_one_response(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    """The server's answer with `Connection: close` in its head, so the browser sends nothing more on this
+    connection: the next request would reach this server whatever host it names."""
+    try:
+        interim = True
+        while interim:
+            status, *headers = (await reader.readuntil(b"\r\n\r\n"))[:-4].split(b"\r\n")
+            interim = status.split(b" ")[1:2] in ([b"100"], [b"102"], [b"103"])
+            kept = [h for h in headers if h.split(b":")[0].strip().lower() not in HOP_HEADERS]
+            writer.write(b"\r\n".join([status, *kept, *([] if interim else [b"Connection: close"])]) + b"\r\n\r\n")
+        await pipe(reader, writer)
+    except asyncio.IncompleteReadError as cut:
+        writer.write(cut.partial)
 
 
 async def pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -124,18 +156,23 @@ async def serve(client_reader: asyncio.StreamReader, client_writer: asyncio.Stre
         if where is None:
             return refuse(client_writer, b"400 Bad Request", b"Not a proxy request.\n")
         host, port, path = where
+        length = body_length(headers.split(b"\r\n")) if method != b"CONNECT" else 0
+        if length is None:
+            return refuse(client_writer, b"411 Length Required", b"A request body needs one Content-Length.\n")
         opened = await open_checked(host, port)
         if opened is None:
             return refuse(client_writer, b"403 Forbidden", b"This address is not opened.\n")
         upstream_reader, upstream_writer = opened
         if method == b"CONNECT":
             client_writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            sending = asyncio.ensure_future(pipe(client_reader, upstream_writer))
+            await pipe(upstream_reader, client_writer)
         else:
             kept = [h for h in headers.split(b"\r\n") if h and h.split(b":")[0].strip().lower() not in HOP_HEADERS]
             upstream_writer.write(b"\r\n".join([b" ".join([method, path, version]), *kept, b"Connection: close"]))
             upstream_writer.write(b"\r\n\r\n")
-        sending = asyncio.ensure_future(pipe(client_reader, upstream_writer))
-        await pipe(upstream_reader, client_writer)
+            sending = asyncio.ensure_future(pipe_exactly(client_reader, upstream_writer, length))
+            await pipe_one_response(upstream_reader, client_writer)
         sending.cancel()
     except (OSError, ValueError, TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
         pass
