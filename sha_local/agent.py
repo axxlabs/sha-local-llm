@@ -102,9 +102,14 @@ class AgentOut(Protocol):
         text: str,
         image: Image | None = None,
     ) -> int: ...
-    # A run's record: at its start, and at its end with its steps and calls (`counts`)
+    # A run's record: at its start with the user messages it reads (`reads`), and at its end with its steps and
+    # calls (`counts`)
     async def steps(
-        self, account: Account, counts: tuple[int, int] | None = None, usage: dict | None = None
+        self,
+        account: Account,
+        counts: tuple[int, int] | None = None,
+        usage: dict | None = None,
+        reads: list[int] | None = None,
     ) -> None: ...
     # One thing a request does, as it starts or happens. `line`: an id for a line updated later (`act_state`);
     # `under`: the line it's nested under (a sub-task's step). `running`: it hasn't ended yet;
@@ -146,6 +151,7 @@ class Waiting:
 class Running:
     task: asyncio.Future
     wake: bool = False
+    reads: list[int] = field(default_factory=list)
     stop_says: str | None = None
     sent: int = 0
     waits: str = ""
@@ -626,7 +632,8 @@ class Agent:
         typed = "\n\n".join(m.text for m in messages_of_topic if not m.reply)
         photos = [m.image for m in messages_of_topic if m.image is not None]
         task = asyncio.create_task(self.run(account, text, topic, job, photos, typed, messages_of_topic[0].at))
-        self.session(account).runs[topic] = Running(task, wake=job is not None)
+        reads = [m.seq for m in messages_of_topic if m.seq]
+        self.session(account).runs[topic] = Running(task, wake=job is not None, reads=reads)
         task.add_done_callback(lambda done: self._ended(account, topic, done))
 
     def _ended(self, account: Account, topic: int, task: asyncio.Future) -> None:
@@ -1117,7 +1124,7 @@ class Agent:
                 steps.append(entry.get("kind", ""))
             if not steps_shown and not MUTED.get():
                 steps_shown = True
-                await self.out.steps(account)
+                await self.out.steps(account, reads=self.session(account).runs[topic].reads)
             await self.out.step(account, entry)
 
         tools = self.tool_list()
