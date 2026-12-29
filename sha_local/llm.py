@@ -23,6 +23,7 @@ log = logging.getLogger("sha.llm")
 REPLY_TOKENS = 16384  # a reply's tokens, its thinking included: room every prompt leaves in the window
 ANSWER_TOKENS = 8192
 READER_SAMPLING = {"presence_penalty": 0, "temperature": 0.3}
+ASK_AGAIN_AFTER = 60
 TIMINGS = ("prompt_n", "prompt_ms", "predicted_n", "predicted_ms", "cache_n")
 
 
@@ -198,6 +199,16 @@ class LLM:
         self.contexts: dict[str, int] = {}  # model → its context size, from its preset
         self.windows: dict[str, int] = {}  # model → what one request may hold, as the server itself says
         self.ready: Callable[[str], bool] = lambda preset: True
+        self.asked: dict[tuple[str, str], float] = {}
+
+    def _ask(self, what: str) -> bool:
+        """Whether to ask the server for `what` of the served model now: at most once each ASK_AGAIN_AFTER seconds
+        until it answers."""
+        key, now = (what, self.served), time.monotonic()
+        if now - self.asked.get(key, -ASK_AGAIN_AFTER) < ASK_AGAIN_AFTER:
+            return False
+        self.asked[key] = now
+        return True
 
     @property
     def served(self) -> str:
@@ -211,7 +222,7 @@ class LLM:
     async def _window(self) -> None:
         """The window of the loaded model's slot (`/props`), asked until the server answers: what one request may
         hold, which may be less than its preset's context."""
-        if self.served in self.windows:
+        if self.served in self.windows or not self._ask("props"):
             return
         try:
             r = await self.client.get(self.url.removesuffix("/v1") + "/props", params={"model": self.served})
@@ -228,7 +239,7 @@ class LLM:
         preset list, which names every preset loaded or not; until it answers, `cap`. Never more than what the
         server says one request may hold (its slot's window from `/props`, or the size it gave when it refused a
         prompt)."""
-        if self.served not in self.contexts:
+        if self.served not in self.contexts and self._ask("models"):
             try:
                 r = await self.client.get(f"{self.url}/models", timeout=10)
                 for m in r.json().get("data", []):
