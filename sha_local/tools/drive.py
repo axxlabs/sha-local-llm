@@ -11,6 +11,7 @@ changes who can see it: no tool here can.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import csv
 import datetime as dt
@@ -534,7 +535,7 @@ async def drive_read(args: dict, ctx: ToolContext) -> ToolResult:
         if isinstance(r, ToolResult):
             return r
         try:
-            part = documents.read(r.content, mime, number, size)
+            part = await asyncio.to_thread(documents.read, r.content, mime, number, size)
         except ValueError:
             return ToolResult(
                 f"“{file.get('name', '')}” does not open. The file is damaged or locked with a password.", error=True

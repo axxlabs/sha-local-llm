@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from urllib.parse import urlencode, urlsplit
 
 import httpx
@@ -138,7 +139,7 @@ async def show_image(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult(f"The address returned HTTP {page.status}.", error=True)
     if len(page.body) > MAX_PAGE_BYTES:
         return ToolResult("That image is too large to send.", error=True)
-    picture = image(page.body)
+    picture = await asyncio.to_thread(image, page.body)
     if picture is None:
         return ToolResult(
             f"{page.url} isn't an image ({page.ctype or 'unknown type'}). Use the image's own address.",

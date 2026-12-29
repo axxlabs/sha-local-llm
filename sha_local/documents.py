@@ -55,7 +55,7 @@ def image(data: bytes) -> Image | None:
     try:
         with Pil.open(io.BytesIO(data)) as img:
             return jpeg(img)
-    except (UnidentifiedImageError, OSError, ValueError):
+    except (UnidentifiedImageError, OSError, ValueError, Pil.DecompressionBombError):
         return None
 
 

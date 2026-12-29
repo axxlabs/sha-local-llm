@@ -9,6 +9,7 @@ actions, always shown to the person with the exact email.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import datetime as dt
 import logging
@@ -456,7 +457,7 @@ async def email_attachment(args: dict, ctx: ToolContext) -> ToolResult:
             error=True,
         )
     try:
-        part = documents.read(got.data, got.mime, number, size)
+        part = await asyncio.to_thread(documents.read, got.data, got.mime, number, size)
     except ValueError:
         return ToolResult(f"“{got.name}” does not open. The file is damaged or locked with a password.", error=True)
     if part is None:

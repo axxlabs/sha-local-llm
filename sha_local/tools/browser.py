@@ -15,6 +15,7 @@ answered only by the person (approvals.py).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Callable
@@ -413,7 +414,7 @@ def web_tools(reg: Registry) -> list[tuple[Tool, bool]]:
             html = code_result(await session.call("browser_run_code_unsafe", {"code": PAGE_HTML}))
         except Exception:
             return ToolResult(NO_FACTS, error=True)
-        text = web.article(str(html), url)
+        text = await asyncio.to_thread(web.article, str(html), url)
         return ToolResult(text, kind="page", found=text or web.NO_ARTICLE, outside=[Outside(text, base=url)])
 
     async def web_find(args: dict, ctx: ToolContext) -> ToolResult:
