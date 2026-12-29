@@ -33,6 +33,14 @@ class Field:
     value: str
     # text | longtext (several lines) | bool (✓ or —) | info
     kind: str = "text"
+    # a list: one line of the card each, {"text"} and, when the thing has one, {"id"}
+    items: list[dict] | None = None
+
+
+def list_field(label: str, texts: list[str], ids: list | None = None) -> Field:
+    """A list on a card, a line each. `value` holds the same lines for an app from before `items`."""
+    items = [{"text": t} | ({"id": str(ids[i])} if ids else {}) for i, t in enumerate(texts)]
+    return Field(label, "\n".join(texts), "info", items)
 
 
 @dataclass
@@ -153,11 +161,7 @@ def card(p: Pending) -> dict:
         "icon": kind.icon,
         "title": p.title,
         "fields": [
-            {
-                "label": f.label,
-                "value": f.value,
-                "kind": f.kind,
-            }
+            {"label": f.label, "value": f.value, "kind": f.kind} | ({"items": f.items} if f.items else {})
             for f in p.fields
         ],
         "buttons": list(kind.buttons),

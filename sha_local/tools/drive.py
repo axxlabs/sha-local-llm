@@ -849,7 +849,7 @@ async def drive_edit(args: dict, ctx: ToolContext) -> ToolResult:
         if not count:
             return ToolResult("The file does not hold the exact text of find.", error=True)
         times = f" ({count} places)" if count > 1 else ""
-        fields = [*head, Field("Find" + times, find, "info"), Field("Replace with", replace, "longtext")]
+        fields = [*head, Field("Find" + times, find, "longtext"), Field("Replace with", replace, "longtext")]
         title = f"Change this in {what}?"
     else:
         if mime != SHEET:
@@ -865,7 +865,7 @@ async def drive_edit(args: dict, ctx: ToolContext) -> ToolResult:
         if isinstance(now, ToolResult):
             return now
         fields = [*head, Field("Cells", cells, "info")]
-        fields.append(Field("Now", csv_text(now.get("values", [])) or "(empty)", "info"))
+        fields.append(Field("Now", csv_text(now.get("values", [])) or "(empty)", "longtext"))
         fields.append(Field("New values (CSV)", csv_text(rows), "longtext"))
         title = f"Change these cells in {what}?"
     _, refused = await guard.send(

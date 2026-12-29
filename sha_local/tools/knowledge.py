@@ -12,7 +12,7 @@ import re
 from collections.abc import Callable
 
 from .. import search
-from ..approvals import Field
+from ..approvals import list_field
 from . import guard
 from .registry import TOPIC, Registry, Tool, ToolContext, ToolResult, bounded, integer, params, string
 
@@ -23,7 +23,7 @@ TAG_CHARS = 40  # of one tag
 MAX_FOUND = 100
 QUOTED_CHARS = 80
 UNASKED_DELETES = 5  # entries a run deletes with no card
-MANY_TITLE = "Delete these from Memory?"
+LISTED_CHARS = 120  # of an entry on the card
 _WORD = re.compile(r"\w+")
 _NUMBER = re.compile(r"\d+")
 # Told of every change: the channel sends the entries to the person's devices, so an open Memory pane stays current.
@@ -130,6 +130,11 @@ def _quoted(value: str) -> str:
     return value if len(value) <= QUOTED_CHARS else value[:QUOTED_CHARS] + "…"
 
 
+def _line(value: str) -> str:
+    line = " ".join(value.split())
+    return line if len(line) <= LISTED_CHARS else line[: LISTED_CHARS + 1].rsplit(" ", 1)[0][:LISTED_CHARS] + "…"
+
+
 async def knowledge_delete(args: dict, ctx: ToolContext) -> ToolResult:
     wanted = _ids(args)
     if not wanted:
@@ -147,8 +152,9 @@ async def knowledge_delete(args: dict, ctx: ToolContext) -> ToolResult:
             gone.append(by_id[eid])
             lines.append(f"Deleted [{eid}]: {_quoted(by_id[eid]['value'])}")
     if gone and ctx.task.knowledge_deleted + len(gone) > UNASKED_DELETES:
-        fields = [Field("Entries", "\n".join(_quoted(e["value"]) for e in gone), "info")]
-        _, refused = await guard.ask(ctx, "knowledge_delete", MANY_TITLE, fields)
+        fields = [list_field("Entries", [_line(e["value"]) for e in gone], [e["id"] for e in gone])]
+        title = f"Delete {len(gone)} entries from Memory?" if len(gone) > 1 else "Delete this entry from Memory?"
+        _, refused = await guard.ask(ctx, "knowledge_delete", title, fields)
         if refused:
             return refused
     if gone:

@@ -26,7 +26,7 @@ import httpx
 import mistune
 
 from .. import dates, documents, messages
-from ..approvals import Field
+from ..approvals import Field, list_field
 from ..policy import recipients
 from ..policy.addresses import key as address_key
 from . import drive, google, guard
@@ -648,7 +648,7 @@ def recipient_fields(args: dict) -> list[Field]:
 def files_field(files: tuple[File, ...]) -> list[Field]:
     if not files:
         return []
-    return [Field("Attachments", "\n".join(f"{f.name} ({len(f.data):,} bytes)" for f in files), "info")]
+    return [list_field("Attachments", [f"{f.name} ({len(f.data):,} bytes)" for f in files])]
 
 
 TITLES = {
@@ -938,7 +938,7 @@ async def email_draft_send(args: dict, ctx: ToolContext) -> ToolResult:
     fields += [Field(k, " ".join(str(email.get(k, "")).split())) for k in RECIPIENT_FIELDS]
     fields += [Field("Subject", str(email.get("Subject", ""))), Field("Message", text.strip(), "longtext")]
     if files:
-        fields.append(Field("Attachments", "\n".join(f"{n} ({size:,} bytes)" for n, size in files), "info"))
+        fields.append(list_field("Attachments", [f"{n} ({size:,} bytes)" for n, size in files]))
 
     def make(found: recipients.Recipients) -> bytes | str:
         if found.unread:
@@ -1076,12 +1076,12 @@ async def email_change(args: dict, ctx: ToolContext) -> ToolResult:
                 return not_found(conn, mid)
             raise
         h = _headers(msg)
-        listed.append(f"{h.get('from', '')}: {h.get('subject', '(no subject)')}")
+        listed.append(f"{h.get('subject', '(no subject)')} · {h.get('from', '')}")
     add, remove, verb = CHANGES[change]
     title = f"{verb}" + (f" “{label}”" if label and change in ("label", "unlabel") else "")
     title += " on" if change == "label" else (" from" if change == "unlabel" else "")
     title += f" {'this email' if len(listed) == 1 else f'these {len(listed)} emails'}?"
-    fields = [Field("Emails", "\n".join(listed), "info")]
+    fields = [list_field("Emails", listed)]
     if len(connections(ctx.account, MODIFY)) > 1:
         fields.append(Field("Mailbox", conn["email"], "info"))
     if change in ("label", "unlabel"):
