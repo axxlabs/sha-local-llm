@@ -15,6 +15,7 @@ import re
 import secrets
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import httpx
@@ -25,9 +26,13 @@ from mcp.shared.exceptions import McpError
 
 from .. import lan
 from ..models import MAX_SLOTS
+from ..policy.urls import Lan
 from ..pool import EXTRA, Claim, Pool
 from .browser_page import code_result
 from .scopes import Page
+
+if TYPE_CHECKING:
+    from ..accounts import Account
 
 log = logging.getLogger("sha.browser")
 
@@ -50,6 +55,34 @@ CLOSE_CONTEXT_OF = (
     "for (const other of context.pages()) if ((await id(other)) === target) { await context.close(); break; } } "
     "return await id(page); }"
 )
+STORED = (
+    "async (page) => { const cdp = await page.context().newCDPSession(page); try { "
+    "const { cookies } = await cdp.send('Network.getAllCookies'); "
+    "const seen = await page.evaluate(() => [location.href, Object.entries(localStorage), "
+    "performance.getEntriesByType('resource').map((e) => e.name)]).catch(() => null); "
+    "return JSON.stringify({ cookies, seen }); } finally { await cdp.detach(); } }"
+)
+PUT_BACK = (
+    "async (page) => { const [cookies, storage] = %s; const cdp = await page.context().newCDPSession(page); "
+    "try { if (cookies.length) await cdp.send('Network.setCookies', { cookies }); } finally { await cdp.detach(); } "
+    "await page.addInitScript((saved) => { try { const mine = saved[location.origin]; "
+    "if (!mine || sessionStorage.getItem('sha-put-back')) return; sessionStorage.setItem('sha-put-back', '1'); "
+    "for (const [key, value] of mine) localStorage.setItem(key, value); } catch {} }, storage); return true; }"
+)
+COOKIE_FIELDS = (
+    "name",
+    "value",
+    "domain",
+    "path",
+    "secure",
+    "httpOnly",
+    "sameSite",
+    "priority",
+    "sourceScheme",
+    "sourcePort",
+)
+MAX_COOKIES = 300
+KEEP_AFTER_INPUT = 5
 MARK = "about:blank#sha-"
 SWITCH_STEP = 30
 SWITCH_TIMEOUT = 150
@@ -118,8 +151,12 @@ class BrowserSession:
         self.mark = ""
         self.entry = ""
         self.home_port = 0
+        self.kept = False
+        self.walled = False
+        self.keeping: asyncio.Task | None = None
         self.account_id = ""
         self.supervise: Callable[..., Awaitable[dict]] | None = None  # set by its pool
+        self.owner: Callable[[], Account | None] = lambda: None  # set by its pool
         self.stalls = 0
 
     def start(self) -> None:
@@ -221,19 +258,69 @@ class BrowserSession:
     async def call(self, name: str, args: dict, timeout: float = 90) -> mt.CallToolResult:
         # A call that gets no answer ends at its timeout, so one lost mid-call doesn't hold the calls after it
         wait = timedelta(seconds=timeout)
-        return await self.run(lambda s: s.call_tool(name, args, read_timeout_seconds=wait), timeout)
+
+        async def step(s: ClientSession) -> mt.CallToolResult:
+            result = await s.call_tool(name, args, read_timeout_seconds=wait)
+            if self.kept and name != "browser_run_code_unsafe":
+                await self._keep(s)
+            return result
+
+        return await self.run(step, timeout)
 
     def _leave_home(self) -> None:
         if self.home_port:
             lan.give_home(self.home_port)
-        self.entry, self.home_port = "", 0
+        self.entry, self.home_port, self.kept, self.walled = "", 0, False, False
+
+    async def keep(self) -> None:
+        async def step(s: ClientSession) -> mt.CallToolResult:
+            await self._keep(s)
+            return mt.CallToolResult(content=[])
+
+        if self.entry:
+            await self.run(step, SWITCH_STEP)
+
+    async def keep_later(self) -> None:
+        await asyncio.sleep(KEEP_AFTER_INPUT)
+        with contextlib.suppress(Exception):
+            await self.keep()
+
+    async def _keep(self, s: ClientSession) -> None:
+        """Reads what the device's page stored and loaded, by fixed code. `walled`: the page asked for an address
+        that is not the device's, which its context never opens. On a kept context, the cookies and the local
+        storage of the page's origin go to the person's account."""
+        try:
+            wait = timedelta(seconds=SWITCH_STEP)
+            got = json.loads(code_result(await s.call_tool("browser_run_code_unsafe", {"code": STORED}, wait)))
+            cookies, seen = got["cookies"][:MAX_COOKIES], got["seen"]
+        except Exception:
+            return
+        home = Lan(frozenset({self.entry}))
+        href, stored, loaded = seen if isinstance(seen, list) and len(seen) == 3 else ("", None, [])
+        asked = [u for u in (href, *loaded) if isinstance(u, str) and u.startswith(("http://", "https://"))]
+        self.walled = any(not home.entry_of(u) for u in asked)
+        if not self.kept or (account := self.owner()) is None:
+            return
+        state = lan.signin(account, self.entry)
+        storage = dict(state["storage"])
+        if isinstance(href, str) and home.entry_of(href) and isinstance(stored, list):
+            parts = urlsplit(href)
+            pairs = [p for p in stored if isinstance(p, list) and len(p) == 2 and all(isinstance(v, str) for v in p)]
+            storage[f"{parts.scheme}://{parts.netloc}"] = pairs if len(json.dumps(pairs)) <= lan.MAX_STORED else []
+        lasting = [
+            {k: c[k] for k in COOKIE_FIELDS if k in c} | ({} if c.get("session") else {"expires": c.get("expires")})
+            for c in cookies
+            if isinstance(c, dict)
+        ]
+        lan.keep_signin(account, self.entry, {"cookies": lasting, "storage": {o: p for o, p in storage.items() if p}})
 
     async def incognito(self, on: bool, entry: str = "") -> bool:
         """The tab's page for its next load: a new context with nothing of the profile (`on`), the context of a
         home-network entry, whose only way out is a home port of the proxy that opens that host alone, or the
-        profile's own page. The context it leaves is closed, and nothing of it stays; a tab already on the entry
-        keeps its context. False: the tab stays as it is."""
-        if entry == self.entry and (entry or not (on or self.home)):
+        profile's own page. The context it leaves is closed. Nothing of it stays, but what a home-network device
+        stored, kept with the person's account and put back into the entry's next context, unless `on`. A tab
+        already on the entry keeps its context. False: the tab stays as it is."""
+        if entry == self.entry and ((self.kept is not on) if entry else not (on or self.home)):
             return False
         await self.run(lambda s: self._switch(s, on, entry), SWITCH_TIMEOUT)
         return True
@@ -252,6 +339,8 @@ class BrowserSession:
             return code_result(await tool("browser_run_code_unsafe", code=TAB_ID))
 
         if self.home:
+            if self.kept:
+                await self._keep(s)
             for _ in range(LIST_TRIES):
                 listed = LISTED.findall(text_of(await tool("browser_tabs", action="list")))
                 index = next((int(n) for n, page in listed if page == self.mark), None)
@@ -288,6 +377,12 @@ class BrowserSession:
                     await self.supervise("/window/close", self.account_id, target=made)
                 raise
             self.home, self.mark, self.target = self.target, mark, made
+            if not on and (account := self.owner()) is not None:
+                state = lan.signin(account, entry)
+                if state["cookies"] or state["storage"]:
+                    put = json.dumps([state["cookies"], state["storage"]])
+                    await tool("browser_run_code_unsafe", code=PUT_BACK % put)
+                self.kept = True
         elif on:
             mark = MARK + secrets.token_hex(8)
             await tool("browser_navigate", url=mark)
@@ -308,6 +403,7 @@ class BrowserPool:
         self.url = url.rstrip("/")  # the supervisor
         self._session = session
         self._supervise = supervise or self._post
+        self.account_of: Callable[[str], Account | None] = lambda _: None
         self.tabs: Callable[[], int] = lambda: 1
         self._sessions: dict[str, dict[int, BrowserSession]] = {}
         self._pages: dict[str, dict[int, Page]] = {}
@@ -356,6 +452,7 @@ class BrowserPool:
             s = self._session(self._address(account_id))
             s.on_lost = lambda: self._lost(account_id, s)
             s.account_id, s.supervise = account_id, self._supervise
+            s.owner = lambda: self.account_of(account_id)
             if not sessions:
                 await self._supervise("/homes/close", account_id)
             s.start()
@@ -480,7 +577,19 @@ class BrowserPool:
             self.forget_tab(account_id, n)
 
     def incognito_tabs(self, account_id: str) -> set[int]:
-        return {n for n, s in self._sessions.get(account_id, {}).items() if s.home and not s.entry}
+        return {n for n, s in self._sessions.get(account_id, {}).items() if s.home and not s.kept}
+
+    def keep_soon(self, account_id: str, n: int) -> None:
+        s = self._sessions.get(account_id, {}).get(n)
+        if s is not None and s.kept and (s.keeping is None or s.keeping.done()):
+            s.keeping = asyncio.create_task(s.keep_later())
+
+    async def walled(self, account_id: str, n: int) -> bool:
+        s = self._sessions.get(account_id, {}).get(n)
+        if s is None or not s.entry:
+            return False
+        await s.keep()
+        return s.walled
 
     def parked_pages(self, account_id: str) -> int:
         return sum(1 for s in self._sessions.get(account_id, {}).values() if s.home)
@@ -550,6 +659,8 @@ class BrowserPool:
         sessions = self._sessions.pop(account_id, {})
         self._forget_pages(account_id)
         for s in sessions.values():
+            with contextlib.suppress(Exception):
+                await s.keep()
             await s.stop()
         if sessions:
             log.info("browser disconnected for an account (%d accounts open)", len(self._sessions))
@@ -609,6 +720,9 @@ class AccountBrowser:
     async def incognito(self, on: bool, entry: str = "") -> None:
         await self.hold()
         await self._pool.incognito(self._account_id, self.tab, on, entry)
+
+    async def walled(self) -> bool:
+        return await self._pool.walled(self._account_id, self.tab)
 
     def is_open(self) -> bool:
         return self._pool.is_open(self._account_id, self.tab)

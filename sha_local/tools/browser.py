@@ -359,6 +359,9 @@ def make_handler(name: str, schema: dict):
     return handler
 
 
+WALLED = "This device's page gets nothing from the internet."
+
+
 async def ran(session, name: str, args: dict, action, ctx: ToolContext) -> ToolResult:
     """Run an action that may go out (it passed the gate, with or without a card), and say what went, in the same
     words either way."""
@@ -369,6 +372,8 @@ async def ran(session, name: str, args: dict, action, ctx: ToolContext) -> ToolR
     if action.kind == "open":
         if not result.error and not ctx.task.dialog:
             guard.opened(ctx, str(args.get("url", "")))
+        if await session.walled():
+            result.text = WALLED + "\n\n" + result.text
         return result
     if what:
         result.text = what + "\n\n" + result.text

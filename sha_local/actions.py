@@ -181,5 +181,6 @@ class Browser:
                 await self.agent.browser.forget(account.id)
 
         await self.agent.stop_run_while(account, forget_browser)
+        lan.forget_signins(account)
         account.audit({"browser_cleared": True, "via": via})
         log.info("browser cleared for an account: its profile deleted")

@@ -72,6 +72,7 @@ class Service:
         for module in TOOL_MODULES:
             module.register(self.registry)
         self.browser = browser_pool.BrowserPool(config.browser_url)
+        self.browser.account_of = self.accounts.get
         self.llm = LLM(config.llm_url, config.llm_model, upstream=config.llm_upstream_url)
         self.backends = Backends(self.llm, self.vault, data, config.timezone)
         self.models = ModelChoice(

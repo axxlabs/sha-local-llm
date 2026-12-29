@@ -292,6 +292,7 @@ class Screens:
                 logs.failed(log, "the person's input didn't reach the browser")
                 continue
             self.pool.forget_tab(aid, stream.tab)
+            self.pool.keep_soon(aid, stream.tab)
 
     async def _entered(self, stream: Stream, ev: list) -> list:
         """The events left for the streamer. A typed address on the other side of the home-network list than the
@@ -299,7 +300,7 @@ class Screens:
         aid, home, rest = stream.account.id, lan.of(stream.account), []
         for e in ev:
             if e[:1] == ["n"] and (entry := home.entry_of(e[1])) != self.pool.entry(aid, stream.tab):
-                await self.pool.incognito(aid, stream.tab, False, entry)
+                await self.pool.incognito(aid, stream.tab, stream.tab in self.pool.incognito_tabs(aid), entry)
                 await (await self.pool.tab(aid, stream.tab)).call("browser_navigate", {"url": e[1]})
             else:
                 rest.append(e)

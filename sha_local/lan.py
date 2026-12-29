@@ -4,7 +4,8 @@
 person's own list is kept with their account and never leaves the agent. A tab that opens an entry gets a home port
 of the browser's proxy for as long as it shows that host; the proxy, a container with no key, reads which host each
 home port opens from one file in a volume in memory that the agent writes (`publish`), and with it the household's
-address on the internet, which never opens."""
+address on the internet, which never opens. What a device stored in the tab (its cookies and local storage) is kept
+with the person's account, per entry, and put back into the next tab that opens that entry."""
 
 from __future__ import annotations
 
@@ -24,6 +25,8 @@ if TYPE_CHECKING:
     from .accounts import Account
 
 FILE = "lan.json"
+SIGNINS = "lan-signins.json"
+MAX_STORED = 256 * 1024
 MAX_ENTRIES = 100
 MAX_ENTRY = 300
 BAD = "lan_bad"
@@ -93,8 +96,38 @@ def give_home(port: int) -> None:
         publish()
 
 
+def signin(account: Account, entry: str) -> dict:
+    """What the device of this entry stored for this person: `cookies`, and `storage` by origin."""
+    data = account.vault.read_json(account.dir / SIGNINS, None)
+    found = data.get(entry) if isinstance(data, dict) else None
+    return found if isinstance(found, dict) else {"cookies": [], "storage": {}}
+
+
+def keep_signin(account: Account, entry: str, state: dict) -> None:
+    if entry in entries(account) and state != signin(account, entry):
+        _keep_signins(account, {entry: state})
+
+
+def forget_signins(account: Account, but: list[str] | None = None) -> None:
+    """Every entry's stored sign-in goes, except those of the entries in `but`."""
+    _keep_signins(account, {}, but or [])
+
+
+def _keep_signins(account: Account, changed: dict[str, dict], but: list[str] | None = None) -> None:
+    path = account.dir / SIGNINS
+    data = account.vault.read_json(path, None)
+    before = data if isinstance(data, dict) else {}
+    after = {**before, **changed} if but is None else {e: s for e, s in before.items() if e in but}
+    after = {e: s for e, s in after.items() if s.get("cookies") or s.get("storage")}
+    if not after:
+        path.unlink(missing_ok=True)
+    elif after != before:
+        account.vault.write_json(path, after)
+
+
 def _save(account: Account, found: list[str]) -> None:
     account.vault.write_json(account.dir / FILE, {"entries": found})
+    forget_signins(account, found)
     for port, (account_id, entry) in HOMES.items():
         if account_id == account.id and entry not in found:
             HOMES[port] = (account_id, "")
