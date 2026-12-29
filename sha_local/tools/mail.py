@@ -565,7 +565,11 @@ def _recipients(labels: list[str], make) -> guard.Builder:
         if isinstance(made, str):
             return made
         shown = [recipients.render(found.of(k)) if k in RECIPIENT_FIELDS else x for k, x in v.items()]
-        return guard.Outgoing(to=found.addresses, unread=found.unread, values=tuple(shown), data=(found, made))
+        visible = {f.address for f in found.found if f.field != "Bcc"}
+        blind = tuple(f.address for f in found.of("Bcc") if f.address not in visible)
+        return guard.Outgoing(
+            to=found.addresses, unread=found.unread, values=tuple(shown), data=(found, made), blind_copies=blind
+        )
 
     return build
 
@@ -920,7 +924,13 @@ async def email_draft_send(args: dict, ctx: ToolContext) -> ToolResult:
         return got
     raw = _bytes(got["message"]["raw"])
     email = BytesParser(policy=email_policy.default).parsebytes(raw)
-    body = email.get_body(preferencelist=("plain", "html"))
+    if repeated := [k for k in ("From", *RECIPIENT_FIELDS, "Subject") if len(email.get_all(k) or []) > 1]:
+        return ToolResult(
+            f"Nothing is sent, because the draft has {', '.join(repeated)} more than once. Replace the draft with "
+            "email_draft.",
+            error=True,
+        )
+    body = email.get_body(preferencelist=("html", "plain"))
     text = "" if body is None else body.get_content()
     text = text if body is None or body.get_content_type() == "text/plain" else _html_text(text)
     files = [(p.get_filename(), len(p.get_payload(decode=True) or b"")) for p in email.iter_attachments()]

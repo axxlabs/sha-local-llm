@@ -193,6 +193,7 @@ class Outgoing:
     unread: tuple[str, ...] = ()
     values: tuple[str, ...] | None = None
     data: Any = None
+    blind_copies: tuple[str, ...] = ()
 
 
 Builder = Callable[[list[str]], "Outgoing | str"]  # a card's values -> the value, or why there is none
@@ -228,7 +229,7 @@ async def send(
     if isinstance(out, str):
         return Decision(False, reason="invalid"), ToolResult(out, error=True)
     fields = _as_built(fields, out)
-    action = Action("send", what=what or kind, to=out.to)
+    action = Action("send", what=what or kind, to=out.to, blind_copies=out.blind_copies)
     verdict = check(ctx, action, kind, card=card or bool(out.unread))
     if verdict.outcome == "block":
         return Decision(False, reason="blocked"), blocked(verdict.why)

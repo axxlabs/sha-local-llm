@@ -122,7 +122,8 @@ def messaged(account: Account, action: Action) -> list[str]:
     message = action.what == "email" or (bool(action.site) and action.what != "post")
     if action.kind != "send" or not message or not switches(account)["message_on_approval"]:
         return []
-    return [dest for dest, _ in dests(action) if is_person(dest)]
+    blind = {f"email:{address}" for address in action.blind_copies}
+    return [dest for dest, _ in dests(action) if is_person(dest) and dest not in blind]
 
 
 def is_person(dest: str) -> bool:
