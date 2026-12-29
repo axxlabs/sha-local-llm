@@ -1044,7 +1044,7 @@ class Agent:
     async def _title(self, account: Account, topic: int, run: Run, woke: bool = False) -> None:
         entry = topics.get(account, topic) or {}
         title = entry.get("title", "")
-        if entry.get("named") or (woke and title) or not run.prompt.fits():
+        if entry.get("named") or (woke and title) or run.compressed or not run.prompt.fits():
             return
         answers = entry.get("answers_since_title", 0) + 1
         asks = not title or answers >= titles.REQUESTS_BETWEEN_ASKS
