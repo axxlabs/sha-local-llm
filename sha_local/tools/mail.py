@@ -1086,7 +1086,9 @@ async def email_change(args: dict, ctx: ToolContext) -> ToolResult:
         fields.append(Field("Mailbox", conn["email"], "info"))
     if change in ("label", "unlabel"):
         fields.append(Field("Label", label))
-    _, refused = await guard.send(ctx, "email_change", title, fields, what=f"email_{change}")
+    on = f"{conn['email']}:{label}" if change in ("label", "unlabel") else conn["email"]
+    covers = f"{verb}{f' “{label}”' if change in ('label', 'unlabel') else ''} in {conn['email']}"
+    _, refused = await guard.send(ctx, "email_change", title, fields, what=f"email_{change}", on=on, covers=covers)
     if refused:
         return refused
     try:
@@ -1192,7 +1194,15 @@ async def email_label_change(args: dict, ctx: ToolContext) -> ToolResult:
         title = "Delete this label? The emails stay."
         total = (await gmail(ctx, "GET", f"/labels/{lab['id']}", conn)).get("messagesTotal", 0)
         fields.append(Field("Emails with it", f"{total:,}", "info"))
-    _, refused = await guard.send(ctx, "email_change", title, fields, what=f"email_label_{change}")
+    _, refused = await guard.send(
+        ctx,
+        "email_change",
+        title,
+        fields,
+        what=f"email_label_{change}",
+        on=f"{conn['email']}:{lab['id']}",
+        covers=f"the label “{label}” in {conn['email']}",
+    )
     if refused:
         return refused
     if change == "rename":

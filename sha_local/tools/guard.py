@@ -59,8 +59,10 @@ def allow_key(action: Action) -> str:
         return ""
     if action.kind == "send" and action.what == "task":  # each deferral is its own decision (2026-11-27)
         return ""
-    if action.kind == "send":
-        return f"{action.what}:{','.join(sorted(action.to))}" if action.to else action.what
+    if action.kind == "send" and action.to:
+        return f"{action.what}:{','.join(sorted(action.to))}"
+    if action.kind == "send":  # to no one: only on the thing the card named, never the bare kind
+        return f"{action.what}:on:{action.on}" if action.on else ""
     if action.kind == "search":
         return "search"
     if action.what == "search_box":
@@ -215,6 +217,8 @@ async def send(
     image: Image | None = None,
     build: Builder | None = None,
     card: bool = False,
+    on: str = "",
+    covers: str = "",
 ) -> tuple[Decision, ToolResult | None]:
     """Something that goes out in the person's name or changes what they keep (an email, an event, a
     change in Drive): a `send` for the gate, a card unless the person trusts that kind to those
@@ -224,19 +228,24 @@ async def send(
     `build` makes the one value from the card's values: the gate reads it, the card shows it, the
     action uses it (`decision.built`); text it could not read is marked on the card, which then always shows.
     A builder that gives a string: nothing runs, and that is the result. `card`: the card shows whatever the trust
-    and the grants (a file put where others see it)."""
+    and the grants (a file put where others see it). `on`: the one thing a send to no one changes, by
+    id, which its "always" tick is for; `covers`: that thing as the tick names it."""
     out = build([f.value for f in fields]) if build else Outgoing()
     if isinstance(out, str):
         return Decision(False, reason="invalid"), ToolResult(out, error=True)
     fields = _as_built(fields, out)
-    action = Action("send", what=what or kind, to=out.to, blind_copies=out.blind_copies)
+    action = Action("send", what=what or kind, to=out.to, blind_copies=out.blind_copies, on=on)
     verdict = check(ctx, action, kind, card=card or bool(out.unread))
     if verdict.outcome == "block":
         return Decision(False, reason="blocked"), blocked(verdict.why)
     if verdict.outcome == "run":
         return Decision(True, [f.value for f in fields], built=out.data), None
     shown = fields + ([Field(NOT_READ, ", ".join(out.unread), "info")] if out.unread else [])
-    decision, refused = await ask(ctx, kind, title, shown, image, then=then, allow=allow_key(action), action=action)
+    allow = allow_key(action)
+    named = covers if allow.startswith(f"{action.what}:on:") else ""
+    decision, refused = await ask(
+        ctx, kind, title, shown, image, then=then, allow=allow, allow_for=named, action=action
+    )
     if refused:
         return decision, refused
     decision.values = [f.value for f in fields]

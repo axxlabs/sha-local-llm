@@ -90,6 +90,10 @@ class Cal:
         return self.conn.get("email", "")
 
     @property
+    def key(self) -> str:
+        return f"{self.account}:{self.id}"
+
+    @property
     def label(self) -> str:
         """For the person, on a card."""
         if self.id == "primary":
@@ -434,7 +438,14 @@ async def calendar_add(args: dict, ctx: ToolContext) -> ToolResult:
     fields += [*calendar_fields(cal), day_field(fields[1].value)]
     invite = " and invite the guests" if fields[5].value else ""
     decision, refused = await guard.send(
-        ctx, "calendar", f"Add this to {cal.label}{invite}?", fields, build=guests, card=cal.of_others
+        ctx,
+        "calendar",
+        f"Add this to {cal.label}{invite}?",
+        fields,
+        build=guests,
+        card=cal.of_others,
+        on=cal.key,
+        covers=f"new events in {cal.label}",
     )
     if refused:
         return refused
@@ -526,7 +537,15 @@ async def calendar_update(args: dict, ctx: ToolContext) -> ToolResult:
         return replace(kept, to=to)
 
     decision, refused = await guard.send(
-        ctx, "calendar", title, fields, what="calendar_change", build=all_told, card=cal.of_others
+        ctx,
+        "calendar",
+        title,
+        fields,
+        what="calendar_change",
+        build=all_told,
+        card=cal.of_others,
+        on=f"{cal.key}:{event['id']}",
+        covers=f"“{event.get('summary', 'this event')}”",
     )
     if refused:
         return refused
@@ -559,6 +578,8 @@ async def calendar_delete(args: dict, ctx: ToolContext) -> ToolResult:
         fields,
         build=lambda values: told,
         card=cal.of_others,
+        on=f"{cal.key}:{event['id']}",
+        covers=f"“{event.get('summary', 'this event')}”",
     )
     if refused:
         return refused

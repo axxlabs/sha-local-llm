@@ -37,6 +37,8 @@ class Action:
     host: str = ""
     named: tuple[str, ...] = ()
     blind_copies: tuple[str, ...] = ()
+    # A send to no one: the one thing it changes (a file, a folder, an event, a calendar, a label, a mailbox), by id
+    on: str = ""
 
 
 @dataclass

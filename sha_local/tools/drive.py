@@ -672,7 +672,15 @@ async def drive_create(args: dict, ctx: ToolContext) -> ToolResult:
     fields += shared_folder_field(where)
     title = f"Make the folder “{name}”?" if kind == "folder" else f"Save “{name}” in your Drive?"
     _, refused = await guard.send(
-        ctx, "drive", title, fields, what="drive_create", image=photo, card=visible_to_others(where)
+        ctx,
+        "drive",
+        title,
+        fields,
+        what="drive_create",
+        image=photo,
+        card=visible_to_others(where),
+        on=where["id"],
+        covers=f"new files in “{where.get('name', '')}”",
     )
     if refused:
         return refused
@@ -726,7 +734,14 @@ async def drive_change(args: dict, ctx: ToolContext) -> ToolResult:
             )
         fields = [Field("File", what, "info"), Field("In", f"“{here}”", "info"), *shared_field(file)]
         _, refused = await guard.send(
-            ctx, "drive_trash", f"Move {what} to the trash?", fields, what="drive_trash", card=visible_to_others(file)
+            ctx,
+            "drive_trash",
+            f"Move {what} to the trash?",
+            fields,
+            what="drive_trash",
+            card=visible_to_others(file),
+            on=file["id"],
+            covers=what,
         )
         if refused:
             return refused
@@ -764,7 +779,14 @@ async def drive_change(args: dict, ctx: ToolContext) -> ToolResult:
     fields += shared_field(file) + (shared_folder_field(target) if sharing else [])
     title = f"{'Move' if moving else 'Rename'} {what}?"
     _, refused = await guard.send(
-        ctx, "drive", title, fields, what="drive_change", card=sharing or visible_to_others(file)
+        ctx,
+        "drive",
+        title,
+        fields,
+        what="drive_change",
+        card=sharing or visible_to_others(file),
+        on=file["id"],
+        covers=what,
     )
     if refused:
         return refused
@@ -846,7 +868,9 @@ async def drive_edit(args: dict, ctx: ToolContext) -> ToolResult:
         fields.append(Field("Now", csv_text(now.get("values", [])) or "(empty)", "info"))
         fields.append(Field("New values (CSV)", csv_text(rows), "longtext"))
         title = f"Change these cells in {what}?"
-    _, refused = await guard.send(ctx, "drive", title, fields, what="drive_edit", card=visible_to_others(file))
+    _, refused = await guard.send(
+        ctx, "drive", title, fields, what="drive_edit", card=visible_to_others(file), on=file["id"], covers=what
+    )
     if refused:
         return refused
     if append.strip():
