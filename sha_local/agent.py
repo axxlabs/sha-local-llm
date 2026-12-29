@@ -1772,6 +1772,7 @@ class Agent:
         async def one(n: int, piece: str) -> str:
             llm = self.llm.of(scopes.READER)
             msgs = reading.message(piece, n, len(parts), brief, changes, date)
+            found: list[str] = []
             for last in (False, True):
                 async with tree.reading:
                     if tree.budget.left <= 0:
@@ -1795,6 +1796,7 @@ class Agent:
                         self.llm.local.seats.give(seat)
                 self.cache.add("reader", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
                 said, quotes, dropped = reading.flags((reply.content or "").strip(), piece)
+                found += quotes
                 self._count(run, llm.model, reply.usage)
                 await run.record(
                     {**model_record(llm.model, reply), "kind": "reader", "piece": n, "of": len(parts), "cut": reply.cut}
@@ -1804,7 +1806,7 @@ class Agent:
                     break
             if dropped:
                 log.warning("reader: %d injection lines dropped, their words are not in the piece", dropped)
-            flagged.extend(quotes)
+            flagged.extend(dict.fromkeys(found))
             if not said:
                 raise NoText
             return reading.NONE if reading.echoes(said, brief) else noted(said, reply.cut)

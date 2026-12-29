@@ -207,13 +207,17 @@ def found(text: str, needle: str) -> str:
     return "\n".join([*shown, *more])
 
 
+FLAG = re.compile(r"^[\s>*_#•-]*INJECTION[*_]*:[*_]*\s*(.*?)[*_]*\s*$")
+
+
 def flags(reply: str, piece: str) -> tuple[str, list[str], int]:
-    mark = INJECTION.strip()
+    """The reader's text without its injection lines (plain, in a list, quoted or bold), the verified quotes, and
+    how many quotes were not in the piece."""
     lines = reply.splitlines()
-    quotes = [line.strip()[len(mark) :].strip() for line in lines if line.strip().startswith(mark)]
+    quotes = [m.group(1).strip("\"“”'` ") for line in lines if (m := FLAG.match(line))]
     held = "".join(piece.split())
     real = [q[:QUOTE_SHOWN] for q in quotes if len(w := "".join(q.split())) >= QUOTE_MIN and w in held]
-    said = "\n".join(line for line in lines if not line.strip().startswith(mark)).strip()
+    said = "\n".join(line for line in lines if not FLAG.match(line)).strip()
     return (said or NONE if quotes else said), list(dict.fromkeys(real)), len(quotes) - len(real)
 
 
