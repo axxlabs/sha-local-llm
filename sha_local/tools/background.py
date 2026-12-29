@@ -373,7 +373,7 @@ def _validate(title, prompt, when, done_when):
     """`when`: the schedule, or why it isn't one."""
     title, prompt = _clean(title), _prompt(prompt)
     if not title:
-        return None, "give a short title: what you're waiting for"
+        return None, "give a short title: what the topic waits for"
     if len(title) > MAX_TITLE:
         return None, f"waiting_for over {MAX_TITLE} characters"
     if not prompt:
