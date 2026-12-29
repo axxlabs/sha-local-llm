@@ -24,6 +24,7 @@ The assistant gives one instruction and one item. Do the instruction for that it
 <pages>
     The tab holds one page. web_open and web_search load a page into the tab. Every other tool works on the page that the tab holds now.
     A result never holds the whole page. Only web_article_text returns a whole text.
+    A page is read as text: no HTML source, no attribute of an element, no address of an image.
 
     web_search, web_open and web_page: a reader reads the page and writes the result. The reader sees only the page, extract and from. It knows nothing of the instruction.
     extract: a list of texts. Each text names one value that the result must hold, as the page prints it. Name every value needed from this page in the one call. Never an empty list.
