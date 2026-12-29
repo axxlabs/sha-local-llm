@@ -29,6 +29,12 @@ _MARKERS = [
     (re.compile(r"\[\s*sha\s*:", re.I), "(quoted text) sha:"),
     (re.compile(r"\[\s*sha\s+(check|app)\b", re.I), r"(quoted text) sha \1"),
 ]
+STORED = (
+    (
+        re.compile(r"\[\s*(topic\s+\d|(?:user|sha)\s+message\b|tool\s+(?:call|result)\b|thinking\b)", re.I),
+        r"(quoted text) \1",
+    ),
+)
 
 
 # Look-alikes a model reads as the marker's letters: format, combining and other invisible characters dropped,
@@ -62,11 +68,12 @@ def _shadow(text: str) -> tuple[str, list[int]]:
     return "".join(out), origin
 
 
-def neutralise(text: str) -> str:
-    """Every marker the text carries, however it's written, rewritten where it stands; the rest left as it is."""
+def neutralise(text: str, more: tuple = ()) -> str:
+    """Every marker the text carries, however it's written, rewritten where it stands; the rest left as it is.
+    `more`: other shapes for this text, as STORED for stored text that the topic tools label."""
     shadow, origin = _shadow(text)
     spans: list[tuple[int, int, str]] = []
-    for pattern, replacement in _MARKERS:
+    for pattern, replacement in [*_MARKERS, *more]:
         for m in pattern.finditer(shadow):
             if m.end() > m.start():
                 spans.append((origin[m.start()], origin[m.end() - 1] + 1, m.expand(replacement)))

@@ -34,6 +34,7 @@ from . import (
     grants,
     live,
     logs,
+    markers,
     messages,
     pool,
     reading,
@@ -1879,7 +1880,7 @@ class Agent:
         elif said:
             await self.send(account, said)
         if check.get("own") and (said or record):
-            told = said + context.did_note(list(record))
+            told = markers.neutralise(said) + context.did_note(list(record))
             log = context.log_of(account, topic)
             context.exchange(log, WOKE.format(n=check.get("n", 0)), told, time.time(), self.config.timezone)
         if check.get("own") and run:

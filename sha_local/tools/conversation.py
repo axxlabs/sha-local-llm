@@ -103,7 +103,7 @@ def _number(args: dict, ctx: ToolContext, every: str = "") -> tuple[int, set[int
 
 
 def _named(account, n: int) -> str:
-    title = markers.neutralise(str((topics.get(account, n) or {}).get("title", "")))
+    title = markers.neutralise(str((topics.get(account, n) or {}).get("title", "")), markers.STORED)
     return f"topic {n} “{title}”" if title else f"topic {n}"
 
 
@@ -151,9 +151,9 @@ async def topic_search(args: dict, ctx: ToolContext) -> ToolResult:
     out, size = [], 0
     for when, t, kind, text, position, lines in found[skip : skip + count]:
         if position and len(text) <= MESSAGE_CHARS:
-            body = markers.neutralise(text)
+            body = markers.neutralise(text, markers.STORED)
         else:
-            body = markers.neutralise("\n".join(lines))
+            body = markers.neutralise("\n".join(lines), markers.STORED)
             if len(body) > ENTRY_CHARS:
                 body = body[:ENTRY_CHARS] + "…"
             if position:
@@ -201,7 +201,7 @@ async def topic_read(args: dict, ctx: ToolContext) -> ToolResult:
         first += len(said) + 1
     out, size = [], 0
     for when, _, kind, text, position in said[first - 1 : first - 1 + count]:
-        entry = f"[{kind} {position}, {_stamp(when, ctx)}]\n{markers.neutralise(text)}"
+        entry = f"[{kind} {position}, {_stamp(when, ctx)}]\n{markers.neutralise(text, markers.STORED)}"
         if out and size + len(entry) > READ_CHARS:
             break
         out.append(entry)
