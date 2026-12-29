@@ -1163,6 +1163,9 @@ class Channel:
         ]
 
     async def revoke(self, account: Account, dev: str) -> None:
+        device = account.devices.get(dev)
+        if device is not None and self.is_online(device):
+            await self._send(account, device, {"t": "revoked"})
         self.accounts.remove_device(account, dev)
         self.online.discard(dev)
         self.screens.drop(dev)
