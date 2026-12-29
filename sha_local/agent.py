@@ -1784,7 +1784,7 @@ class Agent:
         the brief."""
         account, tree, topic = run.account, run.ctx.task.tree, run.ctx.task.topic
         date = context.date_line(time.time(), self.config.timezone)
-        changes = scopes.brief("{lines}", lines=changes) if changes else ""
+        changes = scopes.brief("{lines}", lines=changes) if changes and changes != reading.UNCHANGED else ""
         flagged: list[str] = []
 
         async def one(n: int, piece: str) -> str:
