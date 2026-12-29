@@ -60,13 +60,15 @@ class Price:
     read_on: str
 
     def of(self, usage: dict) -> dict:
-        rates = {"in": self.new_input, "cached": self.cached_input, "out": self.output}
-        if not all(isinstance(usage.get(k), int) for k in rates):
+        counts = {k: usage[k] for k in RATED if isinstance(usage.get(k), int)}
+        if not counts:
             return {}
-        return {"cost": sum(usage[k] * rate for k, rate in rates.items()) / PRICED_TOKENS, "currency": self.currency}
+        rates = dict(zip(RATED, (self.new_input, self.cached_input, self.output), strict=True))
+        return {"cost": sum(n * rates[k] for k, n in counts.items()) / PRICED_TOKENS, "currency": self.currency}
 
 
 PRICED_TOKENS = 1_000_000
+RATED = ("in", "cached", "out")
 TOP_EFFORT, LOWER_EFFORT = "max", "high"
 PRIVATEMODE = "privatemode"
 PROVIDERS = {
@@ -229,6 +231,10 @@ class Remote:
     async def context_tokens(self, cap: int) -> int:
         return self.window
 
+    def _under_cap(self, priced: Price | None) -> None:
+        if priced and (capped := self.hub.spend.reached()):
+            raise CapReached(capped)
+
     async def chat(
         self,
         messages: list[dict],
@@ -247,8 +253,8 @@ class Remote:
         tokens = estimate(messages) + int(len(json.dumps(tools or [], ensure_ascii=False)) / CHARS_PER_TOKEN)
         if tokens > PROMPT_LIMIT:
             raise ContextOverflow(f"about {tokens} tokens, above {PROMPT_LIMIT}")
-        if price_of(self.model) and (capped := self.hub.spend.reached()):
-            raise CapReached(capped)
+        priced = price_of(self.model)
+        self._under_cap(priced)
         effort = (effort or self.about.effort) if thinking else "none" if self.about.thinking_off else ""
         body: dict = {
             "model": self.model,
@@ -263,6 +269,7 @@ class Remote:
             limiter = self.hub.limiter
             while True:
                 entry = await limiter.turn(effort != WEB_EFFORT, seat.waiting if seat else lambda what: None)
+                self._under_cap(priced)
                 sent = time.monotonic()
                 r = await self.hub.client.post(
                     f"{provider.url}/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"}
@@ -289,8 +296,11 @@ class Remote:
         reply = reply_of(data, ms)
         limiter.answered(entry, reply.cached_tokens)
         out = reply.usage.get("out", 0)
-        reply.usage.update(list_price_cost(self.model, reply.usage))
-        if "cost" in reply.usage:
+        if priced:
+            if unreported := [k for k in RATED if k not in reply.usage and k not in self.hub.unreported]:
+                self.hub.unreported.update(unreported)
+                log.warning("%s left out token counts (%s): priced at the most", provider.name, ", ".join(unreported))
+            reply.usage.update(priced.of({"in": tokens, "out": max_tokens, **reply.usage}))
             self.hub.spend.add(reply.usage["cost"])
             reply.notices = self.hub.spend.notices()
         reply.timings = {"predicted_n": out, "predicted_ms": answered_ms} if out else {}
@@ -309,6 +319,7 @@ class Backends:
         self.client = httpx.AsyncClient(timeout=600)
         self.listed: dict[str, dict[str, Known]] = {}
         self.usage: dict[tuple[str, str], Usage] = {}
+        self.unreported: set[str] = set()
         self.overloads = 0
         self.overload_s = 0.0
         self.limiter = Limiter()
