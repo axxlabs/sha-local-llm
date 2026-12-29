@@ -68,8 +68,8 @@ class Grants:
     # Addresses shown in the topic (links on pages, search results, the person's messages): opening one of these
     # exactly isn't the model writing an address.
     seen_urls: set[tuple] = field(default_factory=addresses.Seen)
-    # Addresses a private read tool showed, with the service that showed each first: never shown ones; opening one
-    # asks until approved, whatever the trust, unless a page or the person showed it too
+    # Addresses a private read tool showed, with the service that showed each last: never shown ones; opening one
+    # asks until approved (then it is a shown one), whatever the trust, unless a page or the person showed it too
     private_urls: set[tuple] = field(default_factory=addresses.Seen)
     # hosts opened in the topic, "www." left off: per host, so one opened page on a shared host
     # (a.github.io) or one of Google's doesn't vouch for every other one there

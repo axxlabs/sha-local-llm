@@ -101,10 +101,10 @@ def decide(a: Action, f: Facts) -> Verdict:
 
 def opening(a: Action, f: Facts) -> Verdict:
     """Opening an address, one rule: a search engine's results page is a search, done with
-    web_search; an address the task was shown opens; one only the person's accounts showed is theirs to open, once
-    (card "private_link": a message can lead to a fake site); for a bare address (no query, no fragment) of a page
-    shown with one, the latest shown address of that page opens instead, as a click on its link would; a home page opens
-    on a host already opened in the task. Past those, Security's "Open websites to read without asking" opens a site's
+    web_search; an address the task was shown opens; a home page opens on a host already opened in the task; one only
+    the person's accounts showed is theirs to open, once (card "private_link": a message can lead to a fake site); for
+    a bare address (no query, no fragment) of a page shown with one, the latest shown address of that page opens
+    instead, as a click on its link would. Past those, Security's "Open websites to read without asking" opens a site's
     own home page (no host labels before the site but "www."). Otherwise one nothing showed, past a home page, is the
     person's to open (card "address": the model may have made it up, and its path, query and host labels can carry
     what sha put there), and a home page asks once."""
@@ -112,13 +112,13 @@ def opening(a: Action, f: Facts) -> Verdict:
         return Verdict("refuse", "search")
     if addresses.key(a.url) in f.shown:
         return Verdict("run")
-    if addresses.key(a.url) in f.private:
-        return Verdict("card", "private_link")
     made_up = addresses.made_up(a.url, f.shown)
-    if made_up and (shown := addresses.shown_for(a.url, f.shown)):
-        return Verdict("run", url=shown)
     if not made_up and a.host and a.host in f.opened:
         return Verdict("run")
+    if addresses.key(a.url) in f.private:
+        return Verdict("card", "private_link")
+    if made_up and (shown := addresses.shown_for(a.url, f.shown)):
+        return Verdict("run", url=shown)
     if f.open_any and not made_up and a.host == a.site and len(a.url) <= MAX_VALUE:
         return Verdict("run", "open_any")
     return Verdict("card", "address" if made_up else "open")

@@ -18,7 +18,7 @@ from .urls import parse_web_address, site_of
 
 URL_IN_TEXT = re.compile(r"https?://[^\s<>\"'`)\]|]+", re.I)
 SNAPSHOT_LINK = re.compile(r'^\s*- /url: "?([^"\s]+)"?\s*$', re.M)
-MAX_SEEN = 5_000  # addresses remembered per topic, in a run and on disk; the oldest go first
+MAX_SEEN = 5_000  # addresses remembered per topic in a run; the oldest go first (grants.py keeps fewer shown ones)
 GOOGLE = re.compile(r"^google\.(?:com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$")  # Google's own, not google.xyz
 SEARCH_SITES = {"bing.com", "duckduckgo.com", "brave.com", "startpage.com", "ecosia.org", "qwant.com", "yahoo.com"}
 
@@ -83,7 +83,7 @@ class Seen(set):
     """The addresses shown in a topic, as `key`s; each as it was written, in the order shown (`urls`: what's kept
     from one run to the next, grants.py); and the latest shown address with a query or fragment for each scheme,
     host and path (`full`): what a bare address of that page opens instead (`shown_for`); and the service that showed
-    each first, when one did (`sources`)."""
+    each last, when one did (`sources`)."""
 
     def __init__(self, *args) -> None:
         super().__init__(*args)
@@ -99,7 +99,7 @@ class Seen(set):
         self.urls.pop(k, None)  # the latest shown last
         self.urls[k] = url.strip()
         if source:
-            self.sources.setdefault(k, source)
+            self.sources[k] = source
         while len(self.urls) > MAX_SEEN:
             oldest = next(iter(self.urls))
             self.discard(oldest)
@@ -110,6 +110,12 @@ class Seen(set):
             self.full[page] = url.strip()
         while len(self.full) > MAX_SEEN:
             del self.full[next(iter(self.full))]
+
+    def forget(self, url: str) -> None:
+        k = key(url)
+        self.discard(k)
+        self.urls.pop(k, None)
+        self.sources.pop(k, None)
 
 
 def _page(url: str) -> tuple | None:

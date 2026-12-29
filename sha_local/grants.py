@@ -9,7 +9,7 @@ One file per topic in the account's encrypted data:
     grants/<topic>.json: {"allowed": [key…], "shown": [address…], "private": {address: source…}, "opened": [host…]}
 
 `shown` is in the order the addresses were shown and `opened` in the order the hosts were opened, the newest last;
-each list keeps its newest. "Always allow"
+each list keeps its newest (a run holds more shown addresses than the file keeps). "Always allow"
 never lapses: it goes with the topic (Delete topic, Clear history). Loaded when a run starts, saved when it
 ends and at each "always" tick. This module is the only reader and writer of the files.
 """
@@ -26,6 +26,7 @@ from .tools.scopes import Grants, Hosts
 
 DIR = "grants"
 MAX_OPENED = 500
+MAX_SHOWN = 1_000
 
 # The grants a run holds now, by account and topic: whoever asks meanwhile gets the same object, so a change made
 # from outside the run (the person editing the schedule) isn't lost when the run saves.
@@ -61,7 +62,7 @@ def save(account, topic: int, grants: Grants) -> None:
     if not topic or topics.get(account, topic) is None:
         return
     seen = grants.seen_urls
-    shown = list(seen.urls.values()) if isinstance(seen, addresses.Seen) else []
+    shown = list(seen.urls.values())[-MAX_SHOWN:] if isinstance(seen, addresses.Seen) else []
     held = grants.private_urls
     private = {held.urls[k]: held.sources.get(k, "") for k in held.urls} if isinstance(held, addresses.Seen) else {}
     hosts = grants.opened_hosts

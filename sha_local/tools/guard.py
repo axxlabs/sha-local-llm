@@ -275,6 +275,7 @@ async def open_address(
             _, refused = await ask(ctx, "action", f"Open link from {source}?", fields, why=why)
             if not refused and isinstance(ctx.task.seen_urls, addresses.Seen):
                 ctx.task.seen_urls.note(url)
+                ctx.task.private_urls.forget(url)
                 keep_grants(ctx)
             return url, verdict, refused
         title, fields = f"Open {site_key(action)}?", [Field("Address", url, "info")]
