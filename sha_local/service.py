@@ -349,7 +349,9 @@ class Service:
             }
         if cmd == "revoke":
             dev = str(req.get("device", ""))
-            matches = [d for d in acct.devices if d == dev or d.startswith(dev) or acct.devices[d].name == dev]
+            matches = [
+                d for d in acct.devices if dev and (d == dev or d.startswith(dev) or acct.devices[d].name == dev)
+            ]
             if len(matches) != 1:
                 return {"ok": False, "error": "no single device matches (see `sha devices <account>`)"}
             await self.channel.revoke(acct, matches[0])

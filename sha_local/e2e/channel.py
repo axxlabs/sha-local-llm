@@ -1047,31 +1047,31 @@ class Channel:
             ok = isinstance(dest, str) and isinstance(level, str)
             if ok and actions.set_trust(r.account, dest, level, via="security"):
                 return  # every device gets the list (security_changed)
-            await r.reply({"t": "error", "code": "bad_value"})
+            return await r.reply({"t": "error", "code": "bad_value"})
         switch = str(r.msg.get("t")).removeprefix("security_")
         if switch in trust.SWITCHES:
             on = r.msg.get("on")
             if isinstance(on, bool):
                 actions.set_switch(r.account, switch, on, via="security")
                 return  # every device gets the list (security_changed)
-            await r.reply({"t": "error", "code": "bad_value"})
+            return await r.reply({"t": "error", "code": "bad_value"})
         if r.msg.get("t") == "security_link":  # "Same person as…"; `to` "" undoes it
             dest, to = r.msg.get("dest"), r.msg.get("to")
             ok = isinstance(dest, str) and isinstance(to, str)
             if ok and actions.link_person(r.account, dest, to, via="security"):
                 return
-            await r.reply({"t": "error", "code": "bad_value"})
+            return await r.reply({"t": "error", "code": "bad_value"})
         if r.msg.get("t") == "security_blacklist":
             address, on = r.msg.get("address"), r.msg.get("on")
             ok = isinstance(address, str) and isinstance(on, bool)
             entry = (blacklist.typed(address) if on else address) if ok else ""
             if why := actions.set_blacklisted(r.account, entry, on, via="security") if entry else blacklist.BAD:
-                await r.reply({"t": "error", "code": why})
+                return await r.reply({"t": "error", "code": why})
         if r.msg.get("t") == "security_lan":
             address, on = r.msg.get("address"), r.msg.get("on")
             ok = isinstance(address, str) and isinstance(on, bool) and len(address) <= lan.MAX_ENTRY
             if why := await actions.set_lan(r.account, address, on, via="security") if ok else lan.BAD:
-                await r.reply({"t": "error", "code": why})
+                return await r.reply({"t": "error", "code": why})
         await r.reply(security_list(r.account))
 
     async def _seen(self, r: Request) -> None:
@@ -1234,6 +1234,8 @@ class Channel:
                 await self._refuse_pairing(frame.code, state, "proof", "pairing proof failed")
                 return
             self.pairings.pop(frame.code, None)  # one device per code
+            if "sig" not in frame.body:
+                log.warning("a device finished pairing without signing it (an older app)")
             dev = crypto.b64e(paired.sigd)
             if self.accounts.by_device(dev) is not None:
                 log.warning("a pairing named a device that is already paired; refused")
