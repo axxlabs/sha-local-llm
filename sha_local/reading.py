@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 from . import context
@@ -239,6 +240,36 @@ def flags(reply: str, piece: str) -> tuple[str, list[str], int]:
     return (said or NONE if quotes else said), list(dict.fromkeys(real)), len(quotes) - len(real)
 
 
+ASIDE = re.compile(r"[\s\"'“”‘’`*_]")
+LIST_MARK = re.compile(r"^\s*(?:[-•>]|\d+[.)])\s+")
+REPLY_TOKENS_FLOOR = 256
+REPLY_BYTES_PER_TOKEN = 2
+
+
+def is_none(reply: str) -> bool:
+    return reply.strip().strip(".*`").upper() == NONE
+
+
+def on_piece(reply: str, piece: str) -> tuple[str, int]:
+    """The reply with only its lines that the piece holds, spaces, quotes and emphasis marks aside, each at most as
+    many times as the piece holds it; and how many lines were left out. NONE when no line is left."""
+    if is_none(reply):
+        return NONE, 0
+    held, taken, kept, lines = ASIDE.sub("", piece), Counter(), [], [x for x in reply.splitlines() if x.strip()]
+    for line in lines:
+        forms = (ASIDE.sub("", line), ASIDE.sub("", LIST_MARK.sub("", line)))
+        found = next((form for form in forms if form and form in held), "")
+        if found and taken[found] < held.count(found):
+            taken[found] += 1
+            kept.append(line)
+    return "\n".join(kept) or NONE, len(lines) - len(kept)
+
+
+def reply_tokens(piece: str, most: int) -> int:
+    """A reply copies lines of its piece, so it is never longer than the piece."""
+    return min(most, max(REPLY_TOKENS_FLOOR, len(piece.encode()) // REPLY_BYTES_PER_TOKEN))
+
+
 def echoes(reply: str, brief: str) -> bool:
     said, asked = (" ".join(re.sub(r"[`*\"']", "", t).lower().split()) for t in (reply, brief))
     return bool(asked) and asked in said and not re.search(r"\w", said.replace(asked, "").replace("report", ""))
@@ -359,5 +390,5 @@ def message(piece: str, n: int, of: int, brief: str, changes: str, date: str) ->
 
 
 def joined(replies: list[str]) -> str:
-    said = [r.strip() for r in replies if r.strip() and r.strip().strip(".*`").upper() != NONE]
+    said = [r.strip() for r in replies if r.strip() and not is_none(r)]
     return "\n\n".join(said) or NOTHING

@@ -1783,6 +1783,7 @@ class Agent:
         async def one(n: int, piece: str) -> str:
             llm = self.llm.of(scopes.READER)
             msgs = reading.message(piece, n, len(parts), brief, changes, date)
+            seen = scopes.brief("{piece}", piece=piece) + "\n" + changes
             found: list[str] = []
             for last in (False, True):
                 async with tree.reading:
@@ -1794,7 +1795,7 @@ class Agent:
                         reply = await llm.chat(
                             msgs,
                             [reading.DONE],
-                            max_tokens=ANSWER_TOKENS,
+                            max_tokens=reading.reply_tokens(piece, ANSWER_TOKENS),
                             seat=seat,
                             tool_choice="none",
                             thinking=False,
@@ -1807,10 +1808,18 @@ class Agent:
                         self.llm.local.seats.give(seat)
                 self.cache.add("reader", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
                 said, quotes, dropped = reading.flags((reply.content or "").strip(), piece)
+                held, made_up = reading.on_piece(said, seen)
                 found += quotes
                 self._count(run, llm.model, reply.usage)
                 await run.record(
-                    {**model_record(llm.model, reply), "kind": "reader", "piece": n, "of": len(parts), "cut": reply.cut}
+                    {
+                        **model_record(llm.model, reply),
+                        "kind": "reader",
+                        "piece": n,
+                        "of": len(parts),
+                        "cut": reply.cut,
+                        "off_piece": made_up,
+                    }
                 )
                 await self._step(run, reply, await llm.context_tokens(self.config.context_tokens), llm.model)
                 if last or not reading.echoes(said, brief):
@@ -1818,9 +1827,11 @@ class Agent:
             if dropped:
                 log.warning("reader: %d injection lines dropped, their words are not in the piece", dropped)
             flagged.extend(dict.fromkeys(found))
+            if made_up:
+                log.warning("reader: %d reply lines dropped, they are not in the piece", made_up)
             if not said:
                 raise NoText
-            return reading.NONE if reading.echoes(said, brief) else noted(said, reply.cut)
+            return reading.NONE if reading.echoes(said, brief) else noted(held, reply.cut)
 
         try:
             return reading.joined(await gather_all(one(n, piece) for n, piece in enumerate(parts, 1))), flagged
