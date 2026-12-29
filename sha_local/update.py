@@ -17,6 +17,7 @@ import fcntl
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -316,23 +317,29 @@ def running_line(state: dict) -> str:
 # ---- what `sha status` shows
 
 
-STATE_FILE = "update.json"  # in the data folder, so the agent (in its container) reads how an update stands
+STATE_FILE = "update.json"  # the host's record in the releases folder; a copy in the data folder for the agent
 
 
 def state_file() -> Path:
+    return releases_dir() / STATE_FILE
+
+
+def shown_state_file() -> Path:
     from .config import HOME_DATA
 
     return HOME_DATA / STATE_FILE
 
 
 def move_state() -> None:
-    """The file was beside the config until the agent needed to read it (`sha install` moves it once)."""
+    """The record was in the data folder, and before that beside the config: kept where the agent can't write it."""
     from .config import HOME_CONFIG
 
-    old = HOME_CONFIG.parent / STATE_FILE
-    if old.is_file() and not state_file().exists():
-        state_file().parent.mkdir(parents=True, exist_ok=True)
-        old.replace(state_file())
+    if state_file().exists():
+        return
+    for old in (shown_state_file(), HOME_CONFIG.parent / STATE_FILE):
+        if old.is_file() and not old.is_symlink():
+            replace_file(state_file(), old.read_text())
+            return
 
 
 def read_state(file: Path | None = None) -> dict:
@@ -343,10 +350,21 @@ def read_state(file: Path | None = None) -> dict:
     return state if isinstance(state, dict) else {}
 
 
+def replace_file(path: Path, text: str) -> None:
+    """Written beside and renamed over: a link planted at the path is replaced, never followed."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}")
+    temporary.unlink(missing_ok=True)
+    with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644), "w") as f:
+        f.write(text)
+    os.replace(temporary, path)
+
+
 def write_state(**values) -> None:
     state = {**read_state(), **values, "at": int(time.time())}
-    state_file().parent.mkdir(parents=True, exist_ok=True)
-    state_file().write_text(json.dumps(state, indent=1) + "\n")
+    text = json.dumps(state, indent=1) + "\n"
+    for path in (state_file(), shown_state_file()):
+        replace_file(path, text)
 
 
 # ---- matching the gateway

@@ -682,7 +682,7 @@ def cmd_install(a) -> None:
         return
     # One waiter at a time: it builds when it installs, so it always installs the latest code (seen: two waiters
     # queued minutes apart, the older one restarting the agent again later for nothing).
-    lock = open(HOME_DATA / "install.lock", "w")  # noqa: SIM115 (held until the process ends)
+    lock = os.fdopen(os.open(HOME_DATA / "install.lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600), "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -894,7 +894,7 @@ def install_update_units() -> None:
         return
     from .update import REQUEST_FILE, move_state
 
-    move_state()  # update.json is in the data folder now, where the agent reads it
+    move_state()  # update.json: the host's record where the agent can't write it
     USER_UNITS.mkdir(parents=True, exist_ok=True)
     (USER_UNITS / "sha-update.service").write_text(UPDATE_SERVICE)
     UPDATE_PATH.write_text(UPDATE_PATH_UNIT.replace("@DATA@", str(HOME_DATA)).replace("@FILE@", REQUEST_FILE))
@@ -949,10 +949,10 @@ def cmd_status(a) -> None:
     from .update import mode_line, status_line
 
     if line := mode_line((st or {}).get("mode")):
-        print(line)
+        print("".join(c for c in line if c.isprintable()))
     config = Config.load(HOME_CONFIG) if HOME_CONFIG.exists() else None
     if line := status_line((st or {}).get("gateway_version"), config is None or config.update_auto):
-        print(line)
+        print("".join(c for c in line if c.isprintable()))
 
 
 def cmd_privatemode_key(a) -> None:
