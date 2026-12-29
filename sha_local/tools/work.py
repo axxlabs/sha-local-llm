@@ -12,6 +12,7 @@ from .registry import TOPIC, Registry, Tool, ToolContext, ToolResult, params, st
 NAME = "work"
 MAX_ITEMS = 100
 DO_MISSING = "The argument `do` is empty. Give what to do with one item and what to report."
+DO_ONE_WORD = "The argument `do` is one word. Give what to do with one item and what to report."
 ITEMS_FORM = f"The argument `items` is not valid. Give a list of 1 to {MAX_ITEMS} texts, one thing in each text."
 SECRET = re.compile(r"\bpass ?(?:word|code)\b\s*(?:is\b|:|=)", re.I)
 SECRET_GIVEN = (
@@ -24,6 +25,8 @@ async def work(args: dict, ctx: ToolContext) -> ToolResult:
     do, items = args.get("do"), args.get("items")
     if not isinstance(do, str) or not do.strip():
         return ToolResult(DO_MISSING, error=True)
+    if do.isascii() and len(do.split()) == 1:
+        return ToolResult(DO_ONE_WORD, error=True)
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_ITEMS:
         return ToolResult(ITEMS_FORM, error=True)
     if not all(isinstance(i, str) and i.strip() for i in items):
