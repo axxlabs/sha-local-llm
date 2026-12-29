@@ -380,6 +380,7 @@ class Run:
     called: bool = False  # its first model call was made
     calls: int = 0  # its model calls so far: its steps
     maker: str = "assistant"  # whose steps its model calls are in the topic's list
+    stepped: set[str] = field(default_factory=set)  # the makers it has a step of in the topic's list
     bar: dict = field(default_factory=dict)  # the topic's context bar: written by `_bar` alone
     tabs: dict[int, Tab] = field(default_factory=dict)
     seat: pool.Claim = field(default_factory=pool.Claim)
@@ -1525,9 +1526,9 @@ class Agent:
 
     async def _step(self, run: Run, reply: Reply, window: int, model: str, msgs: list[dict] | None = None) -> None:
         """A model call in a topic: a step of its list, under its model's name and its maker (`msgs`: a call of the
-        run itself, else the reader's). Only the assistant's call on the topic's log moves the bar; any other sends
-        the bar as it is with the longer list. The title question is no step: its tokens go out with the bar as it
-        is, at the end of its run."""
+        run itself, else the reader's), marked when it is the run's first of that maker. Only the assistant's call
+        on the topic's log moves the bar; any other sends the bar as it is with the longer list. The title question
+        is no step: its tokens go out with the bar as it is, at the end of its run."""
         main = run.top or run
         topic = main.ctx.task.topic
         if not topic:
@@ -1535,7 +1536,10 @@ class Agent:
         maker = run.maker if msgs is not None else "reader"
         numbers = live.call_numbers(reply)
         first = msgs is not None and run is main and run.calls == 1
-        self._point(run.account, topic, live.step_point(reply.prompt_tokens, window, numbers, model, first, maker))
+        start = maker not in run.stepped
+        run.stepped.add(maker)
+        point = live.step_point(reply.prompt_tokens, window, numbers, model, first, maker, start)
+        self._point(run.account, topic, point)
         if msgs is None or maker != "assistant":
             await self._show(main)
             return
@@ -1555,7 +1559,7 @@ class Agent:
         if run.maker != "assistant" or not topic or not prompt.window:
             return
         unread = {"cached": 0, "new": 0}
-        point = live.step_point(tokens, prompt.window, unread, model, not run.called, run.maker)
+        point = live.step_point(tokens, prompt.window, unread, model, not run.called, run.maker, not run.called)
         self._point(run.account, topic, point)
         parts = context.prompt_parts(prompt.messages(), prompt.first, run.tools, tokens)
         await self._bar(run, {"tokens": tokens, "window": prompt.window, "parts": parts, "full": True})

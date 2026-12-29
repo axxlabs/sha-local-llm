@@ -39,10 +39,11 @@ def call_numbers(reply) -> dict:
     return out
 
 
-def step_point(prompt_tokens: int, window: int, numbers: dict, model: str, first: bool, who: str) -> list:
+def step_point(prompt_tokens: int, window: int, numbers: dict, model: str, first: bool, who: str, start: bool) -> list:
+    """A step of a topic's list. `first`: of a request or a scheduled run; `start`: its run's first of this maker."""
     fill = min(100, round(100 * prompt_tokens / window)) if window > 0 else 0
     read = numbers["cached"] + numbers["new"]
-    return [fill, round(100 * numbers["cached"] / read) if read > 0 else None, model, first, who]
+    return [fill, round(100 * numbers["cached"] / read) if read > 0 else None, model, first, who, start]
 
 
 def recorded_usage(record: dict) -> dict:
