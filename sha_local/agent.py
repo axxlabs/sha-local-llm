@@ -248,6 +248,7 @@ EMPTY_STEPS = 3
 KNOWLEDGE_STEPS = 2
 STALLS_TO_END = 2
 KNOWLEDGE_WRITES = ("knowledge_add", "knowledge_delete")
+PAGING_ARGUMENTS = {"first", "skip", "page"}
 STALL_END = "answer with what the results give and say what is missing, or use a different tool.]"
 ALIKE = (
     "[sha: {n} steps in a row called {tool} with nearly the same arguments. When the results give nothing new, "
@@ -311,9 +312,10 @@ class Fetched:
 class Stall:
     """The one place that sees a run repeat itself. Each call of a step is told to it; at the end of the step it
     gives the line for the model, and again after as many more steps of the same row: at ALIKE_STEPS steps in a
-    row whose calls are each like a call of the step before (the same tool, one argument different at most;
-    knowledge changes left out), at EMPTY_STEPS steps in a row whose calls all failed or found nothing, or at
-    KNOWLEDGE_STEPS steps in a row that only changed the knowledge. `fired`: how many lines it gave."""
+    row whose calls are each like a call of the step before (the same tool, one argument different at most and
+    not the place in a list; knowledge changes left out), at EMPTY_STEPS steps in a row whose calls all failed or
+    found nothing, or at KNOWLEDGE_STEPS steps in a row that only changed the knowledge. `fired`: how many lines it
+    gave."""
 
     step: list[tuple[str, dict, bool]] = field(default_factory=list)
     before: list[tuple[str, dict]] = field(default_factory=list)
@@ -352,7 +354,8 @@ class Stall:
 
 def alike(call: tuple[str, dict], old: tuple[str, dict]) -> bool:
     (name, args), (old_name, old_args) = call, old
-    return name == old_name and sum(args.get(k) != old_args.get(k) for k in args.keys() | old_args.keys()) <= 1
+    changed = {k for k in args.keys() | old_args.keys() if args.get(k) != old_args.get(k)}
+    return name == old_name and len(changed) <= 1 and not changed & PAGING_ARGUMENTS
 
 
 @dataclass
