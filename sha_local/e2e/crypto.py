@@ -21,15 +21,16 @@ import struct
 import time
 from dataclasses import dataclass, field
 
-from cryptography.exceptions import InvalidTag
+from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import mlkem, x25519
+from cryptography.hazmat.primitives.asymmetric import ed25519, mlkem, x25519
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 VERSION = 1
 PROTOCOL = b"SHA-PQ-v1"
 INFO_PAIR = b"SHA-PQ-v1 pair"
+PAIR_SIG = b"SHA-PQ-v1 pair sig"
 INFO_RATCHET = b"SHA-PQ-v1 ratchet"
 INFO_MSG = b"SHA-PQ-v1 msg"
 AD_PUSH = b"SHA-PQ-v1 push"
@@ -240,8 +241,6 @@ class DeviceKeys:
 
     @classmethod
     def generate(cls) -> DeviceKeys:
-        from cryptography.hazmat.primitives.asymmetric import ed25519
-
         ik_priv, ik_pub = x25519_keypair()
         kem_seed, kem_pub = kem_keypair()
         sig = ed25519.Ed25519PrivateKey.generate()
@@ -285,6 +284,7 @@ def device_finish(bundle: dict, fp: bytes, psk: bytes, keys: DeviceKeys) -> tupl
         "ekd": b64e(ek_pub),
         "ct": b64e(ct),
         "mac": b64e(pk.device_mac()),
+        "sig": b64e(ed25519.Ed25519PrivateKey.from_private_bytes(keys.sig_priv).sign(PAIR_SIG + th)),
     }
     return message, pk, {"ikc": ikc, "kemc": kemc, "ekc": ekc}
 
@@ -318,7 +318,18 @@ def computer_finish(identity: ComputerIdentity, offer: PairingOffer, message: di
     )
     if not _hmac.compare_digest(pk.device_mac(), mac):
         raise CryptoError("pairing MAC mismatch")
+    if "sig" in message:
+        verify_pair_signature(sigd, th, message["sig"])
     return PairedDevice(ikd, kemd, sigd, pk)
+
+
+def verify_pair_signature(sigd: bytes, th: bytes, sig: object) -> None:
+    if not isinstance(sig, str):
+        raise CryptoError("bad pairing signature")
+    try:
+        ed25519.Ed25519PublicKey.from_public_bytes(sigd).verify(b64d(sig, 64), PAIR_SIG + th)
+    except (InvalidSignature, ValueError) as e:
+        raise CryptoError("bad pairing signature") from e
 
 
 def device_check_computer(pk: PairKeys, mac_c: bytes) -> None:
