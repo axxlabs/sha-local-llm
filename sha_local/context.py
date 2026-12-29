@@ -15,8 +15,9 @@ request on a full topic) is one more record at the log's end: the gist the assis
 prompt starts there (`log_of`): the gist, those messages, then what came after. The records before it stay in the
 file, and the run that compressed ends on the prompt it had.
 
-Two things are applied as the log is sent, the same way every time: the person's texts for the run at the
-start of the first user message (`with_custom`), and, for a model that takes no images, a line for each image.
+Three things are applied as the log is sent, the same way every time: the person's texts for the run at the
+start of the first user message (`with_custom`), the thinking only of the replies of the run that sends it
+(`thoughtless`), and, for a model that takes no images, a line for each image.
 
 The person's messages and each run's first message start with a date line (`date_line`): the time of that message,
 so a message reads the same in every later prompt and no "now" is in the prompt.
@@ -190,6 +191,11 @@ def preview(head_text: str, firsts: list[tuple[str, str, str]], timezone: str) -
     ]
 
 
+def thoughtless(message: dict) -> dict:
+    """A reply of an earlier run as later prompts send it: without its thinking, which stays in the log."""
+    return {k: v for k, v in message.items() if k != "reasoning_content"} if "reasoning_content" in message else message
+
+
 def unseen(message: dict) -> dict:
     content = message.get("content")
     if not isinstance(content, list):
@@ -251,7 +257,8 @@ class Log:
 
 
 class Measure(NamedTuple):
-    """A topic's log as estimated (`weight`) with its images and without (`unseen`), with its first message of the
+    """A topic's log as a later request sends it (no thinking), estimated with its images and without (`unseen`),
+    with its first message of the
     person (its images left out) for the person's texts, and the place of the log's end it holds to."""
 
     place: list[int] | None
@@ -261,6 +268,7 @@ class Measure(NamedTuple):
 
     def add(self, message: dict, place: list[int] | None) -> Measure:
         first = self.first or (_bare(message) if message.get("role") == "user" else None)
+        message = thoughtless(message)
         return Measure(place, self.seen + weight([message]), self.unseen + weight([unseen(message)]), first)
 
 
@@ -279,7 +287,8 @@ def _bare(message: dict) -> dict:
 def _measured(log: Log) -> Measure:
     first = next((_bare(m) for m in log.messages if m.get("role") == "user"), None)
     place = log.account.vault.end(log.path) if log.account and log.path else None
-    return Measure(place, weight(log.messages), weight([unseen(m) for m in log.messages]), first)
+    sent = [thoughtless(m) for m in log.messages]
+    return Measure(place, weight(sent), weight([unseen(m) for m in sent]), first)
 
 
 def topic_weight(account: Account, topic: int, rules: str, images: bool) -> float:
@@ -388,7 +397,10 @@ class Prompt:
     sent_tokens: int = 0
 
     def messages(self) -> list[dict]:
-        log = with_custom(self.rules, self.log.messages)
+        """What the model is sent: the head, then the log with the person's texts, the thinking only of this run's
+        replies."""
+        log = [*map(thoughtless, self.log.messages[: self.start]), *self.log.messages[self.start :]]
+        log = with_custom(self.rules, log)
         return self.head + (log if self.images else [unseen(m) for m in log])
 
     def begin(self, message: dict) -> None:
