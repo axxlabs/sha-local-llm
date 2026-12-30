@@ -92,6 +92,7 @@ exports.default = async ({ page }) => {
       if (!p.frame.parentId) become(wanted(p.frame.url))?.catch(() => {});
     });
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await cdp.send("WebAuthn.enable");
     await cdp.send("Page.enable");
     await cdp.send("Network.enable");
     await cdp.send("Network.setBypassServiceWorker", { bypass: true });
