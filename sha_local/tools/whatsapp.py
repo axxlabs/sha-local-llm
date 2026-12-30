@@ -53,11 +53,12 @@ MAX_CHATS = 20
 FIRST_DAY = "2009-01-01"
 DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 MAX_TEXT = 4000
-OPEN_WAIT_MS = 500  # for a clicked chat to name itself
-OPEN_POLL_MS = 80
-SEARCH_WAIT_MS = 3000
+WAIT_MS = 30000  # for a part of the page to show after the step that brings it: the wait ends when it shows
+WAIT = f"{WAIT_MS // 1000} seconds"
+POLL_MS = 80
 SEARCH_QUIET_MS = 600
-TIMEOUT = 120  # seconds for one piece of harness code
+OLDER_WAIT_MS = 5000  # for older messages after a scroll up: paid in full at the start of a chat
+TIMEOUT = 300  # seconds for one piece of harness code, more than the waits inside it
 CHAT_NAMES = {"group": "{name} (group)", "person": "{name}"}  # how a chat is named on its card and in its trust
 UNKNOWN_KIND = "{name} (group or person not read)"
 
@@ -90,8 +91,9 @@ KEPT = (
 )
 DIALOG_TRIES = 3
 SEEN = {
-    "unread": "the header showed no chat name in 0.5 seconds",
-    "other": "the header did not show that name in 0.5 seconds",
+    "unread": f"WhatsApp showed no chat header in {WAIT}",
+    "stale": f"the header did not change in {WAIT}",
+    "other": "the header shows another name",
 }
 
 
@@ -142,7 +144,10 @@ def find_code(chat: str, rng: random.Random | None = None) -> str:
         f"const want = JSON.parse({_literal(chat)}); "
         + chats.NORM
         + f"const box = page.locator({json.dumps(SEARCH_BOX)}); "
+        f"await box.waitFor({{ timeout: {WAIT_MS} }}).catch(() => {{}}); "
         "if (!(await box.count())) return JSON.stringify({ error: 'no search box' }); "
+        f"const header = () => page.evaluate((title) => {{ {chats.SHOWN_TEXT}"
+        f"const t = document.querySelector(title); return t ? shown(t) : ''; }}, {json.dumps(chats.WHATSAPP_TITLE)}); "
         "const look = () => page.evaluate(([res, sel]) => JSON.stringify(["
         "document.querySelectorAll('#pane-side h2').length, Array.from(document.querySelectorAll(res), (r) => { "
         "const s = r.querySelector(sel); return s ? s.getAttribute('title') : ''; })]), "
@@ -150,25 +155,29 @@ def find_code(chat: str, rng: random.Random | None = None) -> str:
         f"try {{ {{ const el = box; {human.move_to_element(rng)}}} "
         "await box.focus(); await box.fill(''); const before = await look(); await box.fill(want); "
         "let last = before, since = Date.now(), settled = false; "
-        f"for (const until = Date.now() + {SEARCH_WAIT_MS}; Date.now() < until && !settled; ) {{ "
+        f"for (const until = Date.now() + {WAIT_MS}; Date.now() < until && !settled; ) {{ "
         "await page.waitForTimeout(100); const now = await look(); "
         "if (now !== last) { last = now; since = Date.now(); } "
         f"settled = last !== before && Date.now() - since >= {SEARCH_QUIET_MS}; }} "
-        "if (!settled) return JSON.stringify({ error: 'its search results didn\\'t settle' }); "
+        "if (!settled) return JSON.stringify({ error: last === before "
+        f"? 'the search results did not show in {WAIT}' : 'the search results did not stop changing in {WAIT}' }}); "
         "const titles = JSON.parse(last)[1]; "
         "const hits = titles.flatMap((t, i) => (norm(t) === norm(want) ? [i] : [])); "
         "if (hits.length !== 1) return JSON.stringify({ titles, hits: hits.length }); "
+        "const was = await header(); "
         f"{{ const el = page.locator({json.dumps(RESULTS)}).nth(hits[0]); {human.move_to_element(rng)}"
         "await el.click({ timeout: 5000 }); } "
-        "return JSON.stringify({ title: titles[hits[0]] }); "
+        "return JSON.stringify({ title: titles[hits[0]], header: was }); "
         "} finally { await box.fill('').catch(() => {}); } }"
     )
 
 
-def opened_code(chat: str, wait_ms: int = OPEN_WAIT_MS) -> str:
+def opened_code(chat: str, was: str) -> str:
+    """The header and the message box once the header shows the click's chat: a name that is not the name before the
+    click, or the wanted name when that was open already. `stale`: the header still has the name before the click."""
     return (
         "async (page) => { "
-        f"const want = JSON.parse({_literal(chat)}); "
+        f"const want = JSON.parse({_literal(chat)}); const was = JSON.parse({_literal(was)}); "
         + chats.NORM
         + "const read = () => page.evaluate((title) => { "
         + chats.SHOWN_TEXT
@@ -178,10 +187,10 @@ def opened_code(chat: str, wait_ms: int = OPEN_WAIT_MS) -> str:
         "const from = b ? ['aria-label', 'aria-placeholder', 'title'].find((a) => b.getAttribute(a)) || '' : ''; "
         "return { main: !!h, titled: !!t, header: t ? shown(t) : '', input: !!b, from, "
         f"box: from ? b.getAttribute(from) : '' }}; }}, {json.dumps(chats.WHATSAPP_TITLE)}); "
-        f"const until = Date.now() + {int(wait_ms)}; let n = await read(); "
-        "while (norm(n.header) !== norm(want) && Date.now() < until) "
-        f"{{ await page.waitForTimeout({OPEN_POLL_MS}); n = await read(); }} "
-        "return JSON.stringify(n); }"
+        "const shows = (n) => !!norm(n.header) && (norm(n.header) !== norm(was) || norm(was) === norm(want)); "
+        f"const until = Date.now() + {WAIT_MS}; let n = await read(); "
+        f"while (!shows(n) && Date.now() < until) {{ await page.waitForTimeout({POLL_MS}); n = await read(); }} "
+        "return JSON.stringify({ ...n, stale: !shows(n) }); }"
     )
 
 
@@ -316,14 +325,20 @@ def read_code(count: int, page_words: dict, latest: str, not_before: str = "", s
         f"const NOT_BEFORE = {json.dumps(not_before)}; "
         "const passed = () => order.some((k) => { const d = seen.get(k).days; "
         "return !!d && !!(d.md || d.dm) && [d.md, d.dm].every((x) => !x || x < NOT_BEFORE); }); let top = false; "
-        "if (!(await scroller())) return JSON.stringify({ changed: 'the open chat has no message list' }); "
+        f"for (const until = Date.now() + {WAIT_MS}; !(await scroller()) && Date.now() < until; ) "
+        "await page.waitForTimeout(200); "
+        "if (!(await scroller())) return JSON.stringify({ changed: "
+        f"'the open chat showed no message list in {WAIT}' }}); "
         "take(await grab()); "
         f"for (let i = 0; i < {int(screens)} && drawn() < {int(count)} + 1 && !passed(); i++) {{ "
         "const s = await scroller(); if (!s) break; await move(s.x, s.y); "
         "await page.mouse.wheel(0, -500 - Math.floor(Math.random() * 300)); "
         "await page.waitForTimeout(700 + Math.floor(Math.random() * 600)); "
-        "const before = order.length; take(await grab()); const after = await scroller(); "
-        "if (after && after.top === s.top && order.length === before) { top = true; break; } } "
+        "const before = order.length; take(await grab()); let after = await scroller(); "
+        "const same = () => !!after && after.top === s.top && order.length === before; "
+        f"for (const until = Date.now() + {OLDER_WAIT_MS}; same() && Date.now() < until; ) {{ "
+        "await page.waitForTimeout(250); take(await grab()); after = await scroller(); } "
+        "if (same()) { top = true; break; } } "
         "return JSON.stringify({ rows: order.map((k) => seen.get(k)), top }); }"
     )
 
@@ -379,12 +394,15 @@ def list_code(count: int, page_words: dict, archived: bool, rng: random.Random |
     return (
         "async (page) => { " + _MOVE + "const changed = (what) => JSON.stringify({ changed: what }); "
         f"const box = page.locator({json.dumps(SEARCH_BOX)}); "
+        f"await box.waitFor({{ timeout: {WAIT_MS} }}).catch(() => {{}}); "
         "if (!(await box.count())) return changed('no search box'); "
         f"if (await box.inputValue()) {{ {{ const el = box; {human.move_to_element(rng)}}} "
         "await box.focus(); await box.fill(''); } "
         f"const list = page.locator({json.dumps(chat_list(page_words))}); "
-        f"await list.waitFor({{ timeout: {SEARCH_WAIT_MS} }}).catch(() => {{}}); "
-        "if (!(await list.count())) return changed('no chat list'); "
+        f"await list.waitFor({{ timeout: {WAIT_MS} }}).catch(() => {{}}); "
+        f"if (!(await list.count())) return changed('no chat list in {WAIT}'); "
+        "if ((await list.getAttribute('aria-rowcount')) !== '0') "
+        f"await page.locator({json.dumps(main_rows)}).first().waitFor({{ timeout: {WAIT_MS} }}).catch(() => {{}}); "
         "const pane = (rows) => page.evaluate((rows) => { const r = document.querySelectorAll(rows); "
         "let p = r.length ? r[r.length - 1] : null; "
         "while (p && !/auto|scroll/.test(getComputedStyle(p).overflowY)) p = p.parentElement; if (!p) return null; "
@@ -403,7 +421,7 @@ def list_code(count: int, page_words: dict, archived: bool, rng: random.Random |
             f"{{ const el = entry; {human.move_to_element(rng)}}} await entry.click({{ timeout: 5000 }}); "
             f"const drawer = page.locator({json.dumps(DRAWER)}); "
             f"await page.locator({json.dumps(rows)}).first()"
-            f".waitFor({{ timeout: {SEARCH_WAIT_MS} }}).catch(() => {{}}); "
+            f".waitFor({{ timeout: {WAIT_MS} }}).catch(() => {{}}); "
             "if (!(await drawer.count())) return changed('the Archived entry did not open the archived chats'); "
             if archived
             else ""
@@ -432,7 +450,7 @@ def list_code(count: int, page_words: dict, archived: bool, rng: random.Random |
             f"{json.dumps([DRAWER, BACK])})).asElement(); "
             "if (!back) return changed('the archived chats have no Back control'); "
             f"{{ const el = back; {human.move_to_element(rng)}}} await back.click({{ timeout: 5000 }}); "
-            f"await drawer.waitFor({{ state: 'detached', timeout: {SEARCH_WAIT_MS} }}).catch(() => {{}}); "
+            f"await drawer.waitFor({{ state: 'detached', timeout: {WAIT_MS} }}).catch(() => {{}}); "
             "if (await drawer.count()) return changed('the Back control did not close the archived chats'); "
             if archived
             else f"await top({json.dumps(rows)}); "
@@ -461,11 +479,16 @@ def chat_line(row: dict) -> str:
 
 BOX = "page.locator('#main footer div[contenteditable=\"true\"]').last()"
 FOOTER = (
-    "async (page) => JSON.stringify(await page.evaluate(() => { "
+    "async (page) => { const read = () => page.evaluate(() => { "
     + chats.SHOWN_TEXT
     + "const f = document.querySelector('#main footer'); "
-    "return { box: !!(f && f.querySelector('div[contenteditable=\"true\"]')), "
-    "blocked: !!(f && f.querySelector('[data-testid=\"block-message\"]')), shown: f ? shown(f, null, ' ') : '' }; }))"
+    "const b = f && f.querySelector('div[contenteditable=\"true\"]'); "
+    "const from = b ? ['aria-label', 'aria-placeholder', 'title'].find((a) => b.getAttribute(a)) : ''; "
+    "return { box: !!b, label: from ? b.getAttribute(from) : '', "
+    "blocked: !!(f && f.querySelector('[data-testid=\"block-message\"]')), shown: f ? shown(f, null, ' ') : '' }; }); "
+    f"const until = Date.now() + {WAIT_MS}; let f = await read(); "
+    "while (!f.box && !f.blocked && Date.now() < until) { await page.waitForTimeout(200); f = await read(); } "
+    "return JSON.stringify(f); }"
 )
 
 
@@ -503,7 +526,8 @@ def decline_code(index: int, count: int, rng: random.Random | None = None) -> st
         + f"return buttons.length === count ? buttons[index] : null; }}, {json.dumps([int(index), int(count)])}))"
         ".asElement(); if (!el) return JSON.stringify({ clicked: false }); "
         f"{human.move_to_element(rng)}await el.click({{ timeout: 5000 }}); "
-        f"await page.waitForTimeout({rng.randint(500, 900)}); return JSON.stringify({{ clicked: true }}); }}"
+        f"await el.waitForElementState('hidden', {{ timeout: {WAIT_MS} }}).catch(() => {{}}); "
+        f"await page.waitForTimeout({rng.randint(200, 400)}); return JSON.stringify({{ clicked: true }}); }}"
     )
 
 
@@ -559,10 +583,11 @@ async def past_dialogs(session, step, done: str = "done"):
     return out
 
 
-async def opened(session, chat: str, page_words: dict, title: str) -> tuple[str, str, str, str, str]:
-    """Whether the chat named is open, by its header: (ok, other or unread, the header's name, group or person, the
-    facts for the log, the evidence for the step)."""
-    n = json.loads(await _run(session, opened_code(chat)))
+async def opened(session, chat: str, page_words: dict, clicked: dict) -> tuple[str, str, str, str]:
+    """Whether the chat named is open, by its header: (ok, other, stale or unread, the header's name, the facts for
+    the log, the evidence for the step)."""
+    was = chats.clean(clicked.get("header"))
+    n = json.loads(await _run(session, opened_code(chat, was)))
     header = chats.clean(n.get("header"))
     label = str(n.get("box") or "")
     kind = chats.box_kind(page_words, label)
@@ -572,8 +597,16 @@ async def opened(session, chat: str, page_words: dict, title: str) -> tuple[str,
         f"header=wanted {named}; box: in page {bool(n.get('input'))}, label from {n.get('from') or 'none'}, "
         f"kind {kind or 'not read'}"
     )
-    seen = evidence(wanted=chat, row_clicked=title, header=header, kind=kind or "not read", message_box_label=label)
-    return ("ok" if named else "other" if header else "unread"), header, kind, facts, seen
+    seen = evidence(
+        wanted=chat,
+        row_clicked=clicked.get("title"),
+        header_before_the_click=was,
+        header=header,
+        kind=kind or "not read",
+        message_box_label=label,
+    )
+    outcome = "unread" if not header else "stale" if n.get("stale") else "ok" if named else "other"
+    return outcome, header, facts, seen
 
 
 def changed(what: str, done: str = "done", had: str = "") -> ToolResult:
@@ -626,9 +659,9 @@ def stopped(e: Exception) -> ToolResult:
     return ToolResult(FAILED.format(what="the page did not answer"), error=True)
 
 
-async def find_open(session, name: str, page_words: dict) -> tuple[str, str] | ToolResult:
-    """The chat named found by search and clicked, its name checked: (the chat's name as the page shows it, group or
-    person). Searched even when it is open already: a name only one chat has."""
+async def find_open(session, name: str, page_words: dict) -> str | ToolResult:
+    """The chat named found by search and clicked, its name checked: the chat's name as the page shows it. Searched
+    even when it is open already: a name only one chat has."""
     found = json.loads(await _run(session, find_code(name)))
     if found.get("error") == "no search box":
         raise Unusable(changed("no search box"))
@@ -647,15 +680,16 @@ async def find_open(session, name: str, page_words: dict) -> tuple[str, str] | T
         return ToolResult(
             f"No chat has the name “{name}”. The search shows {others} other chat(s).", error=True, evidence=rows
         )
-    outcome, now, kind, facts, seen = await opened(session, name, page_words, found["title"])
+    outcome, now, facts, seen = await opened(session, name, page_words, found)
     if outcome != "ok":
         log.warning("whatsapp open-check %s: %s", outcome, facts)
         return ToolResult(NOT_CONFIRMED.format(title=name, seen=SEEN[outcome]), error=True, evidence=seen)
-    return now, kind
+    return now
 
 
-async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str, str] | ToolResult:
-    """WhatsApp Web open and the chat named open: (session, the chat's name, group or person)."""
+async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str, dict] | ToolResult:
+    """WhatsApp Web open and the chat named open: (session, the chat's name, WhatsApp's words in the page's
+    language)."""
     name = chats.clean(chat)
     if not name:
         return ToolResult("The argument `chat` is empty. Give the name of the chat as WhatsApp shows it.", error=True)
@@ -668,7 +702,30 @@ async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str
         now = await past_dialogs(session, lambda: find_open(session, name, page_words), done)
     except Exception as e:
         return stopped(e)
-    return now if isinstance(now, ToolResult) else (session, *now)
+    return now if isinstance(now, ToolResult) else (session, now, page_words)
+
+
+async def open_to_send(ctx: ToolContext, chat: str) -> tuple[object, str, str] | ToolResult:
+    """The chat named open with its message box shown: (session, the chat's name, group or person by the label of
+    the box)."""
+    opened = await open_chat(ctx, chat, "whatsapp_send")
+    if isinstance(opened, ToolResult):
+        return opened
+    session, name, page_words = opened
+    try:
+        footer = json.loads(await _run(session, FOOTER))
+    except Exception as e:
+        log.warning("whatsapp footer: %s", type(e).__name__)
+        return ToolResult(FAILED.format(what="the page did not answer"), error=True)
+    if not footer.get("box") and not footer.get("blocked"):
+        return changed(f"the chat showed neither a message box nor a notice in its place in {WAIT}", "sent")
+    if not footer.get("box"):
+        return ToolResult(
+            f"The chat “{name}” has no message box, and WhatsApp shows “{_line(footer.get('shown'))}” in its place. "
+            "Nothing was sent.",
+            error=True,
+        )
+    return session, name, chats.box_kind(page_words, str(footer.get("label") or ""))
 
 
 META = re.compile(r"^\[(?P<when>[^\]]+)\]\s*(?P<who>.*?):\s*$")
@@ -746,7 +803,7 @@ async def read_chat(session, page_words: dict, chat: str, count: int, not_before
     found = await find_open(session, chats.clean(chat), page_words)
     if isinstance(found, ToolResult):
         return found
-    name, _ = found
+    name = found
     got = json.loads(await _run(session, read_code(count, page_words, latest, not_before)))
     if got.get("error"):
         raise Unusable(ToolResult(FAILED.format(what=got["error"]), error=True))
@@ -918,23 +975,10 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
             f"The argument `text` is too long for one WhatsApp message. Give a maximum of {MAX_TEXT} characters.",
             error=True,
         )
-    opened = await open_chat(ctx, str(args.get("chat", "")), "whatsapp_send")
+    opened = await open_to_send(ctx, str(args.get("chat", "")))
     if isinstance(opened, ToolResult):
         return opened
     session, name, kind = opened
-    try:
-        footer = json.loads(await _run(session, FOOTER))
-    except Exception as e:
-        log.warning("whatsapp footer: %s", type(e).__name__)
-        return ToolResult(FAILED.format(what="the page did not answer"), error=True)
-    if not footer.get("box") and not footer.get("blocked"):
-        return changed("the chat has neither a message box nor a notice in its place", "sent")
-    if not footer.get("box"):
-        return ToolResult(
-            f"The chat “{name}” has no message box, and WhatsApp shows “{_line(footer.get('shown'))}” in its place. "
-            "Nothing was sent.",
-            error=True,
-        )
     who = CHAT_NAMES.get(kind, UNKNOWN_KIND).format(name=name)
     action = Action("send", SITE, chat=who)  # the chat the page named, never the model's words
     verdict = guard.check(ctx, action, "whatsapp_send")
@@ -950,7 +994,7 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
         if refused:
             return refused
         # A card can wait for hours: the chat is opened and checked again before anything is typed.
-        again = await open_chat(ctx, name, "whatsapp_send")
+        again = await open_to_send(ctx, name)
         if isinstance(again, ToolResult):
             return again
         if (chats.norm(again[1]), again[2]) != (chats.norm(name), kind):
@@ -978,7 +1022,7 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
             error=True,
         )
     if sent.get("error") == "no send button":
-        return changed("no Send button next to the message box", "sent", chat_send.had(sent))
+        return changed(f"no Send button showed next to the message box in {WAIT}", "sent", chat_send.had(sent))
     if sent.get("error"):
         return ToolResult(FAILED.format(what=chat_send.why(str(sent["error"]))), error=True)
     short = " ".join(signed.split())

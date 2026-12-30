@@ -18,6 +18,7 @@ import re
 from ..policy import chats
 from . import human
 
+WAIT_MS = 30000  # for the message box to show, and for the Send button after the paste
 SEND_ICONS = {"whatsapp.com": ("ic-send-filled", "wds-ic-ai-send-filled")}
 
 LINE_BREAKS = re.compile(r"\r\n|\r| | ")
@@ -58,6 +59,7 @@ def code(site: str, box: str, text: str, rng: random.Random | None = None) -> st
     return (
         "async (page) => { "
         f"const text = JSON.parse({literal}); " + chats.NORM + f"const box = {box}; "
+        f"await box.waitFor({{ timeout: {WAIT_MS} }}).catch(() => {{}}); "
         "if (!(await box.count())) return JSON.stringify({ error: 'no message box' }); "
         + _move("box", rng)
         + "await box.click({ timeout: 5000 }); "
@@ -67,10 +69,10 @@ def code(site: str, box: str, text: str, rng: random.Random | None = None) -> st
         "await box.evaluate((el, t) => { el.focus(); const data = new DataTransfer(); "
         "data.setData('text/plain', t); el.dispatchEvent(new ClipboardEvent('paste', "
         "{ clipboardData: data, bubbles: true, cancelable: true })); }, text); "
-        # The Send button shows once the box has text: waited for, 1 s at most
+        # The Send button shows once the box has text: waited for
         "const send = box.locator('xpath=ancestor::footer[1]').locator('button').filter({ has: page.locator("
         f"'svg title', {{ hasText: /^({'|'.join(SEND_ICONS[site])})$/ }}) }}).last(); "
-        "await send.waitFor({ state: 'visible', timeout: 1000 }).catch(() => null); "
+        f"await send.waitFor({{ state: 'visible', timeout: {WAIT_MS} }}).catch(() => null); "
         "if (!(await send.count())) { "
         "const had = await box.evaluate((el) => { "
         "const by = Array.from((el.closest('footer') || el).querySelectorAll('button')); "
@@ -92,7 +94,8 @@ def ref_box(ref: str) -> str:
 
 
 WHY = {
-    "no send button": "no Send button next to the message box; nothing was sent",
+    "no send button": "no Send button showed next to the message box in 30 seconds; nothing was sent",
+    "no message box": "no message box showed in 30 seconds; nothing was sent",
 }
 
 
