@@ -83,8 +83,8 @@ To keep it running while you're logged out: `loginctl enable-linger $USER`.
 |---|---|---|
 | `sha-llm` | Prism ML's llama.cpp: the reader's model, sha reader 2B ([MODEL-NOTICE.md](MODEL-NOTICE.md)) | internal only: no internet, no LAN |
 | `sha-llm-upstream` | upstream llama.cpp: no model runs on it now | internal only: no internet, no LAN |
-| `sha-browser` | Playwright MCP, Chromium in a virtual display (Xvfb) with your household's language and timezone, so sites see an ordinary browser; a separate browser per person, each with its own profile (cookies, site data, everything a site stores) in an encrypted folder (gocryptfs, unlocked from sha's data key) | the browser's own, no way out but `sha-browser-proxy` |
-| `sha-browser-proxy` | the browser's only way out: resolves each name and connects only to public internet addresses; a home-network address a person added (Settings → Security → Home network: an IP address, with a port to allow only that port; `.local` names don't resolve here) opens only as a tab's own page, in a browser context of its own that reaches that device and nothing else, so no other page can send it a request; its sign-in (cookies and the page's local storage) is kept encrypted with the person's account and put back only into that device's context, never with incognito; never the rest of the LAN, this computer, another container or your household's own address on the internet | the browser's and internet |
+| `sha-browser-<person>` | one for each person, started at that person's first use: Playwright MCP, Chromium in a virtual display (Xvfb) with your household's language and timezone, so sites see an ordinary browser; the person's own profile (cookies, site data, everything a site stores) in an encrypted folder of its own (gocryptfs, with a key of its own, from sha's data key). It holds nothing of anyone else, so a page that breaks out of Chromium finds one person's browser; the agent reaches it by a socket that is in no browser container | the browser's own, no way out but `sha-browser-proxy`; it listens on no address of it |
+| `sha-browser-proxy` | the browser's only way out: resolves each name and connects only to public internet addresses; a home-network address a person added (Settings → Security → Home network: an IP address, with a port to allow only that port; `.local` names don't resolve here) opens only as a tab's own page, in a browser context of its own that reaches that device and nothing else, and only from that person's browser container, so no other page and no other person's browser can send it a request; its sign-in (cookies and the page's local storage) is kept encrypted with the person's account and put back only into that device's context, never with incognito; never the rest of the LAN, this computer, another container or your household's own address on the internet | the browser's and internet |
 | `sha-agent` | this repo: agent loop, tools, policy, approvals, end-to-end encryption, tunnel | all |
 | `sha-privatemode` | [Privatemode](https://www.privatemode.ai) proxy, only while a Privatemode key is set (Settings → Model): verifies Privatemode's enclaves by remote attestation and encrypts each remote model request to them | internet, shared with the agent only |
 
@@ -143,9 +143,13 @@ still recommended; `sha doctor` warns without it. `sha recovery-key --show` show
 `sha restore` (code on stdin) seals it to a new computer.
 
 Each person's browser profile is a real browser profile (so every site keeps what it stores, WhatsApp Web's keys
-included), in a gocryptfs folder inside the data folder (`browser-profiles.enc`) that the browser container mounts
-itself: the decrypted files never exist on the host. Its password is derived from the data key and sealed the same
-way (`profiles-key.cred`), so the recovery code covers it too.
+included), in a gocryptfs folder of its own inside the data folder (`browser-profiles/<person's id>`) that the
+person's browser container mounts itself: the decrypted files never exist on the host, nor in another person's
+container. Each folder's password is derived from the profiles' key, which is derived from the data key and sealed
+the same way (`profiles-key.cred`), so the recovery code covers them too; a browser container gets only its own
+person's password. An install that kept every profile in one folder (`browser-profiles.enc`) has them copied into
+their own folders by the first `sha install` of this version, and the old folder deleted once every copy is in
+place.
 
 ## Development
 

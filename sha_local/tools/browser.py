@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Axxlabs Limited
 """The browser: Playwright MCP behind the policy.
 
-One browser per person, each with its own profile folder in the encrypted mount,
-started by sha-browser's supervisor; one MCP connection to each of its tabs: cookies, storage and logins never cross
+One browser per person, each in a container of its own with its own profile folder in an encrypted mount,
+started by that container's supervisor; one MCP connection to each of its tabs: cookies, storage and logins never cross
 between people. The browser keeps everything itself, so nothing is exported or put back. A task only ever reaches
 its own account's browser, through `ctx.browser`; the model can't name another. A connection opens on the
 account's first browser call and keeps its page between tasks; Clear browser and `sha delete` delete the profile.

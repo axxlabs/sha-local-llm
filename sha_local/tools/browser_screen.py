@@ -188,7 +188,7 @@ class Screens:
 
     async def _run(self, stream: Stream) -> None:
         aid = stream.account.id
-        async with httpx.AsyncClient(base_url=self.pool.url, timeout=40) as http:
+        async with self.pool.http(aid, timeout=40) as http:
             push = asyncio.create_task(self._push(stream))
             inputs = asyncio.create_task(self._inputs(stream, http))
             try:

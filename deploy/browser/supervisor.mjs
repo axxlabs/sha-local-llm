@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 Axxlabs Limited
-// One browser per person, each with a real profile of its own.
+// One person's browser, with a real profile of its own, in a container of its own.
 //
 // A browser keeps everything a site stores (cookies, IndexedDB with its WebCrypto keys, service workers, caches)
 // only in its profile folder: an exported copy loses what can't be exported (seen: WhatsApp Web unlinked after
-// every restart, its keys gone). So each person gets a Playwright MCP of their own with `--user-data-dir` under
-// /profiles, the person's folder inside the encrypted mount (gocryptfs, unlocked by sha-profiles.service). The
-// agent asks this supervisor, on the browser's own network, which port a person's browser listens on.
+// every restart, its keys gone). So the person's Playwright MCP has `--user-data-dir` /profile, the person's own
+// encrypted folder (gocryptfs, mounted by start.sh with the person's own key). This container holds nothing of
+// anyone else: a page that breaks out of Chromium finds one person's browser.
 //
-//   POST /start  {"id": "<account id>"}      → {"port": N}   starts it if needed (id "probe": no profile, for
-//                                                             reading the tool definitions)
+// The agent is served on one socket, which systemd listens on and passes here (fd 3): its file is outside this
+// container, so nothing in a browser container can open another's. The person's id is in SHA_PERSON ("probe": the
+// container of no one's, for reading the tool definitions); a call that names another is refused.
+//
+//   POST /start  {"id": "<account id>"}      → {}            starts the browser if needed
+//   *    /mcp                                                 the browser's Playwright MCP (inside this container
+//                                                             only), passed through
 //   POST /stop   {"id": ...}                 → {}            stops it; the profile stays
 //   POST /forget {"id": ...}                 → {}            stops it and deletes the whole profile (Clear browser)
 //
@@ -39,21 +44,18 @@
 // Only the agent is served: a request a web page sent (it has an Origin header, or another Host) is refused.
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { readdir, readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
 import http from "node:http";
 
-const PROFILES = "/profiles";
-const FIRST_PORT = 8931;
-const PORTS = 32;
-const ID = /^(?:[a-f0-9]{8,64}|probe)$/;
+const PROFILE = "/profile";
+const PERSON = process.env.SHA_PERSON;
+const PORT = 8931; // the Playwright MCP, on this container's loopback
 const TARGET = /^[A-F0-9]{32}$/;
-const HOST = "sha-browser:8930"; // the only Host the agent sends
+const HOST = "sha-browser"; // the only Host the agent sends
 const browsers = new Map(); // id → { port, child, ready }
 const homes = new Map(); // id → Map(target → browser context that /window made for it)
-const freePorts = [];
-let nextPort = FIRST_PORT;
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("/app/node_modules/playwright-core");
@@ -72,7 +74,7 @@ const configFor = (port) => {
   writeFileSync(`${CONFIG}-${port}.json`, JSON.stringify(own));
   return `${CONFIG}-${port}.json`;
 };
-const displayOf = (port) => port - FIRST_PORT + DISPLAY;
+const displayOf = (port) => port - PORT + DISPLAY;
 const displayFolder = (port) => `/tmp/sha-display-${displayOf(port)}`;
 
 function display(port) {
@@ -84,23 +86,20 @@ function display(port) {
   xvfb.on("exit", () => displays.get(port) === xvfb && displays.delete(port));
 }
 
-// The browsers never open sha's own services: the search, the model, this supervisor, each other.
+// The browser never opens sha's own services: the search, the model, its own Playwright MCP.
 const PROXY = new URL(config.browser.launchOptions.args.find((a) => a.startsWith("--proxy-server=")).split("=")[1]);
 const HOME_PORTS = [3200, 3231];
-const BLOCKED = ["http://sha-llm:8081", "http://sha-llm-upstream:8081", "http://sha-privatemode:8080", "http://sha-browser:8930"]
-  .concat(Array.from({ length: PORTS }, (_, i) => `http://sha-browser:${FIRST_PORT + i}`))
-  .join(";");
+const BLOCKED = ["http://sha-llm:8081", "http://sha-llm-upstream:8081", "http://sha-privatemode:8080", `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].join(";");
 
-function args(id, port) {
-  const own = id === "probe" ? ["--isolated"] : ["--user-data-dir", `${PROFILES}/${id}`, "--shared-browser-context"];
+function args(port) {
   return [
     "/app/cli.js",
     "--browser", "chromium",
     "--config", configFor(port),
-    "--host", "0.0.0.0", "--port", String(port), "--allowed-hosts", `sha-browser:${port}`,
+    "--host", "127.0.0.1", "--port", String(port), "--allowed-hosts", `127.0.0.1:${port}`,
     "--caps", "vision", "--image-responses", "allow",
     "--blocked-origins", BLOCKED,
-    ...own,
+    "--user-data-dir", PROFILE, "--shared-browser-context",
   ];
 }
 
@@ -117,18 +116,15 @@ function listening(port) {
 async function start(id) {
   const known = browsers.get(id);
   if (known && known.child.exitCode === null) return known.ready;
-  if (!freePorts.length && nextPort >= FIRST_PORT + PORTS) throw new Error(`${PORTS} browsers run: no port for one more`);
-  const port = freePorts.pop() ?? nextPort++;
+  const port = PORT;
   // A profile left locked by a browser that didn't exit cleanly (the container stopped): Chromium refuses it.
-  if (id !== "probe") {
-    // And its DevToolsActivePort, so the screen never reads a port of a browser that's gone.
-    for (const f of ["SingletonLock", "SingletonSocket", "SingletonCookie", "DevToolsActivePort"]) {
-      await rm(`${PROFILES}/${id}/${f}`, { force: true });
-    }
+  // And its DevToolsActivePort, so the screen never reads a port of a browser that's gone.
+  for (const f of ["SingletonLock", "SingletonSocket", "SingletonCookie", "DevToolsActivePort"]) {
+    await rm(`${PROFILE}/${f}`, { force: true });
   }
   display(port);
   const env = { ...process.env, DISPLAY: `:${displayOf(port)}` };
-  const child = spawn(process.execPath, args(id, port), { stdio: ["ignore", "inherit", "inherit"], env });
+  const child = spawn(process.execPath, args(port), { stdio: ["ignore", "inherit", "inherit"], env });
   const entry = { port, child, ready: null };
   entry.ready = (async () => {
     for (let i = 0; i < 300; i++) {
@@ -143,7 +139,6 @@ async function start(id) {
     boxes.get(id)?.end();
     homes.delete(id);
     if (browsers.get(id) === entry) browsers.delete(id);
-    freePorts.push(port);
   });
   browsers.set(id, entry);
   return entry.ready;
@@ -163,9 +158,8 @@ async function stop(id) {
 }
 
 async function forget(id) {
-  if (id === "probe") return;
   await stop(id);
-  await rm(`${PROFILES}/${id}`, { recursive: true, force: true });
+  for (const name of await readdir(PROFILE)) await rm(`${PROFILE}/${name}`, { recursive: true, force: true });
 }
 
 // ---- The screen
@@ -360,7 +354,7 @@ function held(window, found = []) {
 
 async function boxesOf(id) {
   const browser = browsers.get(id);
-  if (!browser || id === "probe") throw Object.assign(new Error("no browser"), { code: 409 });
+  if (!browser) throw Object.assign(new Error("no browser"), { code: 409 });
   if (!boxes.has(id)) boxes.set(id, new Boxes(id, browser.port));
   const known = boxes.get(id);
   await known.ready;
@@ -723,10 +717,10 @@ async function screenStart(id, target, by) {
   if (typeof target !== "string" || !TARGET.test(target)) throw Object.assign(new Error("bad target"), { code: 400 });
   const key = `${id}/${target}`;
   if (screens.has(key)) return screens.get(key).owners.add(by);
-  if (!browsers.has(id) || id === "probe") throw Object.assign(new Error("no browser"), { code: 409 });
+  if (!browsers.has(id)) throw Object.assign(new Error("no browser"), { code: 409 });
   let ws;
   try {
-    const [port, path] = (await readFile(`${PROFILES}/${id}/DevToolsActivePort`, "utf8")).trim().split("\n");
+    const [port, path] = (await readFile(`${PROFILE}/DevToolsActivePort`, "utf8")).trim().split("\n");
     ws = new WebSocket(`ws://127.0.0.1:${Number(port)}${path}`);
     await new Promise((ok, bad) => {
       ws.onopen = ok;
@@ -768,10 +762,10 @@ setInterval(() => {
 }, IDLE_MS / 4).unref();
 
 async function browserCall(id, work) {
-  if (!browsers.has(id) || id === "probe") throw Object.assign(new Error("no browser"), { code: 409 });
+  if (!browsers.has(id)) throw Object.assign(new Error("no browser"), { code: 409 });
   let ws;
   try {
-    const [port, path] = (await readFile(`${PROFILES}/${id}/DevToolsActivePort`, "utf8")).trim().split("\n");
+    const [port, path] = (await readFile(`${PROFILE}/DevToolsActivePort`, "utf8")).trim().split("\n");
     ws = new WebSocket(`ws://127.0.0.1:${Number(port)}${path}`);
     await new Promise((ok, bad) => {
       ws.onopen = ok;
@@ -887,6 +881,20 @@ async function screenInput(id, ev, target) {
   await done;
 }
 
+// The agent's connection to the browser's Playwright MCP.
+function toBrowser(req, res) {
+  const port = browsers.get(PERSON)?.port;
+  if (!port) return res.writeHead(503).end();
+  const headers = { ...req.headers, host: `127.0.0.1:${port}` };
+  const out = http.request({ host: "127.0.0.1", port, path: req.url, method: req.method, headers }, (answer) => {
+    res.writeHead(answer.statusCode, answer.headers);
+    answer.pipe(res);
+  });
+  out.on("error", () => res.destroy());
+  res.on("close", () => out.destroy());
+  req.pipe(out);
+}
+
 const server = http.createServer(async (req, res) => {
   const reply = (code, body) => {
     res.writeHead(code, { "Content-Type": "application/json" });
@@ -896,9 +904,9 @@ const server = http.createServer(async (req, res) => {
   if (req.headers.origin !== undefined || req.headers.host !== HOST) return reply(403, { error: "refused" });
   const url = new URL(req.url, `http://${HOST}`);
   const path = url.pathname;
+  if (path === "/mcp") return toBrowser(req, res);
   if (req.method === "GET" && path === "/screen/next") {
-    const id = url.searchParams.get("id");
-    if (typeof id !== "string" || !ID.test(id)) return reply(400, { error: "bad id" });
+    if (url.searchParams.get("id") !== PERSON) return reply(400, { error: "bad id" });
     return screenNext(url.searchParams, res);
   }
   if (req.method !== "POST") return reply(405, { error: "POST only" });
@@ -915,9 +923,9 @@ const server = http.createServer(async (req, res) => {
     return reply(400, { error: "bad JSON" });
   }
   const id = body?.id;
-  if (typeof id !== "string" || !ID.test(id)) return reply(400, { error: "bad id" });
+  if (id !== PERSON) return reply(400, { error: "bad id" });
   try {
-    if (path === "/start") return reply(200, { port: await start(id) });
+    if (path === "/start") return reply(200, (await start(id), {}));
     if (path === "/stop") return reply(200, (await stop(id), {}));
     if (path === "/forget") return reply(200, (await forget(id), {}));
     if (path === "/screen/start") return reply(200, (await screenStart(id, body.target, body.by), {}));
@@ -935,9 +943,9 @@ const server = http.createServer(async (req, res) => {
 
 for (const sig of ["SIGTERM", "SIGINT"]) {
   process.on(sig, async () => {
-    await Promise.all([...browsers.keys()].map(stop)); // every profile closed cleanly
+    await Promise.all([...browsers.keys()].map(stop)); // the profile closed cleanly
     process.exit(0);
   });
 }
 
-server.listen(8930, "0.0.0.0", () => console.log("sha browser supervisor on :8930"));
+server.listen({ fd: 3 }, () => console.log("sha browser supervisor on its socket"));

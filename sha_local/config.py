@@ -143,7 +143,7 @@ class Config:
         default_factory=lambda: os.environ.get("SHA_LLM_UPSTREAM_URL", "http://sha-llm-upstream:8081/v1")
     )
     llm_model: str = READER
-    browser_url: str = field(default_factory=lambda: os.environ.get("SHA_BROWSER_URL", "http://sha-browser:8930"))
+    browser_sockets: Path = field(default_factory=lambda: Path(os.environ.get("SHA_BROWSER_SOCKETS", "/browsers")))
     data_key_file: Path = field(default_factory=lambda: Path(os.environ.get("SHA_DATA_KEY_FILE", "/run/sha/data-key")))
     context_tokens: int = field(default_factory=lambda: int(os.environ.get("SHA_CONTEXT_TOKENS", "131072")))
 

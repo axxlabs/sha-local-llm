@@ -21,6 +21,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -42,12 +43,15 @@ UNITS = [
     "sha-llm-log.volume",
     "sha-llm-upstream-log.volume",
     "sha-browser-lan.volume",
-    "sha-browser.container",
+    "sha-browser.container",  # from sha-browser@.container (`render_units`)
+    "sha-browser@.container",
     "sha-browser-proxy.container",
     "sha-agent.container",
     "sha-privatemode.container",
 ]
 SERVICES = ["sha-agent", "sha-browser", "sha-browser-proxy", "sha-llm", "sha-llm-upstream"]
+BROWSERS = "sha-browser@*.service"  # each person's browser, started by its socket at the agent's first connection
+PROBE = "probe"  # sha-browser: the browser container of no one's
 BROWSER_IMAGE = "localhost/sha-browser:latest"
 LLM_IMAGE = "localhost/sha-llm:latest"  # the model server, from deploy/llm/Containerfile
 LLM_UPSTREAM_IMAGE = "localhost/sha-llm-upstream:latest"  # the second one, from deploy/llm-upstream/Containerfile
@@ -57,7 +61,8 @@ KEY_DIR = Path(os.environ.get("SHA_KEY_DIR", "/etc/sha")) / ACCOUNT
 KEY_RUN = Path(os.environ.get("SHA_KEY_RUN", "/run/sha")) / ACCOUNT
 KEY_HELPER = ROOT_HELPER
 PROFILES_KEY_CRED = KEY_DIR / "profiles-key.cred"
-PROFILES_ENC = HOME_DATA / "browser-profiles.enc"  # each person's browser profile, encrypted
+PROFILES = HOME_DATA / "browser-profiles"  # each person's browser profile, in a folder encrypted with its own key
+SHARED_PROFILES = HOME_DATA / "browser-profiles.enc"  # earlier releases: every profile in one folder, under one key
 AGENT_IMAGE = "localhost/sha-agent:latest"
 DATA_KEY_CRED = KEY_DIR / "data-key.cred"
 USER_CREDS = HOME_CONFIG.parent  # where installs before release 4 sealed them, with `systemd-creds --user`
@@ -65,7 +70,11 @@ MODELS_INI = HOME_CONFIG.parent / "models.ini"  # deploy/models.ini's presets fo
 MODELS_UPSTREAM_INI = HOME_CONFIG.parent / "models-upstream.ini"  # and those for sha-llm-upstream
 LOCAL_PRESETS = HOME_CONFIG.parent / "models.local.ini"  # hot-staging only: presets added to models.ini
 BROWSER_CONFIG = HOME_CONFIG.parent / "browser.json"  # the browser's Playwright MCP configuration
-PRIVATEMODE_KEY = Path(f"/run/user/{os.getuid()}") / "sha-privatemode-key"
+RUN = Path(f"/run/user/{os.getuid()}")
+PRIVATEMODE_KEY = RUN / "sha-privatemode-key"
+BROWSER_SOCKETS = RUN / "sha-browsers"  # each person's browser socket: the agent's folder, in no browser container
+BROWSER_KEYS = RUN / "sha-browser-keys"  # each person's profile key, in that person's browser container only
+PERSON = re.compile(r"[a-f0-9]{32}")
 
 
 def die(message: str, code: int = 1) -> None:
@@ -216,16 +225,98 @@ def profiles_password(data_key: bytes) -> str:
 
 
 def ensure_profiles(data_key: bytes | None = None, force: bool = False) -> None:
-    """The key of the encrypted folder for each person's browser profile: derived
-    from the data key and sealed to this computer like it. The browser container makes and mounts the folder
-    itself (gocryptfs), so the decrypted files never exist on the host."""
+    """The browser profiles' key: derived from the data key and sealed to this computer like it. Each person's own
+    key comes from it (`profile_password`)."""
     if PROFILES_KEY_CRED.exists() and not force:
         return
     key = data_key or unseal_data_key()
     if key is None:
         die(f"No data key in {KEY_RUN} (`sudo systemctl start sha-key`), so the browser profiles' key can't be made.")
     seal_data_key(profiles_password(key).encode(), "profiles-key")
-    PROFILES_ENC.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+def profile_password(profiles_key: bytes, person: str) -> str:
+    """One person's gocryptfs password, derived from the profiles' key: a browser container gets its own person's
+    and can't work out another's."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+    return HKDF(hashes.SHA256(), 32, None, b"sha-browser-profile-v1:" + person.encode()).derive(profiles_key).hex()
+
+
+def write_private(path: Path, text: str) -> None:
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(text)
+
+
+def cmd_browser_key(a) -> None:
+    """Before a person's browser container starts: their key (in memory) and their encrypted folder, which the
+    container makes and mounts itself (gocryptfs), so the decrypted files never exist on the host."""
+    profiles_key = unseal("profiles-key")
+    if profiles_key is None or not (a.person == PROBE or PERSON.fullmatch(a.person)):
+        die(f"No key for the browser of {a.person}: no profiles' key in {KEY_RUN} (`sudo systemctl start sha-key`)?")
+    (PROFILES / a.person).mkdir(mode=0o700, parents=True, exist_ok=True)
+    BROWSER_KEYS.mkdir(mode=0o700, exist_ok=True)
+    write_private(BROWSER_KEYS / a.person, profile_password(profiles_key, a.person))
+
+
+def people() -> list[str]:
+    """The id of each person with an account."""
+    accounts = HOME_DATA / "accounts"
+    return sorted(d.name for d in accounts.iterdir() if PERSON.fullmatch(d.name)) if accounts.is_dir() else []
+
+
+def browser_sockets() -> None:
+    """A socket listens for each person's browser. Someone who left: their socket, their browser and their profile
+    go."""
+    here = people()
+    enabled = (USER_UNITS / "sockets.target.wants").glob("sha-browser@*.socket")
+    for person in {link.name[len("sha-browser@") : -len(".socket")] for link in enabled} - set(here):
+        subprocess.run(["systemctl", "--user", "disable", "-q", "--now", f"sha-browser@{person}.socket"], check=False)
+        subprocess.run(["systemctl", "--user", "stop", f"sha-browser@{person}.service"], check=False)
+        shutil.rmtree(PROFILES / person, ignore_errors=True)
+        (BROWSER_KEYS / person).unlink(missing_ok=True)
+    if here:
+        sockets = [f"sha-browser@{person}.socket" for person in here]
+        subprocess.run(["systemctl", "--user", "enable", "-q", "--now", *sockets], check=True)
+
+
+def split_profiles() -> None:
+    """Once, on a computer whose release kept every person's profile in one encrypted folder under one key: the
+    old browser stops, and each person's profile is copied into a folder of their own under their own key, by a
+    container with no network. The old folder is only read; it is deleted when every copy is whole and in place.
+    Stopped half-way, the old folder is as it was and the next install copies all of it again."""
+    if not SHARED_PROFILES.exists():
+        return
+    subprocess.run(["systemctl", "--user", "stop", "sha-browser.service"], check=False)
+    if not PROFILES.exists() and (SHARED_PROFILES / "gocryptfs.conf").exists():
+        print("Giving each person's browser profile a folder and a key of its own…")
+        profiles_key = unseal("profiles-key")
+        if profiles_key is None:
+            die(f"No profiles' key in {KEY_RUN} (`sudo systemctl start sha-key`): the browser profiles are untouched.")
+        moving = PROFILES.with_name(PROFILES.name + ".moving")
+        shutil.rmtree(moving, ignore_errors=True)
+        moving.mkdir(mode=0o700)
+        with tempfile.TemporaryDirectory(dir=RUN) as keys:
+            for person in people():
+                write_private(Path(keys) / person, profile_password(profiles_key, person))
+            mounts = [
+                f"{SHARED_PROFILES}:/shared.enc:ro",
+                f"{KEY_RUN}/profiles-key:/run/sha/profiles-key:ro",
+                f"{keys}:/keys:ro",
+                f"{moving}:/moving",
+                f"{DEPLOY}/browser/split-profiles.sh:/split-profiles.sh:ro",
+            ]
+            split = subprocess.run(
+                ["podman", "run", "--rm", "--network=none", "--security-opt=label=disable", "--device=/dev/fuse"]
+                + ["--cap-add=SYS_ADMIN", "--user=root", "--entrypoint=/split-profiles.sh"]
+                + [f"--volume={m}" for m in mounts]
+                + [BROWSER_IMAGE]
+            )
+        if split.returncode != 0:
+            die(f"The browser profiles weren't copied: {SHARED_PROFILES} is as it was. `sha install` tries again.")
+        moving.rename(PROFILES)
+    shutil.rmtree(SHARED_PROFILES)
 
 
 def cmd_recovery_key(a) -> None:
@@ -256,7 +347,7 @@ def cmd_restore(a) -> None:
     except ValueError as e:
         die(str(e))
     with_key = seal_data_key(key, "data-key")
-    if PROFILES_KEY_CRED.exists() or PROFILES_ENC.exists():  # the profiles' key comes from the data key: here too
+    if PROFILES_KEY_CRED.exists() or PROFILES.exists():  # the profiles' key comes from the data key: here too
         ensure_profiles(key, force=True)
     print(f"Sealed the recovery key to this computer ({with_key}). Start sha with `sha restart`.")
 
@@ -423,7 +514,9 @@ def render_units(config: Config) -> dict[str, str]:
         "@KEY_RUN@": str(KEY_RUN),
         "@BROWSER_CONFIG@": str(BROWSER_CONFIG),
         "@BROWSER_IMAGE@": BROWSER_IMAGE,
-        "@PROFILES_ENC@": str(PROFILES_ENC),
+        "@PROFILES@": str(PROFILES),
+        "@BROWSER_KEYS@": str(BROWSER_KEYS),
+        "@BROWSER_SOCKETS@": str(BROWSER_SOCKETS),
         "@TIMEZONE@": config.timezone,
         "@LANG@": config.language.replace("-", "_") + ".UTF-8",
         "@GPU@": "AddDevice=nvidia.com/gpu=all" if config.models_device == "gpu" else "# no GPU: [models] device = cpu",
@@ -445,8 +538,10 @@ def render_units(config: Config) -> dict[str, str]:
             image, _, ini, _ = llm_servers()[name]
             unit_values = {"@LLM_NAME@": name, "@LLM_IMAGE@": image, "@MODELS_INI@": str(ini)}
             own = {**values, **unit_values}
-        source = unit.replace("-upstream", "")
+        source = unit.replace("-upstream", "").replace("sha-browser.", "sha-browser@.")
         text = (DEPLOY / "quadlet" / source).read_text()
+        if unit == "sha-browser.container":
+            text = text.replace("%i", PROBE)
         for k, v in own.items():
             text = text.replace(k, v)
         out[unit] = text
@@ -716,12 +811,21 @@ def write_changed(path: Path, text: str) -> None:
         path.write_text(text)
 
 
+def running_browsers() -> list[str]:
+    listed = subprocess.run(
+        ["systemctl", "--user", "list-units", BROWSERS, "--state=active", "--plain", "--no-legend"],
+        capture_output=True,
+        text=True,
+    ).stdout
+    return [line.split()[0].removesuffix(".service") for line in listed.splitlines()]
+
+
 def stale_services() -> list[str]:
-    """The model servers, the browser and the two proxies running since before their image, their unit or a file
+    """The model servers, the browsers and the two proxies running since before their image, their unit or a file
     mounted into them last changed: each reads them only when it starts."""
     out = []
-    for name in [*llm_servers(), "sha-browser", "sha-browser-proxy", "sha-privatemode"]:
-        unit = QUADLET_DIR / f"{name}.container"
+    for name in [*llm_servers(), *running_browsers(), "sha-browser-proxy", "sha-privatemode"]:
+        unit = QUADLET_DIR / (re.sub("@.*", "@", name) + ".container")
         shown = subprocess.run(
             ["systemctl", "--user", "show", f"{name}.service", "-p", "ActiveEnterTimestamp", "--timestamp=unix"],
             capture_output=True,
@@ -770,8 +874,13 @@ def install() -> None:
         )
     move_user_creds()
     ensure_profiles()  # each person's browser profile, encrypted
+    split_profiles()
     for name, text in render_units(config).items():
         write_changed(QUADLET_DIR / name, text)
+    USER_UNITS.mkdir(parents=True, exist_ok=True)
+    socket_unit = BROWSER_SOCKET.replace("@BROWSER_SOCKETS@", str(BROWSER_SOCKETS))
+    write_changed(USER_UNITS / "sha-browser@.socket", socket_unit)
+    write_changed(USER_UNITS / "sha-browser.socket", socket_unit.replace("%i", PROBE))
     write_changed(BROWSER_CONFIG, render_browser_config(config))
     for path, text in models_inis(config).items():
         write_changed(path, text)
@@ -779,6 +888,7 @@ def install() -> None:
     install_update_units()
     install_watch_units()
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
+    browser_sockets()
     print(f"Installed {len(UNITS)} units in {QUADLET_DIR}. Start with `sha start`.")
     print("To keep sha running when you're logged out: loginctl enable-linger $USER")
     if UPDATE_PATH.exists():
@@ -787,6 +897,19 @@ def install() -> None:
 
 
 USER_UNITS = Path.home() / ".config" / "systemd" / "user"
+# sha-browser@.socket, for each person (%i: their id): systemd listens, and starts the person's browser container at
+# the agent's first connection. And sha-browser.socket, with %i probe, for sha-browser.
+BROWSER_SOCKET = """\
+[Unit]
+Description=sha browser of %i: the agent's way to its container
+
+[Socket]
+ListenStream=@BROWSER_SOCKETS@/%i.sock
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target
+"""
 UPDATE_TIMER = USER_UNITS / "sha-update.timer"  # earlier releases looked for a release once an hour; removed
 UPDATE_PATH = USER_UNITS / "sha-update.path"
 UPDATE_SERVICE = """\
@@ -901,12 +1024,13 @@ def install_update_units() -> None:
 
 def cmd_uninstall(a) -> None:
     stopped = [*SERVICES, "sha-privatemode"]
-    subprocess.run(["systemctl", "--user", "stop", *[f"{s}.service" for s in stopped]], check=False)
+    subprocess.run(["systemctl", "--user", "stop", BROWSERS, *[f"{s}.service" for s in stopped]], check=False)
     update_units = ["sha-update.timer", "sha-update.path", "sha-update.service", *PRESETS_UNITS, *PRIVATEMODE_UNITS]
-    subprocess.run(["systemctl", "--user", "disable", "--now", *update_units], check=False)
+    sockets = [link.name for link in (USER_UNITS / "sockets.target.wants").glob("sha-browser@*.socket")]
+    subprocess.run(["systemctl", "--user", "disable", "--now", *update_units, *sockets], check=False)
     for unit in UNITS:
         (QUADLET_DIR / unit).unlink(missing_ok=True)
-    for unit in update_units:
+    for unit in [*update_units, "sha-browser@.socket", "sha-browser.socket"]:
         (USER_UNITS / unit).unlink(missing_ok=True)
         shutil.rmtree(USER_UNITS / f"{unit}.d", ignore_errors=True)
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=False)
@@ -914,7 +1038,10 @@ def cmd_uninstall(a) -> None:
 
 
 def systemctl(action: str) -> None:
-    subprocess.run(["systemctl", "--user", action, *[f"{s}.service" for s in SERVICES]], check=True)
+    """People's browsers that run stop or restart with the rest; none is started here: each starts at its first
+    use."""
+    browsers = [] if action == "start" else [BROWSERS]
+    subprocess.run(["systemctl", "--user", action, *[f"{s}.service" for s in SERVICES], *browsers], check=True)
 
 
 def cmd_status(a) -> None:
@@ -923,6 +1050,7 @@ def cmd_status(a) -> None:
             ["systemctl", "--user", "is-active", f"{s}.service"], capture_output=True, text=True
         ).stdout.strip()
         print(f"{s:17} {state}")
+    print(f"{'sha-browser@':17} {len(running_browsers())} running (one for each person, started at its first use)")
     try:
         st = admin({"cmd": "status"})
     except NotRunning:
@@ -973,7 +1101,8 @@ def cmd_privatemode_key(a) -> None:
 
 
 def cmd_logs(a) -> None:
-    os.execvp("journalctl", ["journalctl", "--user", "-u", f"sha-{a.service}.service", "-n", "100", "-f"])
+    units = [f"sha-{a.service}.service", *([BROWSERS] if a.service == "browser" else [])]
+    os.execvp("journalctl", ["journalctl", "--user", *[f"--unit={u}" for u in units], "-n", "100", "-f"])
 
 
 def print_qr(link: str) -> None:
@@ -992,6 +1121,7 @@ def cmd_pair(a) -> None:
             "in a terminal of your own (not through a coding agent or its `!`)."
         )
     reply = admin({"cmd": "pair", "name": a.name})
+    browser_sockets()  # a new person's browser
     print(f"\n  Scan this with {a.name}'s phone (or open the link on their device) to pair it:\n")
     if not a.no_qr:
         print_qr(reply["link"])
@@ -1166,6 +1296,7 @@ def cmd_delete(a) -> None:
     ):
         die("Not deleted.")
     admin({"cmd": "delete", "account": a.account})
+    browser_sockets()  # their browser's container and profile folder go with them
     print("Deleted.")
 
 
@@ -1441,6 +1572,14 @@ def cmd_doctor(a) -> None:
             "sha models download (missing, or not the file this release names)",
         )
     check("units installed", all((QUADLET_DIR / u).exists() for u in UNITS), "sha install")
+    sockets = [f"sha-browser@{p}.socket" for p in people()]
+    listening = subprocess.run(["systemctl", "--user", "is-active", *sockets], capture_output=True, text=True)
+    check(
+        "a socket listens for each person's browser",
+        listening.stdout.split() == ["active"] * len(sockets),
+        "sha install",
+    )
+    check("each browser profile in a folder of its own", not SHARED_PROFILES.exists(), "sha install")
     installed = BROWSER_CONFIG.read_text() if BROWSER_CONFIG.exists() else ""
     check(
         "browser configuration up to date",
@@ -1583,6 +1722,9 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser(
         "privatemode-key", help="write the Privatemode key for its proxy; fails while no key is set"
     ).set_defaults(fn=cmd_privatemode_key)
+    s = sub.add_parser("browser-key", help="write a person's browser profile key for their browser container")
+    s.add_argument("person")
+    s.set_defaults(fn=cmd_browser_key)
     for action in ("start", "stop", "restart"):
         sub.add_parser(action, help=f"{action} sha").set_defaults(fn=lambda a, x=action: systemctl(x))
     sub.add_parser("status", help="what's running").set_defaults(fn=cmd_status)

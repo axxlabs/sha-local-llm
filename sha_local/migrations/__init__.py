@@ -52,6 +52,7 @@ from . import (
     m0039_steps_out_of_topics,
     m0040_only_topic_logs,
     m0041_grants_name_their_thing,
+    m0042_browser_profiles_split,
 )
 
 if TYPE_CHECKING:
@@ -109,6 +110,7 @@ MIGRATIONS: tuple[Migration, ...] = tuple(
         m0039_steps_out_of_topics,
         m0040_only_topic_logs,
         m0041_grants_name_their_thing,
+        m0042_browser_profiles_split,
     )
 )
 LATEST = MIGRATIONS[-1].number if MIGRATIONS else BASELINE

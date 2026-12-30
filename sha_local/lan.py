@@ -165,8 +165,9 @@ def remove(account: Account, entry: str) -> bool:
 
 
 def publish() -> None:
-    """The host of each home port, the container networks and the household's address, for the proxy: written only
-    when they changed. The address a file from before a restart holds stays until the gateway says the next."""
+    """The person and the host of each home port, the container networks and the household's address, for the
+    proxy: written only when they changed. The address a file from before a restart holds stays until the gateway
+    says the next."""
     try:
         before = LAN_FILE.read_text() if LAN_FILE.exists() else ""
         if not SEEN:
@@ -175,7 +176,7 @@ def publish() -> None:
                     household_address(address)
         seen = [SEEN[version] for version in sorted(SEEN)]
         kept = [str(network) for network in container_networks()]
-        homes = {str(port): entry for port, (_, entry) in sorted(HOMES.items()) if entry}
+        homes = {str(port): home for port, home in sorted(HOMES.items()) if home[1]}
         text = json.dumps({"homes": homes, "kept": kept, "seen": seen})
         if before != text:
             fresh = LAN_FILE.with_name(LAN_FILE.name + ".new")

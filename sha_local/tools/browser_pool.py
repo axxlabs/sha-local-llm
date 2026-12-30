@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""The browser connections: one Playwright MCP per person, started by
-sha-browser's supervisor, reached only through that person's own `AccountBrowser`."""
+"""The browser connections: one Playwright MCP per person, in the person's own browser container, started by that
+container's supervisor and reached only through that person's own `AccountBrowser`."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import re
 import secrets
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("sha.browser")
 
 BOX_WAIT = 2  # s
+URL = "http://sha-browser"  # what each person's supervisor answers to, on that person's own socket
 
 
 LOST = "The browser restarted; no page is open."
@@ -157,6 +159,7 @@ class BrowserSession:
         self.walled = False
         self.keeping: asyncio.Task | None = None
         self.account_id = ""
+        self.http: Callable[..., httpx.AsyncClient] = httpx.AsyncClient  # set by its pool
         self.supervise: Callable[..., Awaitable[dict]] | None = None  # set by its pool
         self.owner: Callable[[], Account | None] = lambda: None  # set by its pool
         self.stalls = 0
@@ -189,7 +192,8 @@ class BrowserSession:
         couldn't be made (the browser is still starting: tried again)."""
         try:
             url = self.url if isinstance(self.url, str) else await self.url()
-            async with streamablehttp_client(url) as (r, w, _), ClientSession(r, w) as s:
+            connection = streamablehttp_client(url, httpx_client_factory=self.http)
+            async with connection as (r, w, _), ClientSession(r, w) as s:
                 await s.initialize()
                 self.tools = (await s.list_tools()).tools
                 self.ready.set()
@@ -396,13 +400,14 @@ class BrowserSession:
 
 
 class BrowserPool:
-    """One browser per person, each with a real profile of its own, started by the
-    browser container's supervisor; one MCP connection to each of its tabs. The profile is the browser's own folder, in
+    """One browser per person, each with a real profile of its own, in a container of its own, started by that
+    container's supervisor; one MCP connection to each of its tabs. A person's container is reached by its socket
+    in `sockets`, and starts at the first connection. The profile is the browser's own folder, in
     the encrypted mount: nothing is exported or put back, so a site keeps everything it stores (seen: WhatsApp Web's
     keys lost by an exported copy, and its link with them)."""
 
-    def __init__(self, url: str, session=BrowserSession, supervise=None) -> None:
-        self.url = url.rstrip("/")  # the supervisor
+    def __init__(self, sockets: Path, session=BrowserSession, supervise=None) -> None:
+        self.sockets = sockets
         self._session = session
         self._supervise = supervise or self._post
         self.account_of: Callable[[str], Account | None] = lambda _: None
@@ -417,22 +422,32 @@ class BrowserPool:
         self._opening: dict[str, asyncio.Lock] = {}
         self._stopping: dict[str, set[asyncio.Task]] = {}
 
+    def http(self, account_id: str, **options) -> httpx.AsyncClient:
+        """A client of one person's browser container, by that person's socket."""
+        transport = httpx.AsyncHTTPTransport(uds=str(self.sockets / f"{account_id}.sock"))
+        return httpx.AsyncClient(transport=transport, base_url=URL, **options)
+
     async def _post(self, path: str, account_id: str, **more) -> dict:
-        async with httpx.AsyncClient(timeout=60) as http:
-            r = await http.post(f"{self.url}{path}", json={"id": account_id, **more})
+        async with self.http(account_id, timeout=60) as http:
+            r = await http.post(path, json={"id": account_id, **more})
         r.raise_for_status()
         return r.json()
 
     def _address(self, account_id: str):
         async def address() -> str:
-            port = (await self._supervise("/start", account_id))["port"]
-            return f"http://{urlsplit(self.url).hostname}:{int(port)}/mcp"
+            await self._supervise("/start", account_id)
+            return f"{URL}/mcp"
 
         return address
 
+    def _connect(self, account_id: str) -> BrowserSession:
+        s = self._session(self._address(account_id))
+        s.http = lambda **options: self.http(account_id, **options)
+        return s
+
     async def tools(self, wait: float = 60) -> list[mt.Tool]:
-        """The browser's tool definitions, from a browser of no one's (no profile)."""
-        probe = self._session(self._address("probe"))
+        """The browser's tool definitions, from a browser of no one's."""
+        probe = self._connect("probe")
         probe.start()
         try:
             await asyncio.wait_for(probe.ready.wait(), timeout=wait)
@@ -451,7 +466,7 @@ class BrowserPool:
             sessions = self._sessions.get(account_id)
             if not sessions:
                 await asyncio.gather(*self._stopping.get(account_id, ()), return_exceptions=True)
-            s = self._session(self._address(account_id))
+            s = self._connect(account_id)
             s.on_lost = lambda: self._lost(account_id, s)
             s.account_id, s.supervise = account_id, self._supervise
             s.owner = lambda: self.account_of(account_id)

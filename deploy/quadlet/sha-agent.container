@@ -28,6 +28,8 @@ Volume=sha-llm-upstream-log.volume:/model-logs/sha-llm-upstream:ro
 # Which home-network host each home port of the browser proxy opens, written here for the proxy, which mounts it
 # read-only. In memory.
 Volume=sha-browser-lan.volume:/lan
+# Each person's browser, by its socket: no browser container has this folder.
+Volume=@BROWSER_SOCKETS@:/browsers
 # This computer's own addresses: never on the home-network list.
 Environment=SHA_HOST_ADDRESSES=@HOST_ADDRESSES@
 # The data key: unsealed at boot by sha-key.service into memory, readable only by this account.
