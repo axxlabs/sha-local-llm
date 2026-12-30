@@ -76,6 +76,9 @@ class ToolResult:
     # It looked and found nothing: for the run's count of steps that gave nothing.
     empty: bool = False
     read: list[tuple[str, str]] = field(default_factory=list)
+    # What the tool compared when a check of its own failed, a line each: kept with the step for the person, never
+    # given to a model and never logged.
+    evidence: str = ""
 
 
 NOT_A_PARAMETER = "{param}: this tool has no such argument."

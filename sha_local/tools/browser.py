@@ -106,8 +106,8 @@ def check_targets(name: str, args: dict, ctx: ToolContext) -> ToolResult | None:
 
 
 NO_CHAT = (
-    "Not typed: no chat is open on {site}, or which one couldn't be read from the page (its name at the top and "
-    "the message box must agree). Open the person's chat first, check its name at the top, then type the message."
+    "Not typed: no chat is open on {site}, or which one couldn't be read from the page (its name at the top). "
+    "Open the person's chat first, check its name at the top, then type the message."
 )
 
 
@@ -306,7 +306,7 @@ def make_handler(name: str, schema: dict):
             action = replace(action, chat=chats.PUBLIC)
         elif action.kind == "send":  # who it goes to, from the page (chats.py)
             found = await open_chat(session, action.site)
-            chat = chats.resolve(found, labels)
+            chat = chats.resolve(found)
             if found and chats.words(found) is None:
                 return ToolResult(chats.UNKNOWN_LANGUAGE.format(language=chats.language(found)), error=True)
             if not chat and chats.is_chat_site(action.site):
@@ -351,7 +351,7 @@ def make_handler(name: str, schema: dict):
         if await standing(session, args, ctx) != here:  # a card can wait for hours
             return ToolResult(MOVED, error=True)
         if action.chat not in ("", chats.PUBLIC) and (
-            chats.resolve(await open_chat(session, action.site), labels) != action.chat
+            chats.resolve(await open_chat(session, action.site)) != action.chat
         ):
             return ToolResult(MOVED, error=True)
         return await ran(session, name, args, action, ctx)

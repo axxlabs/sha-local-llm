@@ -46,10 +46,10 @@ def _move(target: str, rng: random.Random) -> str:
     )
 
 
-def code(site: str, box: str, text: str, check: str = "", rng: random.Random | None = None) -> str:
+def code(site: str, box: str, text: str, rng: random.Random | None = None) -> str:
     """Paste `text` into the message box `box` (a Playwright locator expression made by the harness) and click the
-    site's Send button: the button by the box that holds one of the site's own Send icons. `check`: fixed JS run once
-    the box is found, that may return an error. Returns JSON: {clicked: true} or {error}, with `page` (what the box
+    site's Send button: the button by the box that holds one of the site's own Send icons. Returns JSON:
+    {clicked: true} or {error}, with `page` (what the box
     and the buttons by it had, no text) when there is no Send button. Nothing looks for the message afterwards."""
     if site not in SEND_ICONS:
         raise ValueError("no Send button known for this site")
@@ -59,7 +59,6 @@ def code(site: str, box: str, text: str, check: str = "", rng: random.Random | N
         "async (page) => { "
         f"const text = JSON.parse({literal}); " + chats.NORM + f"const box = {box}; "
         "if (!(await box.count())) return JSON.stringify({ error: 'no message box' }); "
-        + check
         + _move("box", rng)
         + "await box.click({ timeout: 5000 }); "
         "const clear = async () => { await box.focus(); await page.keyboard.press('ControlOrMeta+A'); "

@@ -1681,6 +1681,7 @@ class Agent:
                 **kept,
                 "error": result.error,
                 **({"opened": result.url} if result.url else {}),
+                **({"evidence": result.evidence} if result.evidence else {}),
                 **({"did": did} if did else {}),
             }
         )

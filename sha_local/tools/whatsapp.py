@@ -4,7 +4,7 @@
 
 The model names a chat; this code opens WhatsApp Web if it isn't open, types the name into WhatsApp Web's search
 box, clicks the one chat or contact result titled exactly that name, empties the box, and waits for the chat's
-header title and message box to name it. Reading gives the latest messages; sending is a card like any message typed
+header title to name it. Reading gives the latest messages; sending is a card like any message typed
 on a site, then the text pasted in one piece and the Send button clicked (tools/chat_send.py); nothing looks for the
 message after. Listing reads the chat list's rows and opens no chat. A dialog that WhatsApp Web puts over the page is
 closed with its declining button, never its accepting one; one that stays is the result.
@@ -90,10 +90,17 @@ KEPT = (
 )
 DIALOG_TRIES = 3
 SEEN = {
-    "unread": "WhatsApp showed no chat name",
-    "disagree": "the header and the message box of the chat name different chats",
-    "other": "WhatsApp shows another chat",
+    "unread": "the header showed no chat name in 0.5 seconds",
+    "other": "the header did not show that name in 0.5 seconds",
 }
+
+
+def evidence(**seen) -> str:
+    """What the code compared, a line each, for the step's details."""
+    return "\n".join(
+        f"{what.replace('_', ' ')}: {value if isinstance(value, bool | int) else f'“{chats.clean(value)}”'}"
+        for what, value in seen.items()
+    )
 
 
 def _literal(value: str) -> str:
@@ -128,25 +135,12 @@ RESULTS = '#pane-side [role="row"]:has([data-testid="cell-frame-container"])'
 RESULT_TITLE = '[data-testid="cell-frame-title"] span[title]'
 
 
-_READ_OPEN = (
-    "const read = () => page.evaluate((title) => { "
-    + chats.SHOWN_TEXT
-    + "const h = document.querySelector('#main header'); "
-    "const t = document.querySelector(title); "
-    "const b = document.querySelector('#main footer div[contenteditable=\"true\"]'); "
-    "const from = b ? ['aria-label', 'aria-placeholder', 'title'].find((a) => b.getAttribute(a)) || '' : ''; "
-    "return { main: !!h, titled: !!t, header: t ? shown(t) : '', all: h ? shown(h) : '', input: !!b, from, "
-    f"box: from ? b.getAttribute(from) : '' }}; }}, {json.dumps(chats.WHATSAPP_TITLE)}); "
-)
-
-
 def find_code(chat: str, rng: random.Random | None = None) -> str:
     rng = rng or random.Random()
     return (
         "async (page) => { "
         f"const want = JSON.parse({_literal(chat)}); "
         + chats.NORM
-        + _READ_OPEN
         + f"const box = page.locator({json.dumps(SEARCH_BOX)}); "
         "if (!(await box.count())) return JSON.stringify({ error: 'no search box' }); "
         "const look = () => page.evaluate(([res, sel]) => JSON.stringify(["
@@ -164,34 +158,29 @@ def find_code(chat: str, rng: random.Random | None = None) -> str:
         "const titles = JSON.parse(last)[1]; "
         "const hits = titles.flatMap((t, i) => (norm(t) === norm(want) ? [i] : [])); "
         "if (hits.length !== 1) return JSON.stringify({ titles, hits: hits.length }); "
-        "const was = await read(); "
         f"{{ const el = page.locator({json.dumps(RESULTS)}).nth(hits[0]); {human.move_to_element(rng)}"
         "await el.click({ timeout: 5000 }); } "
-        "return JSON.stringify({ title: titles[hits[0]], header: was.header, box: was.box }); "
+        "return JSON.stringify({ title: titles[hits[0]] }); "
         "} finally { await box.fill('').catch(() => {}); } }"
     )
 
 
-def _box_names(page_words: dict) -> str:
-    return (
-        f"const BOX = {json.dumps(chats.box_patterns(page_words))}; "
-        "const boxNames = (l) => BOX.map((p) => (plain(l).match(new RegExp(p, 'i')) || [])[1]).filter(Boolean); "
-    )
-
-
-def opened_code(chat: str, page_words: dict, was: dict, wait_ms: int = OPEN_WAIT_MS) -> str:
+def opened_code(chat: str, wait_ms: int = OPEN_WAIT_MS) -> str:
     return (
         "async (page) => { "
         f"const want = JSON.parse({_literal(chat)}); "
-        f"const was = JSON.parse({_literal(json.dumps(was))}); "
         + chats.NORM
-        + _box_names(page_words)
-        + _READ_OPEN
-        + "const named = (n) => { const box = boxNames(n.box); return !!(n.header || box.length) && "
-        "(!n.header || norm(n.header) === norm(want)) && (!box.length || box.some((x) => norm(x) === norm(want)) || "
-        "(!!n.header && (norm(was.header) === norm(n.header)) === (was.box === n.box))); }; "
+        + "const read = () => page.evaluate((title) => { "
+        + chats.SHOWN_TEXT
+        + "const h = document.querySelector('#main header'); "
+        "const t = document.querySelector(title); "
+        "const b = document.querySelector('#main footer div[contenteditable=\"true\"]'); "
+        "const from = b ? ['aria-label', 'aria-placeholder', 'title'].find((a) => b.getAttribute(a)) || '' : ''; "
+        "return { main: !!h, titled: !!t, header: t ? shown(t) : '', input: !!b, from, "
+        f"box: from ? b.getAttribute(from) : '' }}; }}, {json.dumps(chats.WHATSAPP_TITLE)}); "
         f"const until = Date.now() + {int(wait_ms)}; let n = await read(); "
-        f"while (!named(n) && Date.now() < until) {{ await page.waitForTimeout({OPEN_POLL_MS}); n = await read(); }} "
+        "while (norm(n.header) !== norm(want) && Date.now() < until) "
+        f"{{ await page.waitForTimeout({OPEN_POLL_MS}); n = await read(); }} "
         "return JSON.stringify(n); }"
     )
 
@@ -480,16 +469,10 @@ FOOTER = (
 )
 
 
-def send_code(label: str, text: str) -> str:
-    """Paste the text into the open chat's message box and click Send (tools/chat_send.py); the box must have the
-    label it had when the chat was confirmed. Returns {clicked: true} or {error}."""
-    check = (
-        "const label = (await box.getAttribute('aria-label')) || (await box.getAttribute('aria-placeholder')) || "
-        "(await box.getAttribute('title')) || ''; "
-        f"if (label !== JSON.parse({_literal(label)})) "
-        "return JSON.stringify({ error: 'the message box changed after the chat was confirmed' }); "
-    )
-    return chat_send.code(SITE, BOX, text, check)
+def send_code(text: str) -> str:
+    """Paste the text into the open chat's message box and click Send (tools/chat_send.py). Returns {clicked: true}
+    or {error}."""
+    return chat_send.code(SITE, BOX, text)
 
 
 async def _run(session, code: str):
@@ -576,46 +559,28 @@ async def past_dialogs(session, step, done: str = "done"):
     return out
 
 
-def _letters(name: str) -> str:
-    return "".join(c for c in chats.norm(name) if c.isalnum())
-
-
-async def opened(session, chat: str, page_words: dict, was: dict) -> tuple[str, str, str, str, str]:
-    """Whether the chat named is open: the header names it, and the message box is its box. The box is its box when
-    its label names the chat, or when the label changed with the header since before the click, or neither did: the
-    label of one chat can give another form of its name than the header."""
-    was = {k: str(was.get(k) or "") for k in ("header", "box")}
-    n = json.loads(await _run(session, opened_code(chat, page_words, was)))
+async def opened(session, chat: str, page_words: dict, title: str) -> tuple[str, str, str, str, str]:
+    """Whether the chat named is open, by its header: (ok, other or unread, the header's name, group or person, the
+    facts for the log, the evidence for the step)."""
+    n = json.loads(await _run(session, opened_code(chat)))
     header = chats.clean(n.get("header"))
     label = str(n.get("box") or "")
-    names = chats.box_names(page_words, label)
-    box = names[0] if names else ""
-    want = chats.norm(chat)
-    followed = bool(header) and (chats.norm(was["header"]) == chats.norm(header)) == (was["box"] == label)
-    same = chats.box_is(names, header)
-    facts = (
-        f"header: in page {bool(n.get('main'))}, title element {bool(n.get('titled'))}, length {len(header)}; "
-        f"box: in page {bool(n.get('input'))}, label from {n.get('from') or 'none'}, "
-        f"label form matched {bool(box)}, length {len(box)}; header=box {same}, "
-        f"header=wanted {chats.norm(header) == want}, box=wanted {chats.box_is(names, chat)}, "
-        f"wanted in header text {want in chats.norm(str(n.get('all') or ''))}, "
-        f"header=box in letters and digits {_letters(header) in {_letters(x) for x in names}}, "
-        f"box label changed with header {followed}"
-    )
-    if not header and not box:
-        return "unread", "", "", "", facts
-    if header and box and not same and not followed:
-        return "disagree", "", "", "", facts
-    named = chats.norm(header) == want if header else chats.box_is(names, chat)
     kind = chats.box_kind(page_words, label)
-    return ("ok" if named else "other"), header or box, kind, label, facts
+    named = chats.norm(header) == chats.norm(chat)
+    facts = (
+        f"header: in page {bool(n.get('main'))}, title element {bool(n.get('titled'))}, length {len(header)}, "
+        f"header=wanted {named}; box: in page {bool(n.get('input'))}, label from {n.get('from') or 'none'}, "
+        f"kind {kind or 'not read'}"
+    )
+    seen = evidence(wanted=chat, row_clicked=title, header=header, kind=kind or "not read", message_box_label=label)
+    return ("ok" if named else "other" if header else "unread"), header, kind, facts, seen
 
 
 def changed(what: str, done: str = "done", had: str = "") -> ToolResult:
     """WhatsApp Web's page lacks a part the tools rely on: said, and logged with what is missing and what the page
     had instead, never a name or text."""
     log.warning("whatsapp changed: %s%s", what, f" ({had})" if had else "")
-    return ToolResult(CHANGED.format(what=what, done=done), error=True)
+    return ToolResult(CHANGED.format(what=what, done=done), error=True, evidence=had)
 
 
 async def loaded(ctx: ToolContext, tool: str) -> tuple[object, dict] | ToolResult:
@@ -661,32 +626,36 @@ def stopped(e: Exception) -> ToolResult:
     return ToolResult(FAILED.format(what="the page did not answer"), error=True)
 
 
-async def find_open(session, name: str, page_words: dict) -> tuple[str, str, str] | ToolResult:
+async def find_open(session, name: str, page_words: dict) -> tuple[str, str] | ToolResult:
     """The chat named found by search and clicked, its name checked: (the chat's name as the page shows it, group or
-    person, the label of its message box). Searched even when it is open already: a name only one chat has."""
+    person). Searched even when it is open already: a name only one chat has."""
     found = json.loads(await _run(session, find_code(name)))
     if found.get("error") == "no search box":
         raise Unusable(changed("no search box"))
     if found.get("error"):
-        return ToolResult(FAILED.format(what=found["error"]), error=True)
+        return ToolResult(FAILED.format(what=found["error"]), error=True, evidence=evidence(searched=name))
     if not found.get("title"):
+        titles = [chats.clean(t) for t in found.get("titles") or []]
+        rows = evidence(searched=name, rows=len(titles), **{f"row_{i}": t for i, t in enumerate(titles, 1)})
         if found.get("hits"):
             return ToolResult(
-                f"{found['hits']} chats have the name “{name}”. Ask the user which chat to use.", error=True
+                f"{found['hits']} chats have the name “{name}”. Ask the user which chat to use.",
+                error=True,
+                evidence=rows,
             )
-        others = len({chats.clean(t) for t in found.get("titles") or []} - {""})
-        return ToolResult(f"No chat has the name “{name}”. The search shows {others} other chat(s).", error=True)
-    outcome, now, kind, label, facts = await opened(session, name, page_words, found)
+        others = len(set(titles) - {""})
+        return ToolResult(
+            f"No chat has the name “{name}”. The search shows {others} other chat(s).", error=True, evidence=rows
+        )
+    outcome, now, kind, facts, seen = await opened(session, name, page_words, found["title"])
     if outcome != "ok":
         log.warning("whatsapp open-check %s: %s", outcome, facts)
-        seen = SEEN[outcome].format(shown=now)
-        return ToolResult(NOT_CONFIRMED.format(title=name, seen=seen), error=True)
-    return now, kind, label
+        return ToolResult(NOT_CONFIRMED.format(title=name, seen=SEEN[outcome]), error=True, evidence=seen)
+    return now, kind
 
 
-async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str, str, str] | ToolResult:
-    """WhatsApp Web open and the chat named open: (session, the chat's name, group or person, the label of its
-    message box)."""
+async def open_chat(ctx: ToolContext, chat: str, tool: str) -> tuple[object, str, str] | ToolResult:
+    """WhatsApp Web open and the chat named open: (session, the chat's name, group or person)."""
     name = chats.clean(chat)
     if not name:
         return ToolResult("The argument `chat` is empty. Give the name of the chat as WhatsApp shows it.", error=True)
@@ -777,7 +746,7 @@ async def read_chat(session, page_words: dict, chat: str, count: int, not_before
     found = await find_open(session, chats.clean(chat), page_words)
     if isinstance(found, ToolResult):
         return found
-    name, _, _ = found
+    name, _ = found
     got = json.loads(await _run(session, read_code(count, page_words, latest, not_before)))
     if got.get("error"):
         raise Unusable(ToolResult(FAILED.format(what=got["error"]), error=True))
@@ -936,7 +905,8 @@ async def whatsapp_read(args: dict, ctx: ToolContext) -> ToolResult:
         left = ", ".join(f"“{chats.clean(c)}”" for c in given[len(results) :])
         parts.append(f"{stop.text.replace(' Nothing was done.', '')} These chats were not read: {left}.")
     outside = [o for r in results if not r.error for o in r.outside]
-    return ToolResult("\n\n".join([head, *parts]), error=not ok, outside=outside)
+    seen = "\n\n".join(r.evidence for r in results if r.evidence)
+    return ToolResult("\n\n".join([head, *parts]), error=not ok, outside=outside, evidence=seen)
 
 
 async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
@@ -951,7 +921,7 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
     opened = await open_chat(ctx, str(args.get("chat", "")), "whatsapp_send")
     if isinstance(opened, ToolResult):
         return opened
-    session, name, kind, label = opened
+    session, name, kind = opened
     try:
         footer = json.loads(await _run(session, FOOTER))
     except Exception as e:
@@ -984,11 +954,17 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
         if isinstance(again, ToolResult):
             return again
         if (chats.norm(again[1]), again[2]) != (chats.norm(name), kind):
-            return ToolResult(f"The chat “{name}” changed while the card waited. Nothing was sent.", error=True)
-        session, name, _, label = again
+            return ToolResult(
+                f"The chat “{name}” changed while the card waited. Nothing was sent.",
+                error=True,
+                evidence=evidence(
+                    chat=name, kind=kind or "not read", chat_now=again[1], kind_now=again[2] or "not read"
+                ),
+            )
+        session, name, _ = again
 
     async def write() -> dict:
-        return json.loads(await _run(session, send_code(label, signed)))
+        return json.loads(await _run(session, send_code(signed)))
 
     try:
         sent = await past_dialogs(session, write, "sent")

@@ -130,12 +130,6 @@ def box_patterns(page_words: dict) -> list[str]:
     return [template(page_words[k], "chatName") for k in ("group", "person")]
 
 
-def box_names(page_words: dict, label: str) -> list[str]:
-    """The names the message box's label gives the chat, as a group's and as a person's."""
-    found = (re.match(p, plain(label), re.I) for p in box_patterns(page_words))
-    return [clean(m.group(1)) for m in found if m]
-
-
 def box_kind(page_words: dict, label: str) -> str:
     """ "group" or "person" by the message box's label; "" when the label doesn't tell."""
     group, person = (bool(re.match(p, plain(label), re.I)) for p in box_patterns(page_words))
@@ -144,18 +138,7 @@ def box_kind(page_words: dict, label: str) -> str:
     return "person" if person and not group else ""
 
 
-def box_is(names: list[str], name: str) -> bool:
-    return norm(name) in {norm(n) for n in names}
-
-
-def resolve(found: dict, box_labels: list[str]) -> str:
-    """The chat a message goes to: the header's name (the site's reader), checked against the message box's label
-    when it names one; either alone if only one reads. "" when neither does, they disagree, or the page's language
-    has no words here: then nothing is typed."""
-    found_words, header = words(found), named(found)
-    if found_words is None:
-        return ""
-    names = [n for label in box_labels for n in box_names(found_words, label)]
-    if header and names and not box_is(names, header):
-        return ""
-    return header or (names[0] if names else "")
+def resolve(found: dict) -> str:
+    """The chat a message goes to: the header's name (the site's reader). "" when it doesn't read or the page's
+    language has no words here: then nothing is typed."""
+    return named(found) if words(found) is not None else ""
