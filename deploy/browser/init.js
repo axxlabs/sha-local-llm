@@ -12,6 +12,33 @@
   }
 })();
 
+// This browser has no passkey and no security key, and every frame's page learns it: the checks answer no, and a
+// request fails at once as one the person cancelled, so the site offers its other sign-in. A conditional request
+// (the passkeys offered in a field's autofill) waits until the page ends it, as in a browser with none saved.
+(() => {
+  if (!window.PublicKeyCredential) return;
+  const answer = (owner, name, apply) => {
+    if (owner[name]) owner[name] = new Proxy(owner[name], { apply });
+  };
+  const refused = () => Promise.reject(new DOMException(
+    "The operation either timed out or was not allowed. See: https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.",
+    "NotAllowedError"));
+  const waiting = (signal) => new Promise((_, reject) => {
+    signal?.throwIfAborted();
+    signal?.addEventListener("abort", () => reject(signal.reason));
+  });
+  for (const name of ["isUserVerifyingPlatformAuthenticatorAvailable", "isConditionalMediationAvailable"]) {
+    answer(PublicKeyCredential, name, () => Promise.resolve(false));
+  }
+  answer(PublicKeyCredential, "getClientCapabilities", async (has, self, args) =>
+    Object.fromEntries(Object.keys(await Reflect.apply(has, self, args)).map((name) => [name, false])));
+  answer(CredentialsContainer.prototype, "create", (create, self, args) =>
+    args[0]?.publicKey ? refused() : Reflect.apply(create, self, args));
+  answer(CredentialsContainer.prototype, "get", (get, self, args) =>
+    !args[0]?.publicKey ? Reflect.apply(get, self, args)
+      : args[0].mediation === "conditional" ? waiting(args[0].signal) : refused());
+})();
+
 // A link or form aimed at a new tab or window opens in this one, and so does window.open with an
 // address. Anything else that opens a page, one-tab.cjs moves into its opener's tab.
 (() => {
