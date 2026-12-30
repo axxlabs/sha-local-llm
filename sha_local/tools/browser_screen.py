@@ -53,7 +53,7 @@ class Stream:
     viewers: dict[str, Viewer] = field(default_factory=dict)  # by device
     target: str = ""
     status: str = "starting"  # starting | live | off | blocked
-    page: dict = field(default_factory=dict)  # the streamer's state: url, back, forward, dialog, tabs, pages
+    page: dict = field(default_factory=dict)  # the streamer's state: url, back, forward, dialog, box, tabs, pages
     frame: dict | None = None  # the newest image, as its `browser_frame`
     token: str = field(default_factory=lambda: secrets.token_hex(8))
     changed: asyncio.Event = field(default_factory=asyncio.Event)
@@ -405,6 +405,8 @@ class Screens:
                 if n == WHATSAPP_TAB:
                     entry["whatsapp"] = True
                 state["list"].append(entry)
+        if stream.status == "live" and stream.page.get("box"):
+            state["box"] = True
         if stream.status == "live" and isinstance(dialog := stream.page.get("dialog"), dict):
             state["dialog"] = {"kind": dialog.get("kind"), "text": str(dialog.get("text") or "")[:500]}
         return state

@@ -36,6 +36,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("sha.browser")
 
+BOX_WAIT = 2  # s
+
 
 LOST = "The browser restarted; no page is open."
 TAB_CLOSED = "Target page, context or browser has been closed"
@@ -490,6 +492,28 @@ class BrowserPool:
             raise
         return made
 
+    async def close_box(self, account_id: str, session: BrowserSession, closed: list[str]) -> None:
+        """A box of the browser itself over a tab (a sign-in, a permission, "Open …?", print) is closed unanswered,
+        as Escape does, and its name kept. Only for sha's own calls: nobody is there to answer it."""
+        try:
+            box = (await self._supervise("/box/close", account_id, target=session.target)).get("box")
+        except Exception:
+            return
+        if box:
+            log.info("a box of the browser was closed over a tab sha works in")
+            closed.append(str(box))
+
+    async def unattended(self, account_id: str, session: BrowserSession, call: Awaitable, closed: list[str]):
+        """A call of sha's own. One that waits BOX_WAIT seconds may wait on a box of the browser itself, which the
+        page's tools neither see nor answer: it is closed, and the call goes on."""
+        task = asyncio.ensure_future(call)
+        try:
+            while not (await asyncio.wait({task}, timeout=BOX_WAIT))[0]:
+                await self.close_box(account_id, session, closed)
+            return task.result()
+        finally:
+            task.cancel()
+
     def targets(self, account_id: str) -> dict[int, str]:
         return {n: s.target for n, s in sorted(self._sessions.get(account_id, {}).items())}
 
@@ -687,6 +711,7 @@ class AccountBrowser:
         self._account_id = account_id
         self.claim = claim
         self.page = Page()
+        self.closed: list[str] = []
 
     @property
     def tab(self) -> int:
@@ -715,7 +740,16 @@ class AccountBrowser:
 
     async def call(self, name: str, args: dict, timeout: float = 90) -> mt.CallToolResult:
         await self.hold()
-        return await (await self._pool.tab(self._account_id, self.tab)).call(name, args, timeout)
+        session = await self._pool.tab(self._account_id, self.tab)
+        return await self._pool.unattended(self._account_id, session, session.call(name, args, timeout), self.closed)
+
+    async def boxes_closed(self) -> list[str]:
+        """The browser's own boxes closed over this tab since the last time asked, after one more look."""
+        if self.is_open():
+            session = await self._pool.tab(self._account_id, self.tab)
+            await self._pool.close_box(self._account_id, session, self.closed)
+        closed, self.closed = self.closed, []
+        return closed
 
     async def incognito(self, on: bool, entry: str = "") -> None:
         await self.hold()
@@ -750,7 +784,8 @@ class WhatsAppTab:
         self.page = pool.whatsapp_page(account_id)
 
     async def call(self, name: str, args: dict, timeout: float = 90) -> mt.CallToolResult:
-        return await (await self._pool.tab(self._account_id, WHATSAPP_TAB)).call(name, args, timeout)
+        session = await self._pool.tab(self._account_id, WHATSAPP_TAB)
+        return await self._pool.unattended(self._account_id, session, session.call(name, args, timeout), [])
 
     def is_open(self) -> bool:
         return self._pool.is_open(self._account_id, WHATSAPP_TAB)

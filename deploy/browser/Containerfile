@@ -1,6 +1,7 @@
 # sha-browser: Playwright MCP's own image, pinned by digest, with gocryptfs so the container mounts the
 # people's encrypted browser profiles itself: the decrypted files exist only in
-# this container's own mount namespace, never on the host.
+# this container's own mount namespace, never on the host. And xdotool: the person's input for a box of Chromium
+# itself goes to the browser's display.
 FROM mcr.microsoft.com/playwright/mcp@sha256:a5e6a24e8caf6493a0edd144dd15df5535b8255c3cea5b53a51a22a3abd2c2f0
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends gocryptfs fuse3 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends gocryptfs fuse3 xdotool && rm -rf /var/lib/apt/lists/*

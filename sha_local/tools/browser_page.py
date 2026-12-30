@@ -47,6 +47,23 @@ DIALOG_SHOWN = 200
 DIALOG = "A dialog of the page is open: {what}. Call web_act with accept or dismiss."
 LEAVE_DIALOG = "the page asks before it is left (accept leaves it, dismiss stays)"
 NO_DIALOG = "The page has no dialog open."
+BOX_CLOSED = "The browser asked {what}. Closed unanswered."
+BOXES = {
+    "LoginView": "for a user name and a password, in a box of its own. Only the user signs in there: web_hand_to_user",
+    "ExternalProtocolDialog": "to open another app",
+    "PermissionPromptBubbleBaseView": "for a permission",
+    "ConstrainedDialogWebView": "to print",
+    "PasswordSaveUpdateView": "to save a password",
+}
+ANY_BOX = "something in a box of its own"
+
+
+async def boxes_closed(session) -> str:
+    """What to tell the model about the browser's own boxes closed over its tab: names of Chromium's, never a
+    page's text."""
+    asked = getattr(session, "boxes_closed", None)
+    closed = await asked() if asked else []
+    return "\n".join(BOX_CLOSED.format(what=BOXES.get(box, ANY_BOX)) for box in dict.fromkeys(closed))
 
 
 class DialogOpen(RuntimeError):
@@ -322,6 +339,8 @@ async def call_with_snapshot(session, name: str, args: dict, ctx: ToolContext, c
     if not result.error:
         result.outside = page_outside(result.full or result.text, ctx.task.page_url)
     for_model(ctx, result)
+    if closed := await boxes_closed(session):
+        result.text = closed + "\n\n" + result.text
     return result
 
 
