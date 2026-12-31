@@ -152,7 +152,7 @@ class Reader:
             out["model"] = model
             if self.backends is not None:
                 seats = self.backends.local.seats
-                model["in_use"] = {"used": seats.in_use, "total": seats.size()}
+                model["in_use"] = {"used": seats.peak_since_asked(), "total": seats.size()}
         if self.backends is not None and (remote := self.backends.stats()):
             out["remote"] = remote
         if self.backends is not None and self.backends.priced:

@@ -27,13 +27,14 @@ class Pool:
         self.name = name
         self.size = size
         self.held: dict[int, Claim] = {}
+        self.peak = 0
         self.whole: Claim | None = None
         self._queue: dict[Claim, tuple[int, asyncio.Future]] = {}
         self._arrival = itertools.count()
 
-    @property
-    def in_use(self) -> int:
-        return len(self.held)
+    def peak_since_asked(self) -> int:
+        peak, self.peak = self.peak, len(self.held)
+        return peak
 
     def holder(self, unit: int = 0) -> Claim | None:
         return self.held.get(unit)
@@ -104,4 +105,5 @@ class Pool:
                     return
                 claim.unit = claim.last if claim.last in free else free[0]
                 self.held[claim.unit] = claim
+                self.peak = max(self.peak, len(self.held))
             self._queue.pop(claim)[1].set_result(None)
