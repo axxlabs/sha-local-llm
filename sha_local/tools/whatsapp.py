@@ -74,7 +74,6 @@ MAX_TEXT = 4000
 MAX_TITLES = 10
 OWNER = "The user"
 WAIT = f"{int(WHATSAPP.wait)} seconds"
-STEP_TIMEOUT = 60
 CHAT_NAMES = {"group": "{name} (group)", "person": "{name}"}
 UNKNOWN_KIND = "{name} (group or person not read)"
 
@@ -115,6 +114,7 @@ NO_MESSAGE_LIST = "WhatsApp Web changed: the open chat showed no message list. N
 NO_MESSAGES = f"WhatsApp Web did not do what the code expects (the messages did not show in {WAIT}). {AGAIN}"
 NOT_AT_END = f"WhatsApp Web did not do what the code expects (the chat did not get to its latest message). {AGAIN}"
 NO_CHAT_LIST = "WhatsApp Web changed: no chat list. Nothing was {done}."
+NOT_ALL_CHATS = "WhatsApp Web changed: the chat list is not the list of all chats. Nothing was {done}."
 NO_DRAWER = "WhatsApp Web changed: the Archived entry did not open the archived chats. Nothing was {done}."
 NONE_ARCHIVED = "WhatsApp Web shows no archived chats."
 READ_SO_FAR = None
@@ -143,8 +143,8 @@ class Page:
         if place(await page_url(self.session))[0] != SITE:
             raise RuntimeError("the browser is not on WhatsApp Web")
 
-    async def run(self, code: str) -> str:
-        return code_result(await self.session.call("browser_run_code_unsafe", {"code": code}, timeout=STEP_TIMEOUT))
+    async def run(self, code: str, seconds: float) -> str:
+        return code_result(await self.session.call("browser_run_code_unsafe", {"code": code}, timeout=seconds))
 
 
 def evidence(**seen) -> str:
@@ -259,6 +259,10 @@ READ_WORDS = OPEN_WORDS | {
 }
 LIST_WORDS = LOAD_WORDS | {
     ("chat_rows", TIMED_OUT): NO_CHAT_LIST,
+    ("nav_selected", TIMED_OUT): NOT_ALL_CHATS,
+    ("nav_selected", WRONG): NOT_ALL_CHATS,
+    ("chat_filter", TIMED_OUT): NOT_ALL_CHATS,
+    ("chat_filter", WRONG): NOT_ALL_CHATS,
     ("chat_list", TIMED_OUT): READ_SO_FAR,
     ("chat_list", RAISED): READ_SO_FAR,
     ("chat_list_position", UNCHANGED): READ_SO_FAR,

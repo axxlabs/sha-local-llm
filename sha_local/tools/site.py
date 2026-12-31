@@ -9,8 +9,9 @@ does not answer is a report too (`LOST`): any step can end so, and `acted` says 
 `Site.check` rejects a table that cannot run before anything runs, and `check_wording` rejects a wording table that
 leaves a failure of a table without words.
 
-Each step is one piece of fixed code for the browser. Only JSON goes into it besides the application's field code:
-the step, and the values of the call as a JSON string parsed there, never as code.
+Steps in a row run as one piece of fixed code for the browser, up to and with the next act: a call to the browser
+costs half a second whatever it does. Only JSON goes into the code besides the application's field code: the steps,
+and the values of the call as a JSON string parsed there, never as code.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from . import human
 POLL_MS = 80
 DIALOGS_A_STEP = 3
 CLICK_MS = 5000
+CALL_MARGIN = 30
 TIMED_OUT, WRONG, RAISED, UNCHANGED = "timed out", "judged wrong", "action raised", "did not change"
 LOST = "page did not answer"
 SCROLLS = {"up": -1, "down": 1}
@@ -255,59 +257,65 @@ return probes.map(([name, arg, op, want]) => {
   return [v, holds]; }); }"""
 
 ENGINE = """async (page) => {
-const S = JSON.parse(__STEP__);
+const B = JSON.parse(__BATCH__);
 __MOVE__
 const inPage = __PAGE__;
 const held = new Map(); let dismissed = 0, deadline = 0;
-const wait = () => { deadline = Date.now() + S.wait; };
+const wait = () => { deadline = Date.now() + B.wait; };
 const late = () => Date.now() >= deadline;
-const tick = () => page.waitForTimeout(S.poll);
-const look = async (probes) => { const all = probes.concat(S.dialogs.map((d) => d.when));
+const tick = () => page.waitForTimeout(B.poll);
+const look = async (probes) => { const all = probes.concat(B.dialogs.map((d) => d.when));
   const got = await page.evaluate(inPage, [all, null]); const now = Date.now();
   return got.map(([v, holds], i) => { const key = JSON.stringify(all[i].slice(0, 2)); const json = JSON.stringify(v);
     if (!held.has(key) || held.get(key).json !== json) held.set(key, { json, since: now });
     return { v, json, holds, settled: now - held.get(key).since >= all[i][4] }; }); };
 const handle = async (ref) => (await page.evaluateHandle(inPage, [[], ref])).asElement();
 const observe = async (probes) => { for (;;) { const out = await look(probes);
-  const at = S.dialogs.findIndex((d, i) => out[probes.length + i].holds && out[probes.length + i].settled);
-  if (at < 0 || dismissed >= S.most_dialogs) return out.slice(0, probes.length);
-  const button = await handle(S.dialogs[at].click); dismissed++;
-  if (button) { await move(button); await button.click({ timeout: S.click }).catch(() => {}); }
+  const at = B.dialogs.findIndex((d, i) => out[probes.length + i].holds && out[probes.length + i].settled);
+  if (at < 0 || dismissed >= B.most_dialogs) return out.slice(0, probes.length);
+  const button = await handle(B.dialogs[at].click); dismissed++;
+  if (button) { await move(button); await button.click({ timeout: B.click }).catch(() => {}); }
   while (!late() && (await look([]))[at].holds) await tick(); } };
-const passed = (more) => JSON.stringify({ ok: true, ...more });
-const failed = async (kind, more) => { wait(); const seen = await observe(S.witnesses);
-  return JSON.stringify({ ok: false, kind, shown: false, acted: false, ...more, dismissed: dismissed > 0,
-    seen: seen.map((s) => s.v) }); };
+const passed = (more) => ({ ok: true, ...more });
+const failed = async (kind, more) => { wait(); const seen = await observe(B.witnesses);
+  return { ok: false, kind, shown: false, acted: false, ...more, dismissed: dismissed > 0,
+    seen: seen.map((s) => s.v) }; };
 const ACTIONS = {
-  click: async (el) => { await move(el); await el.click({ timeout: S.click }); },
-  fill: async (el) => { await move(el); await el.focus(); await el.fill(S.text, { timeout: S.click }); },
-  paste: async (el) => { await el.evaluate((e, t) => { e.focus(); const data = new DataTransfer();
+  click: async (el) => { await move(el); await el.click({ timeout: B.click }); },
+  fill: async (el, S) => { await move(el); await el.focus(); await el.fill(S.text, { timeout: B.click }); },
+  paste: async (el, S) => { await el.evaluate((e, t) => { e.focus(); const data = new DataTransfer();
     data.setData('text/plain', t); e.dispatchEvent(new ClipboardEvent('paste',
       { clipboardData: data, bubbles: true, cancelable: true })); }, S.text); await pause(40, 120); },
-  clear: async (el) => { await move(el); await el.click({ timeout: S.click }); await pause(40, 120);
+  clear: async (el) => { await move(el); await el.click({ timeout: B.click }); await pause(40, 120);
     await page.keyboard.press('ControlOrMeta+A'); await page.keyboard.press('Backspace'); },
-  scroll: async (el) => { await move(el); const height = await el.evaluate((e) => e.clientHeight);
+  scroll: async (el, S) => { await move(el); const height = await el.evaluate((e) => e.clientHeight);
     await page.mouse.wheel(0, S.by * Math.floor(height * (0.6 + Math.random() * 0.3))); await pause(700, 1300); },
 };
-if (S.kind === 'expect') { const gone = S.probe[2] === 'absent';
-  for (wait(); ; await tick()) { const [o] = await observe([S.probe]);
-    if (gone ? o.holds : o.v !== null && o.settled)
-      return o.holds ? passed() : failed(S.kinds.wrong, { shown: true, was: o.v });
-    if (late()) return failed(S.kinds.timed_out, { shown: gone, was: gone ? o.v : null }); } }
-if (S.kind === 'act') { let el = null, before = null;
-  for (wait(); ; await tick()) {
-    const o = await observe([S.target].concat(S.changes ? [S.changes] : []));
-    if (o[0].v !== null && o[0].settled && (el = await handle(S.target))) { before = o[1]; break; }
-    if (late()) return failed(S.kinds.timed_out, {}); }
-  try { await ACTIONS[S.action](el); } catch (e) { return failed(S.kinds.raised, { acted: true }); }
-  if (!S.changes) return passed();
-  for (wait(); ; await tick()) { const [o] = await observe([S.changes]);
-    if (o.settled && o.json !== before.json) return passed();
-    if (late())
-      return failed(S.kinds.unchanged, { acted: true, shown: before.v !== null, was: before.v }); } }
-for (wait(); ; await tick()) { const o = await observe(S.probes);
-  if (o.every((p) => p.settled) || late())
-    return passed({ values: o.map((p) => (p.settled ? p.v : null)), holds: o.map((p) => p.settled && p.holds) }); }
+const STEPS = {
+  expect: async (S) => { const gone = S.probe[2] === 'absent';
+    for (wait(); ; await tick()) { const [o] = await observe([S.probe]);
+      if (gone ? o.holds : o.v !== null && o.settled)
+        return o.holds ? passed() : failed(B.kinds.wrong, { shown: true, was: o.v });
+      if (late()) return failed(B.kinds.timed_out, { shown: gone, was: gone ? o.v : null }); } },
+  act: async (S) => { let el = null, before = null;
+    for (wait(); ; await tick()) {
+      const o = await observe([S.target].concat(S.changes ? [S.changes] : []));
+      if (o[0].v !== null && o[0].settled && (el = await handle(S.target))) { before = o[1]; break; }
+      if (late()) return failed(B.kinds.timed_out, {}); }
+    try { await ACTIONS[S.action](el, S); } catch (e) { return failed(B.kinds.raised, { acted: true }); }
+    if (!S.changes) return passed();
+    for (wait(); ; await tick()) { const [o] = await observe([S.changes]);
+      if (o.settled && o.json !== before.json) return passed();
+      if (late())
+        return failed(B.kinds.unchanged, { acted: true, shown: before.v !== null, was: before.v }); } },
+  read: async (S) => { for (wait(); ; await tick()) { const o = await observe(S.probes);
+    if (o.every((p) => p.settled) || late())
+      return passed({ values: o.map((p) => (p.settled ? p.v : null)), holds: o.map((p) => p.settled && p.holds) }); } },
+};
+const done = [];
+for (const S of B.steps) { dismissed = 0; const r = await STEPS[S.kind](S);
+  if (!r.ok) return JSON.stringify({ ...r, done }); done.push(r); }
+return JSON.stringify({ ok: true, done });
 }"""
 
 
@@ -396,9 +404,9 @@ class Site:
     def _judged(self, c: Condition, given: dict) -> list:
         return self._probe(c.field, given, c.op, c.value)
 
-    def _code(self, step: dict, given: dict) -> str:
-        step = {
-            **step,
+    def _code(self, steps: list[dict], given: dict) -> str:
+        batch = {
+            "steps": steps,
             "wait": int(self.wait * 1000),
             "poll": POLL_MS,
             "click": CLICK_MS,
@@ -413,52 +421,57 @@ class Site:
         )
         page = PAGE.replace("__PRELUDE__", self.prelude).replace("__FIELDS__", table)
         return (
-            ENGINE.replace("__STEP__", json.dumps(json.dumps(step)))
+            ENGINE.replace("__BATCH__", json.dumps(json.dumps(batch)))
             .replace("__MOVE__", human.MOVE)
             .replace("__PAGE__", page)
         )
 
-    async def _do(self, page, step: dict, given: dict) -> dict:
-        return json.loads(await page.run(self._code(step, given)))
-
-    async def _one(self, page, step: Step, given: dict, values: dict, index: tuple[int, ...]) -> Report | None:
-        def fail(**more) -> Report:
-            return Report(False, values, index, step, **more)
-
-        if isinstance(step, Go):
-            try:
-                await page.go(step.url, step.refresh)
-            except Exception as e:
-                return fail(kind=RAISED, raised=e)
-            return None
+    def _spec(self, step: Step, given: dict) -> dict:
         if isinstance(step, Read):
-            got = await self._do(page, {"kind": "read", "probes": [self._probe(r, given) for r in step.fields]}, given)
-            for ref, value in zip(step.fields, got["values"], strict=True):
-                values.setdefault(ref.name, []).append(value)
-            return None
+            return {"kind": "read", "probes": [self._probe(r, given) for r in step.fields]}
         if isinstance(step, Expect):
-            c = step.condition
-            got = await self._do(page, {"kind": "expect", "probe": self._judged(c, given)}, given)
-            name, condition = c.field.name, c
-        else:
-            a = step.action
-            spec = {
-                "kind": "act",
-                "action": a.op,
-                "target": self._probe(a.field, given),
-                "changes": self._probe(step.changes, given) if step.changes else None,
-                "text": _value(a.value, given) if a.op in ("fill", "paste") else None,
-                "by": SCROLLS.get(a.value, 0) if a.op == "scroll" else 0,
-            }
-            got = await self._do(page, spec, given)
-            changed = got.get("kind") == UNCHANGED
-            name = step.changes.name if changed else a.field.name
-            condition = Condition("changes", step.changes) if changed else exists(a.field)
-            if got.get("kind") == RAISED:
-                condition = None
+            return {"kind": "expect", "probe": self._judged(step.condition, given)}
+        a = step.action
+        return {
+            "kind": "act",
+            "action": a.op,
+            "target": self._probe(a.field, given),
+            "changes": self._probe(step.changes, given) if step.changes else None,
+            "text": _value(a.value, given) if a.op in ("fill", "paste") else None,
+            "by": SCROLLS.get(a.value, 0) if a.op == "scroll" else 0,
+        }
+
+    async def _do(self, page, specs: list[dict], given: dict) -> dict:
+        seconds = sum(self.wait * (4 if spec["kind"] == "act" else 2) for spec in specs) + CALL_MARGIN
+        return json.loads(await page.run(self._code(specs, given), seconds))
+
+    async def _batch(self, page, batch: list[tuple[tuple[int, ...], Step]], given: dict, values: dict) -> Report | None:
+        """One piece of code for steps in a row: reads and expects, ended by an act at most. A page that does not
+        answer is reported on the act, which may have begun, or on the first step when the batch has no act."""
+        try:
+            got = await self._do(page, [self._spec(step, given) for _, step in batch], given)
+        except Exception as e:
+            acted = isinstance(batch[-1][1], Act)
+            index, step = batch[-1] if acted else batch[0]
+            return Report(False, values, index, step, kind=LOST, acted=acted, raised=e)
+        for (_, step), result in zip(batch, got["done"], strict=False):
+            if isinstance(step, Read):
+                for ref, value in zip(step.fields, result["values"], strict=True):
+                    values.setdefault(ref.name, []).append(value)
         if got["ok"]:
             return None
-        return fail(
+        index, step = batch[len(got["done"])]
+        if isinstance(step, Expect):
+            name, condition = step.condition.field.name, step.condition
+        elif got["kind"] == UNCHANGED:
+            name, condition = step.changes.name, Condition("changes", step.changes)
+        else:
+            name, condition = step.action.field.name, None if got["kind"] == RAISED else exists(step.action.field)
+        return Report(
+            False,
+            values,
+            index,
+            step,
             field=name,
             kind=got["kind"],
             condition=condition,
@@ -469,29 +482,45 @@ class Site:
             seen={w: v for w, v in zip(self.witnesses, got["seen"], strict=True) if v is not None},
         )
 
-    async def _until(self, page, until, given: dict, values: dict) -> bool:
-        if not isinstance(until, Condition):
-            return bool(until(values, given))
-        return (await self._do(page, {"kind": "read", "probes": [self._judged(until, given)]}, given))["holds"][0]
+    async def _until(self, page, step: Repeat, index: tuple[int, ...], given: dict, values: dict) -> bool | Report:
+        if not isinstance(step.until, Condition):
+            return bool(step.until(values, given))
+        try:
+            looked = await self._do(page, [{"kind": "read", "probes": [self._judged(step.until, given)]}], given)
+        except Exception as e:
+            return Report(False, values, index, step, kind=LOST, raised=e)
+        return looked["done"][0]["holds"][0]
 
-    async def _run(self, page, steps, given: dict, values: dict, index: tuple[int, ...]) -> Report | None:
+    async def _run(self, page, steps, given: dict, values: dict, above: tuple[int, ...]) -> Report | None:
+        batch: list[tuple[tuple[int, ...], Step]] = []
         for i, step in enumerate(steps):
-            try:
-                if isinstance(step, Repeat):
-                    for _ in range(step.most):
-                        if await self._until(page, step.until, given, values):
-                            break
-                        if failed := await self._run(page, step.steps, given, values, (*index, i)):
-                            return failed
-                elif failed := await self._one(page, step, given, values, (*index, i)):
-                    return failed
-            except Exception as e:
-                return Report(False, values, (*index, i), step, kind=LOST, acted=isinstance(step, Act), raised=e)
-        return None
+            index = (*above, i)
+            if isinstance(step, Expect | Read | Act):
+                batch.append((index, step))
+                if not isinstance(step, Act):
+                    continue
+            if batch and (failed := await self._batch(page, batch, given, values)):
+                return failed
+            batch = []
+            if isinstance(step, Go):
+                try:
+                    await page.go(step.url, step.refresh)
+                except Exception as e:
+                    return Report(False, values, index, step, kind=RAISED, raised=e)
+            elif isinstance(step, Repeat):
+                for _ in range(step.most):
+                    stop = await self._until(page, step, index, given, values)
+                    if isinstance(stop, Report):
+                        return stop
+                    if stop:
+                        break
+                    if failed := await self._run(page, step.steps, given, values, index):
+                        return failed
+        return await self._batch(page, batch, given, values) if batch else None
 
     async def run(self, page, table: list[Step], given: dict) -> Report:
-        """Does the table on `page` (`go(url, refresh)` and `run(code) -> str`, the application's own) and gives what
-        happened. A failed step ends the table; the values read up to it stay in the report."""
+        """Does the table on `page` (`go(url, refresh)` and `run(code, seconds) -> str`, the application's own) and
+        gives what happened. A failed step ends the table; the values read up to it stay in the report."""
         values: dict[str, list] = {}
         return await self._run(page, table, given, values, ()) or Report(True, values)
 

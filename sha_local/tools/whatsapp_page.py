@@ -59,6 +59,8 @@ KEPT = (
     "got it",
 )
 ON_PHONE = "older messages from your phone"
+CHATS_ICON = "wds-ic-chat-filled"
+ALL_CHATS = "all-filter"
 MEDIA = [
     ['[data-testid="call-log-system-message"]', "call", True],
     ['[data-testid="poll-bubble"], [data-testid="poll-snapshot-bubble"]', "poll", True],
@@ -275,6 +277,14 @@ FIELDS = {
     "chat_rows": Field(read="() => { const rows = chatRows(); return rows ? rows.map(listRow) : null; }"),
     "chat_list_position": Field(read="() => position(scroller(grid()))"),
     "chat_list_at_end": Field(read="() => { const e = scroller(grid()); return e ? atEnd(e) : null; }"),
+    "nav_selected": Field(
+        read="""() => { const on = q('button[data-navbar-item-selected="true"]');
+            return on ? icons(on)[0] || '' : null; }"""
+    ),
+    "chat_filter": Field(
+        read="""() => { const row = q('[data-testid="chat_list_filters_row"]');
+            const on = row && q('button[aria-pressed="true"]', row); return row ? (on ? on.id : '') : null; }"""
+    ),
     "has_archived": Field(read="() => (chatRows() ? !!q(ARCHIVED) : null)"),
     "archived_entry": Field(find="() => q(ARCHIVED)"),
     "archived_unread": Field(
@@ -420,6 +430,8 @@ READ_CHAT = [
 LIST_CHATS = [
     *LOAD,
     expect(exists("chat_rows")),
+    expect(equals("nav_selected", CHATS_ICON)),
+    expect(equals("chat_filter", ALL_CHATS)),
     read("chat_total", "archived_unread", "chat_rows", "chat_list_at_end"),
     repeat(
         act(scroll("chat_list", "down"), changes="chat_list_position"),
