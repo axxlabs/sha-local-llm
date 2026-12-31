@@ -127,6 +127,17 @@ KINDS = {
         ("Move to trash", "Keep it"),
         "This moves the file to the trash, and Drive deletes it after 30 days. Check that it is the right file.",
     ),
+    "drive_share": Kind(
+        "📄",
+        ("Give access", "Don't"),
+        "This gives a person access to what the card names, and to all that a folder or a shared drive holds. "
+        "Check the address and the access: nothing private goes out.",
+    ),
+    "drive_unshare": Kind(
+        "📄",
+        ("Remove access", "Keep it"),
+        "This takes away the access of a person. Check the person and the name.",
+    ),
     "knowledge_delete": Kind(
         "🧠",
         ("Delete", "Keep"),

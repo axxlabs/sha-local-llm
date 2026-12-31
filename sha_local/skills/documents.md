@@ -11,5 +11,5 @@ tools: drive_
 - For the files that the user edited, call drive_search with changed_by "me" or a name, and with dates.
 - In extract, name the id and the folder of each file, and the figures and the dates as written. For a scan, name what is not clear.
 - Read a long file part by part. Tell the user when the read stopped before the end.
-- With drive_create, drive_change and drive_edit, do only what the user asked. For find of drive_edit, give the exact text: ask for it in extract of drive_read.
+- With drive_create, drive_change, drive_edit and drive_share, do only what the user asked. For find of drive_edit, give the exact text: ask for it in extract of drive_read.
 - Use a folder that exists before a new folder.

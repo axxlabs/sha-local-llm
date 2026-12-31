@@ -42,6 +42,7 @@ NAMES = {
     "drive_trash": "Drive: move to the trash",
 }
 SAME = {"calendar_change": "calendar"}  # one destination for both
+EACH_TIME = ("task", "drive_share")  # a card every time: no trust level, no "always"
 
 
 def levels_of(dest: str) -> tuple[str, ...]:
@@ -66,7 +67,7 @@ def dests(action: Action) -> list[tuple[str, str]]:
         return [(f"site:{site_key(action)}", "write")]
     if action.kind == "search":
         return [("search", "allow")]
-    if action.kind != "send" or action.what == "task":
+    if action.kind != "send" or action.what in EACH_TIME:
         return []
     people = [(f"email:{a.lower()}", "message") for a in action.to or ()]
     if action.what in ("email", "draft"):

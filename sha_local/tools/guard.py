@@ -57,7 +57,7 @@ def allow_key(action: Action) -> str:
         return f"message:{chat_key(action)}:{who}" if who else ""
     if user_driven(action.kind, action.site, action.what):  # typing on a chat site, but its search box: never
         return ""
-    if action.kind == "send" and action.what == "task":  # each deferral is its own decision (2026-11-27)
+    if action.kind == "send" and action.what in trust.EACH_TIME:  # each is its own decision (2026-11-27)
         return ""
     if action.kind == "send" and action.to:
         return f"{action.what}:{','.join(sorted(action.to))}"

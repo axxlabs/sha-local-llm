@@ -6,7 +6,8 @@ The same Google connection as email and calendar (tools/google.py). Finding and 
 change (a new file or folder, a rename or move, text added or replaced, cells set, the trash) is a `send`: always
 a card with exactly what will be written and where, and whether others can see the file; a change that others see
 (a file or folder that is shared, in a shared drive, or owned by someone else) always shows, whatever the trust.
-Nothing shares a file or changes who can see it: no tool here can.
+Who can see a file changes only through `drive_share`: one address, one level, on a card every time (no trust and
+no "always" replaces it). Nothing shares with a link or a domain, changes the owner, or deletes a file for good.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import httpx
 
 from .. import dates, documents
 from ..approvals import Field
+from ..policy import recipients
 from . import google, guard
 from .registry import (
     PRIVATE_READ,
@@ -41,6 +43,7 @@ from .registry import (
 )
 
 API = "https://www.googleapis.com/drive/v3/files"
+DRIVES = "https://www.googleapis.com/drive/v3/drives"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 DOCS = "https://docs.googleapis.com/v1/documents"
 SHEETS = "https://sheets.googleapis.com/v4/spreadsheets"
@@ -51,7 +54,7 @@ SHEET = "application/vnd.google-apps.spreadsheet"
 SLIDES = "application/vnd.google-apps.presentation"
 FIELDS = (
     "id,name,mimeType,modifiedTime,modifiedByMeTime,lastModifyingUser(displayName,emailAddress,me),size,parents,shared,"
-    "capabilities(canEdit),trashed,ownedByMe,driveId,owners(displayName,emailAddress)"
+    "capabilities(canEdit,canShare),trashed,ownedByMe,driveId,owners(displayName,emailAddress)"
 )
 
 MAX_PAGE = 1000
@@ -570,11 +573,13 @@ def others_fields(item: dict, sees: str) -> list[Field]:
     if not visible_to_others(item):
         return []
     who = "the members of its shared drive" if item.get("driveId") else "the people it is shared with"
-    fields = [Field("Shared", f"Yes: {who} will see {sees}", "info")]
+    return [Field("Shared", f"Yes: {who} will see {sees}", "info"), *owner_field(item)]
+
+
+def owner_field(item: dict) -> list[Field]:
     owner = next(iter(item.get("owners") or []), {}) if item.get("ownedByMe") is False else {}
-    if name := " ".join(filter(None, [owner.get("displayName", ""), owner.get("emailAddress", "")])):
-        fields.append(Field("Owner", name, "info"))
-    return fields
+    name = " ".join(filter(None, [owner.get("displayName", ""), owner.get("emailAddress", "")]))
+    return [Field("Owner", name, "info")] if name else []
 
 
 def shared_field(file: dict) -> list[Field]:
@@ -944,6 +949,215 @@ async def _replace(ctx: ToolContext, conn: dict, file: dict, find: str, value: s
     return await _upload_text(ctx, conn, file, r.content.decode("utf-8", errors="replace").replace(find, value))
 
 
+# ---- who has access (reading: no card; each change: a card every time)
+
+PERMISSION_FIELDS = (
+    "id,type,emailAddress,domain,displayName,role,deleted,permissionDetails(inherited,inheritedFrom,role)"
+)
+ROLES = {
+    "viewer": "reader",
+    "commenter": "commenter",
+    "editor": "writer",
+    "content manager": "fileOrganizer",
+    "manager": "organizer",
+}
+MEMBER_ROLES = ("fileOrganizer", "organizer")
+LEVELS = {
+    "reader": "Viewer",
+    "commenter": "Commenter",
+    "writer": "Editor",
+    "fileOrganizer": "Content manager",
+    "organizer": "Manager",
+    "owner": "Owner",
+}
+ABOVE = "the shared drive or a folder above"
+
+
+def is_shared_drive(item: dict) -> bool:
+    return bool(item.get("driveId")) and item.get("driveId") == item.get("id")
+
+
+def level(role: str, item: dict) -> str:
+    return "Contributor" if role == "writer" and is_shared_drive(item) else LEVELS.get(role, role)
+
+
+def only_from_above(permission: dict) -> bool:
+    details = permission.get("permissionDetails") or []
+    return bool(details) and all(d.get("inherited") for d in details)
+
+
+def role_from_above(permission: dict) -> str:
+    return next((d.get("role", "") for d in permission.get("permissionDetails") or [] if d.get("inherited")), "")
+
+
+def holder(permission: dict, conn: dict) -> str:
+    kind, address = permission.get("type"), permission.get("emailAddress", "")
+    if kind == "anyone":
+        return "Anyone with the link"
+    if kind == "domain":
+        return f"Everyone at {permission.get('domain', '?')}"
+    if address.lower() == conn["email"].lower():
+        return f"the user ({address})"
+    return " ".join(filter(None, [permission.get("displayName", ""), f"<{address}>" if address else ""])) or "?"
+
+
+async def shared_item(ctx: ToolContext, value) -> tuple[dict, dict] | ToolResult:
+    """A file, a folder or a shared drive (which Drive gives as its top folder, under the drive's own id), named."""
+    found = await get_ref(ctx, value)
+    if isinstance(found, ToolResult):
+        return found
+    conn, item = found
+    if is_shared_drive(item):
+        drive = await json_of(ctx, "GET", f"{DRIVES}/{item['id']}", conn, params={"fields": "name"})
+        if isinstance(drive, ToolResult):
+            return drive
+        item = {**item, "name": drive.get("name", "")}
+    return conn, item
+
+
+def item_kind(item: dict) -> str:
+    return "shared drive" if is_shared_drive(item) else kind_of(item.get("mimeType", ""))
+
+
+async def permissions(ctx: ToolContext, conn: dict, item: dict) -> list[dict] | ToolResult:
+    found, token = [], None
+    while True:
+        query = {"fields": f"nextPageToken,permissions({PERMISSION_FIELDS})", "pageSize": 100}
+        query |= {"supportsAllDrives": "true"} | ({"pageToken": token} if token else {})
+        r = await json_of(ctx, "GET", f"{API}/{item['id']}/permissions", conn, params=query)
+        if isinstance(r, ToolResult):
+            return r
+        found += r.get("permissions", [])
+        if not (token := r.get("nextPageToken")):
+            return found
+
+
+async def shared_drives(ctx: ToolContext, account: str) -> ToolResult:
+    conns = _conns(ctx, account)
+    if isinstance(conns, ToolResult):
+        return conns
+    out, outside = [], []
+    for conn in conns:
+        drives, token = [], None
+        while True:
+            query = {"fields": "nextPageToken,drives(id,name)", "pageSize": 100}
+            r = await json_of(ctx, "GET", DRIVES, conn, params=query | ({"pageToken": token} if token else {}))
+            if isinstance(r, ToolResult):
+                return r
+            drives += r.get("drives", [])
+            if not (token := r.get("nextPageToken")):
+                break
+        lines = [f"[{shown(ctx.account, conn, d['id'])}] {d.get('name', '(no name)')}" for d in drives]
+        outside += [Outside(line) for line in lines]
+        if lines:
+            out.append((f"In {conn['email']}'s Drive:\n" if len(conns) > 1 else "") + "\n".join(lines))
+    if not out:
+        return ToolResult("The user has no shared drive.")
+    return ToolResult("Shared drives:\n" + "\n\n".join(out), outside=outside)
+
+
+async def drive_access(args: dict, ctx: ToolContext) -> ToolResult:
+    if not str(args.get("id", "") or "").strip():
+        return await shared_drives(ctx, args.get("account", ""))
+    found = await shared_item(ctx, args.get("id"))
+    if isinstance(found, ToolResult):
+        return found
+    conn, item = found
+    granted = await permissions(ctx, conn, item)
+    if isinstance(granted, ToolResult):
+        return granted
+    lines = []
+    for p in granted:
+        parts = [holder(p, conn), "group" if p.get("type") == "group" else "", level(p.get("role", ""), item)]
+        parts.append(f"from {ABOVE}" if only_from_above(p) else "")
+        parts.append("deleted account" if p.get("deleted") else "")
+        lines.append(" · ".join(x for x in parts if x))
+    head = f"Access to [{shown(ctx.account, conn, item['id'])}] “{item.get('name', '')}” ({item_kind(item)}):"
+    return ToolResult(
+        head + "\n" + "\n".join(lines), outside=[Outside(line) for line in lines], read=[files_read(ctx, conn, item)]
+    )
+
+
+async def drive_share(args: dict, ctx: ToolContext) -> ToolResult:
+    person = recipients.address(str(args.get("person", "") or ""))
+    if not person:
+        return ToolResult("person is not an email address. Give one address.", error=True)
+    wanted, remove = " ".join(str(args.get("access", "") or "").lower().split()), bool(args.get("remove"))
+    if remove == bool(wanted):
+        return ToolResult("Give access or remove, and only one of them.", error=True)
+    if wanted and wanted not in ROLES:
+        return ToolResult(f"access is not a level. Give one of {', '.join(ROLES)}.", error=True)
+    found = await shared_item(ctx, args.get("id"))
+    if isinstance(found, ToolResult):
+        return found
+    conn, item = found
+    role = ROLES.get(wanted, "")
+    if role in MEMBER_ROLES and not is_shared_drive(item):
+        return ToolResult("content manager and manager are levels of a shared drive itself.", error=True)
+    if not item.get("capabilities", {}).get("canShare", True):
+        return ToolResult("The user has no permission to share it.", error=True)
+    if person == conn["email"].lower():
+        return ToolResult("person is the account of the user. drive_share changes the access of others.", error=True)
+    granted = await permissions(ctx, conn, item)
+    if isinstance(granted, ToolResult):
+        return granted
+    has = next((p for p in granted if p.get("emailAddress", "").lower() == person), None)
+    if has and has.get("role") == "owner":
+        return ToolResult("The person is the owner. No tool changes the access of the owner.", error=True)
+    if has and only_from_above(has):
+        above = next(d.get("inheritedFrom", "") for d in has["permissionDetails"])
+        return ToolResult(
+            f"The access of the person comes from {ABOVE}. Change it there"
+            + (f": [{shown(ctx.account, conn, above)}]." if above else "."),
+            error=True,
+        )
+    if remove and not has:
+        return ToolResult("The person has no access to it.", error=True)
+    if has and has.get("role") == role:
+        return ToolResult("The call changes nothing. The person has that access.", error=True)
+    kind, name = item_kind(item), f"“{item.get('name', '')}”"
+    label = "Shared drive" if is_shared_drive(item) else "Folder" if item.get("mimeType") == FOLDER else "File"
+    fields = [Field(label, name if label != "File" else f"{name} ({kind})", "info")]
+    if not is_shared_drive(item) and item.get("parents"):
+        fields.append(Field("In", f"“{await Names(ctx, conn).of(item['parents'][0])}”", "info"))
+    fields += owner_field(item)
+    covers = [] if label == "File" else [Field("Covers", f"All that is in the {label.lower()}", "info")]
+    if remove:
+        who = " ".join(filter(None, [has.get("displayName", ""), person]))
+        fields.append(Field("Loses access", f"{who} ({level(has.get('role', ''), item)})", "info"))
+        if kept := role_from_above(has):
+            fields.append(Field("Keeps", f"{level(kept, item)} access from {ABOVE}", "info"))
+        title, card = f"Remove {person} from {name}?", "drive_unshare"
+    else:
+        fields.append(Field("Person", person, "info"))
+        if has:
+            fields.append(Field("Now", level(has.get("role", ""), item), "info"))
+        fields.append(Field("Access", level(role, item), "info"))
+        if not has:
+            fields.append(Field("Email from Google", "None", "info"))
+        title = f"Change the access of {person} to {name}?" if has else f"Share {name} with {person}?"
+        card = "drive_share"
+    _, refused = await guard.send(ctx, card, title, fields + covers, what="drive_share")
+    if refused:
+        return refused
+    url, query = f"{API}/{item['id']}/permissions", {"supportsAllDrives": "true"}
+    if remove:
+        r = await json_of(ctx, "DELETE", f"{url}/{has['id']}", conn, params=query)
+        said, done = "The call removed the access.", f"Removed {person} from {name}."
+    elif has:
+        r = await json_of(ctx, "PATCH", f"{url}/{has['id']}", conn, params=query, json={"role": role})
+        said = "The call changed the access."
+        done = f"{person} is now {level(role, item)} of {name}."
+    else:
+        body = {"type": "user", "role": role, "emailAddress": person}
+        r = await json_of(ctx, "POST", url, conn, params=query | {"sendNotificationEmail": "false"}, json=body)
+        said = "The call gave the access. Google sent no email to the person."
+        done = f"Shared {name} with {person} ({level(role, item)})."
+    if isinstance(r, ToolResult):
+        return r
+    return ToolResult(said, did=done)
+
+
 ACCOUNT_ARG = string("The address of one Google account of the user, when the user has several accounts")
 ID_ARG = string("The id of the file, as a result gives it")
 FOLDER_ARG = string("The folder, as its id, name or path from My Drive ('Home/Bills'); My Drive when not given")
@@ -1001,6 +1215,17 @@ def register(reg: Registry) -> None:
                 part=integer("The part, from 1"),
             ),
             drive_read,
+        ),
+        PRIVATE_READ,
+        SOURCE,
+    )
+    reg.add(
+        Tool(
+            "drive_access",
+            "List who has access to a file, a folder or a shared drive of the Google Drive of the user, with the "
+            "access level of each. Without id, the result gives the shared drives.",
+            params([], id=string("The id of the file, the folder or the shared drive"), account=ACCOUNT_ARG),
+            drive_access,
         ),
         PRIVATE_READ,
         SOURCE,
@@ -1065,6 +1290,26 @@ def register(reg: Registry) -> None:
                 rows=string("The new values of cells, as CSV lines"),
             ),
             drive_edit,
+        ),
+        TOPIC,
+        SOURCE,
+    )
+    reg.add(
+        Tool(
+            "drive_share",
+            "Give one person access to a file, a folder or a shared drive of the Google Drive of the user, change "
+            "the access level of the person, or remove the person. Each call makes one change.",
+            params(
+                ["id", "person"],
+                id=string("The id of the file, the folder or the shared drive"),
+                person=string("The email address of the person"),
+                access=string(
+                    "The access level: viewer, commenter or editor; on a shared drive itself, also content manager "
+                    "or manager"
+                ),
+                remove={"type": "boolean", "description": "Remove the access of the person"},
+            ),
+            drive_share,
         ),
         TOPIC,
         SOURCE,

@@ -99,7 +99,7 @@ too), and writes, replies, forwards (with Bcc and attachments from email or Driv
 every email is shown to them in full and goes only when they approve. After a task has read mail,
 every web search and page address in that task is shown first too, so a message can't steer sha into sending
 their data somewhere. sha can also archive, label, mark and untrash emails, rename or delete labels, and find, read and organise files in Google Drive,
-each change shown first. Nothing deletes mail (other than a draft) or files for good, shares a file, or changes mailbox settings. The
+each change shown first. sha can also show who has access to a file, a folder or a shared drive, and give, change or remove one person's access: always on a card, whatever the trust. Nothing deletes mail (other than a draft) or files for good, shares a file by link or with a domain, or changes mailbox settings. The
 token is kept encrypted in that person's folder.
 
 Setting it up takes about 15 minutes, once per household, on the computer:

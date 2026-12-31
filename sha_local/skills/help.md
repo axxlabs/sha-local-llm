@@ -31,4 +31,4 @@ A line with * needs a connected Google account, which the user adds in [Google a
 
 ## Not done
 
-sha does not share Drive files, forward email, set Gmail filters, or act for other users of the household.
+sha does not share Drive files by link, forward email, set Gmail filters, or act for other users of the household.
