@@ -4,11 +4,11 @@
 Send button clicked. No Enter key, for a new line or to send: on WhatsApp Web Enter sends or makes a new line by the
 person's own setting, so a message typed key by key went as one message per line (seen 2026-12-08).
 
-The text goes in as one synthetic `paste` event; nothing else puts text in. A box that holds a draft is left as
-it is and nothing is sent. The page's header must name the confirmed chat at the paste and again at the click, in
-the same run. After the click the code waits for the box to empty; it never reads the chat's messages. Fixed
-code, run through `browser_run_code_unsafe` (a tool the model can't call): only the text and the chat's name, as
-JSON string literals, go in. Used by `whatsapp_send` and by `browser_type` into a chat's message box.
+The text goes in as one synthetic `paste` event; nothing else puts text in. A box that holds a draft is emptied
+first, under the confirmed header. The page's header must name the confirmed chat at the paste and again at the
+click, in the same run. After the click the code waits for the box to empty; it never reads the chat's messages.
+Fixed code, run through `browser_run_code_unsafe` (a tool the model can't call): only the text and the chat's
+name, as JSON string literals, go in. Used by `whatsapp_send` and by `browser_type` into a chat's message box.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import re
 from ..policy import chats
 from . import human
 
-WAIT_MS = 30000  # for the message box, the Send button after the paste, the empty box after the click
+WAIT_MS = 30000  # for the message box, a draft to go, the Send button after the paste, the empty box after the click
 WAIT = f"{WAIT_MS // 1000} seconds"
 TIMEOUT = 300  # seconds for the code, more than the waits inside it
 SEND_ICONS = {"whatsapp.com": ("ic-send-filled", "wds-ic-ai-send-filled")}
@@ -43,9 +43,9 @@ def code(site: str, box: str, text: str, chat: str) -> str:
     """Paste `text` into the message box `box` (a Playwright locator expression made by the harness) of the chat
     whose confirmed name is `chat`, and click the site's Send button: the button by the box that holds one of the
     site's own Send icons. Returns JSON: {clicked: true} once the box is empty after the click; {maybe: true} when
-    the page stopped at the click or after it; else {error}: nothing was sent, with `length` (of the draft, or of
-    what the box still held after the click), `header` (the name the page showed in place of `chat`) or `page` (what
-    the box and the buttons by it had, no text)."""
+    the page stopped at the click or after it; else {error}: nothing was sent, with `length` (of the draft that
+    stayed, or of what the box still held after the click), `header` (the name the page showed in place of `chat`) or
+    `page` (what the box and the buttons by it had, no text)."""
     if site not in SEND_ICONS:
         raise ValueError("no Send button known for this site")
     literal = json.dumps(json.dumps(normalise(text)))
@@ -65,10 +65,14 @@ def code(site: str, box: str, text: str, chat: str) -> str:
         "const held = () => box.evaluate((el) => el.textContent.trim().length + el.querySelectorAll('img').length); "
         "const clear = async () => { await box.focus(); await page.keyboard.press('ControlOrMeta+A'); "
         "await page.keyboard.press('Backspace'); }; "
+        f"const emptied = async () => {{ let left = await held(); for (const until = Date.now() + {WAIT_MS}; "
+        f"left && Date.now() < until; left = await held()) await page.waitForTimeout({POLL_MS}); return left; }}; "
         "let clicking = false; try { "
-        "const draft = await held(); if (draft) return JSON.stringify({ error: 'draft', length: draft }); "
         "await move(box); await box.click({ timeout: 5000 }); await pause(40, 120); "
         "let not = await other('paste'); if (not) return not; "
+        "if (await held()) { await clear(); const draft = await emptied(); "
+        "if (draft) return JSON.stringify({ error: 'draft stays', length: draft }); "
+        "not = await other('paste'); if (not) return not; } "
         "await box.evaluate((el, t) => { el.focus(); const data = new DataTransfer(); "
         "data.setData('text/plain', t); el.dispatchEvent(new ClipboardEvent('paste', "
         "{ clipboardData: data, bubbles: true, cancelable: true })); }, text); "
@@ -84,8 +88,7 @@ def code(site: str, box: str, text: str, chat: str) -> str:
         "await pause(40, 120); await move(send); "
         "not = await other('click'); if (not) return not; "
         "clicking = true; await send.click({ timeout: 5000 }).catch(() => {}); "
-        f"let left = await held(); for (const until = Date.now() + {WAIT_MS}; left && Date.now() < until; "
-        f"left = await held()) await page.waitForTimeout({POLL_MS}); "
+        "const left = await emptied(); "
         "if (!left) return JSON.stringify({ clicked: true }); "
         "await clear(); return JSON.stringify({ error: 'still in the box', length: left }); "
         "} catch (e) { return JSON.stringify(clicking ? { maybe: true } : { error: 'stopped' }); } }"
@@ -102,7 +105,7 @@ def ref_box(ref: str) -> str:
 WHY = {
     "no send button": f"no Send button showed next to the message box in {WAIT}; nothing was sent",
     "no message box": f"no message box showed in {WAIT}; nothing was sent",
-    "draft": "the message box holds a draft; nothing was sent",
+    "draft stays": f"the message box still held a draft {WAIT} after the code emptied it; nothing was sent",
     "other chat at the paste": "the header showed another chat before the paste; nothing was sent",
     "other chat at the click": "the header showed another chat before the click on Send; nothing was sent, and the "
     "text can be a draft in the first chat",
@@ -110,7 +113,7 @@ WHY = {
     "still in the box": f"the message box still held the text {WAIT} after the click on Send, so the message was not "
     "sent; the code emptied the box",
 }
-AGAIN = ("no message box", "other chat at the paste", "stopped")  # a second call is right
+AGAIN = ("no message box", "draft stays", "other chat at the paste", "stopped")  # a second call is right
 MAYBE = "The page stopped at the click on Send, so the message was sent or was not sent."
 
 
