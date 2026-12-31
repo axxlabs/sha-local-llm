@@ -882,6 +882,16 @@ async function screenInput(id, ev, target) {
 }
 
 // The agent's connection to the browser's Playwright MCP.
+// A client that goes without closing its MCP session (it died, or its call was cut) leaves the session in Playwright
+// MCP, which then stops answering the next clients. The session's own stream (GET) lasts as long as its client:
+// when it closes, the session is closed for it.
+function endSession(port, session) {
+  const headers = { host: `127.0.0.1:${port}`, "mcp-session-id": session };
+  http.request({ host: "127.0.0.1", port, path: "/mcp", method: "DELETE", headers }, (answer) => answer.resume())
+    .on("error", () => {})
+    .end();
+}
+
 function toBrowser(req, res) {
   const port = browsers.get(PERSON)?.port;
   if (!port) return res.writeHead(503).end();
@@ -890,8 +900,12 @@ function toBrowser(req, res) {
     res.writeHead(answer.statusCode, answer.headers);
     answer.pipe(res);
   });
+  const session = req.method === "GET" ? req.headers["mcp-session-id"] : undefined;
   out.on("error", () => res.destroy());
-  res.on("close", () => out.destroy());
+  res.on("close", () => {
+    out.destroy();
+    if (typeof session === "string") endSession(port, session);
+  });
   req.pipe(out);
 }
 

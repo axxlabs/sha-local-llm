@@ -16,6 +16,7 @@ they're read here and never passed on.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 import re
@@ -120,6 +121,10 @@ NONE_ARCHIVED = "WhatsApp Web shows no archived chats."
 READ_SO_FAR = None
 
 
+class Elsewhere(Exception):
+    pass
+
+
 class Refused(Exception):
     def __init__(self, result: ToolResult) -> None:
         super().__init__(result.text)
@@ -127,21 +132,26 @@ class Refused(Exception):
 
 
 class Page:
-    """The WhatsApp tab for tools/site.py: `go` by the rules for a home page, `run` for one piece of step code."""
+    """The WhatsApp tab for tools/site.py: `go` by the rules for a home page, `run` for one piece of step code. The
+    load of the page and the read of its address have the 10 seconds of every other wait."""
 
     def __init__(self, ctx: ToolContext, tool: str) -> None:
         self.ctx, self.session, self.tool = ctx, ctx.browser, tool
 
+    async def here(self) -> bool:
+        async with asyncio.timeout(WHATSAPP.wait):
+            return place(await page_url(self.session))[0] == SITE
+
     async def go(self, url: str, refresh: bool) -> None:
-        if not refresh and place(await page_url(self.session))[0] == SITE:
+        if not refresh and await self.here():
             return
         _, _, refused = await guard.open_address(self.ctx, url, self.tool, own=True)
         if refused:
             raise Refused(refused)
-        await self.session.call("browser_navigate", {"url": url})
+        await self.session.call("browser_navigate", {"url": url}, timeout=WHATSAPP.wait)
         guard.opened(self.ctx, url)
-        if place(await page_url(self.session))[0] != SITE:
-            raise RuntimeError("the browser is not on WhatsApp Web")
+        if not await self.here():
+            raise Elsewhere
 
     async def run(self, code: str, seconds: float) -> str:
         return code_result(await self.session.call("browser_run_code_unsafe", {"code": code}, timeout=seconds))
@@ -178,8 +188,9 @@ def _named(titles: list[str]) -> str:
 
 
 def not_there(report: Report, given: dict, done: str) -> ToolResult:
-    refused = report.raised
-    return refused.result if isinstance(refused, Refused) else ToolResult(NOT_THERE, error=True)
+    if isinstance(report.raised, Refused):
+        return report.raised.result
+    return ToolResult(NOT_THERE if isinstance(report.raised, Elsewhere) else NO_ANSWER.format(done=done), error=True)
 
 
 def unknown_language(report: Report, given: dict, done: str) -> ToolResult:

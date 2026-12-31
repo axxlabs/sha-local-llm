@@ -118,10 +118,10 @@ const TITLE = '[data-testid="cell-frame-title"] span[title]';
 const HIGHLIGHT = '[data-testid="text-highlight"]';
 const NO_RESULTS = '[data-testid="search-no-chats-or-contacts-container"]';
 const titleOf = (r) => { const s = q(TITLE, r); return s ? s.getAttribute('title') : ''; };
+const CHAT_RESULT = '[role="row"]:has([data-testid="cell-frame-container"], [data-testid="message-yourself-row"])';
 const results = () => { const pane = q('#pane-side'); if (!pane) return null; if (q(NO_RESULTS, pane)) return [];
-  const titled = all('[role="row"]', pane).filter((r) => q(TITLE, r));
-  return q('h2', pane) && q(HIGHLIGHT, pane) && titled.every((r) => q(HIGHLIGHT, r))
-    ? all('[role="row"]:has([data-testid="cell-frame-container"])', pane) : null; };
+  return q('h2', pane) && q(HIGHLIGHT, pane) && !q('[role="row"] [data-chatlist-index]', pane)
+    ? all(CHAT_RESULT, pane) : null; };
 const titled = (name) => (results() || []).filter((r) => norm(titleOf(r)) === norm(name));
 
 const PANEL = '[data-testid="conversation-panel-messages"]';
