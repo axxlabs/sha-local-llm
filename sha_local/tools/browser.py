@@ -395,11 +395,14 @@ async def send_chat(session, args: dict, action, ctx: ToolContext) -> ToolResult
     """Paste the approved message into its box and click Send; `submit` doesn't apply."""
     text = chat_send.normalise(str(args.get("text", "")))
     try:
-        code = chat_send.code(action.site, chat_send.ref_box(str(args.get("target", ""))), text)
-        got = json.loads(code_result(await session.call("browser_run_code_unsafe", {"code": code}, timeout=60)))
+        code = chat_send.code(action.site, chat_send.ref_box(str(args.get("target", ""))), text, action.chat)
+        run = session.call("browser_run_code_unsafe", {"code": code}, timeout=chat_send.TIMEOUT)
+        got = json.loads(code_result(await run))
     except Exception as e:
         log.warning("chat send: %s", type(e).__name__)
         return ToolResult(NO_PASTE, error=True)
+    if got.get("maybe"):
+        return ToolResult(f"{chat_send.MAYBE} Check the chat before trying again.", error=True)
     if err := str(got.get("error") or ""):
         if "page" in got:
             log.warning("chat send: %s (%s)", err, chat_send.had(got))

@@ -10,7 +10,6 @@ element reference that looks like one and numbers made here.
 from __future__ import annotations
 
 import json
-import random
 import re
 
 import mcp.types as mt
@@ -29,28 +28,27 @@ def _locator(ref: str) -> str:
     return json.dumps(f"aria-ref={ref}")
 
 
-def move_to_element(rng: random.Random) -> str:
-    """JS (inside the harness's async function, with `el` defined): bring the mouse to el's centre.
+MOVE = (
+    "const pause = (low, high) => page.waitForTimeout(low + Math.floor(Math.random() * (high - low))); "
+    "const move = async (el) => { const part = (size) => size * (Math.random() * 0.7 - 0.35); "
+    "await el.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {}); "
+    "const b = await el.boundingBox({ timeout: 3000 }).catch(() => null); if (!b) return; "
+    "const x = b.x + b.width / 2, y = b.y + b.height / 2; "
+    "await page.mouse.move(x + part(b.width), y + part(b.height), { steps: 8 + Math.floor(Math.random() * 11) }); "
+    "await pause(40, 120); await page.mouse.move(x, y, { steps: 4 + Math.floor(Math.random() * 6) }); "
+    "await pause(60, 220); }; "
+)
+"""JS (inside the harness's async function): `move(el)` brings the mouse to the centre of a locator or an element,
+`pause(low, high)` waits a random time between the two, in ms.
 
-    The bend is a point inside the element, never beside it: a button that shows only while the mouse is over
-    its row (WhatsApp's "Open message options") went away when the mouse swung 40-160 px out first, and every
-    click on it failed (seen 2026-11-26, editing a sent message)."""
-    fx, fy = rng.uniform(-0.35, 0.35), rng.uniform(-0.35, 0.35)
-    return (
-        "await el.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {}); "
-        "const b = await el.boundingBox({ timeout: 3000 }).catch(() => null); "
-        "if (b) { const x = b.x + b.width / 2, y = b.y + b.height / 2; "
-        f"await page.mouse.move(x + b.width * {fx:.3f}, y + b.height * {fy:.3f}, {{ steps: {rng.randint(8, 18)} }}); "
-        f"await page.waitForTimeout({rng.randint(40, 120)}); "
-        f"await page.mouse.move(x, y, {{ steps: {rng.randint(4, 9)} }}); "
-        f"await page.waitForTimeout({rng.randint(60, 220)}); }} "
-    )
+The bend is a point inside the element, never beside it: a button that shows only while the mouse is over
+its row (WhatsApp's "Open message options") went away when the mouse swung 40-160 px out first, and every
+click on it failed (seen 2026-11-26, editing a sent message)."""
 
 
-def move_code(ref: str, rng: random.Random | None = None) -> str:
+def move_code(ref: str) -> str:
     """Move the mouse onto the element, as a person would before clicking it (the click itself is the MCP's)."""
-    rng = rng or random.Random()
-    return f"async (page) => {{ const el = page.locator({_locator(ref)}); {move_to_element(rng)}return 'ok'; }}"
+    return f"async (page) => {{ {MOVE}await move(page.locator({_locator(ref)})); return 'ok'; }}"
 
 
 def ran(r: mt.CallToolResult) -> bool:
