@@ -1049,7 +1049,14 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
         fields = [Field("Text", signed, "longtext"), Field("To", who, "info")]
         title = f"Send this message to {name} on {SITE}?"
         _, refused = await guard.ask(
-            ctx, "browser", title, fields, why=explain(verdict.why, SITE), allow=guard.allow_key(action), action=action
+            ctx,
+            "browser",
+            title,
+            fields,
+            why=explain(verdict.why, SITE),
+            allow=guard.allow_key(action),
+            action=action,
+            each_time=not kind,
         )
         if refused:
             return refused

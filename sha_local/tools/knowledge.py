@@ -95,7 +95,8 @@ async def knowledge_add(args: dict, ctx: ToolContext) -> ToolResult:
             return ToolResult(f"[{eid}] not found.", error=True)
         if ctx.task.knowledge_deleted >= UNASKED_DELETES:
             fields = [list_field("Entries", [_line(old["value"])], [old["id"]]), Field("New", value, "info")]
-            _, refused = await guard.ask(ctx, "knowledge_delete", "Replace this entry in Memory?", fields)
+            title, kind = "Replace this entry in Memory?", "knowledge_replace"
+            _, refused = await guard.ask(ctx, kind, title, fields, allow=kind)
             if refused:
                 return refused
         ctx.task.knowledge_deleted += 1
@@ -211,7 +212,7 @@ async def knowledge_delete(args: dict, ctx: ToolContext) -> ToolResult:
     if gone and ctx.task.knowledge_deleted + len(gone) > UNASKED_DELETES:
         fields = [list_field("Entries", [_line(e["value"]) for e in gone], [e["id"] for e in gone])]
         title = f"Delete {len(gone)} entries from Memory?" if len(gone) > 1 else "Delete this entry from Memory?"
-        _, refused = await guard.ask(ctx, "knowledge_delete", title, fields)
+        _, refused = await guard.ask(ctx, "knowledge_delete", title, fields, allow="knowledge_delete")
         if refused:
             return refused
     if gone:

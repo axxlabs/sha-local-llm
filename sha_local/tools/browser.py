@@ -344,7 +344,15 @@ def make_handler(name: str, schema: dict):
         anyone = f"anyone on {chat_key(action)}" if allow.endswith(":" + chats.ANYONE) else ""  # named on the tick
         covers = anyone or (guard.named_on(action) if action.kind in ("type", "other") else "")
         _, refused = await guard.ask(
-            ctx, "browser", form.title, form.fields, why=why, allow=allow, allow_for=covers, action=action
+            ctx,
+            "browser",
+            form.title,
+            form.fields,
+            why=why,
+            allow=allow,
+            allow_for=covers,
+            action=action,
+            each_time=unlabelled,
         )
         if refused:
             return refused

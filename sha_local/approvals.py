@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
-from collections.abc import Container
+from collections.abc import Callable, Container
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -51,6 +51,7 @@ class Decision:
     card: str = ""  # the card it answered (a topic's schedule keeps the one that set it up)
     always: bool = False  # "Always allow for this topic" was ticked
     built: object = None  # the value the action uses, built from the final values (tools.guard.send)
+    asked: bool = True  # False: no card, a grant or a trust level covered it (tools.guard.ask)
 
 
 @dataclass
@@ -143,6 +144,11 @@ KINDS = {
         ("Delete", "Keep"),
         "This deletes entries from Memory for good. Check the list.",
     ),
+    "knowledge_replace": Kind(
+        "🧠",
+        ("Replace", "Keep"),
+        "The new text takes the place of the entry for good. Check both.",
+    ),
     "task": Kind(
         "⏳",
         ("Start", "Don't"),
@@ -221,13 +227,19 @@ class Approvals:
     def pending_in(self, address: str, topic: int) -> Pending | None:
         return next((p for p in self.pending(address) if p.topic == topic), None)
 
-    async def ask(self, account: Account, *args, **kw) -> Decision:
+    async def ask(
+        self, account: Account, *args, covered: Callable[[], Decision | None] | None = None, **kw
+    ) -> Decision:
+        """One card of a topic at a time. `covered`: asked when the card's turn comes, so what the person
+        answered on the cards before it counts: its decision, when it gives one, stands and no card shows."""
         topic = topics.TOPIC.get() or 0
         key = (account.address, topic)
         turn = self._turns.setdefault(key, Turn())
         turn.queued += 1
         try:
             async with turn.lock:
+                if covered and (decision := covered()):
+                    return decision
                 return await self._ask(account, topic, *args, **kw)
         finally:
             turn.queued -= 1

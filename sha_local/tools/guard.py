@@ -103,16 +103,23 @@ def check(ctx: ToolContext, action: Action, tool: str, card: bool = False) -> Ve
         trust.seen(ctx.account, places)
     if card or verdict.why == PRIVATE_LINK:
         return verdict
-    key = allow_key(action)
+    why = covered(ctx, allow_key(action), action, tool)
+    return Verdict("run", why) if why else verdict
+
+
+def covered(ctx: ToolContext, key: str, action: Action | None, tool: str) -> str:
+    """Why an action that asks runs with no card: "trusted" (where it goes, in Security), "allowed" (an "always"
+    of the topic), or "". Audited: the tool and what covers it, never the values."""
+    places = trust.dests(action) if action is not None else []
     if ctx.account is not None and trust.trusted(ctx.account, places):
-        verdict, covered = Verdict("run", "trusted"), ",".join(d for d, _ in places)
+        why, by = "trusted", ",".join(d for d, _ in places)
     elif key and key in ctx.task.allowed:
-        verdict, covered = Verdict("run", "allowed"), key
+        why, by = "allowed", key
     else:
-        return verdict
+        return ""
     if ctx.account is not None:
-        ctx.account.audit({verdict.why: covered, "tool": tool})
-    return verdict
+        ctx.account.audit({why: by, "tool": tool})
+    return why
 
 
 def remember(ctx: ToolContext, key: str) -> None:
@@ -165,18 +172,27 @@ async def ask(
     allow_for: str = "",
     action: Action | None = None,
     tab: object = None,
+    each_time: bool = False,
 ) -> tuple[Decision, ToolResult | None]:
     """Show a card. (decision, None) when approved; (decision, the result to return) when not. `why`: the gate's
     reason, for the card's (i) (policy.gate.explain); without it, the kind's own (approvals.KINDS). `allow`: the
     action's `allow_key`, for the card's "Always allow for this task" tick (none on a hand-over);
-    `allow_for`: what it covers, named on the tick (a site)."""
+    `allow_for`: what it covers, named on the tick (a site). The cards of a topic show one at a time: when this
+    one's turn comes, an "always" or a trust the person gave on a card before it covers it as it would have
+    at the start, and it does not show. `each_time`: nothing covers it."""
     named = {"always_for": allow_for} if allow_for else {}
+
+    def unasked() -> Decision | None:
+        if each_time or not covered(ctx, allow, action, kind):
+            return None
+        return Decision(True, [f.value for f in fields], asked=False)
+
     decision = await ctx.approvals.ask(
-        ctx.account, kind, title, fields, image, why=why, always=bool(allow), tab=tab, **named
+        ctx.account, kind, title, fields, image, why=why, always=bool(allow), tab=tab, covered=unasked, **named
     )
     if decision.approved and decision.always and allow:
         remember(ctx, allow)
-    if decision.approved and action is not None and ctx.account is not None:
+    if decision.approved and decision.asked and action is not None and ctx.account is not None:
         trust_people(ctx.account, action)
     return decision, (None if decision.approved else stopped(decision, then, declined))
 
@@ -244,7 +260,16 @@ async def send(
     allow = allow_key(action)
     named = covers if allow.startswith(f"{action.what}:on:") else ""
     decision, refused = await ask(
-        ctx, kind, title, shown, image, then=then, allow=allow, allow_for=named, action=action
+        ctx,
+        kind,
+        title,
+        shown,
+        image,
+        then=then,
+        allow=allow,
+        allow_for=named,
+        action=action,
+        each_time=card or bool(out.unread),
     )
     if refused:
         return decision, refused

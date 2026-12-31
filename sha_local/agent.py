@@ -430,7 +430,9 @@ class _Unasked:
     def lent(self, seat, browser) -> _Unasked:
         return self
 
-    async def ask(self, account: Account, kind: str, title: str = "", *args, **kw):
+    async def ask(self, account: Account, kind: str, title: str = "", *args, covered=None, **kw):
+        if covered and (decision := covered()):
+            return decision
         if (asked := UNASKED.get()) is not None:
             asked.append(title)
         return Decision(False, reason="declined")
