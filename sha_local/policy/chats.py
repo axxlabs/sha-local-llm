@@ -120,24 +120,6 @@ def plain(text: object) -> str:
     return " ".join(re.sub(UNSHOWN, "", text).split()) if isinstance(text, str) else ""
 
 
-def template(text: str, field: str) -> str:
-    """A pattern for one of WhatsApp Web's sentences, the value of `field` its one group."""
-    before, after = plain(text).split("{" + field + "}")
-    return "^" + re.escape(before) + "(.+?)" + re.escape(after) + "$"
-
-
-def box_patterns(page_words: dict) -> list[str]:
-    return [template(page_words[k], "chatName") for k in ("group", "person")]
-
-
-def box_kind(page_words: dict, label: str) -> str:
-    """ "group" or "person" by the message box's label; "" when the label doesn't tell."""
-    group, person = (bool(re.match(p, plain(label), re.I)) for p in box_patterns(page_words))
-    if group and page_words["group"] != page_words["person"]:
-        return "group"
-    return "person" if person and not group else ""
-
-
 def resolve(found: dict) -> str:
     """The chat a message goes to: the header's name (the site's reader). "" when it doesn't read or the page's
     language has no words here: then nothing is typed."""

@@ -8,7 +8,8 @@ The text goes in as one synthetic `paste` event; nothing else puts text in. A bo
 first, under the confirmed header. The page's header must name the confirmed chat at the paste and again at the
 click, in the same run. After the click the code waits for the box to empty; it never reads the chat's messages.
 Fixed code, run through `browser_run_code_unsafe` (a tool the model can't call): only the text and the chat's
-name, as JSON string literals, go in. Used by `whatsapp_send` and by `browser_type` into a chat's message box.
+name, as JSON string literals, go in. Used by `browser_type` into a chat's message box; `whatsapp_send` has its own
+steps (tools/whatsapp_page.py) and shares the Send icons and the line breaks.
 """
 
 from __future__ import annotations
