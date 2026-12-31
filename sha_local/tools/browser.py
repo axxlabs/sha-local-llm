@@ -24,7 +24,6 @@ from dataclasses import dataclass, replace
 from .. import lan
 from ..policy import chats
 from ..policy.browser import TYPING, classify, form_for, offered, open_action, opens, signed, submits
-from ..policy.gate import chat_key, explain
 from ..policy.urls import check_url, host_of
 from . import chat_send, guard, human
 from .browser_page import (
@@ -318,10 +317,10 @@ def make_handler(name: str, schema: dict):
         if action.kind == "send":  # signed in code, with or without its card
             args = signed(name, args, labels, ctx.account.label)
         unlabelled = action.kind in ("type", "send") and not all(labels)
-        verdict = guard.check(ctx, action, name, card=unlabelled)  # The one place that decides
-        if verdict.outcome == "block":
-            return guard.blocked(verdict.why)
-        if verdict.outcome == "run":
+        ruling = guard.check(ctx, action, name, each_time=unlabelled)  # The one place that decides
+        if ruling.outcome == "block":
+            return guard.blocked(ruling.why)
+        if ruling.outcome == "run":
             if action.kind == "read":
                 clicked = clicked_on(args, ctx) if name == "browser_click" else ""  # before the page changes
                 if name == "browser_click" and human.is_ref(args.get("target")):
@@ -339,21 +338,7 @@ def make_handler(name: str, schema: dict):
         if name == "browser_click" and any(labels):
             shown["element"] = labels[0]
         form = form_for(name, shown, action.site, send, action.chat, action.what == "post")
-        why = explain(verdict.why, action.site)
-        allow = guard.allow_key(action)
-        anyone = f"anyone on {chat_key(action)}" if allow.endswith(":" + chats.ANYONE) else ""  # named on the tick
-        covers = anyone or (guard.named_on(action) if action.kind in ("type", "other") else "")
-        _, refused = await guard.ask(
-            ctx,
-            "browser",
-            form.title,
-            form.fields,
-            why=why,
-            allow=allow,
-            allow_for=covers,
-            action=action,
-            each_time=unlabelled,
-        )
+        _, refused = await guard.ask(ctx, "browser", form.title, form.fields, ruling)
         if refused:
             return refused
         if await standing(session, args, ctx) != here:  # a card can wait for hours

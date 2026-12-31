@@ -29,6 +29,7 @@ from .. import dates, grants, logs, messages, topics
 from ..accounts import Account
 from ..approvals import Field
 from ..policy import addresses
+from ..policy.gate import Action
 from . import guard, trust
 from .registry import (
     EXTRACT,
@@ -447,7 +448,8 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
     if isinstance(calls, str):
         return ToolResult(f"No schedule made: {calls}", error=True)
     watch = watch_words(calls)
-    unasked = ctx.task.attended and not ctx.task.read_outside and trust.switches(ctx.account)["schedule_without_card"]
+    switch = guard.cover_of(ctx, Action("send", what="task")).switch
+    unasked = bool(switch) and trust.switches(ctx.account)[switch]
     for url in [] if unasked else _urls(" ".join([prompt, *watch])):  # one nothing showed asks now, on its own card
         if refused := (await guard.open_address(ctx, url, "create_scheduled_topic", later=True))[2]:
             return refused
@@ -459,18 +461,10 @@ async def create_scheduled_topic(args: dict, ctx: ToolContext) -> ToolResult:
         Field(label, v, "info" if label == WATCH_FIELD else "longtext" if label == FIELDS[1] else "text")
         for label, v in zip(labels, values, strict=True)
     ]
-    build = _build(ctx, old, calls)
-    if unasked:
-        out = build(list(values))
-        if isinstance(out, str):
-            return ToolResult(out, error=True)
-        s = {**out.data, "addresses": []}
-        ctx.account.audit({"schedule_without_card": n, "tool": "create_scheduled_topic"})
-    else:
-        decision, refused = await guard.send(ctx, "task", TASK_TITLE, fields, build=build)
-        if refused:
-            return refused
-        s = decision.built
+    decision, refused = await guard.send(ctx, "task", TASK_TITLE, fields, build=_build(ctx, old, calls))
+    if refused:
+        return refused
+    s = decision.built if decision.asked else {**decision.built, "addresses": []}
     addresses.remember(ctx.task.seen_urls, " ".join(s["addresses"]))  # approved: shown now, as in every later run
     # A new schedule: an ended one's done or failed is old news; a wait on the person stays.
     topics.update(

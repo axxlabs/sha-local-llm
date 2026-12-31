@@ -23,7 +23,7 @@ import re
 from .. import dates, messages
 from ..approvals import Field
 from ..policy import chats
-from ..policy.gate import Action, explain
+from ..policy.gate import Action
 from ..policy.urls import host_of
 from . import chat_send, guard
 from .browser_page import code_result, page_url, place
@@ -619,23 +619,13 @@ async def whatsapp_send(args: dict, ctx: ToolContext) -> ToolResult:
     kind = look.values["chat_kind"][-1] or ""
     who = CHAT_NAMES.get(kind, UNKNOWN_KIND).format(name=name)
     action = Action("send", SITE, chat=who)
-    verdict = guard.check(ctx, action, "whatsapp_send")
-    if verdict.outcome == "block":
-        return guard.blocked(verdict.why)
+    ruling = guard.check(ctx, action, "whatsapp_send", each_time=not kind)
+    if ruling.outcome == "block":
+        return guard.blocked(ruling.why)
     signed = messages.signed(text, ctx.account.label, medium="chat")
-    if verdict.outcome != "run" or not kind:
+    if ruling.outcome == "card":
         fields = [Field("Text", signed, "longtext"), Field("To", who, "info")]
-        title = f"Send this message to {name} on {SITE}?"
-        _, refused = await guard.ask(
-            ctx,
-            "browser",
-            title,
-            fields,
-            why=explain(verdict.why, SITE),
-            allow=guard.allow_key(action),
-            action=action,
-            each_time=not kind,
-        )
+        _, refused = await guard.ask(ctx, "browser", f"Send this message on {SITE}?", fields, ruling)
         if refused:
             return refused
         _, failed = await drive(page, SEND_LOOK, {"chat": name}, SEND_WORDS, "sent")

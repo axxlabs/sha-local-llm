@@ -45,6 +45,7 @@ from .. import (
     topics,
 )
 from ..accounts import TASK, TEXTS, Account, Accounts, Device, clean_rules
+from ..approvals import ALWAYS, APPROVE, DECLINE
 from ..certs import needs_renewal
 from ..items import Image
 from ..protocol import (
@@ -689,10 +690,9 @@ class Channel:
     async def _approval_reply(self, r: Request) -> None:
         decision = r.msg.get("decision")
         approval_id = clean_text(r.msg.get("id"), 32)
-        if decision not in ("approve", "decline", *blacklist.CHOICES) or not approval_id or self.agent is None:
+        if decision not in (APPROVE, ALWAYS, DECLINE, *blacklist.CHOICES) or not approval_id or self.agent is None:
             return
-        always = r.msg.get("always") is True  # "Always allow for this task" ticked
-        await self.agent.approval_reply(r.account, approval_id, decision, always)
+        await self.agent.approval_reply(r.account, approval_id, decision)
 
     async def _stats_watch(self, r: Request) -> None:
         """The app is on screen (`on`) or not: live diagnostics go only to a device showing it."""

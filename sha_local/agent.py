@@ -661,7 +661,6 @@ class Agent:
         account: Account,
         approval_id: str,
         decision: str,
-        always: bool = False,
     ) -> None:
         account.transcript({"kind": "approval_reply", "id": approval_id, "decision": decision})
         self._input()
@@ -670,7 +669,7 @@ class Agent:
             if state := actions.answer_injection(account, card, decision):
                 await self.out.state(account, approval_id, state, card.get("topic") or 0)
             return
-        await self.approvals.answer(account, approval_id, decision, always)
+        await self.approvals.answer(account, approval_id, decision)
 
     async def stop_topic(self, account: Account, topic: int) -> bool:
         cancelled = await self.cancel_waiting(account, topic)

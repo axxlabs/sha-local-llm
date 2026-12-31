@@ -26,7 +26,18 @@ ITEM: ContextVar[int] = ContextVar("sha_item", default=0)
 
 FILE = "cards.json"
 OPEN = "open"
-CLOSED = ("approved", "declined", "expired", "stopped", "cancelled", "blacklisted_page", "blacklisted_site", "ignored")
+CLOSED = (
+    "approved",
+    "approved_always",
+    "covered",
+    "declined",
+    "expired",
+    "stopped",
+    "cancelled",
+    "blacklisted_page",
+    "blacklisted_site",
+    "ignored",
+)
 KEEP = 500  # closed records kept for lookups, the newest
 
 

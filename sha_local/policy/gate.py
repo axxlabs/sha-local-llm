@@ -12,7 +12,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
-from ..approvals import MAX_VALUE
 from . import addresses
 from .chats import is_chat_site
 
@@ -48,13 +47,12 @@ class Facts:
     shown: set[tuple] = field(default_factory=set)  # addresses shown in the topic (addresses.key)
     opened: set[str] = field(default_factory=set)  # hosts opened in the topic, "www." left off
     private: set[tuple] = field(default_factory=set)  # addresses a private side tool showed (addresses.key)
-    open_any: bool = False  # Security's "Open websites to read without asking"
 
 
 @dataclass(frozen=True)
 class Verdict:
     outcome: Outcome
-    # run: "trusted" or "allowed" (audited, guard.check); card: which rule asked (WHY, shown on the card's (i));
+    # card: which rule asked (WHY, shown on the card's (i));
     # block: the reason; refuse: an address it may not open, said to the model ("search")
     why: str = ""
     url: str = ""  # run: the shown address to open instead of the one asked for (addresses.shown_for)
@@ -106,10 +104,9 @@ def opening(a: Action, f: Facts) -> Verdict:
     web_search; an address the task was shown opens; a home page opens on a host already opened in the task; one only
     the person's accounts showed is theirs to open, once (card "private_link": a message can lead to a fake site); for
     a bare address (no query, no fragment) of a page shown with one, the latest shown address of that page opens
-    instead, as a click on its link would. Past those, Security's "Open websites to read without asking" opens a site's
-    own home page (no host labels before the site but "www."). Otherwise one nothing showed, past a home page, is the
-    person's to open (card "address": the model may have made it up, and its path, query and host labels can carry
-    what sha put there), and a home page asks once."""
+    instead, as a click on its link would. Otherwise one nothing showed, past a home page, is the person's to open
+    (card "address": the model may have made it up, and its path, query and host labels can carry what sha put
+    there), and a home page asks once (card "open"; what covers either card is tools.guard.Cover)."""
     if addresses.is_search(a.url):
         return Verdict("refuse", "search")
     if addresses.key(a.url) in f.shown:
@@ -121,8 +118,6 @@ def opening(a: Action, f: Facts) -> Verdict:
         return Verdict("card", "private_link")
     if made_up and (shown := addresses.shown_for(a.url, f.shown)):
         return Verdict("run", url=shown)
-    if f.open_any and not made_up and a.host == a.site and len(a.url) <= MAX_VALUE:
-        return Verdict("run", "open_any")
     return Verdict("card", "address" if made_up else "open")
 
 

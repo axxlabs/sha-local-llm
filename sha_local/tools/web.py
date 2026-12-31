@@ -12,7 +12,7 @@ import trafilatura
 
 from .. import RELEASE_NUMBER, lan
 from ..approvals import Field
-from ..policy.gate import Action, explain
+from ..policy.gate import Action
 from ..policy.urls import check_url, parse_web_address, public_address
 from . import guard
 from .browser import INCOGNITO_PARAM, incognito_of
@@ -47,15 +47,11 @@ async def web_search(args: dict, ctx: ToolContext) -> ToolResult:
     # Its own rule: one "Search Google for this?" card with the words; never google.com's site
     # cards, and trusting google.com doesn't skip it.
     action = Action("search")
-    verdict = guard.check(ctx, action, "web_search")
-    if verdict.outcome == "block":
-        return guard.blocked(verdict.why)
-    if verdict.outcome == "card":  # The words that would go out, shown first
-        fields = [Field("Search", query)]
-        why = explain(verdict.why)
-        _, refused = await guard.ask(
-            ctx, "action", "Search Google for this?", fields, why=why, allow="search", action=action
-        )
+    ruling = guard.check(ctx, action, "web_search")
+    if ruling.outcome == "block":
+        return guard.blocked(ruling.why)
+    if ruling.outcome == "card":  # The words that would go out, shown first
+        _, refused = await guard.ask(ctx, "action", "Search Google for this?", [Field("Search", query)], ruling)
         if refused:
             return refused
     from .browser_page import call_with_snapshot

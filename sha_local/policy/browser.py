@@ -310,7 +310,7 @@ def form_for(name: str, args: dict, site: str, send: bool = False, chat: str = "
         if send and post:  # everyone who sees the person's profile reads it
             form.title = f"Make a public post on {site}?"
         elif send:
-            form.title = f"Send this message to {chat} on {site}?" if chat else f"Send this message on {site}?"
+            form.title = f"Send this message on {site}?"
             if chat:
                 form.fields.append(Field("To", chat, "info"))
         return form

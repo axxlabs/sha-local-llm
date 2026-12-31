@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -100,6 +101,9 @@ class ToolContext:
 
 
 Handler = Callable[[dict, ToolContext], Awaitable[ToolResult]]
+
+# The tool that runs now, by the name the model called: what the audit says of a card it skipped (tools.guard).
+CALLED: ContextVar[str] = ContextVar("sha_called_tool", default="")
 
 
 @dataclass
@@ -271,6 +275,7 @@ class Registry:
                 raise ValueError("arguments must be an object")
         except (json.JSONDecodeError, ValueError) as e:
             return ToolResult(f"The arguments of {name} are not valid JSON ({e}).", error=True)
+        CALLED.set(name)
         try:
             if name in self._whatsapp and ctx.browser is not None:
                 async with ctx.browser.whatsapp() as phone:

@@ -26,6 +26,7 @@ TAG_CHARS = 40  # of one tag
 MAX_FOUND = 100
 QUOTED_CHARS = 80
 UNASKED_DELETES = 5  # entries a run deletes with no card
+DELETE, REPLACE = "knowledge_delete", "knowledge_replace"  # the cards past them, and their grants
 LISTED_CHARS = 120  # of an entry on the card
 KINDS = ("lasting", "open", "passing")
 NOT_SHOWN = "[{id}] not shown. Find it with knowledge_search first."
@@ -93,10 +94,10 @@ async def knowledge_add(args: dict, ctx: ToolContext) -> ToolResult:
         old = next((e for e in kept if str(e["id"]) == eid), None)
         if old is None:
             return ToolResult(f"[{eid}] not found.", error=True)
-        if ctx.task.knowledge_deleted >= UNASKED_DELETES:
+        asks = ctx.task.knowledge_deleted >= UNASKED_DELETES
+        if asks and (ruling := guard.check_grant(ctx, REPLACE)).outcome == "card":
             fields = [list_field("Entries", [_line(old["value"])], [old["id"]]), Field("New", value, "info")]
-            title, kind = "Replace this entry in Memory?", "knowledge_replace"
-            _, refused = await guard.ask(ctx, kind, title, fields, allow=kind)
+            _, refused = await guard.ask(ctx, REPLACE, "Replace this entry in Memory?", fields, ruling)
             if refused:
                 return refused
         ctx.task.knowledge_deleted += 1
@@ -209,10 +210,11 @@ async def knowledge_delete(args: dict, ctx: ToolContext) -> ToolResult:
         else:
             gone.append(by_id[eid])
             lines.append(f"Deleted [{eid}]: {_quoted(by_id[eid]['value'])}")
-    if gone and ctx.task.knowledge_deleted + len(gone) > UNASKED_DELETES:
+    asks = gone and ctx.task.knowledge_deleted + len(gone) > UNASKED_DELETES
+    if asks and (ruling := guard.check_grant(ctx, DELETE)).outcome == "card":
         fields = [list_field("Entries", [_line(e["value"]) for e in gone], [e["id"] for e in gone])]
         title = f"Delete {len(gone)} entries from Memory?" if len(gone) > 1 else "Delete this entry from Memory?"
-        _, refused = await guard.ask(ctx, "knowledge_delete", title, fields, allow="knowledge_delete")
+        _, refused = await guard.ask(ctx, DELETE, title, fields, ruling)
         if refused:
             return refused
     if gone:

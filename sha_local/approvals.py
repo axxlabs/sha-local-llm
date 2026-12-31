@@ -5,7 +5,8 @@
 A tool call that needs approval becomes an approval card in the app. The task waits on a future that only the
 person's reply can resolve: the model has no tool, message or argument that reaches this module. Declines,
 expiry, `stop` and errors never run the action (default deny), and what the person approved is exactly what
-runs. A card has two answers: approve or decline.
+runs. A card's answers are its kind's (KINDS): approve and decline, and "always" between them when a grant of the
+topic can cover the action.
 
 Each card's state is a record on disk (cards.py): open, then closed once, before anything else happens. The app
 draws a topic's open card from that record, never from what it finds in its cache.
@@ -49,9 +50,15 @@ class Decision:
     values: list[str] = field(default_factory=list)
     reason: str = ""  # declined | stopped
     card: str = ""  # the card it answered (a topic's schedule keeps the one that set it up)
-    always: bool = False  # "Always allow for this topic" was ticked
+    always: bool = False  # the answer was "always": the topic's grant (tools.guard.ask)
     built: object = None  # the value the action uses, built from the final values (tools.guard.send)
-    asked: bool = True  # False: no card, a grant or a trust level covered it (tools.guard.ask)
+    asked: bool = True  # False: no tap, a grant, a trust level or a switch covered it (tools.guard)
+
+
+APPROVE, ALWAYS, DECLINE = "approve", "always", "decline"
+STATES = {APPROVE: "approved", ALWAYS: "approved_always", DECLINE: "declined"}
+COVERED = "covered"
+IN_TOPIC = "Always: in this topic"
 
 
 @dataclass
@@ -63,12 +70,21 @@ class Pending:
     fields: list[Field]
     image: Image | None = None
     future: asyncio.Future | None = None
-    why: str = ""  # why this card is shown (the (i)); "" → the kind's own reason (KINDS)
-    always: bool = False  # it offers "Always allow for this topic" (an action's card)
-    always_for: str = ""  # what the tick covers, named on it: a site ("Always allow for this topic for x.com")
+    why: str = ""  # why this card is shown (the (i)), for a kind with no reason of its own (KINDS)
+    grant: str | None = None  # None: no "always" answer; else what the grant covers, named under the buttons
+    security: list[dict] = field(default_factory=list)  # the Security items that govern it (tools.guard.Cover)
+    plain_under: str = ""  # a switch of Security: while it is on, the card has its kind's answers, no "always"
     topic: int = 0
     tab: object = None
     covered: Callable[[], Decision | None] | None = None
+
+    @property
+    def answers(self) -> tuple[tuple[str, str], ...]:
+        answers = KINDS.get(self.kind, KINDS["action"]).answers
+        if self.grant is None:
+            return answers
+        (_, yes), *rest = answers
+        return ((APPROVE, f"{yes} once"), (ALWAYS, f"{yes} always"), *rest)
 
 
 class Out(Protocol):
@@ -80,92 +96,95 @@ class Out(Protocol):
 
 @dataclass(frozen=True)
 class Kind:
-    """One kind of card, all it needs in one place: its icon, its buttons (yes, no), and why it's shown when the
-    caller doesn't say more (the (i) on the card). Cards of the browser and of opening addresses take
-    their reason from the gate's rule instead (policy.gate.WHY)."""
+    """One kind of card, all it needs in one place: its icon, its answers (the decision and its button, the yes
+    first), and why it's shown (the (i) on the card). Cards of the browser and of opening addresses take their
+    reason from the gate's rule instead (policy.gate.WHY). What covers a card, its "always" answer and its Security
+    items come from the action, not the kind (tools.guard.Cover)."""
 
     icon: str
-    buttons: tuple[str, ...]
+    answers: tuple[tuple[str, str], ...]
     why: str = ""
-    choices: tuple[str, ...] = ()
+
+
+def yes_no(yes: str, no: str) -> tuple[tuple[str, str], ...]:
+    return ((APPROVE, yes), (DECLINE, no))
 
 
 KINDS = {
-    "action": Kind("✋", ("Approve", "Decline")),
-    "browser": Kind("✋", ("Approve", "Decline")),
+    "action": Kind("✋", yes_no("Approve", "Decline")),
+    "browser": Kind("✋", yes_no("Approve", "Decline")),
     "email": Kind(
         "✉️",
-        ("Send", "Don't send"),
+        yes_no("Send", "Don't send"),
         "An email goes out, signed as written by sha. Check the recipients and the text: nothing private goes out.",
     ),
     "draft": Kind(
         "✉️",
-        ("Save draft", "Don't save"),
+        yes_no("Save draft", "Don't save"),
         "This saves a draft in the mailbox; nothing is sent. Check the recipients and the text.",
     ),
     "calendar": Kind(
         "📅",
-        ("Save", "Don't"),
+        yes_no("Save", "Don't"),
         "Saving an event can send invitations to its guests. Check the guests and the details: nothing private "
         "goes out.",
     ),
     "calendar_delete": Kind(
         "📅",
-        ("Delete it", "Keep it"),
+        yes_no("Delete it", "Keep it"),
         "Deleting an event cannot be undone, and its guests may get a message. Check that it is the right event.",
     ),
     "email_change": Kind(
         "✉️",
-        ("Do it", "Don't"),
+        yes_no("Do it", "Don't"),
         "This changes the mailbox: the listed emails, a label or a draft. Check what it names.",
     ),
     "drive": Kind(
         "📄",
-        ("Save", "Don't"),
+        yes_no("Save", "Don't"),
         "This writes a file to Drive. Check the text, the folder and who can see the file.",
     ),
     "drive_trash": Kind(
         "📄",
-        ("Move to trash", "Keep it"),
+        yes_no("Move to trash", "Keep it"),
         "This moves the file to the trash, and Drive deletes it after 30 days. Check that it is the right file.",
     ),
     "drive_share": Kind(
         "📄",
-        ("Give access", "Don't"),
+        yes_no("Give access", "Don't"),
         "This gives a person access to what the card names, and to all that a folder or a shared drive holds. "
         "Check the address and the access: nothing private goes out.",
     ),
     "drive_unshare": Kind(
         "📄",
-        ("Remove access", "Keep it"),
+        yes_no("Remove access", "Keep it"),
         "This takes away the access of a person. Check the person and the name.",
     ),
     "knowledge_delete": Kind(
         "🧠",
-        ("Delete", "Keep"),
+        yes_no("Delete", "Keep"),
         "This deletes entries from Memory for good. Check the list.",
     ),
     "knowledge_replace": Kind(
         "🧠",
-        ("Replace", "Keep"),
+        yes_no("Replace", "Keep"),
         "The new text takes the place of the entry for good. Check both.",
     ),
     "task": Kind(
         "⏳",
-        ("Start", "Don't"),
+        yes_no("Start", "Don't"),
         "This runs later, with nobody watching. Check what it does and when.",
     ),
     "handover": Kind(
         "🖥",
-        ("Open browser", "No"),
+        yes_no("Open browser", "No"),
         "What you type goes to the site only; sha never sees it. Check the site's name.",
     ),
     "injection": Kind(
         "⚠️",
-        ("Blacklist page", "Blacklist site", "Do nothing"),
+        (("blacklist_page", "Blacklist page"), ("blacklist_site", "Blacklist site"), ("ignore", "Do nothing")),
         "The page has text written to instruct an AI. sha did not follow it. sha never opens a blacklisted page "
         "or site.",
-        ("blacklist_page", "blacklist_site", "ignore"),
     ),
 }
 
@@ -182,18 +201,18 @@ def card(p: Pending) -> dict:
             {"label": f.label, "value": f.value, "kind": f.kind} | ({"items": f.items} if f.items else {})
             for f in p.fields
         ],
-        "buttons": list(kind.buttons),
+        "buttons": [text for _, text in p.answers],
+        "choices": [decision for decision, _ in p.answers],
     }
-    if kind.choices:
-        out["choices"] = list(kind.choices)
     if p.image is not None:
         out["image"] = p.image.to_dict()
-    if why := p.why or kind.why:
+    if why := kind.why or p.why:
         out["why"] = why
-    if p.always:  # the tick's words are the app's: "Always allow for this topic"
-        out["always"] = True
-        if p.always_for:
-            out["always_for"] = p.always_for
+    if p.grant is not None:
+        out["always"] = " · ".join(filter(None, [IN_TOPIC, p.grant]))
+    plain = {"buttons": [text for _, text in kind.answers], "choices": [decision for decision, _ in kind.answers]}
+    if security := p.security + ([{"switch": p.plain_under, "on": plain}] if p.plain_under else []):
+        out["security"] = security
     return out
 
 
@@ -233,7 +252,7 @@ class Approvals:
     ) -> Decision:
         """One card of a topic at a time. `covered`: asked when the card's turn comes, so what the person
         answered on the cards before it counts: its decision, when it gives one, stands and no card shows. Asked
-        again while the card is open, each time Security changes (`security_changed`)."""
+        again while the card is open, each time what covers cards changes (`recheck`)."""
         topic = topics.TOPIC.get() or 0
         key = (account.address, topic)
         turn = self._turns.setdefault(key, Turn())
@@ -257,8 +276,9 @@ class Approvals:
         fields: list[Field],
         image: Image | None = None,
         why: str = "",
-        always: bool = False,
-        always_for: str = "",
+        grant: str | None = None,
+        security: list[dict] | None = None,
+        plain_under: str = "",
         tab: object = None,
         covered: Callable[[], Decision | None] | None = None,
     ) -> Decision:
@@ -271,8 +291,8 @@ class Approvals:
             image,
             asyncio.get_running_loop().create_future(),
         )
-        p.why, p.always, p.topic, p.tab, p.covered = why, always, topic, tab, covered
-        p.always_for = always_for if p.always else ""
+        p.why, p.grant, p.security, p.topic, p.tab, p.covered = why, grant, security or [], topic, tab, covered
+        p.plain_under = plain_under
         cards.open_card(account, p.id, topic, kind, title)
         self._pending[p.id] = p
         account.audit({"approval": p.id, "kind": kind, "title": title, "asked": [f.value for f in fields]})
@@ -281,7 +301,7 @@ class Approvals:
             await self.out.card(account, card(p))
             # A card waits until it's answered: the person answers when they check in.
             decision = await asyncio.shield(p.future)
-            state = "approved" if decision.approved else "declined"
+            state = STATES[DECLINE] if not decision.approved else COVERED if not decision.asked else STATES[APPROVE]
         except asyncio.CancelledError:
             account.audit({"approval": p.id, "decision": "stopped"})
             raise
@@ -300,33 +320,27 @@ class Approvals:
         )
         return decision
 
-    async def answer(
-        self,
-        account: Account,
-        approval_id: str,
-        decision: str,
-        always: bool = False,
-    ) -> None:
-        """A tap on a card: approve or decline. A tap on a card that isn't open gets its state again, in its own
+    async def answer(self, account: Account, approval_id: str, decision: str) -> None:
+        """A tap on a card: one of its answers. A tap on a card that isn't open gets its state again, in its own
         topic."""
         p = self._pending.get(approval_id)
         if p is None or p.account.address != account.address:
             await self._stale(account, approval_id)
             return
-        shown = [f.value for f in p.fields]
-        if decision == "approve":
-            cards.close(account, p.id, "approved")
-            self._resolve(p, Decision(True, shown, always=always and p.always))
-        elif decision == "decline":
-            cards.close(account, p.id, "declined")
+        if decision not in dict(p.answers):
+            return
+        cards.close(account, p.id, STATES[decision])
+        if decision == DECLINE:
             self._resolve(p, Decision(False, reason="declined"))
+        else:
+            self._resolve(p, Decision(True, [f.value for f in p.fields], always=decision == ALWAYS))
 
-    def security_changed(self, account: Account) -> None:
-        """A trust level changed (trust.WATCHERS): an open card whose action it now covers closes, and the action
-        runs, as if its turn came now."""
+    def recheck(self, account: Account) -> None:
+        """What covers cards changed (Security: trust.WATCHERS; a host opened: tools.guard.WATCHERS): an open card
+        whose action is now covered closes, and the action runs, as if its turn came now."""
         for p in self.pending(account.address):
             if p.covered and (decision := p.covered()):
-                cards.close(account, p.id, "approved")
+                cards.close(account, p.id, COVERED)
                 self._resolve(p, decision)
 
     async def _stale(self, account: Account, approval_id: str) -> None:

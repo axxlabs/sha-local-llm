@@ -7,7 +7,7 @@ privately: forms, searches) or "post" (also post publicly there); a person "alwa
 
 An action may go to several places (an email to two people, an invite to guests): it skips its card only when
 every one is trusted enough. Trust is set only by the person, from the app's Security pane (e2e/channel.py) or by
-approving a message card with its switch on (guard.trust_people): no tool, argument or message from the model
+approving a message card with its switch on (guard.raise_people): no tool, argument or message from the model
 reaches `set_level`. Kept encrypted in the account's own folder.
 """
 
@@ -107,21 +107,15 @@ def _save(account: Account, found: dict, **changed: bool) -> None:
         watcher(account)
 
 
-def opens_any(account: Account) -> bool:
-    """Security's "Open websites to read without asking" (2026-12-03): no "Open site?" card for a
-    site's own home page sha typed (links it read never ask). A path, a query or host labels before the site sha
-    wrote still ask: they can carry data."""
-    return switches(account)["open_any"]
-
-
 def set_switch(account: Account, name: str, on: bool) -> None:
     """The person's own choice in Security: never a tool's or the model's."""
     _save(account, _load(account), **{name: bool(on)})
 
 
-def messaged(account: Account, action: Action) -> list[str]:
-    message = action.what == "email" or (bool(action.site) and action.what != "post")
-    if action.kind != "send" or not message or not switches(account)["message_on_approval"]:
+def people(action: Action) -> list[str]:
+    """The people an approved message goes to, as Security's rows: those "Message people without asking after the
+    first approval" trusts. Never a blind copy."""
+    if action.kind != "send" or not (action.what == "email" or (bool(action.site) and action.what != "post")):
         return []
     blind = {f"email:{address}" for address in action.blind_copies}
     return [dest for dest, _ in dests(action) if is_person(dest) and dest not in blind]
