@@ -68,6 +68,7 @@ class Pending:
     always_for: str = ""  # what the tick covers, named on it: a site ("Always allow for this topic for x.com")
     topic: int = 0
     tab: object = None
+    covered: Callable[[], Decision | None] | None = None
 
 
 class Out(Protocol):
@@ -231,7 +232,8 @@ class Approvals:
         self, account: Account, *args, covered: Callable[[], Decision | None] | None = None, **kw
     ) -> Decision:
         """One card of a topic at a time. `covered`: asked when the card's turn comes, so what the person
-        answered on the cards before it counts: its decision, when it gives one, stands and no card shows."""
+        answered on the cards before it counts: its decision, when it gives one, stands and no card shows. Asked
+        again while the card is open, each time Security changes (`security_changed`)."""
         topic = topics.TOPIC.get() or 0
         key = (account.address, topic)
         turn = self._turns.setdefault(key, Turn())
@@ -240,7 +242,7 @@ class Approvals:
             async with turn.lock:
                 if covered and (decision := covered()):
                     return decision
-                return await self._ask(account, topic, *args, **kw)
+                return await self._ask(account, topic, *args, covered=covered, **kw)
         finally:
             turn.queued -= 1
             if not turn.queued:
@@ -258,6 +260,7 @@ class Approvals:
         always: bool = False,
         always_for: str = "",
         tab: object = None,
+        covered: Callable[[], Decision | None] | None = None,
     ) -> Decision:
         p = Pending(
             new_card_id(account, self._pending),
@@ -268,7 +271,7 @@ class Approvals:
             image,
             asyncio.get_running_loop().create_future(),
         )
-        p.why, p.always, p.topic, p.tab = why, always, topic, tab
+        p.why, p.always, p.topic, p.tab, p.covered = why, always, topic, tab, covered
         p.always_for = always_for if p.always else ""
         cards.open_card(account, p.id, topic, kind, title)
         self._pending[p.id] = p
@@ -290,7 +293,7 @@ class Approvals:
         account.audit(
             {
                 "approval": p.id,
-                "decision": "approved" if decision.approved else decision.reason,
+                "decision": ("approved" if decision.asked else "covered") if decision.approved else decision.reason,
                 "final": decision.values,
                 **({"always": True} if decision.always else {}),
             }
@@ -317,6 +320,14 @@ class Approvals:
         elif decision == "decline":
             cards.close(account, p.id, "declined")
             self._resolve(p, Decision(False, reason="declined"))
+
+    def security_changed(self, account: Account) -> None:
+        """A trust level changed (trust.WATCHERS): an open card whose action it now covers closes, and the action
+        runs, as if its turn came now."""
+        for p in self.pending(account.address):
+            if p.covered and (decision := p.covered()):
+                cards.close(account, p.id, "approved")
+                self._resolve(p, decision)
 
     async def _stale(self, account: Account, approval_id: str) -> None:
         card = cards.get(account, approval_id)

@@ -315,7 +315,9 @@ async def open_address(
         title, fields = f"Open {site_key(action)}?", [Field("Address", url, "info")]
         why = explain(verdict.why, site_key(action))
         covers = THIS_ADDRESS if action.what == "address" else site_key(action)  # named on the tick
-        _, refused = await ask(ctx, "action", title, fields, why=why, allow=allow_key(action), allow_for=covers)
+        _, refused = await ask(
+            ctx, "action", title, fields, why=why, allow=allow_key(action), allow_for=covers, action=action
+        )
         if refused:
             return url, verdict, refused
     return url, verdict, None

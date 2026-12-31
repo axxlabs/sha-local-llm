@@ -121,6 +121,7 @@ class Service:
         topics.WATCHERS.append(self.channel.topic_changed)
         trust.WATCHERS.append(self.channel.security_changed)
         trust.WATCHERS.append(lambda _: lan.publish())
+        trust.WATCHERS.append(self.agent.approvals.security_changed)
         lan.publish()
         knowledge.WATCHERS.append(self.channel.knowledge_changed)
         computer.READ = self.channel.computer

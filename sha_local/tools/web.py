@@ -46,13 +46,16 @@ async def web_search(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult("The browser is not available at this time, and a search needs it.", error=True)
     # Its own rule: one "Search Google for this?" card with the words; never google.com's site
     # cards, and trusting google.com doesn't skip it.
-    verdict = guard.check(ctx, Action("search"), "web_search")
+    action = Action("search")
+    verdict = guard.check(ctx, action, "web_search")
     if verdict.outcome == "block":
         return guard.blocked(verdict.why)
     if verdict.outcome == "card":  # The words that would go out, shown first
         fields = [Field("Search", query)]
         why = explain(verdict.why)
-        _, refused = await guard.ask(ctx, "action", "Search Google for this?", fields, why=why, allow="search")
+        _, refused = await guard.ask(
+            ctx, "action", "Search Google for this?", fields, why=why, allow="search", action=action
+        )
         if refused:
             return refused
     from .browser_page import call_with_snapshot
