@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (C) 2026 Axxlabs Limited
-"""One model line: the local model is Bonsai 2 9B with 8 requests at once and its vision file in RAM, and the agents
-have fixed models. A saved model choice becomes that line, and the saved choice of a model for each agent goes."""
+"""One model line: the release names the local model, with 8 requests at once, and the agents have fixed models. A
+saved model choice becomes 8 requests at once, and the saved choice of a model for each agent goes."""
 
 from __future__ import annotations
 
 MODEL_FILE = "model.json"
 AGENTS_FILE = "agent-models.json"
-LINE = {"model": "bonsai-2-9b-ptq1", "vision": "ram", "slots": "8"}
+LINE = {"slots": "8"}
 
 
 def _saved(vault):

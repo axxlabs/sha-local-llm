@@ -37,13 +37,12 @@ log = logging.getLogger("sha.models")
 FILE = "model.json"
 
 APP_FILES = "https://app.sha.axxlabs.ai/files/8988f4d0de183a654f894c768ca8e390db175820"
-BONSAI2 = "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/82265ccc78ddaac4700286a35e9badcc32376dd9"
 
 
 @dataclass(frozen=True)
 class Model:
     name: str
-    version: int | None
+    version: int
     file: str
     url: str
     size: int  # bytes
@@ -53,11 +52,11 @@ class Model:
 
     @property
     def label(self) -> str:
-        return self.name if self.version is None else f"{self.name} v{self.version}"
+        return f"{self.name} v{self.version}"
 
     @property
     def shown(self) -> dict:
-        return {"name": self.name} if self.version is None else {"name": self.name, "version": self.version}
+        return {"name": self.name, "version": self.version}
 
     @property
     def note(self) -> str:
@@ -84,20 +83,6 @@ def fine_tuned(base: str, version: int, size: int, sha256: str, vram: int, ram: 
 MODELS: dict[str, Model] = dict(
     [
         fine_tuned("2B", 2, 1_312_164_928, "ecbda7c5ba1afdcaf08d8806c2a217a3e89c8a598a69f0d8f0fb8b03f344a6b2", 8, 16),
-        fine_tuned("4B", 2, 2_783_447_008, "ddec183c6773e49aceda99565a456c3a896b191333dd8f2eb37f1b69c78ef126", 16, 16),
-        (
-            "bonsai-2-9b-ptq1",
-            Model(
-                "Bonsai 2 9B",
-                None,
-                "Ternary-Bonsai-2-9B-PTQ1_0.gguf",
-                f"{BONSAI2}/Ternary-Bonsai-2-9B-PTQ1_0.gguf",
-                1_997_486_976,
-                "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b",
-                16,
-                16,
-            ),
-        ),
     ]
 )
 # The reader's model of this release: the one line that a release changes to change the model.

@@ -1,6 +1,5 @@
 # sha-llm-upstream: the second model server. Upstream llama.cpp (github.com/ggml-org/llama.cpp, MIT),
-# for the presets that name `server = upstream` in models.ini: Qwen4 (arch qwen4exp), which Prism ML's build doesn't
-# read. Bonsai's PTQ1_0 file type stays on sha-llm: this build doesn't read it.
+# for the presets that name `server = upstream` in models.ini: no preset names it now.
 # Pinned: the same CUDA 12.8.1 runtime as deploy/llm, and upstream's release build b13024 (commit
 # 2ed8d0971bdc7b488dd58d21fd6ce1a0dc2b5737, CUDA 12.8, x86-64) by its SHA-256: a build with another hash fails.
 # Update deliberately.
