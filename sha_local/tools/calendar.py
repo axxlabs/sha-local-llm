@@ -351,7 +351,7 @@ async def calendar_list(args: dict, ctx: ToolContext) -> ToolResult:
         events = found.get("items", [])
         for e in events:
             line = describe(e, tz)
-            outside.append(Outside(line))  # the event as Google has it
+            outside.append(Outside(line, kind="Event", name=f"Calendar: {e.get('summary', '')}"))
             read.append((f"event {e.get('id', '')}", from_api(e.get("start", {}), tz)))
             busy += filter(None, [timed(e, tz)])
             rows.append((from_api(e.get("start", {}), tz), f"{line}, {cal.where}"))

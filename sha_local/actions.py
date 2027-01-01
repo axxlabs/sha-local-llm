@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from . import blacklist, cards, lan
+from . import blacklist, cards, injection, lan
 from . import topics as topic_list
 from .accounts import Account
 from .tools import background, google, signins, trust
@@ -72,8 +72,8 @@ async def set_lan(account: Account, address: str, on: bool, via: str) -> str:
 
 
 def answer_injection(account: Account, card: dict, decision: str) -> str:
-    which, state = blacklist.CHOICES.get(decision, ("", ""))
-    if not state or (which and set_blacklisted(account, card[which], True, via="card")):
+    which, state = injection.CHOICES.get(decision, ("", ""))
+    if not state or (which and set_blacklisted(account, card.get(which, ""), True, via="card")):
         return ""
     cards.close(account, card["id"], state)
     account.audit({"approval": card["id"], "decision": state})

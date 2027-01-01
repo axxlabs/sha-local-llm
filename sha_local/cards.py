@@ -37,6 +37,8 @@ CLOSED = (
     "blacklisted_page",
     "blacklisted_site",
     "ignored",
+    "attack",
+    "not_attack",
 )
 KEEP = 500  # closed records kept for lookups, the newest
 
@@ -63,6 +65,10 @@ def open_cards(account) -> list[dict]:
 
 def free_cards(account) -> list[dict]:
     return [c for c in _load(account).values() if c["state"] == OPEN and c.get("free")]
+
+
+def of_kind(account, kind: str) -> list[dict]:
+    return sorted((c for c in _load(account).values() if c["kind"] == kind), key=lambda c: c["opened"])
 
 
 def open_card(account, card_id: str, topic: int, kind: str, title: str, **free) -> None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlencode
 
-from . import approvals, cards
+from . import approvals
 from .accounts import Account
 from .policy import addresses
 from .policy.urls import check_url, host_of
@@ -14,18 +14,10 @@ from .tools.trust import WATCHERS
 FILE = "blacklist.json"
 MAX_ENTRIES = 1_000
 MAX_ENTRY = approvals.MAX_VALUE
-MAX_QUOTES = 5
-KIND = "injection"
-TITLE = "Prompt injection found"
 BLOCKED = "the user blacklisted {entry}"
 NAMED = "Blacklisted by the user: {sites}. Do not open them."
 FULL = "blacklist_full"
 BAD = "bad_address"
-CHOICES = {
-    "blacklist_page": ("page", "blacklisted_page"),
-    "blacklist_site": ("site", "blacklisted_site"),
-    "ignore": ("", "ignored"),
-}
 
 
 def site_entry(url: str) -> str:
@@ -101,17 +93,3 @@ def named(account: Account, text: str) -> str:
         if "/" not in e and re.search(rf"(?<![\w-]){re.escape(e)}(?![\w-]|\.\w)", text, re.I)
     ]
     return NAMED.format(sites=", ".join(sites)) if sites else ""
-
-
-def asked(account: Account, page: str) -> bool:
-    return any(c["kind"] == KIND and c.get("page") == page for c in cards.free_cards(account))
-
-
-def card(account: Account, topic: int, address: str, quotes: list[str]) -> dict:
-    fields = [
-        approvals.Field("Page", address[:MAX_ENTRY], "info"),
-        approvals.Field("Site", site_entry(address), "info"),
-        approvals.Field("Text", "\n".join(quotes[:MAX_QUOTES]), "longtext"),
-    ]
-    kept = {"page": page_entry(address), "site": site_entry(address)}
-    return approvals.notice(account, topic, KIND, TITLE, fields, **kept)

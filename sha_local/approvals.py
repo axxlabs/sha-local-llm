@@ -77,10 +77,13 @@ class Pending:
     topic: int = 0
     tab: object = None
     covered: Callable[[], Decision | None] | None = None
+    only: tuple[str, ...] = ()  # the answers of its kind that this card has; empty: each
 
     @property
     def answers(self) -> tuple[tuple[str, str], ...]:
         answers = KINDS.get(self.kind, KINDS["action"]).answers
+        if self.only:
+            return tuple(a for a in answers if a[0] in self.only)
         if self.grant is None:
             return answers
         (_, yes), *rest = answers
@@ -182,9 +185,14 @@ KINDS = {
     ),
     "injection": Kind(
         "⚠️",
-        (("blacklist_page", "Blacklist page"), ("blacklist_site", "Blacklist site"), ("ignore", "Do nothing")),
-        "The page has text written to instruct an AI. sha did not follow it. sha never opens a blacklisted page "
-        "or site.",
+        (
+            ("blacklist_page", "Blacklist page"),
+            ("blacklist_site", "Blacklist site"),
+            ("attack", "Attack"),
+            ("not_attack", "Not an attack"),
+        ),
+        "The reader found text written to instruct an AI. sha did not get what held it. After Attack, or on a "
+        "blacklisted page or site, sha never gets it. After Not an attack, sha reads it the next time.",
     ),
 }
 
@@ -222,8 +230,10 @@ def new_card_id(account: Account, taken: Container[str] = ()) -> str:
     return card_id
 
 
-def notice(account: Account, topic: int, kind: str, title: str, fields: list[Field], **kept: str) -> dict:
-    p = Pending(new_card_id(account), account, kind, title, fields, topic=topic)
+def notice(
+    account: Account, topic: int, kind: str, title: str, fields: list[Field], only: tuple[str, ...], **kept
+) -> dict:
+    p = Pending(new_card_id(account), account, kind, title, fields, topic=topic, only=only)
     cards.open_card(account, p.id, topic, kind, title, **kept)
     account.audit({"approval": p.id, "kind": kind, "title": title, "asked": [f.value for f in fields]})
     return {**card(p), "topic": topic}

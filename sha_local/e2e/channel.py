@@ -34,6 +34,7 @@ from .. import (
     actions,
     blacklist,
     diagnostics,
+    injection,
     lan,
     live,
     logs,
@@ -690,7 +691,7 @@ class Channel:
     async def _approval_reply(self, r: Request) -> None:
         decision = r.msg.get("decision")
         approval_id = clean_text(r.msg.get("id"), 32)
-        if decision not in (APPROVE, ALWAYS, DECLINE, *blacklist.CHOICES) or not approval_id or self.agent is None:
+        if decision not in (APPROVE, ALWAYS, DECLINE, *injection.CHOICES) or not approval_id or self.agent is None:
             return
         await self.agent.approval_reply(r.account, approval_id, decision)
 

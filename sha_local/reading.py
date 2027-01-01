@@ -9,9 +9,14 @@ import json
 import re
 from collections import Counter
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from . import context
+from .markers import neutralise
 from .tools import page_view, scopes
+
+if TYPE_CHECKING:
+    from .tools.registry import Outside
 
 PIECE_CHARS = 24_000
 MAX_PIECES = 64
@@ -20,7 +25,7 @@ OUTLINE_LINES = 40
 LINE_SHOWN = 160
 NONE = "NONE"
 INJECTION = "INJECTION: "
-HELD_INJECTION = "The {source} held text addressed to an AI, which was not followed."
+HELD_INJECTION = "The {source} held text addressed to an AI. What held it is left out. Only the user lets it in."
 QUOTE_MIN = 8
 QUOTE_SHOWN = 200
 UNCHANGED = "Nothing changed on the page."
@@ -231,15 +236,26 @@ def found(text: str, needle: str) -> str:
 FLAG = re.compile(r"^[\s>*_#•-]*INJECTION[*_]*:[*_]*\s*(.*?)[*_]*\s*$")
 
 
-def flags(reply: str, piece: str) -> tuple[str, list[str], int]:
-    """The reader's text without its injection lines (plain, in a list, quoted or bold), the verified quotes, and
-    how many quotes were not in the piece."""
+def dense(text: str) -> str:
+    return "".join(text.split())
+
+
+def flags(reply: str, piece: str, parts: list[Outside]) -> tuple[str, dict[str, Outside], int]:
+    """The reader's text without its injection lines (plain, in a list, quoted or bold), each verified quote with the
+    outside part that holds it, and how many quotes were not verified: not in the piece, or only in words of the
+    computer."""
     lines = reply.splitlines()
     quotes = [m.group(1).strip("\"“”'` ") for line in lines if (m := FLAG.match(line))]
-    held = "".join(piece.split())
-    real = [q[:QUOTE_SHOWN] for q in quotes if len(w := "".join(q.split())) >= QUOTE_MIN and w in held]
+    held, real, dropped = dense(piece), {}, 0
+    for q in quotes:
+        w = dense(q)
+        part = next((p for p in parts if w in dense(neutralise(p.text))), None) if len(w) >= QUOTE_MIN else None
+        if part is not None and w in held:
+            real.setdefault(q[:QUOTE_SHOWN], part)
+        else:
+            dropped += 1
     said = "\n".join(line for line in lines if not FLAG.match(line)).strip()
-    return (said or NONE if quotes else said), list(dict.fromkeys(real)), len(quotes) - len(real)
+    return (said or NONE if quotes else said), real, dropped
 
 
 ASIDE = re.compile(r"[\s\"'“”‘’`*_]")
@@ -265,6 +281,24 @@ def on_piece(reply: str, piece: str) -> tuple[str, int]:
             taken[found] += 1
             kept.append(line)
     return "\n".join(kept) or NONE, len(lines) - len(kept)
+
+
+def still(said: str, text: str, parts: list[Outside]) -> str:
+    """The lines of `said` that the text holds outside the parts left out, each looked for after the line before it,
+    compared as `on_piece` compares."""
+    whole = ASIDE.sub("", text)
+    gone = {ASIDE.sub("", neutralise(p.text)) for p in parts} - {""}
+    cuts = [m.span() for words in gone for m in re.finditer(re.escape(words), whole)]
+    kept, at = [], 0
+    for line in said.splitlines():
+        forms = [f for f in (ASIDE.sub("", line), ASIDE.sub("", LIST_MARK.sub("", line))) if f]
+        found = next(((i, f) for f in forms for i in (whole.find(f, at), whole.find(f)) if i >= 0), None)
+        if found is None:
+            continue
+        start, at = found[0], found[0] + len(found[1])
+        if not any(start < end and begin < at for begin, end in cuts):
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def given(said: str, listing: str) -> str:

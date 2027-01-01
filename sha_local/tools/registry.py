@@ -48,11 +48,14 @@ log = logging.getLogger("sha.tools")
 @dataclass(frozen=True)
 class Outside:
     """Text a tool got from outside (a page, a search, an email, a file, an event), as it came, and the page address
-    its relative links resolve on. Only this shows addresses: a tool's own words and the
-    call's arguments never do."""
+    its relative links resolve on. Only this shows addresses, and only this can hold an injection: a tool's own
+    words and the call's arguments never do. `kind` and `name`: what the part is and which one, as an injection
+    card says it ("WhatsApp chat", the chat's name)."""
 
     text: str
     base: str = ""
+    kind: str = ""
+    name: str = ""
 
 
 @dataclass

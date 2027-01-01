@@ -32,6 +32,7 @@ from . import (
     context,
     dates,
     grants,
+    injection,
     live,
     logs,
     markers,
@@ -56,6 +57,7 @@ from .tools.registry import (
     FAILED,
     FILTER,
     FROM,
+    Outside,
     Registry,
     ToolContext,
     ToolResult,
@@ -1353,7 +1355,6 @@ class Agent:
             root=tree.root,
             budget=tree.budget,
             steps=tree.steps,
-            flagged=tree.flagged,
             reading=tree.reading,
             topic=topic,
             side=scopes.WEB,
@@ -1814,7 +1815,7 @@ class Agent:
         why: str = "",
     ) -> str:
         """The report of a fetch call: the computer's lines around the reader's text."""
-        text, cut, flagged = got.result.text or "", "", []
+        text, cut, flagged, changes = got.result.text or "", "", {}, got.changes
         try:
             asked = _args(arguments) if self.registry.reading(name) else {}
             wanted = str(asked.get(FILTER) or "").strip()
@@ -1827,7 +1828,8 @@ class Agent:
                 await self.out.act_state(run.account, line, messages.reading(why, len(parts)), running=True)
             said = ""
             if text.strip() and brief and not got.result.found:
-                said, flagged = await self._read(run, parts, brief, got.changes, line)
+                held_in = injection.entries(got.address, text, got.result.outside)
+                said, flagged = await self._read(run, parts, brief, changes, line, held_in)
             said = got.result.found or said
             if got.result.found and len(said) / context.CHARS_PER_TOKEN > run.prompt.ceiling - run.prompt.tokens():
                 said = reading.ARTICLE_TOO_LARGE.format(chars=len(said))
@@ -1843,45 +1845,60 @@ class Agent:
             logs.failed(log, "reader call failed")
             said, cut = "", f"the reader failed ({type(e).__name__})"
         found = bool(got.result.found)
-        changes = "" if found and got.changes == reading.UNCHANGED else got.changes
+        left_out = await self._flag(run, flagged)
+        if left_out:
+            said = reading.joined([reading.still(said, text, left_out)])
+            narrow, text, changes = reading.still(narrow, text, left_out), "", ""
+        changes = "" if found and changes == reading.UNCHANGED else changes
         page = reading.page_lines(got.address, text, changes) if got.number else ""
-        unread = not found and (said == reading.NOTHING or (not brief and not got.changes))
+        unread = not found and (said == reading.NOTHING or (not brief and not changes))
         outline = reading.outline(text) if unread and got.address else ""
         told = NOT_READ.format(why=cut) if cut else reading.unlabelled(said)
         told = reading.NO_ENTRY.format(text=wanted) if text.strip() and wanted and not held and not cut else told
         named = reading.checked(said, text) if got.number and not found else ""
         given = reading.given(said, narrow) if got.result.each_line_is_an_entry and said else ""
         read = [] if page else reading.sources(name, arguments, got.result.read, got.address)
-        held = reading.HELD_INJECTION.format(source="page" if got.address else "result") if flagged else ""
-        if flagged and got.address:
-            await self._flag(run, got.address, flagged)
+        held = reading.HELD_INJECTION.format(source="page" if got.address else "result") if left_out else ""
         listed = blacklist.named(run.account, text) if got.address else ""
         lines = [page, *(f"Did: {d}" for d in did), *got.result.computer_lines, told, given, held, named, outline]
         report = "\n".join(filter(None, [*lines, listed, *read]))
         return scopes.brief("{report}", report=report)
 
-    async def _flag(self, run: Run, address: str, quotes: list[str]) -> None:
-        account, tree, page = run.account, run.ctx.task.tree, blacklist.page_entry(address)
-        if not page or addresses.is_search(address) or page in tree.flagged or blacklist.match(account, address):
-            return
-        if blacklist.asked(account, page):
-            return
-        tree.flagged.add(page)
-        await self.out.card(account, blacklist.card(account, run.ctx.task.topic, address, quotes))
+    async def _flag(self, run: Run, flagged: dict[str, Outside]) -> list[Outside]:
+        """The one place that decides what the verified injection lines of a result do: the parts that the report
+        leaves out, and a card for the words that no card of their source has."""
+        account, left_out = run.account, []
+        sources: dict[injection.Source, list[str]] = {}
+        for quote, part in flagged.items():
+            sources.setdefault(injection.source(part), []).append(quote)
+        for found, quotes in sources.items():
+            answers = {q: injection.answered(account, found, q) for q in quotes}
+            new = [q for q in quotes if not answers[q]]
+            if new:
+                await self.out.card(account, injection.card(account, run.ctx.task.topic, found, new))
+            known = {q: state for q, state in answers.items() if state}
+            if known:
+                account.audit({"injection": found.key, "text": list(known), "answers": list(known.values())})
+            if any(state != injection.NOT_ATTACK for state in answers.values()):
+                left_out += [part for q, part in flagged.items() if injection.source(part) == found]
+        return left_out
 
-    async def _read(self, run: Run, parts: list[str], brief: str, changes: str, call: str) -> tuple[str, list[str]]:
+    async def _read(
+        self, run: Run, parts: list[str], brief: str, changes: str, call: str, held_in: list[Outside]
+    ) -> tuple[str, dict[str, Outside]]:
         """The reader's text for one result: one call for each piece, at the same time, each knowing only its piece and
-        the brief. `call`: the tool call whose result it is, in each record."""
+        the brief. `call`: the tool call whose result it is, in each record. With the text, each verified injection
+        quote and the part of the result that holds it."""
         account, tree, topic = run.account, run.ctx.task.tree, run.ctx.task.topic
         date = context.date_line(time.time(), self.config.timezone)
         changes = scopes.brief("{lines}", lines=changes) if changes and changes != reading.UNCHANGED else ""
-        flagged: list[str] = []
+        flagged: dict[str, Outside] = {}
 
         async def one(n: int, piece: str) -> str:
             llm = self.llm.of(scopes.READER)
             msgs = reading.message(piece, n, len(parts), brief, changes, date)
             seen = scopes.brief("{piece}", piece=piece) + "\n" + changes
-            found: list[str] = []
+            found: dict[str, Outside] = {}
             for last in (False, True):
                 async with tree.reading:
                     if tree.budget.left <= 0:
@@ -1904,9 +1921,9 @@ class Agent:
                     finally:
                         self.llm.local.seats.give(seat)
                 self.cache.add("reader", reply.prompt_tokens, reply.cached_tokens, reply.timings.get("prompt_ms", 0))
-                said, quotes, dropped = reading.flags((reply.content or "").strip(), piece)
+                said, quotes, dropped = reading.flags((reply.content or "").strip(), piece, held_in)
                 held, made_up = reading.on_piece(said, seen)
-                found += quotes
+                found |= quotes
                 self._count(run, llm.model, reply.usage)
                 await run.record(
                     {
@@ -1923,8 +1940,8 @@ class Agent:
                 if last or not reading.echoes(said, brief):
                     break
             if dropped:
-                log.warning("reader: %d injection lines dropped, their words are not in the piece", dropped)
-            flagged.extend(dict.fromkeys(found))
+                log.warning("reader: %d injection lines dropped, no outside part of the piece has their words", dropped)
+            flagged.update(found)
             if made_up:
                 log.warning("reader: %d reply lines dropped, they are not in the piece", made_up)
             if not said:

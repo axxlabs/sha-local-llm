@@ -67,6 +67,13 @@ log = logging.getLogger("sha.whatsapp")
 
 SITE = "whatsapp.com"
 SOURCE = "a WhatsApp contact"
+ENTRY = "Chat"
+
+
+def held_in(text: str, chat: str) -> Outside:
+    return Outside(text, kind=ENTRY, name=f"WhatsApp: {chat}")
+
+
 DEFAULT_COUNT, MAX_COUNT = 5, 50
 MAX_CHATS = 20
 DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
@@ -515,9 +522,8 @@ def chat_result(
         if dated and len(orders) > 1
         else "",
     ]
-    # The messages as the chat shows them; the chat's name the call gave is never in them
     text = "\n".join([head, *lines, *(t for t in tail if t)])
-    return ToolResult(text, outside=[Outside(line) for line in lines])
+    return ToolResult(text, outside=[held_in(part, name) for part in (name, *lines)])
 
 
 def _day(args: dict, field: str, today: dt.date) -> str | ToolResult:
@@ -671,6 +677,7 @@ def _listed(values: dict, count: int, archived: bool) -> ToolResult:
         return changed("no chat rows drawn")
     shown = min(count, drawn)
     lines = [chat_line(rows[i]) for i in range(shown)]
+    names = [chats.clean(rows[i].get("name")) for i in range(shown)]
     unread = "" if archived else str(values["archived_unread"][0] or "").strip()
     tail = [
         f"The list has only {total} chats." if total is not None and count > total else "",
@@ -686,7 +693,7 @@ def _listed(values: dict, count: int, archived: bool) -> ToolResult:
         head = f"WhatsApp chat list, top first: {shown} of its {total} chats."
     return ToolResult(
         "\n".join(lines),
-        outside=[Outside(line) for line in lines],
+        outside=[held_in(line, name) for line, name in zip(lines, names, strict=True)],
         computer_lines=[head, *(t for t in tail if t)],
         each_line_is_an_entry=True,
     )
