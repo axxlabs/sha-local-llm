@@ -7,9 +7,9 @@ llama.cpp) and sha-llm-upstream (upstream llama.cpp), each with its own presets 
 the server that lists its preset; before a load, the other server's model is unloaded, so the two together hold one
 model. Only the requests at once are saved, encrypted in the data folder: no saved value names a model. A model is
 ready when the model server lists it and its file is here and checked. The model list (`MODELS`) has each model's
-file, address, size, hash and what it needs of the machine: `sha models download` and the app's downloads
-(`downloads.py`) share it. After the reader's model answered, a release install deletes the model files that the
-release no longer uses (`sweep`).
+name, version, file, address, size, hash and what it needs of the machine: `sha models download` and the app's
+downloads (`downloads.py`) share it. After the reader's model answered, a release install deletes the model files
+that the release no longer uses (`sweep`).
 """
 
 from __future__ import annotations
@@ -43,12 +43,21 @@ BONSAI2 = "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/8226
 @dataclass(frozen=True)
 class Model:
     name: str
+    version: int | None
     file: str
     url: str
     size: int  # bytes
     sha256: str
     vram: int  # GB of graphics memory, with the default requests at once
     ram: int  # GB of RAM
+
+    @property
+    def label(self) -> str:
+        return self.name if self.version is None else f"{self.name} v{self.version}"
+
+    @property
+    def shown(self) -> dict:
+        return {"name": self.name} if self.version is None else {"name": self.name, "version": self.version}
 
     @property
     def note(self) -> str:
@@ -59,37 +68,38 @@ class Model:
         return -(-self.size // 10**9)
 
 
+QUANTISATION = "Q4_K_M"
+
+
+def fine_tuned(base: str, version: int, size: int, sha256: str, vram: int, ram: int) -> tuple[str, Model]:
+    """A reader model of ours, by the size of its base model (`2B`) and the version of its fine-tuning: its preset,
+    its name, its file and its address all come from the two."""
+    file = f"sha-reader-{base}-v{version}-{QUANTISATION}.gguf"
+    model = Model(f"sha reader {base}", version, file, f"{APP_FILES}/{file}", size, sha256, vram, ram)
+    return f"sha-reader-{base.lower()}", model
+
+
 # The model list: each preset of deploy/models.ini with its one file at a fixed address, never a moving branch,
 # checked against its hash after download. The release that names them is signed, so the files are as good as signed.
-MODELS: dict[str, Model] = {
-    "sha-reader-2b": Model(
-        "sha reader 2B v2",
-        "sha-reader-2B-v2-Q4_K_M.gguf",
-        f"{APP_FILES}/sha-reader-2B-v2-Q4_K_M.gguf",
-        1_312_164_928,
-        "ecbda7c5ba1afdcaf08d8806c2a217a3e89c8a598a69f0d8f0fb8b03f344a6b2",
-        8,
-        16,
-    ),
-    "sha-reader-4b": Model(
-        "sha reader 4B v2",
-        "sha-reader-4B-v2-Q4_K_M.gguf",
-        f"{APP_FILES}/sha-reader-4B-v2-Q4_K_M.gguf",
-        2_783_447_008,
-        "ddec183c6773e49aceda99565a456c3a896b191333dd8f2eb37f1b69c78ef126",
-        16,
-        16,
-    ),
-    "bonsai-2-9b-ptq1": Model(
-        "Bonsai 2 9B",
-        "Ternary-Bonsai-2-9B-PTQ1_0.gguf",
-        f"{BONSAI2}/Ternary-Bonsai-2-9B-PTQ1_0.gguf",
-        1_997_486_976,
-        "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b",
-        16,
-        16,
-    ),
-}
+MODELS: dict[str, Model] = dict(
+    [
+        fine_tuned("2B", 2, 1_312_164_928, "ecbda7c5ba1afdcaf08d8806c2a217a3e89c8a598a69f0d8f0fb8b03f344a6b2", 8, 16),
+        fine_tuned("4B", 2, 2_783_447_008, "ddec183c6773e49aceda99565a456c3a896b191333dd8f2eb37f1b69c78ef126", 16, 16),
+        (
+            "bonsai-2-9b-ptq1",
+            Model(
+                "Bonsai 2 9B",
+                None,
+                "Ternary-Bonsai-2-9B-PTQ1_0.gguf",
+                f"{BONSAI2}/Ternary-Bonsai-2-9B-PTQ1_0.gguf",
+                1_997_486_976,
+                "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b",
+                16,
+                16,
+            ),
+        ),
+    ]
+)
 # The reader's model of this release: the one line that a release changes to change the model.
 READER = "sha-reader-2b"
 
@@ -480,19 +490,19 @@ class ModelChoice:
     async def listing(self, fresh: bool = True) -> dict:
         listed = await self.available(fresh)
         reader = MODELS[READER]
-        named = {READER: (reader.name, reader.note, reader.size)} | {
-            k: (name, "Local preset (hot-staging); files not checked.", 0) for k, name in self.local.items()
+        named = {READER: (reader.shown, reader.note, reader.size)} | {
+            k: ({"name": name}, "Local preset (hot-staging); files not checked.", 0) for k, name in self.local.items()
         }
         choices = [
             {
                 "id": k,
-                "name": name,
+                **shown,
                 "note": note,
                 "ready": k in listed and self.files_here(k),
                 "size": size,
                 "fit": self.fit(k),
             }
-            for k, (name, note, size) in named.items()
+            for k, (shown, note, size) in named.items()
         ]
         out = {"t": "model", "current": self.current, "choices": choices}
         for key, values in OPTIONS.items():
@@ -657,6 +667,8 @@ class ModelChoice:
         if not found:
             return None
         out = load_info(found, self.device)
+        if model := model_of(out["id"]):
+            out |= MODELS[model].shown
         if alone_at and _state(found) in ("loaded", "sleeping"):
             out |= read_log(alone_at, found)
         return out
