@@ -47,6 +47,7 @@ from .llm import REPLY_TOKENS
 PROMPTS = Path(__file__).parent / "prompts"
 PROMPT_FILES = {"topic": "system.md", "web": "web.md"}
 READER = "reader.md"
+MODALITY_FILES = {False: "modality-chat.md", True: "modality-voice.md"}
 CHARS_PER_TOKEN = 3.2
 IMAGE_TOKENS = 1200
 SCALE = (0.5, 3.0)  # real tokens per estimated one: what the server's counts may move the estimate to
@@ -73,13 +74,21 @@ class TooLong(Exception):
 
 
 @cache
-def system_prompt(side: str = "topic") -> str:
-    """The agent's prompt as written, with its skills where it puts them. Nothing in it from the time or the person,
-    so it's the same for every run of one kind and every account. The tools are in the request's definitions only."""
+def system_prompt(side: str = "topic", voice: bool = False) -> str:
+    """The agent's prompt as written, with its skills and its modality section where it puts them (`voice`: the
+    section of a voice topic, else the chat's). Nothing in it from the time or the person, so it's the same for every
+    run of one kind in one kind of topic, and every account. The tools are in the request's definitions only."""
     from . import skills
 
     text = (PROMPTS / PROMPT_FILES[side]).read_text().strip()
-    return _listed(text, "skills", skills.listing(side).splitlines())
+    text = _listed(text, "skills", skills.listing(side).splitlines())
+    return _listed(text, "modality", modality(voice).splitlines())
+
+
+@cache
+def modality(voice: bool) -> str:
+    """How the person gets an answer and gives a message, as the assistant is told: in a voice topic, or in the chat."""
+    return (PROMPTS / MODALITY_FILES[voice]).read_text().strip()
 
 
 @cache
@@ -136,17 +145,6 @@ def prefixed(message: dict, text: str) -> dict:
     return {**message, "content": [{"type": "text", "text": text}, *content]}
 
 
-HEARD = "[sha: the user hears this answer. Plain short sentences: no Markdown, list, table, link or code.]"
-HEARD_PART = {"label": "After a spoken message", "text": HEARD}
-
-
-def suffixed(message: dict, text: str) -> dict:
-    content = message.get("content")
-    if isinstance(content, str):
-        return {**message, "content": content + text}
-    return {**message, "content": [*content, {"type": "text", "text": text}]} if isinstance(content, list) else message
-
-
 # The person's text as it's sent: in tags, nothing else around it (the model kept to it better so). Always the same,
 # whatever was typed.
 PREFERENCES = "<preferences>\n{text}\n</preferences>"
@@ -180,9 +178,9 @@ def dated(message: dict, at: float, timezone: str) -> dict:
     return prefixed(message, date_line(at, timezone))
 
 
-def head(side: str = "topic") -> list[dict]:
+def head(side: str = "topic", voice: bool = False) -> list[dict]:
     """What every prompt of an agent starts with: its system prompt."""
-    return [{"role": "system", "content": system_prompt(side)}]
+    return [{"role": "system", "content": system_prompt(side, voice)}]
 
 
 def preview(head_text: str, firsts: list[tuple[str, str, str]], timezone: str) -> list[dict]:
@@ -200,6 +198,10 @@ def preview(head_text: str, firsts: list[tuple[str, str, str]], timezone: str) -
             for label, own, words in firsts
         ),
     ]
+
+
+def voice_part() -> dict:
+    return {"label": "In a voice topic, the modality section is", "text": modality(True)}
 
 
 def thoughtless(message: dict) -> dict:
@@ -405,16 +407,13 @@ class Prompt:
     start: int = 0
     sent: int = 0
     sent_tokens: int = 0
-    heard: bool = False
 
     def messages(self) -> list[dict]:
-        """What the model is sent: the head, then the log with the person's texts, the thinking only of this run's
-        replies, and HEARD after the run's first message when the person spoke it. HEARD is never in the log: only
-        the run that answers a spoken message has it."""
-        log = [*map(thoughtless, self.log.messages[: self.start]), *self.log.messages[self.start :]]
-        if self.heard and self.start < len(log):
-            log[self.start] = suffixed(log[self.start], "\n" + HEARD)
-        log = with_custom(self.rules, log)
+        """What the model is sent: the head, then the log with the person's texts and the thinking only of this run's
+        replies."""
+        log = with_custom(
+            self.rules, [*map(thoughtless, self.log.messages[: self.start]), *self.log.messages[self.start :]]
+        )
         return self.head + (log if self.images else [unseen(m) for m in log])
 
     def begin(self, message: dict) -> None:

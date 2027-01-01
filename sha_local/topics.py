@@ -148,7 +148,7 @@ VOICE_TITLE = "Voice"
 
 
 def voice(account) -> int:
-    """The person's one voice topic, where what they say goes when the voice page names no topic: made the first
+    """The person's one voice topic, where all that they say goes: made the first
     time, and again after they deleted it. Its title is its own: the model doesn't rename it."""
     for entry in all_topics(account):
         if entry.get("voice"):
@@ -296,6 +296,10 @@ def scheduled(entry: dict) -> bool:
     """It wakes on its own: a schedule, not paused (whatever its state)."""
     s = entry.get("schedule")
     return bool(s) and not s.get("paused")
+
+
+def is_voice(account, n: int | None) -> bool:
+    return bool((get(account, n) or {}).get("voice"))
 
 
 def for_app(account, entry: dict) -> dict:

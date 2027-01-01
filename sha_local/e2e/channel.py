@@ -44,6 +44,7 @@ from .. import (
     remote,
     reports,
     search,
+    speech,
     titles,
     topics,
 )
@@ -346,6 +347,8 @@ class Channel:
         image: Image | None = None,
     ) -> int:
         item: dict = {"t": "msg", "role": "sha", "text": text}
+        if topics.is_voice(account, topics.TOPIC.get()):
+            item.update(speech.stored(text))
         if image is not None:
             item["image"] = image.to_dict()
         return (await self.publish(account, item, notify=True))["seq"]
@@ -687,6 +690,10 @@ class Channel:
         if cid and (sent := r.account.echo(cid)) is not None:
             await r.reply({**sent, "item": True})
             return
+        reply = r.msg.get("reply") is True
+        if topics.is_voice(r.account, r.msg.get("topic")) and (image is not None or not reply):
+            await r.reply({"t": "error", "code": "voice_topic"})
+            return
         # The topic open in the app, or a new one when every topic was collapsed.
         topic = topics.route(r.account, r.msg.get("topic"), first=r.account.seq + 1)
         echo = {"t": "msg", "role": "me", "text": text, "cid": cid, "topic": topic}
@@ -694,7 +701,7 @@ class Channel:
             echo["image"] = image.to_dict()
         echo = await self.publish(r.account, echo)
         if self.agent is not None:
-            await self.agent.inbound(r.account, text, image, topic, echo["seq"], r.msg.get("reply") is True)
+            await self.agent.inbound(r.account, text, image, topic, echo["seq"], reply)
 
     async def _audio_ready(self, r: Request) -> bool:
         ready = self.speech is not None and self.models is not None and await self.models.extra_ready("audio")
@@ -711,13 +718,8 @@ class Channel:
         await self.to_household(await self._voice_ready())
 
     async def _voice(self, r: Request) -> None:
-        """The voice page opened: whether sha can hear and speak, the person's voice topic, and their topics."""
-        listed = [
-            {"topic": e["n"], "title": e.get("title", ""), "last": e.get("last", 0)}
-            for e in topics.all_topics(r.account)
-        ]
-        voice = topics.voice(r.account)
-        await r.reply({**await self._voice_ready(), "topic": voice, "topics": listed if listed else []})
+        """The voice page opened: whether sha can hear and speak, and the person's voice topic."""
+        await r.reply({**await self._voice_ready(), "topic": topics.voice(r.account)})
 
     async def _listen(self, r: Request) -> None:
         """The person tapped to talk: what they say comes in `audio` messages, and each new text goes back."""
@@ -730,7 +732,7 @@ class Channel:
             self._quiet(r.device)
             if held is not None:
                 held.end(dropped=True)
-            said = Utterance(given, r.device.dev, r.msg.get("topic"), silence_of(r.msg.get("silence")))
+            said = Utterance(given, r.device.dev, silence_of(r.msg.get("silence")))
             self.hearing[r.account.id] = said
             self._spawn(self._hear(r, said))
 
@@ -752,13 +754,13 @@ class Channel:
         if not text:
             await r.reply({"t": "heard", "id": said.id, "text": "", "final": True, "why": "empty"})
             return
-        topic = said.topic if topics.get(r.account, said.topic) is not None else topics.voice(r.account)
+        topic = topics.voice(r.account)
         echo = await self.publish(
             r.account, {"t": "msg", "role": "me", "text": text, "cid": said.id, "topic": topic, "voice": True}
         )
         await r.reply({"t": "heard", "id": said.id, "text": text, "final": True, "seq": echo["seq"], "topic": topic})
         if self.agent is not None:
-            await self.agent.inbound(r.account, text, None, topic, echo["seq"], voice=True)
+            await self.agent.inbound(r.account, text, None, topic, echo["seq"])
 
     async def _audio(self, r: Request) -> None:
         said = self.hearing.get(r.account.id)
@@ -782,7 +784,8 @@ class Channel:
             task.cancel()
 
     async def _speak(self, r: Request) -> None:
-        """Read one of sha's messages aloud to this device: its own account's, by its number."""
+        """Read one of sha's messages aloud to this device: its own account's, by its number. An answer of a voice
+        topic has its voice part (`say`), and only that is read."""
         seq = r.msg.get("seq")
         whole = isinstance(seq, int) and not isinstance(seq, bool)
         found = r.account.items(r.account.item_numbers(after=seq - 1, before=seq + 1)) if whole else []
@@ -791,7 +794,7 @@ class Channel:
         elif await self._audio_ready(r):
             self._quiet(r.device)
             task = self.saying[r.device.dev] = asyncio.create_task(
-                self._read_aloud(r, seq, str(found[0].get("text") or ""))
+                self._read_aloud(r, seq, str(found[0].get("say", found[0].get("text")) or ""))
             )
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)

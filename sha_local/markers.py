@@ -8,6 +8,7 @@ never got, a sub-task's first line; "[sha check]", "[sha app, …"). Text from o
 WhatsApp chat, a search result) could carry the same words and pass as them. Every tool result goes through
 `neutralise` (in `Registry.call`), which rewrites each marker it carries so it no longer has that shape: quoted text
 stays readable, and the real markers, written by the harness outside tool results, are the only ones there are.
+The screen tags of an answer of a voice topic (`SCREEN`) are the assistant's own words, so they are no marker.
 """
 
 from __future__ import annotations
@@ -18,7 +19,10 @@ from pathlib import Path
 
 # Each: a pattern for the marker, however it's spaced or cased, and what it becomes.
 PROMPTS = (Path(__file__).parent / "prompts").glob("*.md")
-PROMPT_TAGS = sorted({*(t for p in PROMPTS for t in re.findall(r"</?([a-z_-]+)>", p.read_text())), "preferences"})
+SCREEN = "screen"
+PROMPT_TAGS = sorted(
+    {*(t for p in PROMPTS for t in re.findall(r"</?([a-z_-]+)>", p.read_text())), "preferences"} - {SCREEN}
+)
 
 UNKNOWN_LETTER = "\u00f8"
 OPENED = r"\[\s*[^\w\s]{0,4}\s*"

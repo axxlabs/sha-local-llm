@@ -19,6 +19,7 @@ import httpx
 import mistune
 import py3langid
 
+from .markers import SCREEN
 from .models import SPEECH_TO_TEXT_URL, TEXT_TO_SPEECH_URL, VOICES
 
 log = logging.getLogger("sha.speech")
@@ -33,6 +34,7 @@ SILENCE = (1.0, 5.0, 2.0)  # seconds with no new word that end an utterance: lea
 SHORT = 20  # letters below which a text is too short to tell its language
 SENTENCE = 300  # characters of one piece of speech, at most
 ANSWERS = 120  # seconds one call of a server may take
+REPLY_BUTTON_ADDRESS = "#reply"
 
 
 def wav(pcm: bytes) -> bytes:
@@ -67,7 +69,7 @@ class _Plain(mistune.HTMLRenderer):
         return text
 
     def link(self, text: str, url: str, title=None) -> str:
-        return text
+        return "" if url.startswith(REPLY_BUTTON_ADDRESS) else text
 
     def image(self, text: str, url: str, title=None) -> str:
         return ""
@@ -111,9 +113,27 @@ class _Plain(mistune.HTMLRenderer):
 
 _plain = mistune.create_markdown(renderer=_Plain(escape=False), plugins=["strikethrough", "table"])
 _plain.renderer.register("table", lambda renderer, text: "")
+_SCREEN = re.compile(rf"[ \t]*<\s*{SCREEN}\s*>(.*?)(?:<\s*/\s*{SCREEN}\s*>[ \t]*|\Z)", re.S | re.I)
+_SCREEN_END = re.compile(rf"<\s*/\s*{SCREEN}\s*>", re.I)
 _URL = re.compile(r"https?://\S+")
 _END = re.compile(r"(?<=[.!?…:;])\s+")
 _PAUSE = re.compile(r"(?<=,)\s+")
+
+
+def parts(answer: str) -> tuple[str, str]:
+    """An answer of a voice topic as its voice part and its text part. The text part is what is inside the screen
+    tags, the blocks joined in order, an unclosed one to the end. The voice part is all the rest, in order, with its
+    line breaks; a closing tag alone is dropped. No tag: all of it is the voice part."""
+    shown = "\n\n".join(block.strip() for block in _SCREEN.findall(answer) if block.strip())
+    say = re.sub(r"[ \t]+\n", "\n", _SCREEN_END.sub("", _SCREEN.sub(" ", answer)))
+    return re.sub(r"\n{3,}", "\n\n", say).strip(), shown
+
+
+def stored(answer: str) -> dict:
+    """What the chat item of an answer of a voice topic has: `say`, the voice part, and `text`, the voice part, an
+    empty line and the text part, for all that reads an item as one text."""
+    say, shown = parts(answer)
+    return {"say": say, "text": "\n\n".join(filter(None, [say, shown]))}
 
 
 def sentences(text: str) -> list[str]:
@@ -206,7 +226,6 @@ class Utterance:
 
     id: str
     device: str
-    topic: object
     silence: float
     pcm: bytearray = field(default_factory=bytearray)
     chunks: int = 0

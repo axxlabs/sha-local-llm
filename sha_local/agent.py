@@ -148,7 +148,6 @@ class Waiting:
     seq: int = 0
     reply: bool = False
     at: float = field(default_factory=time.time)
-    voice: bool = False
 
 
 @dataclass
@@ -618,26 +617,25 @@ class Agent:
         topic: int = 0,
         seq: int = 0,
         reply: bool = False,
-        voice: bool = False,
     ) -> None:
         """A message the person typed in `topic`, maybe with a photo (already shown on their devices by the
         channel, which chose the topic: the one open in their app, or a new one)."""
         topic = topic or topics.new(account, first=account.seq)  # every message belongs to a topic
         token = topics.TOPIC.set(topic)  # what's said straight back (help, stopped) goes in that topic
         try:
-            await self._inbound(account, text, image, topic, seq, reply, voice)
+            await self._inbound(account, text, image, topic, seq, reply)
         finally:
             topics.TOPIC.reset(token)
 
     async def _inbound(
-        self, account: Account, text: str, image: Image | None, topic: int, seq: int, reply: bool, voice: bool
+        self, account: Account, text: str, image: Image | None, topic: int, seq: int, reply: bool
     ) -> None:
         text = text.strip()
         self._input()
         # A topic checking on its own goes on (2026-11-30: "a bg task shouldn't stop when a message comes"): the
         # message waits for it, as for any run in its topic, and runs right after (`_start`). Only Stop or
         # "stop" in its topic stops it.
-        account.transcript({"kind": "user", "text": text, "image": bool(image), **({"voice": True} if voice else {})})
+        account.transcript({"kind": "user", "text": text, "image": bool(image)})
         if image is not None or reply:
             # A photo or a tapped reply is never a command: it goes to the running task, or starts one.
             await self._start(account, Waiting(topic, text or PHOTO_ONLY, image, seq, reply))
@@ -653,7 +651,7 @@ class Agent:
             return
         if not text:
             return
-        await self._start(account, Waiting(topic, text, None, seq, voice=voice))
+        await self._start(account, Waiting(topic, text, None, seq))
 
     async def _start(self, account: Account, message: Waiting) -> None:
         topic = message.topic
@@ -676,8 +674,7 @@ class Agent:
         text = "\n\n".join(m.text for m in messages_of_topic)
         typed = "\n\n".join(m.text for m in messages_of_topic if not m.reply)
         photos = [m.image for m in messages_of_topic if m.image is not None]
-        heard = messages_of_topic[-1].voice
-        task = asyncio.create_task(self.run(account, text, topic, job, photos, typed, messages_of_topic[0].at, heard))
+        task = asyncio.create_task(self.run(account, text, topic, job, photos, typed, messages_of_topic[0].at))
         reads = [m.seq for m in messages_of_topic if m.seq]
         self.session(account).runs[topic] = Running(task, wake=job is not None, reads=reads)
         task.add_done_callback(lambda done: self._ended(account, topic, done))
@@ -913,15 +910,13 @@ class Agent:
         photos: list[Image] | None = None,
         typed: str = "",
         at: float = 0,
-        heard: bool = False,
     ) -> None:
-        """`at`: when its first message came (its date line); now when not given. `heard`: the person spoke its last
-        message, and hears the answer."""
+        """`at`: when its first message came (its date line); now when not given."""
         await self.tools_ready.wait()
         token = topics.TOPIC.set(topic or None)
         try:
             kind = "scheduled" if job else "request"
-            await self._request(account, text, topic, kind, photos or [], typed, at or time.time(), heard)
+            await self._request(account, text, topic, kind, photos or [], typed, at or time.time())
         finally:
             topics.TOPIC.reset(token)
 
@@ -944,12 +939,11 @@ class Agent:
         photos: list[Image],
         typed: str,
         at: float,
-        heard: bool,
     ) -> None:
         # The task's records in the transcript carry its id, so a message's details can be found.
         token = TASK.set(secrets.token_hex(6))
         try:
-            await self._request_body(account, text, topic, kind, photos, typed, at, heard)
+            await self._request_body(account, text, topic, kind, photos, typed, at)
         finally:
             TASK.reset(token)
 
@@ -962,7 +956,6 @@ class Agent:
         photos: list[Image],
         typed: str,
         at: float,
-        heard: bool,
     ) -> None:
         """One request or scheduled run (`kind`), from its first model call to what's kept of it. A scheduled run's
         `text` is its wakeup's brief."""
@@ -979,7 +972,7 @@ class Agent:
             try:
                 await self._load_spent(account, {topic})
                 answer, text, why = await self.solve(
-                    account, text, kind, topic, record, check if wake else None, steps, runs, at, photos, typed, heard
+                    account, text, kind, topic, record, check if wake else None, steps, runs, at, photos, typed
                 )
             except asyncio.CancelledError:
                 self.run_mark(account, topic, None)
@@ -1175,7 +1168,6 @@ class Agent:
         at: float = 0,
         photos: list[Image] | None = None,
         typed: str = "",
-        heard: bool = False,
     ) -> tuple[str, str, str]:
         """Returns the answer, everything the person said during the task, and why it didn't complete (its step
         limit; "" when it completed).
@@ -1213,7 +1205,6 @@ class Agent:
             check.update(own=timed, n=int(schedule.get("checks", 0)) + 1)
         window = await llm.context_tokens(self.config.context_tokens)
         prompt = self._topic_prompt(account, topic, window, own_log=timed)
-        prompt.heard = heard
         given: dict = {"root": kind, "topic": topic, "record": kept if kept is not None else [], "photos": photos_sent}
         given.update(budget=scopes.Budget(READER_CALLS), steps=scopes.Budget(WEB_STEP_BUDGET))
         run = self._spawn(kind, account, prompt, record, **given)
@@ -1451,7 +1442,7 @@ class Agent:
 
     def preview(self, account: Account) -> list[dict]:
         """The Prompt pane's choice: one entry for each agent, its system prompt and its first message; the topic
-        agent's also has what a run adds after a spoken message."""
+        agent's also has the modality section that its system prompt has in a voice topic."""
         zone = self.config.timezone
         firsts = [
             ("A topic's first message", context.preferences(account.texts, "text"), "(the message)"),
@@ -1462,7 +1453,7 @@ class Agent:
             {
                 "id": scopes.TOPIC,
                 "name": scopes.NAMES[scopes.TOPIC],
-                "parts": [*context.preview(context.system_prompt(), firsts, zone), context.HEARD_PART],
+                "parts": [*context.preview(context.system_prompt(), firsts, zone), context.voice_part()],
             },
             {
                 "id": scopes.WEB,
@@ -1609,10 +1600,10 @@ class Agent:
 
     def _topic_prompt(self, account: Account, topic: int, window: int, own_log: bool = False) -> context.Prompt:
         """The assistant's prompt on a topic's log, or on a log of its own, kept in memory only (`own_log`: a timed
-        scheduled run's)."""
+        scheduled run's). A voice topic's has the modality section of a voice topic, in every run of it."""
         tools = self.tool_list()
         return context.Prompt(
-            context.head(),
+            context.head(voice=topics.is_voice(account, topic)),
             context.Log() if own_log else context.log_of(account, topic),
             window,
             rules=context.preferences(account.texts, "wakeups" if own_log else "text"),
@@ -1625,7 +1616,7 @@ class Agent:
         """What a request on the topic's log would hold now, estimated with the topic's ratio: the bar when no call
         of the assistant on that log says it."""
         tools, rules = self.tool_list(), context.preferences(account.texts, "text")
-        system = float(context.estimate(context.head()))
+        system = float(context.estimate(context.head(voice=topics.is_voice(account, topic))))
         logged = float(int(context.topic_weight(account, topic, rules, self.llm.of(scopes.TOPIC).images)))
         scale = (topics.get(account, topic) or {}).get("scale") or self.scale
         tool_tokens = int(context.tool_weight(tools))
