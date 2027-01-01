@@ -19,6 +19,7 @@ from .models import MODELS, READER
 from .tools.registry import TOPIC, Registry, TaskState, Tool, ToolContext, ToolResult, params, string
 
 DIR = Path(__file__).parent / "skills"
+READ = "skill_read"
 ADDED = "[sha added the {name} skill for this step]"
 ALREADY = "The {name} skill is in the messages already."
 
@@ -110,7 +111,7 @@ async def skill_read(args: dict, ctx: ToolContext) -> ToolResult:
 def register(reg: Registry) -> None:
     reg.add(
         Tool(
-            "skill_read",
+            READ,
             "Read a skill, which is the how-to for one kind of work. The instructions list the skills. Read the skill "
             "before the work starts.",
             params(["name"], name=string("The name of the skill")),

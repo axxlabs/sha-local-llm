@@ -1681,12 +1681,16 @@ class Agent:
         if fetches:
             self._lend(run)
         self.run_lanes(account, topic, lanes=len(fetches) - 1 if fetches else 0)
-        together = [asyncio.create_task(self._call(run, c, results[c.id], turns[c.id])) for c in fetches]
+        skill_reads = [c for c in reply.tool_calls if c.name == skills.READ]
+        together: list[asyncio.Task] = []
         failed: BaseException | None = None
         try:
+            for call in skill_reads:
+                await self._call(run, call, results[call.id])
+            together += [asyncio.create_task(self._call(run, c, results[c.id], turns[c.id])) for c in fetches]
             await asyncio.gather(*together)
             for call in reply.tool_calls:
-                if call not in fetches:
+                if call not in fetches and call not in skill_reads:
                     await self._call(run, call, results[call.id])
         except BaseException as e:
             failed = e
@@ -1750,6 +1754,7 @@ class Agent:
         await run.record(
             {
                 "kind": "tool",
+                "call": line,
                 "name": call.name,
                 "label": messages.tool_label(call.name) or "",
                 "args": _short(call.arguments),
@@ -1822,7 +1827,7 @@ class Agent:
                 await self.out.act_state(run.account, line, messages.reading(why, len(parts)), running=True)
             said = ""
             if text.strip() and brief and not got.result.found:
-                said, flagged = await self._read(run, parts, brief, got.changes)
+                said, flagged = await self._read(run, parts, brief, got.changes, line)
             said = got.result.found or said
             if got.result.found and len(said) / context.CHARS_PER_TOKEN > run.prompt.ceiling - run.prompt.tokens():
                 said = reading.ARTICLE_TOO_LARGE.format(chars=len(said))
@@ -1864,9 +1869,9 @@ class Agent:
         tree.flagged.add(page)
         await self.out.card(account, blacklist.card(account, run.ctx.task.topic, address, quotes))
 
-    async def _read(self, run: Run, parts: list[str], brief: str, changes: str) -> tuple[str, list[str]]:
+    async def _read(self, run: Run, parts: list[str], brief: str, changes: str, call: str) -> tuple[str, list[str]]:
         """The reader's text for one result: one call for each piece, at the same time, each knowing only its piece and
-        the brief."""
+        the brief. `call`: the tool call whose result it is, in each record."""
         account, tree, topic = run.account, run.ctx.task.tree, run.ctx.task.topic
         date = context.date_line(time.time(), self.config.timezone)
         changes = scopes.brief("{lines}", lines=changes) if changes and changes != reading.UNCHANGED else ""
@@ -1907,6 +1912,7 @@ class Agent:
                     {
                         **model_record(llm.model, reply),
                         "kind": "reader",
+                        **({"call": call} if call else {}),
                         "piece": n,
                         "of": len(parts),
                         "cut": reply.cut,
