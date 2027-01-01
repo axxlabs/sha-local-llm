@@ -31,7 +31,8 @@ PASS_EVERY = 1.0  # seconds of new sound before the utterance is transcribed aga
 UNHEARD = 8.0  # seconds with no word at all before the utterance ends with nothing
 STALLED = 3.0  # seconds with no sound from the device before the utterance is dropped: its page is gone
 SILENCE = (1.0, 5.0, 2.0)  # seconds with no new word that end an utterance: least, most, and when none is given
-SHORT = 20  # letters below which a text is too short to tell its language
+FEWEST_WORDS = 4  # words below which the language of a text is not detected
+ENGLISH = "en"
 SENTENCE = 300  # characters of one piece of speech, at most
 ANSWERS = 120  # seconds one call of a server may take
 REPLY_BUTTON_ADDRESS = "#reply"
@@ -154,11 +155,17 @@ def sentences(text: str) -> list[str]:
     return out
 
 
+def words_of(text: str) -> int:
+    """The words of a text: its pieces between spaces that have a letter. A number, an emoji and a mark are none."""
+    return sum(any(c.isalpha() for c in piece) for piece in text.split())
+
+
 def language_of(text: str) -> str | None:
-    """The language of a text, as two letters; None for a text too short to tell."""
-    if sum(c.isalpha() for c in text) < SHORT:
+    """The language of an answer as it is said, as two letters; None for fewer than `FEWEST_WORDS` words."""
+    said = " ".join(sentences(text))
+    if words_of(said) < FEWEST_WORDS:
         return None
-    return str(py3langid.classify(text)[0])
+    return str(py3langid.classify(said)[0])
 
 
 @dataclass
@@ -170,7 +177,6 @@ class Heard:
 @dataclass
 class Speech:
     client: httpx.AsyncClient
-    household: str = "en"  # the household's language, two letters
     stt: str = SPEECH_TO_TEXT_URL
     tts: str = TEXT_TO_SPEECH_URL
     last: dict[str, str] = field(default_factory=dict)  # by account: the language of the answer read before
@@ -202,10 +208,9 @@ class Speech:
         return Heard(text, str(found.get("detected_language") or "") if text else "")
 
     def voice_of(self, account: str, text: str) -> tuple[str, str | None]:
-        """The language of an answer and the voice that reads it (None: no voice speaks that language). A text too
-        short to tell takes the language of the answer read before, then the household's."""
-        language = language_of(text) or self.last.get(account) or (self.household if self.household in VOICES else "")
-        language = language or next(iter(VOICES))
+        """The language of an answer and the voice that reads it (None: no voice speaks that language). An answer of
+        too few words takes the language of the answer read before, then English."""
+        language = language_of(text) or self.last.get(account) or ENGLISH
         if language in VOICES:
             self.last[account] = language
         return language, VOICES.get(language)

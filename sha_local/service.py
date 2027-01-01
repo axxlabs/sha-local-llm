@@ -99,7 +99,7 @@ class Service:
             self.models,
             self.browser,
         )
-        self.channel.speech = Speech(self.llm.client, config.language.split("-")[0])
+        self.channel.speech = Speech(self.llm.client)
         self.models.extra_warm["audio"] = self.channel.speech.warm
         self.models.backends = self.backends
         self.models.short_days = self.channel.ram_pressure.short_days
