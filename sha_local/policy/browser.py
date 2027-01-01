@@ -121,15 +121,15 @@ def posts_publicly(labels: list[str]) -> bool:
     return bool(sending) and all(is_post_box(label) for label in sending)
 
 
-def sends_message(name: str, labels: list[str]) -> bool:
+def sends_message(labels: list[str]) -> bool:
     """Typing into a message box, on any site: from the page's own labels of the fields it types into."""
-    return name != "browser_press_key" and any(is_message_box(label) for label in labels)
+    return any(is_message_box(label) for label in labels)
 
 
-def search_box(name: str, labels: list[str]) -> bool:
+def search_box(labels: list[str]) -> bool:
     """Typing only into search boxes, by the page's own labels ("Search contacts"): on a chat site, the one typing
     that can be ticked and trusted (2026-12-01: the card knew it was the search box, and still had no tick)."""
-    return name != "browser_press_key" and bool(labels) and all(label and SEARCH_BOX.search(label) for label in labels)
+    return bool(labels) and all(label and SEARCH_BOX.search(label) for label in labels)
 
 
 def offered(name: str) -> bool:
@@ -158,6 +158,13 @@ def _type_form(args: dict, where: str) -> Form:
     el = args.get("element")
     title = f"Type into {el}{where}?" if el else f"Type this{where}?"
     return Form(title, [Field("Text", str(args.get("text", "")), "longtext")])
+
+
+def _press_form(args: dict, where: str) -> Form:
+    el, key = args.get("element"), str(args.get("key", ""))
+    return Form(
+        f"Press the key “{key}” in “{el}”{where}?" if el else f"Press the key “{key}”{where}?", [Field("Key", key)]
+    )
 
 
 def _filled(args: dict, labels: list[str]) -> str:
@@ -197,9 +204,7 @@ TYPING: dict[str, Typing] = {
     ),
     "browser_press_key": Typing(
         types=lambda a: a.get("key") not in SAFE_KEYS,
-        form=lambda a, where: Form(
-            f"Press the key “{a.get('key', '')}”{where}?", [Field("Key", str(a.get("key", "")))]
-        ),
+        form=_press_form,
         entered=lambda a, _: f"Pressed: {a.get('key', '')}.",
     ),
     "browser_handle_dialog": Typing(
@@ -256,12 +261,12 @@ def classify(
     if name in TYPING:
         if not TYPING[name].types(args) and not commit:
             return Action("read")
-        if labels is not None and sends_message(name, labels):
+        if labels is not None and sends_message(labels):
             return Action("send", page_site, what="post" if posts_publicly(labels) else "")
         if commit:
             typed = tuple(labels or ()) if name == "browser_type" else ()
             return Action("other", page_site, what="commit", named=(*typed, submitter))
-        if labels is not None and search_box(name, labels):
+        if labels is not None and search_box(labels):
             return Action("type", page_site, what="search_box")
         return Action("type", page_site, named=tuple(labels or ()))
     if name == "browser_click" and labels and commits(labels[0]):

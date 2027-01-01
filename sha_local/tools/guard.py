@@ -265,6 +265,7 @@ async def ask(
     by the caller."""
     ruling = ruling or Ruling("card")
     cover, action = ruling.cover, ruling.action
+    security = cover.security()
 
     def unasked() -> Decision | None:
         now = ruling.again() if ruling.again else ruling
@@ -276,9 +277,9 @@ async def ask(
         title,
         fields,
         image,
-        why=why or explain(ruling.why, site_key(action) if action else ""),
+        why=why or explain(ruling.why, site_key(action) if action else "", security=security),
         grant=cover.names if cover.key else None,
-        security=cover.security(),
+        security=security,
         plain_under=MESSAGE if cover.raises else "",
         tab=tab,
         covered=unasked,

@@ -97,7 +97,7 @@ def check_targets(name: str, args: dict, ctx: ToolContext) -> ToolResult | None:
         if ref not in ctx.task.ref_lines:
             return ToolResult(NOT_ON_PAGE.format(ref=ref), error=True)
         label = element_label(ctx.task.ref_lines[ref], ref)
-        if name in TYPING and SECRET_FIELD.search(label):
+        if name in TYPING and TYPING[name].types(args) and SECRET_FIELD.search(label):
             return ToolResult(
                 f"“{label}” is a sign-in field. Only the user types in it. Call web_hand_to_user.", error=True
             )
@@ -193,6 +193,18 @@ FOCUSED_FRAME = (
     "const inner = await (await frame.evaluateHandle(() => document.activeElement)).asElement()?.contentFrame(); "
     "if (!inner) return depth ? await frame.evaluate(() => origin) : 'top'; frame = inner; } } catch {} return ''; }"
 )
+FOCUS = (
+    "async (page) => { try { const target = page.locator('aria-ref=' + %s); await target.focus({ timeout: 3000 }); "
+    "let frame = page.mainFrame(), focused = null; for (let depth = 0; depth < 20; depth++) { "
+    "focused = (await frame.evaluateHandle(() => { let e = document.activeElement; "
+    "while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; return e; }))"
+    ".asElement(); "
+    "const inner = focused && (await focused.contentFrame()); if (!inner) break; frame = inner; } "
+    "return await target.evaluate((e, focused) => e === focused, focused, { timeout: 2000 }); } "
+    "catch { return false; } }"
+)
+FOCUSED = {"browser_press_key"}
+NO_FOCUS_ON = "Not done: {ref} did not take the focus, so no key went to it."
 NO_FRAME = "Not done: the site of the frame of {ref} couldn't be read."
 NO_FOCUS = "Not done: the site of the focused frame couldn't be read."
 FRAMES_APART = "Not done: the elements are on different sites."
@@ -242,11 +254,29 @@ async def standing(session, args: dict, ctx: ToolContext) -> tuple[str, str, str
     return (url, *place(frame))
 
 
+def aimed(schema: dict) -> dict:
+    return {**schema, "properties": {**schema.get("properties", {}), "target": {"type": "string"}}}
+
+
+async def on_target(session, name: str, args: dict) -> dict | ToolResult:
+    """The arguments the browser's tool takes. One of FOCUSED has no element of its own: its target takes the
+    focus first, read back from the browser, and the tool acts on the focused element."""
+    if name not in FOCUSED or not (ref := args.get("target")):
+        return args
+    try:
+        took = code_result(await session.call("browser_run_code_unsafe", {"code": FOCUS % json.dumps(ref)}))
+    except Exception:
+        took = False
+    if took is not True:
+        return ToolResult(NO_FOCUS_ON.format(ref=ref), error=True)
+    return {key: value for key, value in args.items() if key != "target"}
+
+
 def labelled(name: str, args: dict, ctx: ToolContext) -> dict:
     """Replace the model's element descriptions with the page's own labels, for the approval."""
     snap = ctx.task.last_snapshot
     out = dict(args)
-    if name in ("browser_type", "browser_select_option", "browser_click") and (
+    if "target" in args and (
         label := element_label(snap, str(args.get("target", ""))) or _label(ctx, str(args.get("target", "")))
     ):
         out["element"] = label
@@ -325,6 +355,8 @@ def make_handler(name: str, schema: dict):
                 clicked = clicked_on(args, ctx) if name == "browser_click" else ""  # before the page changes
                 if name == "browser_click" and human.is_ref(args.get("target")):
                     await run_code(session, human.move_code(args["target"]))  # the mouse gets there first
+                if isinstance(args := await on_target(session, name, args), ToolResult):
+                    return args
                 result = await call_with_snapshot(session, name, args, ctx)
                 answered = entered(name, args, ctx) if name == "browser_handle_dialog" else ""
                 if (clicked or answered) and not result.error:
@@ -361,6 +393,8 @@ async def ran(session, name: str, args: dict, action, ctx: ToolContext) -> ToolR
     if name == "browser_type" and chat_message(action):
         return await send_chat(session, args, action, ctx)
     what = entered(name, args, ctx)  # before the page changes: its labels are this page's
+    if isinstance(args := await on_target(session, name, args), ToolResult):
+        return args
     result = await call_with_snapshot(session, name, args, ctx)
     if action.kind == "open":
         if not result.error and not ctx.task.dialog:
@@ -483,6 +517,7 @@ class Act:
     args: Callable[[str, str], dict]
     ref: bool = False
     value: bool = False
+    aims: bool = False
 
 
 ACTS: dict[str, Act] = {
@@ -493,7 +528,12 @@ ACTS: dict[str, Act] = {
     ),
     "select": Act("browser_select_option", lambda ref, value: {"target": ref, "values": [value]}, ref=True, value=True),
     "hover": Act("browser_hover", lambda ref, value: {"target": ref}, ref=True),
-    "press": Act("browser_press_key", lambda ref, value: {"key": value}, value=True),
+    "press": Act(
+        "browser_press_key",
+        lambda ref, value: {"key": value, **({"target": ref} if ref else {})},
+        value=True,
+        aims=True,
+    ),
     "scroll": Act(
         "browser_mouse_wheel", lambda ref, value: {"deltaX": 0, "deltaY": -SCREEN if value.lower() == "up" else SCREEN}
     ),
@@ -561,7 +601,7 @@ def web_tools(reg: Registry) -> list[tuple[Tool, bool]]:
         act = ACTS.get(action)
         if act is None:
             return ToolResult(ACT_FORM.format(actions=", ".join(ACTS)), error=True)
-        if act.ref and not human.is_ref(ref):
+        if (act.ref or (act.aims and ref)) and not human.is_ref(ref):
             return ToolResult(NOT_A_REF.format(param="ref"), error=True)
         if act.value and not value:
             return ToolResult(ACT_NEEDS.format(action=action, param="value"), error=True)
@@ -636,12 +676,12 @@ def web_tools(reg: Registry) -> list[tuple[Tool, bool]]:
                     action={
                         **string(
                             "click, type, type_enter (type, then press Enter), select, hover: on the element of ref. "
-                            "press: a key. scroll: one screen. back: the page before. wait: for the page. "
-                            "accept, dismiss: a dialog of the page."
+                            "press: a key, on the element of ref if given. scroll: one screen. back: the page before. "
+                            "wait: for the page. accept, dismiss: a dialog of the page."
                         ),
                         "enum": list(ACTS),
                     },
-                    ref=string("The element, for click, type, type_enter, select and hover"),
+                    ref=string("The element, for click, type, type_enter, select, hover and press"),
                     value=string(
                         "type, type_enter: the text. select: the option. press: the key. scroll: up or down. "
                         "wait: seconds from 1 to 30, or a text to wait for. accept: the text for a prompt dialog. "
@@ -687,7 +727,7 @@ def add_tools(reg: Registry, tools) -> int:
     for t in tools:
         if not offered(t.name):
             continue
-        schema = owned(t.inputSchema)
+        schema = aimed(owned(t.inputSchema)) if t.name in FOCUSED else owned(t.inputSchema)
         reg.add(Tool(t.name, "", schema, make_handler(t.name, schema)), INNER, browser=True)
         count += 1
     if count:

@@ -123,30 +123,35 @@ def opening(a: Action, f: Facts) -> Verdict:
 
 # Why a card is shown: the rule that asked, for the person (the (i) on the card). Code decides cards,
 # so code says why. `{site}`: the action's site.
-TRUST_HINT = " To stop asking: trust it in Security."
-OPEN_HINT = ' To stop asking: trust it in Security, or turn on "Open websites to read without asking".'
 WHY = {
-    "send": "This sends text to the internet. Check the recipients and the text: nothing private goes out."
-    + TRUST_HINT,
+    "send": "This sends text to the internet. Check the recipients and the text: nothing private goes out.",
     "message": "This sends a message. Check the chat and the text: nothing private goes out. "
-    '"Always allow" covers only this chat.' + TRUST_HINT,
+    '"Always allow" covers only this chat.',
     "chat": "Text typed on {site} goes to other people, so it asks every time. Check the text: nothing private "
     "goes out.",
-    "type": "Text typed into {site} goes to that site. Check the text and the field: nothing private goes out."
-    + TRUST_HINT,
-    "search": "A search sends its words to the search engine. Check the words: nothing private goes out." + TRUST_HINT,
-    "open": "This opens {site}, a site new to this topic. Check that it is the expected site." + OPEN_HINT,
+    "type": "Text typed into {site} goes to that site. Check the text and the field: nothing private goes out.",
+    "search": "A search sends its words to the search engine. Check the words: nothing private goes out.",
+    "open": "This opens {site}, a site new to this topic. Check that it is the expected site.",
     "address": "No page or message in this topic showed this address. Its path and query go to the site and can "
-    "carry data: check them for private text." + OPEN_HINT,
+    "carry data: check them for private text.",
     "private_link": "Links from {source} can lead to fake sites, so each asks once. Check the site is the expected "
     "one.",
-    "commit": "This button can buy, book, send, delete or confirm on {site}. Check what it does." + TRUST_HINT,
+    "commit": "This button can buy, book, send, delete or confirm on {site}. Check what it does.",
     "other": "sha does not know yet what this action sends out. Check the details: nothing private goes out.",
 }
+# How the person stops a card, by the Security items on it: a card with none says none.
+STOPS = {"dest": "trust it in Security", "open_any": 'turn on "Open websites to read without asking"'}
 
 
-def explain(why: str, site: str = "", source: str = "") -> str:
-    """The card's (i) text for a verdict's `why`; "" when there's none."""
+def stop_asking(security: list[dict]) -> str:
+    ways = dict.fromkeys(STOPS.get(item.get("switch", "dest"), "") for item in security)
+    said = ", or ".join(way for way in ways if way)
+    return f" To stop asking: {said}." if said else ""
+
+
+def explain(why: str, site: str = "", source: str = "", security: list[dict] | None = None) -> str:
+    """The card's (i) text for a verdict's `why`, ending with what the card's Security items offer; "" when
+    there's none."""
     text = WHY.get(why, "")
     site = site or "this site"
-    return text.replace("{site}", site).replace("{source}", source)
+    return text.replace("{site}", site).replace("{source}", source) + (stop_asking(security or []) if text else "")
