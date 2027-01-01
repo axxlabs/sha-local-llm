@@ -53,7 +53,7 @@ from ..approvals import ALWAYS, APPROVE, DECLINE
 from ..certs import needs_renewal
 from ..items import Image
 from ..markers import neutralise
-from ..models import READER
+from ..models import READER, VOICES
 from ..protocol import (
     E2E,
     REPORTS_ON,
@@ -68,7 +68,7 @@ from ..protocol import (
     Revoke,
     b64,
 )
-from ..speech import Speech, Utterance, silence_of
+from ..speech import Speech, Utterance, locked_language, silence_of
 from ..tools import background, browser_screen, google, google_connect, knowledge, trust
 from . import crypto, webpush
 
@@ -691,7 +691,8 @@ class Channel:
             await r.reply({**sent, "item": True})
             return
         reply = r.msg.get("reply") is True
-        if topics.is_voice(r.account, r.msg.get("topic")) and (image is not None or not reply):
+        voice_page = reply or r.msg.get("typed") is True
+        if topics.is_voice(r.account, r.msg.get("topic")) and (image is not None or not voice_page):
             await r.reply({"t": "error", "code": "voice_topic"})
             return
         # The topic open in the app, or a new one when every topic was collapsed.
@@ -711,7 +712,7 @@ class Channel:
 
     async def _voice_ready(self) -> dict:
         ready = self.speech is not None and self.models is not None and await self.models.extra_ready("audio")
-        return {"t": "voice", "ready": ready}
+        return {"t": "voice", "ready": ready, "languages": list(VOICES)}
 
     async def voice_changed(self) -> None:
         """The Audio Model became ready, or stopped being: each device shows or hides the way into the voice page."""
@@ -732,7 +733,9 @@ class Channel:
             self._quiet(r.device)
             if held is not None:
                 held.end(dropped=True)
-            said = Utterance(given, r.device.dev, silence_of(r.msg.get("silence")))
+            said = Utterance(
+                given, r.device.dev, silence_of(r.msg.get("silence")), locked_language(r.msg.get("language"))
+            )
             self.hearing[r.account.id] = said
             self._spawn(self._hear(r, said))
 
@@ -794,13 +797,15 @@ class Channel:
         elif await self._audio_ready(r):
             self._quiet(r.device)
             task = self.saying[r.device.dev] = asyncio.create_task(
-                self._read_aloud(r, seq, str(found[0].get("say", found[0].get("text")) or ""))
+                self._read_aloud(
+                    r, seq, str(found[0].get("say", found[0].get("text")) or ""), locked_language(r.msg.get("language"))
+                )
             )
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
 
-    async def _read_aloud(self, r: Request, seq: int, text: str) -> None:
-        language, voice = self.speech.voice_of(r.account.id, text)
+    async def _read_aloud(self, r: Request, seq: int, text: str, locked: str | None) -> None:
+        language, voice = self.speech.voice_of(r.account.id, text, locked)
         n, end, began, first = 0, {}, time.monotonic(), 0.0
         try:
             if voice is None:

@@ -7,6 +7,7 @@ nothing here writes it, and nothing logs a word of it."""
 from __future__ import annotations
 
 import asyncio
+import functools
 import io
 import logging
 import re
@@ -17,7 +18,7 @@ from dataclasses import dataclass, field
 
 import httpx
 import mistune
-import py3langid
+from py3langid.langid import MODEL_FILE, LanguageIdentifier
 
 from .markers import SCREEN
 from .models import SPEECH_TO_TEXT_URL, TEXT_TO_SPEECH_URL, VOICES
@@ -32,7 +33,9 @@ UNHEARD = 8.0  # seconds with no word at all before the utterance ends with noth
 STALLED = 3.0  # seconds with no sound from the device before the utterance is dropped: its page is gone
 SILENCE = (1.0, 5.0, 2.0)  # seconds with no new word that end an utterance: least, most, and when none is given
 FEWEST_WORDS = 4  # words below which the language of a text is not detected
+SURE = 0.7  # the least probability at which a detected language that has no voice is believed
 ENGLISH = "en"
+HEAR_ANY = "auto"
 SENTENCE = 300  # characters of one piece of speech, at most
 ANSWERS = 120  # seconds one call of a server may take
 REPLY_BUTTON_ADDRESS = "#reply"
@@ -160,12 +163,28 @@ def words_of(text: str) -> int:
     return sum(any(c.isalpha() for c in piece) for piece in text.split())
 
 
-def language_of(text: str) -> str | None:
-    """The language of an answer as it is said, as two letters; None for fewer than `FEWEST_WORDS` words."""
+def locked_language(value: object) -> str | None:
+    """The language that a page locked: one that has a voice, else none."""
+    return value if isinstance(value, str) and value in VOICES else None
+
+
+@functools.cache
+def _detector() -> LanguageIdentifier:
+    return LanguageIdentifier.from_model_file(MODEL_FILE, norm_probs=True)
+
+
+def language_of(text: str, locked: str | None = None) -> str | None:
+    """The language of an answer as it is said, as two letters. Fewer than `FEWEST_WORDS` words: the locked one,
+    None with no lock. A detected language that has a voice is taken. One that has none is believed only with no
+    lock and a probability of `SURE` or more; else it is the likeliest language that has a voice."""
     said = " ".join(sentences(text))
     if words_of(said) < FEWEST_WORDS:
-        return None
-    return str(py3langid.classify(said)[0])
+        return locked
+    ranked = _detector().rank(said)
+    likeliest, probability = ranked[0]
+    if likeliest in VOICES or (locked is None and probability >= SURE):
+        return likeliest
+    return next(language for language, _ in ranked if language in VOICES)
 
 
 @dataclass
@@ -181,8 +200,8 @@ class Speech:
     tts: str = TEXT_TO_SPEECH_URL
     last: dict[str, str] = field(default_factory=dict)  # by account: the language of the answer read before
 
-    async def _inference(self, pcm: bytes, detect_speech: bool) -> dict:
-        fields = {"response_format": "verbose_json", "language": "auto", "temperature": "0"}
+    async def _inference(self, pcm: bytes, detect_speech: bool, language: str = HEAR_ANY) -> dict:
+        fields = {"response_format": "verbose_json", "language": language, "temperature": "0"}
         if detect_speech:
             fields["vad"] = "true"
         r = await self.client.post(
@@ -201,16 +220,16 @@ class Speech:
         log.info("speech to text answered its first pass in %.1f s", time.monotonic() - started)
         return True
 
-    async def transcribe(self, pcm: bytes) -> Heard:
-        """What the sound says; nothing when no speech is in it."""
-        found = await self._inference(pcm, True)
+    async def transcribe(self, pcm: bytes, locked: str | None = None) -> Heard:
+        """What the sound says, heard as the locked language when there is one; nothing when no speech is in it."""
+        found = await self._inference(pcm, True, locked or HEAR_ANY)
         text = " ".join(str(found.get("text") or "").replace("\n", "").split())
         return Heard(text, str(found.get("detected_language") or "") if text else "")
 
-    def voice_of(self, account: str, text: str) -> tuple[str, str | None]:
-        """The language of an answer and the voice that reads it (None: no voice speaks that language). An answer of
-        too few words takes the language of the answer read before, then English."""
-        language = language_of(text) or self.last.get(account) or ENGLISH
+    def voice_of(self, account: str, text: str, locked: str | None = None) -> tuple[str, str | None]:
+        """The language of an answer and the voice that reads it (None: no voice speaks that language). With no
+        lock, an answer of too few words takes the language of the answer read before, then English."""
+        language = language_of(text, locked) or self.last.get(account) or ENGLISH
         if language in VOICES:
             self.last[account] = language
         return language, VOICES.get(language)
@@ -232,6 +251,7 @@ class Utterance:
     id: str
     device: str
     silence: float
+    locked: str | None = None
     pcm: bytearray = field(default_factory=bytearray)
     chunks: int = 0
     ended: bool = False
@@ -265,7 +285,7 @@ class Utterance:
                 return Heard()
             if len(self.pcm) > passed:
                 passed, began = len(self.pcm), time.monotonic()
-                now = await speech.transcribe(bytes(self.pcm[:passed]))
+                now = await speech.transcribe(bytes(self.pcm[:passed]), self.locked)
                 passes.append(time.monotonic() - began)
                 if now.text != found.text:
                     found, changed = now, time.monotonic()
