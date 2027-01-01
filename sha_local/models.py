@@ -119,7 +119,7 @@ class Extra:
 WHISPER_FILES = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1"
 PIPER_VOICES = "https://huggingface.co/rhasspy/piper-voices/resolve/8d2c956a41f53fda9e69322732b123196795ab29"
 WHISPER_VAD = "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b"
-SPEECH_TO_TEXT = "ggml-large-v3-turbo-q8_0.bin"
+SPEECH_TO_TEXT = "ggml-large-v3-turbo.bin"
 SPEECH_DETECTION = "ggml-silero-v6.2.0.bin"
 SPEECH_TO_TEXT_URL = os.environ.get("SHA_STT_URL", "http://sha-stt:8082")
 TEXT_TO_SPEECH_URL = os.environ.get("SHA_TTS_URL", "http://sha-tts:8083")
@@ -132,8 +132,8 @@ EXTRAS: dict[str, Extra] = {
             File(
                 SPEECH_TO_TEXT,
                 f"{WHISPER_FILES}/{SPEECH_TO_TEXT}",
-                874_188_075,
-                "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1",
+                1_624_555_275,
+                "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
                 "MIT",
             ),
             File(
@@ -172,7 +172,7 @@ EXTRAS: dict[str, Extra] = {
                 "CC0-1.0",
             ),
         ),
-        1450,
+        2150,
         (("sha-stt", f"{SPEECH_TO_TEXT_URL}/health"), ("sha-tts", f"{TEXT_TO_SPEECH_URL}/health")),
     ),
 }
