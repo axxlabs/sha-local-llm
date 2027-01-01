@@ -1814,7 +1814,8 @@ class Agent:
             asked = _args(arguments) if self.registry.reading(name) else {}
             wanted = str(asked.get(FILTER) or "").strip()
             of = str(asked.get(FROM) or "")
-            narrow, held = reading.entries(reading.only(text, of, reading.FROM_ENTRIES), wanted)
+            each_line = got.result.each_line_is_an_entry
+            narrow, held = reading.entries(reading.only(text, of, reading.FROM_ENTRIES, each_line), wanted, each_line)
             parts = reading.pieces(narrow)
             brief = "" if wanted and not held else brief
             if line and brief and len(parts) > 1:
@@ -1844,12 +1845,14 @@ class Agent:
         told = NOT_READ.format(why=cut) if cut else reading.unlabelled(said)
         told = reading.NO_ENTRY.format(text=wanted) if text.strip() and wanted and not held and not cut else told
         named = reading.checked(said, text) if got.number and not found else ""
+        given = reading.given(said, narrow) if got.result.each_line_is_an_entry and said else ""
         read = [] if page else reading.sources(name, arguments, got.result.read, got.address)
         held = reading.HELD_INJECTION.format(source="page" if got.address else "result") if flagged else ""
         if flagged and got.address:
             await self._flag(run, got.address, flagged)
         listed = blacklist.named(run.account, text) if got.address else ""
-        report = "\n".join(filter(None, [page, *(f"Did: {d}" for d in did), told, held, named, outline, listed, *read]))
+        lines = [page, *(f"Did: {d}" for d in did), *got.result.computer_lines, told, given, held, named, outline]
+        report = "\n".join(filter(None, [*lines, listed, *read]))
         return scopes.brief("{report}", report=report)
 
     async def _flag(self, run: Run, address: str, quotes: list[str]) -> None:
@@ -1945,7 +1948,8 @@ class Agent:
         try:
             got = await gather_all(one(call) for call in calls)
             given = [
-                (c["tool"], c["args"], f.result.error, f.result.text) for c, (f, _) in zip(calls, got, strict=True)
+                (c["tool"], c["args"], f.result.error, "\n".join([*f.result.computer_lines, f.result.text]))
+                for c, (f, _) in zip(calls, got, strict=True)
             ]
             seen = hashlib.sha256(json.dumps(given, sort_keys=True, default=str).encode()).hexdigest()
             if seen == schedule.get("seen") and not any(f.result.error for f, _ in got):

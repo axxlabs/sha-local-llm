@@ -82,6 +82,8 @@ class ToolResult:
     evidence: str = ""
     # It ends the run of the agent that made the call, with this reason (a hand-over the person declined).
     ends: str = ""
+    computer_lines: list[str] = field(default_factory=list)
+    each_line_is_an_entry: bool = False
 
 
 NOT_A_PARAMETER = "{param}: this tool has no such argument."
@@ -295,6 +297,7 @@ class Registry:
             return ToolResult(neutralise(f"{name} failed: {type(e).__name__}: {why}"), error=True)
         result.text = neutralise(result.text)  # no harness marker comes from outside
         result.did = neutralise(" ".join(result.did.split()))
+        result.computer_lines = [neutralise(line) for line in result.computer_lines]
         if self.fetches(name) or result.outside:
             ctx.task.read_outside = True
         if not result.error:

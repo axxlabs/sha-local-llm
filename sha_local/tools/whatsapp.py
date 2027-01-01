@@ -684,7 +684,12 @@ def _listed(values: dict, count: int, archived: bool) -> ToolResult:
         head = f"WhatsApp archived chats, top first: {shown}{counted}."
     else:
         head = f"WhatsApp chat list, top first: {shown} of its {total} chats."
-    return ToolResult("\n".join([head, *lines, *(t for t in tail if t)]), outside=[Outside(line) for line in lines])
+    return ToolResult(
+        "\n".join(lines),
+        outside=[Outside(line) for line in lines],
+        computer_lines=[head, *(t for t in tail if t)],
+        each_line_is_an_entry=True,
+    )
 
 
 async def _list(args: dict, ctx: ToolContext, archived: bool) -> ToolResult:
