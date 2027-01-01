@@ -342,20 +342,8 @@ async def drive(
     return report, ToolResult(text, error=True, evidence=compared(report, given))
 
 
-KINDS = {
-    "ic-image": "photo",
-    "ic-videocam": "video",
-    "ic-keyboard-voice-filled": "voice note",
-    "ic-description": "file",
-    "ic-gif-box": "GIF",
-    "wds-ic-sticker": "sticker",
-    "ic-person": "contact",
-}
-
-
 def chat_line(row: dict) -> str:
-    """One chat for the model: its name, then what its row shows; a row showing something other than a last message
-    (a draft, someone typing) says it between dashes."""
+    """One chat for the model: its name, then the marks of its row, and nothing of a message."""
     marks = [
         " ".join(str(row.get("time") or "").split()),
         f"{unread} unread" if (unread := str(row.get("unread") or "").strip()) else "",
@@ -364,11 +352,7 @@ def chat_line(row: dict) -> str:
         "muted" if row.get("muted") else "",
         "the user's own chat" if row.get("yourself") else "",
     ]
-    line = _line(row.get("last")) if row.get("mine") else _line(row.get("line"))
-    kind = next((KINDS[i] for i in row.get("icons") or [] if i in KINDS), "")
-    body = " ".join(p for p in (f"[{kind}]" if kind else "", line) if p)
-    body = f"{OWNER}: {body}" if row.get("mine") else body if row.get("line") else f"— {_line(row.get('other'))} —"
-    return ", ".join([f"“{chats.clean(row.get('name'))}”", *(m for m in marks if m)]) + f": {body}"
+    return ", ".join([f"“{chats.clean(row.get('name'))}”", *(m for m in marks if m)])
 
 
 META = re.compile(r"^\[(?P<when>[^\]]+)\]\s*(?P<who>.*?):\s*$")
@@ -691,12 +675,8 @@ def _listed(values: dict, count: int, archived: bool) -> ToolResult:
         head = f"WhatsApp archived chats, top first: {shown}{counted}."
     else:
         head = f"WhatsApp chat list, top first: {shown} of its {total} chats."
-    return ToolResult(
-        "\n".join(lines),
-        outside=[held_in(line, name) for line, name in zip(lines, names, strict=True)],
-        computer_lines=[head, *(t for t in tail if t)],
-        each_line_is_an_entry=True,
-    )
+    text = "\n".join([head, *lines, *(t for t in tail if t)])
+    return ToolResult(text, outside=[held_in(name, name) for name in names])
 
 
 async def _list(args: dict, ctx: ToolContext, archived: bool) -> ToolResult:
@@ -724,16 +704,18 @@ async def whatsapp_archived_chats(args: dict, ctx: ToolContext) -> ToolResult:
 TOOLS = [
     (
         PRIVATE_READ,
+        False,
         Tool(
             "whatsapp_chats",
-            "List the WhatsApp chats of the user, top first, each with its name, its time, its unread count and its "
-            "last message. The tool opens no chat.",
+            "List the WhatsApp chats of the user, top first, each with its name, its time and its unread count, and "
+            "no message. The tool opens no chat.",
             params(["count"], count=integer(f"The number of chats from the top, 1 to {MAX_COUNT}")),
             whatsapp_chats,
         ),
     ),
     (
         PRIVATE_READ,
+        False,
         Tool(
             "whatsapp_archived_chats",
             "List the archived WhatsApp chats of the user, as whatsapp_chats lists the other chats.",
@@ -743,6 +725,7 @@ TOOLS = [
     ),
     (
         PRIVATE_READ,
+        True,
         Tool(
             "whatsapp_read",
             "Read WhatsApp chats of the user by their exact names from whatsapp_chats. The result gives the latest "
@@ -766,6 +749,7 @@ TOOLS = [
     ),
     (
         TOPIC,
+        False,
         Tool(
             "whatsapp_send",
             "Send a WhatsApp message to one chat of the user, by the exact name of the chat. Call it only after the "

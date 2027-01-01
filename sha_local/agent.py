@@ -1250,7 +1250,7 @@ class Agent:
         state = scopes.spawn(kind, page=getattr(browser, "page", None), grants=held, **given)
         state.skills = skills.in_log(prompt.log.messages)
         state.reading = asyncio.Semaphore(max(seats.size(), 1))
-        ctx = ToolContext(account, approvals, self.config, state, browser, send, self.registry.reading)
+        ctx = ToolContext(account, approvals, self.config, state, browser, send, self.registry.read_call)
         run = Run(account, ctx, prompt, self.tool_list(), write, seat=seat)
         run.tabs[1] = Tab(ctx)
 
@@ -1360,7 +1360,7 @@ class Agent:
             side=scopes.WEB,
         )
         approvals = parent.ctx.approvals.lent(seat, browser)
-        ctx = ToolContext(account, approvals, self.config, state, browser, parent.ctx.send, self.registry.reading)
+        ctx = ToolContext(account, approvals, self.config, state, browser, parent.ctx.send, self.registry.read_call)
 
         async def record(entry: dict) -> None:
             await parent.record({**entry, "sub": sub})
@@ -1740,11 +1740,12 @@ class Agent:
                 why = messages.call_line(call.name, shown)
                 brief = (brief_of(called) or "") if reading_params else ""
                 text = await self._report(run, call.name, call.arguments, fetched, brief, did, line, why) or text
-                kept = {
-                    "result": text[:RECORD_RESULT_CHARS],
-                    "read": kept["result"],
-                    **{k: v for k, v in kept.items() if k != "result"},
-                }
+                if text != result.text:
+                    kept = {
+                        "result": text[:RECORD_RESULT_CHARS],
+                        "read": kept["result"],
+                        **{k: v for k, v in kept.items() if k != "result"},
+                    }
         except BaseException as e:
             with contextlib.suppress(Exception):
                 ended = messages.call_line(call.name, shown)
@@ -1816,22 +1817,24 @@ class Agent:
     ) -> str:
         """The report of a fetch call: the computer's lines around the reader's text."""
         text, cut, flagged, changes = got.result.text or "", "", {}, got.changes
+        reads = self.registry.reading(name)
+        found = got.result.found or ("" if reads or got.number else text)
         try:
-            asked = _args(arguments) if self.registry.reading(name) else {}
+            asked = _args(arguments) if reads else {}
             wanted = str(asked.get(FILTER) or "").strip()
             of = str(asked.get(FROM) or "")
-            each_line = got.result.each_line_is_an_entry
-            narrow, held = reading.entries(reading.only(text, of, reading.FROM_ENTRIES, each_line), wanted, each_line)
+            narrow, held = reading.entries(reading.only(text, of, reading.FROM_ENTRIES), wanted)
             parts = reading.pieces(narrow)
             brief = "" if wanted and not held else brief
             if line and brief and len(parts) > 1:
                 await self.out.act_state(run.account, line, messages.reading(why, len(parts)), running=True)
             said = ""
-            if text.strip() and brief and not got.result.found:
+            if text.strip() and brief and not found:
                 held_in = injection.entries(got.address, text, got.result.outside)
                 said, flagged = await self._read(run, parts, brief, changes, line, held_in)
-            said = got.result.found or said
-            if got.result.found and len(said) / context.CHARS_PER_TOKEN > run.prompt.ceiling - run.prompt.tokens():
+            said = found or said
+            left = run.prompt.ceiling - run.prompt.tokens()
+            if found and run.agent == scopes.WEB and len(said) / context.CHARS_PER_TOKEN > left:
                 said = reading.ARTICLE_TOO_LARGE.format(chars=len(said))
         except reading.TooLarge as e:
             return str(e)
@@ -1844,11 +1847,10 @@ class Agent:
         except Exception as e:
             logs.failed(log, "reader call failed")
             said, cut = "", f"the reader failed ({type(e).__name__})"
-        found = bool(got.result.found)
         left_out = await self._flag(run, flagged)
         if left_out:
             said = reading.joined([reading.still(said, text, left_out)])
-            narrow, text, changes = reading.still(narrow, text, left_out), "", ""
+            text, changes = "", ""
         changes = "" if found and changes == reading.UNCHANGED else changes
         page = reading.page_lines(got.address, text, changes) if got.number else ""
         unread = not found and (said == reading.NOTHING or (not brief and not changes))
@@ -1856,12 +1858,10 @@ class Agent:
         told = NOT_READ.format(why=cut) if cut else reading.unlabelled(said)
         told = reading.NO_ENTRY.format(text=wanted) if text.strip() and wanted and not held and not cut else told
         named = reading.checked(said, text) if got.number and not found else ""
-        given = reading.given(said, narrow) if got.result.each_line_is_an_entry and said else ""
         read = [] if page else reading.sources(name, arguments, got.result.read, got.address)
         held = reading.HELD_INJECTION.format(source="page" if got.address else "result") if left_out else ""
         listed = blacklist.named(run.account, text) if got.address else ""
-        lines = [page, *(f"Did: {d}" for d in did), *got.result.computer_lines, told, given, held, named, outline]
-        report = "\n".join(filter(None, [*lines, listed, *read]))
+        report = "\n".join(filter(None, [page, *(f"Did: {d}" for d in did), told, held, named, outline, listed, *read]))
         return scopes.brief("{report}", report=report)
 
     async def _flag(self, run: Run, flagged: dict[str, Outside]) -> list[Outside]:
@@ -1971,8 +1971,7 @@ class Agent:
         try:
             got = await gather_all(one(call) for call in calls)
             given = [
-                (c["tool"], c["args"], f.result.error, "\n".join([*f.result.computer_lines, f.result.text]))
-                for c, (f, _) in zip(calls, got, strict=True)
+                (c["tool"], c["args"], f.result.error, f.result.text) for c, (f, _) in zip(calls, got, strict=True)
             ]
             seen = hashlib.sha256(json.dumps(given, sort_keys=True, default=str).encode()).hexdigest()
             if seen == schedule.get("seen") and not any(f.result.error for f, _ in got):
@@ -1986,7 +1985,7 @@ class Agent:
                 did = action_lines([f"{call['tool']}: {fetched.result.did}"] if fetched.result.did else [])
                 narrowing = {k: call[k] for k in (FROM, FILTER) if call.get(k)}
                 arguments = json.dumps({**call["args"], **narrowing})
-                return await self._report(run, call["tool"], arguments, fetched, call["brief"], did)
+                return await self._report(run, call["tool"], arguments, fetched, call.get("brief", ""), did)
 
             reports = await gather_all(told(c, f, asked) for c, (f, asked) in zip(calls, got, strict=True))
         finally:

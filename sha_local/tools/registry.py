@@ -85,8 +85,6 @@ class ToolResult:
     evidence: str = ""
     # It ends the run of the agent that made the call, with this reason (a hand-over the person declined).
     ends: str = ""
-    computer_lines: list[str] = field(default_factory=list)
-    each_line_is_an_entry: bool = False
 
 
 NOT_A_PARAMETER = "{param}: this tool has no such argument."
@@ -102,7 +100,7 @@ class ToolContext:
     task: TaskState
     browser: Any = None  # tools.browser.AccountBrowser: this account's own browser context, if available
     send: Callable[..., Awaitable[None]] | None = None  # message the person now (text, image=None), mid-task
-    reading: Callable[[str], dict] = lambda name: {}
+    reading: Callable[[str], dict | None] = lambda name: None
     work: Callable[[str, list[str]], Awaitable[ToolResult]] | None = None
     reports: Callable[..., Awaitable[ToolResult]] | None = None  # of the work call's items (Agent._reports)
     compress: Callable[[str], Awaitable[None]] | None = None
@@ -223,13 +221,13 @@ class Registry:
         source: str = "",
         browser: bool = False,
         whatsapp: bool = False,
-        reads: bool = False,
+        reads: bool | None = None,
     ) -> None:
         assert kind in TOOL_KINDS, kind
         self._tools[tool.name] = tool
         self._kinds[tool.name] = kind
         self._sources[tool.name] = source
-        if reads or kind == PRIVATE_READ:
+        if kind == PRIVATE_READ if reads is None else reads:
             self._reads.add(tool.name)
         if browser:
             self._browser.add(tool.name)
@@ -250,6 +248,10 @@ class Registry:
         if name not in self._reads:
             return {}
         return {**READING_PARAMS, **(FILTER_PARAM if self.private(name) else {})}
+
+    def read_call(self, name: str) -> dict | None:
+        """The reading parameters of a fetch tool, none when no reader reads its result; None for another tool."""
+        return self.reading(name) if self.fetches(name) else None
 
     def spec(self, name: str) -> dict:
         spec = self._tools[name].spec()
@@ -300,7 +302,6 @@ class Registry:
             return ToolResult(neutralise(f"{name} failed: {type(e).__name__}: {why}"), error=True)
         result.text = neutralise(result.text)  # no harness marker comes from outside
         result.did = neutralise(" ".join(result.did.split()))
-        result.computer_lines = [neutralise(line) for line in result.computer_lines]
         if self.fetches(name) or result.outside:
             ctx.task.read_outside = True
         if not result.error:

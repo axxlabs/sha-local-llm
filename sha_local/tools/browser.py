@@ -695,8 +695,8 @@ def add_tools(reg: Registry, tools) -> int:
 
         for tool, reads in web_tools(reg):
             reg.add(tool, WEB, browser=True, reads=reads)
-        for side, tool in whatsapp.TOOLS:
-            reg.add(tool, side, whatsapp.SOURCE, whatsapp=True)
+        for side, reads, tool in whatsapp.TOOLS:
+            reg.add(tool, side, whatsapp.SOURCE, whatsapp=True, reads=reads)
     return count
 
 

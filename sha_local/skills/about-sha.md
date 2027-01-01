@@ -24,7 +24,7 @@ Write each step in the app as a Markdown link to the place of the step. The targ
 
 - sha has one set-up. The assistant and the web agent use the model GLM-5.3-Flash of Privatemode. The reader uses the model @READER@ on the computer. The user does not select models.
 - sha needs a Privatemode key. Without the key, the assistant does not answer, and the topic says that the key is missing. The user adds the key in [Privatemode key](#sha/settings/model/remote/key).
-- The assistant sends to Privatemode the messages of the user, the topic, the Prompt texts, the memory that the assistant searches, every report of the web agent, and every result of the reader on email, WhatsApp, Drive and calendar.
+- The assistant sends to Privatemode the messages of the user, the topic, the Prompt texts, the memory that the assistant searches, every report of the web agent, every result of the reader on email, WhatsApp, Drive and calendar, and the WhatsApp chat lists whole: the name, the time and the unread count of each chat, no message.
 - The web agent sends to Privatemode the web work that the assistant gives, every result of the reader on searches and pages, and the text of each article that the web agent reads.
 - The reader sends nothing. Each search result, page, email, WhatsApp message, Drive file and event stays whole on the computer. Only what the assistant or the web agent asked the reader to extract goes to Privatemode.
 - The Privatemode key goes only to the Privatemode proxy on the computer. The Google sign-ins, the sign-ins of the browser and the history stay on the computer.

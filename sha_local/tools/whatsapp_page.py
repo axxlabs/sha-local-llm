@@ -188,17 +188,14 @@ const grid = () => { const w = words();
     || null; };
 const ARCHIVED = '#pane-side [data-testid="chatlist-panel-archived-button"]';
 const DRAWER = '[data-testid="archived-drawer"]';
-const listRow = (r) => { const sec = q('[data-testid="cell-frame-secondary"]', r);
-  const i = q('[data-chatlist-index]', r); const n = q(TITLE, r);
+const listRow = (r) => { const i = q('[data-chatlist-index]', r); const n = q(TITLE, r);
   const t = q('[data-testid="chat-list-timestamp"]', r); const u = q('[data-testid="icon-unread-count"]', r);
-  const c = q('[data-testid="missed-call-counter"]', r); const line = sec && q('[data-testid="last-msg-status"]', sec);
+  const c = q('[data-testid="missed-call-counter"]', r);
   return { i: Number(i.getAttribute('data-chatlist-index')), name: n ? n.getAttribute('title') : '',
     time: t ? shown(t) : '', unread: u ? shown(u) : '', missed: c ? shown(c) : '',
     pinned: all('svg title', r).some((x) => x.textContent === PIN && !x.closest('[data-testid="last-msg-status"]')),
-    muted: !!q('[data-testid="mute-notifications-refreshed"]', r), yourself: !!q('[data-testid="you-label"]', r),
-    mine: !!line && icons(line).some((x) => TICKS.includes(x)),
-    line: line ? shown(line) : '', other: !line && sec ? shown(sec, '[role="gridcell"]', ' ') : '',
-    last: line && line.lastElementChild ? shown(line.lastElementChild) : '', icons: line ? icons(line) : [] }; };
+    muted: !!q('[data-testid="mute-notifications-refreshed"]', r),
+    yourself: !!q('[data-testid="you-label"]', r) }; };
 const chatRows = () => { const g = grid(); if (!g) return null;
   const rows = all('[role="row"]:has([data-chatlist-index])', g);
   return rows.length || g.getAttribute('aria-rowcount') === '0' ? rows : null; };

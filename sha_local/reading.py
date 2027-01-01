@@ -30,7 +30,6 @@ QUOTE_MIN = 8
 QUOTE_SHOWN = 200
 UNCHANGED = "Nothing changed on the page."
 NOTHING = "Nothing found for extract."
-GIVEN = "The reader gave {got} of the {of} entries. filter gets an entry by its text."
 TOO_LARGE = "The result has {chars:,} characters: too large for the reader. Get a smaller part of it."
 ARTICLE_TOO_LARGE = "The article has {chars:,} characters: too large to return whole. Call web_page with extract."
 RAN_CODE = re.compile(r"### Ran Playwright code\n```js\n.*?```\n?", re.S)
@@ -148,13 +147,13 @@ def sections(lines: list[str], wanted: str) -> set[int]:
     return under
 
 
-def only(text: str, needle: str, most: int = 0, each_line: bool = False) -> str:
+def only(text: str, needle: str, most: int = 0) -> str:
     """The result with only its entries that hold `needle`; whole when none holds it, or more than `most` do."""
-    found, kept = entries(text, needle, each_line)
+    found, kept = entries(text, needle)
     return found if kept and not (most and kept > most) else text
 
 
-def entries(text: str, needle: str, each_line: bool = False) -> tuple[str, int]:
+def entries(text: str, needle: str) -> tuple[str, int]:
     wanted = needle.strip().lower()
     if not wanted:
         return text, 0
@@ -178,8 +177,7 @@ def entries(text: str, needle: str, each_line: bool = False) -> tuple[str, int]:
         head, *blocks = re.split(rf"(?m)^(?={MAIL_BLOCK})", text)
         found = head + "".join(block for block in blocks if held(block))
     else:
-        listed = (lambda line: True) if each_line else LISTED_LINE.match
-        found = "\n".join(line for line in text.splitlines() if not listed(line) or held(line))
+        found = "\n".join(line for line in text.splitlines() if not LISTED_LINE.match(line) or held(line))
     return found, kept
 
 
@@ -299,15 +297,6 @@ def still(said: str, text: str, parts: list[Outside]) -> str:
         if not any(start < end and begin < at for begin, end in cuts):
             kept.append(line)
     return "\n".join(kept)
-
-
-def given(said: str, listing: str) -> str:
-    """The line that counts the entries of a listing that the reader's text gives, when it leaves one out: an entry
-    is given when it holds a line of the text, compared as `on_piece` compares."""
-    forms = {ASIDE.sub("", form) for line in said.splitlines() for form in (line, LIST_MARK.sub("", line))} - {""}
-    listed = [ASIDE.sub("", line) for line in listing.splitlines() if line.strip()]
-    got = sum(any(form in entry for form in forms) for entry in listed)
-    return GIVEN.format(got=got, of=len(listed)) if got < len(listed) else ""
 
 
 def reply_tokens(piece: str, most: int) -> int:

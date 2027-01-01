@@ -75,10 +75,11 @@ CHECKED = (
     "[sha: continue from these results, as the schedule and this topic say. " + WAKE_RULES
 )
 MAX_WATCH = 5
-WATCH_FORM = f"watch: a list of 1 to {MAX_WATCH} read calls, each with tool, args and {EXTRACT}."
+WATCH_FORM = f"watch: a list of 1 to {MAX_WATCH} read calls, each with tool, args and, when the tool has it, {EXTRACT}."
 WATCHED_WEB = ("web_search", "web_open")
 NOT_WATCHED = "watch: {tool} is not a read tool. A watch takes only read tools."
-WATCH_CALL = "{tool} {args}\nbrief: {brief}"
+WATCH_CALL = "{tool} {args}"
+WATCH_BRIEF = "\nbrief: {brief}"
 
 
 def watch_of(value, ctx: ToolContext) -> list[dict] | str:
@@ -89,11 +90,17 @@ def watch_of(value, ctx: ToolContext) -> list[dict] | str:
     calls = []
     for call in value:
         tool, args = (call.get(k) for k in ("tool", "args")) if isinstance(call, dict) else ("", "")
-        said = brief_of(call) if isinstance(call, dict) else None
-        if not isinstance(tool, str) or not isinstance(args, dict | None) or not said:
+        if not isinstance(tool, str) or not isinstance(args, dict | None):
             return WATCH_FORM
-        if not ctx.reading(tool) or (tool.startswith("web_") and tool not in WATCHED_WEB):
+        reading = ctx.reading(tool)
+        if reading is None or (tool.startswith("web_") and tool not in WATCHED_WEB):
             return NOT_WATCHED.format(tool=tool)
+        if not reading:
+            calls.append({"tool": tool, "args": args or {}})
+            continue
+        said = brief_of(call)
+        if not said:
+            return WATCH_FORM
         narrowing = {k: call[k].strip() for k in (FROM, FILTER) if isinstance(call.get(k), str) and call[k].strip()}
         calls.append({"tool": tool, "args": args or {}, "brief": _prompt(said), **narrowing})
     return calls
@@ -101,7 +108,8 @@ def watch_of(value, ctx: ToolContext) -> list[dict] | str:
 
 def watch_words(calls: list[dict]) -> list[str]:
     return [
-        WATCH_CALL.format(tool=c["tool"], args=json.dumps(c["args"], ensure_ascii=False), brief=c["brief"])
+        WATCH_CALL.format(tool=c["tool"], args=json.dumps(c["args"], ensure_ascii=False))
+        + (WATCH_BRIEF.format(brief=c["brief"]) if c.get("brief") else "")
         for c in calls
     ]
 
@@ -540,7 +548,7 @@ def register(reg: Registry) -> None:
                             "args": {"type": "object", "description": "The exact arguments of that tool"},
                             **READING_PARAMS,
                         },
-                        "required": ["tool", "args", EXTRACT],
+                        "required": ["tool", "args"],
                     },
                     "description": f"1 to {MAX_WATCH} read calls. The code runs the same calls at each wakeup",
                 },
