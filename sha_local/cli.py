@@ -513,6 +513,7 @@ def render_units(config: Config) -> dict[str, str]:
         "@STT_IMAGE@": STT_IMAGE,
         "@TTS_IMAGE@": TTS_IMAGE,
         "@STT_MODEL@": models.SPEECH_TO_TEXT,
+        "@STT_VAD@": models.SPEECH_DETECTION,
         "@TTS_VOICE@": next(iter(models.VOICES.values())),
         "@MODELS_INI@": str(MODELS_INI),
         "@PROFILES@": str(PROFILES),

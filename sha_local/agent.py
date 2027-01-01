@@ -148,6 +148,7 @@ class Waiting:
     seq: int = 0
     reply: bool = False
     at: float = field(default_factory=time.time)
+    voice: bool = False
 
 
 @dataclass
@@ -610,26 +611,33 @@ class Agent:
     # ---- inbound
 
     async def inbound(
-        self, account: Account, text: str, image: Image | None = None, topic: int = 0, seq: int = 0, reply: bool = False
+        self,
+        account: Account,
+        text: str,
+        image: Image | None = None,
+        topic: int = 0,
+        seq: int = 0,
+        reply: bool = False,
+        voice: bool = False,
     ) -> None:
         """A message the person typed in `topic`, maybe with a photo (already shown on their devices by the
         channel, which chose the topic: the one open in their app, or a new one)."""
         topic = topic or topics.new(account, first=account.seq)  # every message belongs to a topic
         token = topics.TOPIC.set(topic)  # what's said straight back (help, stopped) goes in that topic
         try:
-            await self._inbound(account, text, image, topic, seq, reply)
+            await self._inbound(account, text, image, topic, seq, reply, voice)
         finally:
             topics.TOPIC.reset(token)
 
     async def _inbound(
-        self, account: Account, text: str, image: Image | None, topic: int, seq: int, reply: bool
+        self, account: Account, text: str, image: Image | None, topic: int, seq: int, reply: bool, voice: bool
     ) -> None:
         text = text.strip()
         self._input()
         # A topic checking on its own goes on (2026-11-30: "a bg task shouldn't stop when a message comes"): the
         # message waits for it, as for any run in its topic, and runs right after (`_start`). Only Stop or
         # "stop" in its topic stops it.
-        account.transcript({"kind": "user", "text": text, "image": bool(image)})
+        account.transcript({"kind": "user", "text": text, "image": bool(image), **({"voice": True} if voice else {})})
         if image is not None or reply:
             # A photo or a tapped reply is never a command: it goes to the running task, or starts one.
             await self._start(account, Waiting(topic, text or PHOTO_ONLY, image, seq, reply))
@@ -645,7 +653,7 @@ class Agent:
             return
         if not text:
             return
-        await self._start(account, Waiting(topic, text, None, seq))
+        await self._start(account, Waiting(topic, text, None, seq, voice=voice))
 
     async def _start(self, account: Account, message: Waiting) -> None:
         topic = message.topic
@@ -668,7 +676,8 @@ class Agent:
         text = "\n\n".join(m.text for m in messages_of_topic)
         typed = "\n\n".join(m.text for m in messages_of_topic if not m.reply)
         photos = [m.image for m in messages_of_topic if m.image is not None]
-        task = asyncio.create_task(self.run(account, text, topic, job, photos, typed, messages_of_topic[0].at))
+        heard = messages_of_topic[-1].voice
+        task = asyncio.create_task(self.run(account, text, topic, job, photos, typed, messages_of_topic[0].at, heard))
         reads = [m.seq for m in messages_of_topic if m.seq]
         self.session(account).runs[topic] = Running(task, wake=job is not None, reads=reads)
         task.add_done_callback(lambda done: self._ended(account, topic, done))
@@ -904,13 +913,15 @@ class Agent:
         photos: list[Image] | None = None,
         typed: str = "",
         at: float = 0,
+        heard: bool = False,
     ) -> None:
-        """`at`: when its first message came (its date line); now when not given."""
+        """`at`: when its first message came (its date line); now when not given. `heard`: the person spoke its last
+        message, and hears the answer."""
         await self.tools_ready.wait()
         token = topics.TOPIC.set(topic or None)
         try:
             kind = "scheduled" if job else "request"
-            await self._request(account, text, topic, kind, photos or [], typed, at or time.time())
+            await self._request(account, text, topic, kind, photos or [], typed, at or time.time(), heard)
         finally:
             topics.TOPIC.reset(token)
 
@@ -925,17 +936,33 @@ class Agent:
             log.warning("couldn't send a waiting message")
 
     async def _request(
-        self, account: Account, text: str, topic: int, kind: str, photos: list[Image], typed: str, at: float
+        self,
+        account: Account,
+        text: str,
+        topic: int,
+        kind: str,
+        photos: list[Image],
+        typed: str,
+        at: float,
+        heard: bool,
     ) -> None:
         # The task's records in the transcript carry its id, so a message's details can be found.
         token = TASK.set(secrets.token_hex(6))
         try:
-            await self._request_body(account, text, topic, kind, photos, typed, at)
+            await self._request_body(account, text, topic, kind, photos, typed, at, heard)
         finally:
             TASK.reset(token)
 
     async def _request_body(
-        self, account: Account, text: str, topic: int, kind: str, photos: list[Image], typed: str, at: float
+        self,
+        account: Account,
+        text: str,
+        topic: int,
+        kind: str,
+        photos: list[Image],
+        typed: str,
+        at: float,
+        heard: bool,
     ) -> None:
         """One request or scheduled run (`kind`), from its first model call to what's kept of it. A scheduled run's
         `text` is its wakeup's brief."""
@@ -952,7 +979,7 @@ class Agent:
             try:
                 await self._load_spent(account, {topic})
                 answer, text, why = await self.solve(
-                    account, text, kind, topic, record, check if wake else None, steps, runs, at, photos, typed
+                    account, text, kind, topic, record, check if wake else None, steps, runs, at, photos, typed, heard
                 )
             except asyncio.CancelledError:
                 self.run_mark(account, topic, None)
@@ -1134,6 +1161,7 @@ class Agent:
         at: float = 0,
         photos: list[Image] | None = None,
         typed: str = "",
+        heard: bool = False,
     ) -> tuple[str, str, str]:
         """Returns the answer, everything the person said during the task, and why it didn't complete (its step
         limit; "" when it completed).
@@ -1171,6 +1199,7 @@ class Agent:
             check.update(own=timed, n=int(schedule.get("checks", 0)) + 1)
         window = await llm.context_tokens(self.config.context_tokens)
         prompt = self._topic_prompt(account, topic, window, own_log=timed)
+        prompt.heard = heard
         given: dict = {"root": kind, "topic": topic, "record": kept if kept is not None else [], "photos": photos_sent}
         given.update(budget=scopes.Budget(READER_CALLS), steps=scopes.Budget(WEB_STEP_BUDGET))
         run = self._spawn(kind, account, prompt, record, **given)

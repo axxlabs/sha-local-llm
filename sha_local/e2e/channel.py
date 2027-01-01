@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from .. import (
     RELEASE_NUMBER,
     __version__,
@@ -49,6 +51,7 @@ from ..accounts import TASK, TEXTS, Account, Accounts, Device, clean_rules
 from ..approvals import ALWAYS, APPROVE, DECLINE
 from ..certs import needs_renewal
 from ..items import Image
+from ..markers import neutralise
 from ..models import READER
 from ..protocol import (
     E2E,
@@ -64,6 +67,7 @@ from ..protocol import (
     Revoke,
     b64,
 )
+from ..speech import Speech, Utterance, silence_of
 from ..tools import background, browser_screen, google, google_connect, knowledge, trust
 from . import crypto, webpush
 
@@ -324,6 +328,9 @@ class Channel:
         self.drafts: dict[str, reports.Draft] = {}  # by account id: the report the person is looking at
         self._report_waiters: dict[str, asyncio.Future] = {}
         self.signins = google_connect.Pending()  # Connect in the app, waiting for the pasted address
+        self.speech: Speech | None = None  # set by the service
+        self.hearing: dict[str, Utterance] = {}  # by account: what the person says now
+        self.saying: dict[str, asyncio.Task] = {}  # by device: the answer read to it now
         self.live = live.Live(self.to_devices)  # each topic's latest model call, for the context bar
         # Wrong-version mode: the two releases and how the update stands while this computer and its
         # gateway are on different numbered releases, else None. Set by the service (`update.Follower`).
@@ -688,6 +695,115 @@ class Channel:
         echo = await self.publish(r.account, echo)
         if self.agent is not None:
             await self.agent.inbound(r.account, text, image, topic, echo["seq"], r.msg.get("reply") is True)
+
+    async def _audio_ready(self, r: Request) -> bool:
+        ready = self.speech is not None and self.models is not None and await self.models.extra_ready("audio")
+        if not ready:
+            await r.reply({"t": "error", "code": "audio_off"})
+        return ready
+
+    async def _listen(self, r: Request) -> None:
+        """The person tapped to talk: what they say comes in `audio` messages, and each new text goes back."""
+        given = clean_text(r.msg.get("id"), 64)
+        if not given:
+            await r.reply({"t": "error", "code": "bad_audio"})
+        elif (held := self.hearing.get(r.account.id)) is not None and held.device != r.device.dev:
+            await r.reply({"t": "error", "code": "audio_busy"})
+        elif await self._audio_ready(r):
+            self._quiet(r.device)
+            if held is not None:
+                held.end(dropped=True)
+            said = Utterance(given, r.device.dev, r.msg.get("topic"), silence_of(r.msg.get("silence")))
+            self.hearing[r.account.id] = said
+            self._spawn(self._hear(r, said))
+
+    async def _hear(self, r: Request, said: Utterance) -> None:
+        async def partial(text: str) -> None:
+            await r.reply({"t": "heard", "id": said.id, "text": text})
+
+        try:
+            heard = await said.heard(self.speech, partial)
+        except (httpx.HTTPError, ValueError):
+            await r.reply({"t": "heard", "id": said.id, "text": "", "final": True, "why": "failed"})
+            return
+        finally:
+            if self.hearing.get(r.account.id) is said:
+                del self.hearing[r.account.id]
+        if said.dropped:
+            return
+        text = neutralise(heard.text)[:MAX_TEXT]
+        if not text:
+            await r.reply({"t": "heard", "id": said.id, "text": "", "final": True, "why": "empty"})
+            return
+        topic = topics.route(r.account, said.topic, first=r.account.seq + 1)
+        echo = await self.publish(
+            r.account, {"t": "msg", "role": "me", "text": text, "cid": said.id, "topic": topic, "voice": True}
+        )
+        await r.reply({"t": "heard", "id": said.id, "text": text, "final": True, "seq": echo["seq"], "topic": topic})
+        if self.agent is not None:
+            await self.agent.inbound(r.account, text, None, topic, echo["seq"], voice=True)
+
+    async def _audio(self, r: Request) -> None:
+        said = self.hearing.get(r.account.id)
+        if said is None or said.id != r.msg.get("id") or said.ended:
+            return
+        try:
+            pcm = base64.b64decode(r.msg.get("pcm") or "", validate=True)
+        except (binascii.Error, ValueError, TypeError):
+            pcm = b""
+        if not said.add(r.msg.get("n"), pcm):
+            said.end(dropped=True)
+            await r.reply({"t": "error", "code": "bad_audio"})
+
+    async def _listen_end(self, r: Request) -> None:
+        said = self.hearing.get(r.account.id)
+        if said is not None and said.id == r.msg.get("id"):
+            said.end(dropped=r.msg["t"] == "listen_cancel")
+
+    def _quiet(self, device: Device) -> None:
+        if (task := self.saying.pop(device.dev, None)) is not None:
+            task.cancel()
+
+    async def _speak(self, r: Request) -> None:
+        """Read one of sha's messages aloud to this device: its own account's, by its number."""
+        seq = r.msg.get("seq")
+        whole = isinstance(seq, int) and not isinstance(seq, bool)
+        found = r.account.items(r.account.item_numbers(after=seq - 1, before=seq + 1)) if whole else []
+        if not found or found[0].get("t") != "msg" or found[0].get("role") != "sha":
+            await r.reply({"t": "error", "code": "bad_value"})
+        elif await self._audio_ready(r):
+            self._quiet(r.device)
+            task = self.saying[r.device.dev] = asyncio.create_task(
+                self._read_aloud(r, seq, str(found[0].get("text") or ""))
+            )
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+
+    async def _read_aloud(self, r: Request, seq: int, text: str) -> None:
+        language, voice = self.speech.voice_of(r.account.id, text)
+        n, end, began, first = 0, {}, time.monotonic(), 0.0
+        try:
+            if voice is None:
+                end = {"why": "no_voice", "lang": language}
+            else:
+                async for rate, pcm in self.speech.say(text, voice):
+                    first = first or time.monotonic() - began
+                    await r.reply({"t": "speech", "seq": seq, "n": n, "rate": rate, "pcm": b64(pcm)})
+                    n += 1
+        except (httpx.HTTPError, ValueError, EOFError):
+            end = {"why": "failed"}
+        log.info(
+            "read an answer in %s with %s: %d pieces, the first after %.2f s, all after %.2f s",
+            language,
+            voice,
+            n,
+            first,
+            time.monotonic() - began,
+        )
+        await r.reply({"t": "speech", "seq": seq, "n": n, "last": True, **end})
+
+    async def _speak_stop(self, r: Request) -> None:
+        self._quiet(r.device)
 
     async def _approval_reply(self, r: Request) -> None:
         decision = r.msg.get("decision")
@@ -1381,6 +1497,12 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "hello": Channel._hello,
     "say": Channel._say,
     "approval_reply": Channel._approval_reply,
+    "listen": Channel._listen,
+    "audio": Channel._audio,
+    "listen_end": Channel._listen_end,
+    "listen_cancel": Channel._listen_end,
+    "speak": Channel._speak,
+    "speak_stop": Channel._speak_stop,
     "stop": Channel._stop,
     "sync_request": Channel._sync,
     "history_request": Channel._history,

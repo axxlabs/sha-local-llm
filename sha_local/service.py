@@ -23,6 +23,7 @@ from .live import priced_calls
 from .llm import LLM
 from .models import ModelChoice
 from .remote import Backends
+from .speech import Speech
 from .tools import (
     background,
     browser,
@@ -98,6 +99,8 @@ class Service:
             self.models,
             self.browser,
         )
+        self.channel.speech = Speech(self.llm.client, config.language.split("-")[0])
+        self.models.extra_warm["audio"] = self.channel.speech.warm
         self.models.backends = self.backends
         self.models.short_days = self.channel.ram_pressure.short_days
         self.browser.tabs = lambda: self.models.running(self.models.options)
@@ -213,6 +216,7 @@ class Service:
         self.background.start()
         pruning = asyncio.create_task(self._prune_history())
         warming = asyncio.create_task(self._warm())
+        speaking = asyncio.create_task(self.models.warm_extras())
         live = asyncio.create_task(self.channel.diagnostics())  # the app's header
         log.info("sha %s: %d tools, the browser's when it answers", __version__, len(self.registry.names()))
         sock = self.config.data_dir / "agent.sock"
@@ -228,6 +232,7 @@ class Service:
             ready.cancel()
             pruning.cancel()
             warming.cancel()
+            speaking.cancel()
             live.cancel()
             await self.background.stop()
             await self.browser.stop()

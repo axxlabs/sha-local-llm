@@ -19,9 +19,10 @@ import hashlib
 import itertools
 import json
 import logging
+import os
 import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -117,7 +118,11 @@ class Extra:
 
 WHISPER_FILES = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1"
 PIPER_VOICES = "https://huggingface.co/rhasspy/piper-voices/resolve/8d2c956a41f53fda9e69322732b123196795ab29"
+WHISPER_VAD = "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b"
 SPEECH_TO_TEXT = "ggml-large-v3-turbo-q8_0.bin"
+SPEECH_DETECTION = "ggml-silero-v6.2.0.bin"
+SPEECH_TO_TEXT_URL = os.environ.get("SHA_STT_URL", "http://sha-stt:8082")
+TEXT_TO_SPEECH_URL = os.environ.get("SHA_TTS_URL", "http://sha-tts:8083")
 VOICES = {"en": "en_GB-alba-medium", "pt": "pt_BR-faber-medium"}
 
 EXTRAS: dict[str, Extra] = {
@@ -129,6 +134,13 @@ EXTRAS: dict[str, Extra] = {
                 f"{WHISPER_FILES}/{SPEECH_TO_TEXT}",
                 874_188_075,
                 "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1",
+                "MIT",
+            ),
+            File(
+                SPEECH_DETECTION,
+                f"{WHISPER_VAD}/{SPEECH_DETECTION}",
+                885_098,
+                "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
                 "MIT",
             ),
             File(
@@ -161,7 +173,7 @@ EXTRAS: dict[str, Extra] = {
             ),
         ),
         1450,
-        (("sha-stt", "http://sha-stt:8082/health"), ("sha-tts", "http://sha-tts:8083/health")),
+        (("sha-stt", f"{SPEECH_TO_TEXT_URL}/health"), ("sha-tts", f"{TEXT_TO_SPEECH_URL}/health")),
     ),
 }
 FILES = [
@@ -485,6 +497,10 @@ def sweep(models_dir: Path, keep: set[str], data_dir: Path) -> int:
     return freed
 
 
+async def _nothing() -> bool:
+    return True
+
+
 class ModelChoice:
     def __init__(
         self,
@@ -524,6 +540,10 @@ class ModelChoice:
         self.held = set(self.extras)  # the extra models whose share of the card is taken
         self.extra_want: dict[str, bool] = {}
         self.extra_failed: dict[str, str] = {}
+        self.extra_warm: dict[
+            str, Callable[[], Awaitable[bool]]
+        ] = {}  # by extra model: its first call, set by the service
+        self.warmed: set[str] = set()
         self._extras: asyncio.Task | None = None
         self.llm.model = default
         self.options = {"slots": str(saved_slots(saved_choice(vault, data_dir).get("slots"), self.max_slots))}
@@ -707,7 +727,18 @@ class ModelChoice:
         return False
 
     async def extra_ready(self, key: str) -> bool:
-        return key in self.extras and key not in self.extra_want and all(await self._answers(key))
+        return key in self.extras and key in self.warmed and all(await self._answers(key))
+
+    async def _warm(self, key: str) -> bool:
+        if key not in self.warmed and await self.extra_warm.get(key, _nothing)():
+            self.warmed.add(key)
+        return key in self.warmed
+
+    async def warm_extras(self) -> None:
+        """At start: each extra model that is on is ready once its servers answer and its first call is done."""
+        for key in sorted(self.extras):
+            while key in self.extras and not (all(await self._answers(key)) and await self._warm(key)):
+                await asyncio.sleep(BUSY_POLL)
 
     async def extra_listing(self, key: str) -> dict:
         extra, want = EXTRAS[key], self.extra_want.get(key)
@@ -719,7 +750,7 @@ class ModelChoice:
         elif key in self.extra_failed:
             state = "failed"
         elif key in self.extras:
-            state = "ready" if all(await self._answers(key)) else "starting"
+            state = "ready" if await self.extra_ready(key) else "starting"
         else:
             state = "off"
         out = {"id": key, "name": extra.name, "on": key in self.extras, "state": state, "size": extra.size}
@@ -779,13 +810,14 @@ class ModelChoice:
             return "reader"
         self.extras.add(key)
         write_extras(self.data_dir, self.extras)
-        if await self._servers(key, True, EXTRA_START):
+        if await self._servers(key, True, EXTRA_START) and await self._warm(key):
             return None
         stopped = self.extra_want.get(key) is not True
         await self._extra_off(key)
         return None if stopped else "start"
 
     async def _extra_off(self, key: str) -> str | None:
+        self.warmed.discard(key)
         self.extras.discard(key)
         write_extras(self.data_dir, self.extras)
         if not await self._servers(key, False, EXTRA_STOP):
