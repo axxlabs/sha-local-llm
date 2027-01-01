@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import secrets
+import time
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from pathlib import Path
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("sha.browser")
 
 BOX_WAIT = 2  # s
+READY_WAIT = 30  # s for a connection that is not made yet
 URL = "http://sha-browser"  # what each person's supervisor answers to, on that person's own socket
 
 
@@ -131,6 +133,33 @@ def gone(e: BaseException) -> bool:
     )
 
 
+def unanswered(e: BaseException) -> bool:
+    return isinstance(e, TimeoutError) or (isinstance(e, McpError) and e.error.code == httpx.codes.REQUEST_TIMEOUT)
+
+
+def no_answer(account_id: str, call: str, started: float, state: str) -> None:
+    """The one place that says a browser gave no answer in the time of a call: an error in the log, and nothing
+    else. Nothing restarts, drops or reconnects a browser for it."""
+    waited = time.monotonic() - started
+    log.error("browser gave no answer: account=%s call=%s waited=%.1fs %s", account_id, call, waited, state)
+
+
+class Supervisor(httpx.AsyncHTTPTransport):
+    """The way to one person's supervisor, which says when a request got no answer in its time."""
+
+    def __init__(self, account_id: str, socket: Path) -> None:
+        super().__init__(uds=str(socket))
+        self.account_id = account_id
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        started = time.monotonic()
+        try:
+            return await super().handle_async_request(request)
+        except httpx.TimeoutException:
+            no_answer(self.account_id, request.url.path, started, "state=supervisor")
+            raise
+
+
 def closed(result: mt.CallToolResult) -> bool:
     text = next((c.text for c in result.content if isinstance(c, mt.TextContent)), "")
     lines = [line for line in text.splitlines() if line.strip() and not line.startswith("### ")]
@@ -162,7 +191,8 @@ class BrowserSession:
         self.http: Callable[..., httpx.AsyncClient] = httpx.AsyncClient  # set by its pool
         self.supervise: Callable[..., Awaitable[dict]] | None = None  # set by its pool
         self.owner: Callable[[], Account | None] = lambda: None  # set by its pool
-        self.stalls = 0
+        self.tab: int | None = None  # set by its pool
+        self._doing = ""
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._run())
@@ -198,14 +228,13 @@ class BrowserSession:
                 self.tools = (await s.list_tools()).tools
                 self.ready.set()
                 while (item := await self.queue.get()) is not None:
-                    fn, self._current = item
+                    self._doing, fn, self._current = item
                     if self._current.done():
                         self._current = None
                         continue
                     try:
                         result = await fn(s)
                     except Exception as e:
-                        self.stalls = 0
                         if gone(e):
                             # `_end` fails the call, never sent again: it names the old page's elements, which
                             # a new browser doesn't have
@@ -213,12 +242,11 @@ class BrowserSession:
                         if not self._current.done():
                             self._current.set_exception(e)
                     else:
-                        self.stalls = 0
                         if closed(result) and await self._tab_gone(s):
                             return True
                         if not self._current.done():
                             self._current.set_result(result)
-                    self._current = None
+                    self._doing, self._current = "", None
                 return True
         except asyncio.CancelledError:
             raise
@@ -229,13 +257,22 @@ class BrowserSession:
             return False
 
     async def _tab_gone(self, s: ClientSession) -> bool:
+        started = time.monotonic()
         try:
             probe = await s.call_tool("browser_run_code_unsafe", {"code": TAB_ID}, timedelta(seconds=30))
             return code_result(probe) != self.target
-        except McpError as e:
-            return e.error.code != httpx.codes.REQUEST_TIMEOUT
-        except Exception:
-            return True
+        except Exception as e:
+            self._absorbed(e, "tab_probe", started)
+            return not unanswered(e)
+
+    def _state(self, state: str) -> str:
+        return f"tab={self.tab} state={state} in_flight={self._doing or '-'} queued={self.queue.qsize()}"
+
+    def _absorbed(self, e: BaseException, call: str, started: float) -> None:
+        """A step that the connection itself leaves unanswered, while the caller of its call still waits: the
+        caller's own end is said by `run`."""
+        if unanswered(e) and self._current is not None and not self._current.done():
+            no_answer(self.account_id, call, started, self._state("sent"))
 
     def _end(self) -> None:
         """The connection is over: nothing waits on it, and a lost one tells its pool."""
@@ -244,7 +281,7 @@ class BrowserSession:
         waiting = [self._current] if self._current is not None else []
         while not self.queue.empty():
             if (item := self.queue.get_nowait()) is not None:
-                waiting.append(item[1])
+                waiting.append(item[2])
         for fut in waiting:
             if not fut.done():
                 fut.set_exception(BrowserLost())
@@ -253,13 +290,21 @@ class BrowserSession:
             if self.on_lost is not None:
                 self.on_lost()
 
-    async def run(self, fn: Callable[[ClientSession], Awaitable], timeout: float) -> mt.CallToolResult:
+    async def run(self, call: str, fn: Callable[[ClientSession], Awaitable], timeout: float) -> mt.CallToolResult:
         if self._task is None or self._task.done():
             raise BrowserLost()
-        await asyncio.wait_for(self.ready.wait(), timeout=30)
-        fut = asyncio.get_running_loop().create_future()
-        await self.queue.put((fn, fut))
-        return await asyncio.wait_for(fut, timeout)
+        started, fut = time.monotonic(), None
+        try:
+            await asyncio.wait_for(self.ready.wait(), timeout=READY_WAIT)
+            fut = asyncio.get_running_loop().create_future()
+            await self.queue.put((call, fn, fut))
+            return await asyncio.wait_for(fut, timeout)
+        except Exception as e:
+            if unanswered(e):
+                sent = fut is not None and (fut is self._current or not isinstance(e, TimeoutError))
+                state = "sent" if sent else "not_connected" if fut is None else "queued"
+                no_answer(self.account_id, call, started, self._state(state))
+            raise
 
     async def call(self, name: str, args: dict, timeout: float = 90) -> mt.CallToolResult:
         # A call that gets no answer ends at its timeout, so one lost mid-call doesn't hold the calls after it
@@ -271,7 +316,7 @@ class BrowserSession:
                 await self._keep(s)
             return result
 
-        return await self.run(step, timeout)
+        return await self.run(name, step, timeout)
 
     def _leave_home(self) -> None:
         if self.home_port:
@@ -284,7 +329,7 @@ class BrowserSession:
             return mt.CallToolResult(content=[])
 
         if self.entry:
-            await self.run(step, SWITCH_STEP)
+            await self.run("keep_signin", step, SWITCH_STEP)
 
     async def keep_later(self) -> None:
         await asyncio.sleep(KEEP_AFTER_INPUT)
@@ -295,11 +340,13 @@ class BrowserSession:
         """Reads what the device's page stored and loaded, by fixed code. `walled`: the page asked for an address
         that is not the device's, which its context never opens. On a kept context, the cookies and the local
         storage of the page's origin go to the person's account."""
+        started = time.monotonic()
         try:
             wait = timedelta(seconds=SWITCH_STEP)
             got = json.loads(code_result(await s.call_tool("browser_run_code_unsafe", {"code": STORED}, wait)))
             cookies, seen = got["cookies"][:MAX_COOKIES], got["seen"]
-        except Exception:
+        except Exception as e:
+            self._absorbed(e, "keep_signin", started)
             return
         home = Lan(frozenset({self.entry}))
         href, stored, loaded = seen if isinstance(seen, list) and len(seen) == 3 else ("", None, [])
@@ -328,7 +375,7 @@ class BrowserSession:
         already on the entry keeps its context. False: the tab stays as it is."""
         if entry == self.entry and ((self.kept is not on) if entry else not (on or self.home)):
             return False
-        await self.run(lambda s: self._switch(s, on, entry), SWITCH_TIMEOUT)
+        await self.run("switch_context", lambda s: self._switch(s, on, entry), SWITCH_TIMEOUT)
         return True
 
     async def _switch(self, s: ClientSession, on: bool, entry: str) -> mt.CallToolResult:
@@ -424,7 +471,15 @@ class BrowserPool:
 
     def http(self, account_id: str, **options) -> httpx.AsyncClient:
         """A client of one person's browser container, by that person's socket."""
-        transport = httpx.AsyncHTTPTransport(uds=str(self.sockets / f"{account_id}.sock"))
+        return httpx.AsyncClient(transport=Supervisor(account_id, self._socket(account_id)), base_url=URL, **options)
+
+    def _socket(self, account_id: str) -> Path:
+        return self.sockets / f"{account_id}.sock"
+
+    def _mcp(self, account_id: str, **options) -> httpx.AsyncClient:
+        """The client of a connection: its stream stays open without data, and `BrowserSession.run` says a call
+        without an answer."""
+        transport = httpx.AsyncHTTPTransport(uds=str(self._socket(account_id)))
         return httpx.AsyncClient(transport=transport, base_url=URL, **options)
 
     async def _post(self, path: str, account_id: str, **more) -> dict:
@@ -442,7 +497,8 @@ class BrowserPool:
 
     def _connect(self, account_id: str) -> BrowserSession:
         s = self._session(self._address(account_id))
-        s.http = lambda **options: self.http(account_id, **options)
+        s.http = lambda **options: self._mcp(account_id, **options)
+        s.account_id = account_id
         return s
 
     async def tools(self, wait: float = 60) -> list[mt.Tool]:
@@ -468,7 +524,7 @@ class BrowserPool:
                 await asyncio.gather(*self._stopping.get(account_id, ()), return_exceptions=True)
             s = self._connect(account_id)
             s.on_lost = lambda: self._lost(account_id, s)
-            s.account_id, s.supervise = account_id, self._supervise
+            s.tab, s.supervise = n, self._supervise
             s.owner = lambda: self.account_of(account_id)
             if not sessions:
                 await self._supervise("/homes/close", account_id)
@@ -534,18 +590,13 @@ class BrowserPool:
 
     async def live(self, account_id: str, n: int) -> str:
         s = await self.tab(account_id, n)
-        probe = None
         try:
             probe = await s.call("browser_run_code_unsafe", {"code": TAB_ID}, timeout=30)
         except BrowserLost:
             return (await self.tab(account_id, n)).target
-        except TimeoutError:
-            s.stalls += 1
-            if s.stalls < 2:
-                return s.target
         except Exception:
             return s.target
-        if probe is not None and (probe.isError or code_result(probe) == s.target):
+        if probe.isError or code_result(probe) == s.target:
             return s.target
         log.warning("browser tab %d shows another page for an account", n)
         self._lost(account_id, s)

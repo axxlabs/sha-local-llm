@@ -116,10 +116,10 @@ def code_result(r: mt.CallToolResult):
     return json.loads(body)
 
 
-async def page_url(session) -> str:
+async def page_url(session, timeout: float = FACTS_TIMEOUT) -> str:
     """The page's address, read by fixed code in the browser: its one reader. Raises when the
     browser doesn't run the code; nothing falls back to text."""
-    url = code_result(await session.call("browser_run_code_unsafe", {"code": FACTS}, timeout=FACTS_TIMEOUT))
+    url = code_result(await session.call("browser_run_code_unsafe", {"code": FACTS}, timeout=timeout))
     if not isinstance(url, str):
         raise RuntimeError("the page's address isn't a string")
     return url

@@ -16,7 +16,6 @@ they're read here and never passed on.
 
 from __future__ import annotations
 
-import asyncio
 import datetime as dt
 import logging
 import re
@@ -139,8 +138,7 @@ class Page:
         self.ctx, self.session, self.tool = ctx, ctx.browser, tool
 
     async def here(self) -> bool:
-        async with asyncio.timeout(WHATSAPP.wait):
-            return place(await page_url(self.session))[0] == SITE
+        return place(await page_url(self.session, WHATSAPP.wait))[0] == SITE
 
     async def go(self, url: str, refresh: bool) -> None:
         if not refresh and await self.here():
