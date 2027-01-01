@@ -1447,6 +1447,7 @@ class Agent:
         firsts = [
             ("A topic's first message", context.preferences(account.texts, "text"), "(the message)"),
             ("Or a timed wakeup's first message", context.preferences(account.texts, "wakeups"), "(the schedule)"),
+            ("Or a voice topic's first message", context.preferences(account.texts, "text", True), "(the message)"),
         ]
         said = reading.message("(the result)", 1, 1, "(the brief)", "", "")[1]["content"]
         return [
@@ -1606,7 +1607,7 @@ class Agent:
             context.head(voice=topics.is_voice(account, topic)),
             context.Log() if own_log else context.log_of(account, topic),
             window,
-            rules=context.preferences(account.texts, "wakeups" if own_log else "text"),
+            rules=context.preferences(account.texts, "wakeups" if own_log else "text", topics.is_voice(account, topic)),
             images=self.llm.of(scopes.TOPIC).images,
             tool_tokens=int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN),
             scale=(topics.get(account, topic) or {}).get("scale") or self.scale,
@@ -1615,7 +1616,7 @@ class Agent:
     def _topic_bar(self, account: Account, topic: int, window: int) -> dict:
         """What a request on the topic's log would hold now, estimated with the topic's ratio: the bar when no call
         of the assistant on that log says it."""
-        tools, rules = self.tool_list(), context.preferences(account.texts, "text")
+        tools, rules = self.tool_list(), context.preferences(account.texts, "text", topics.is_voice(account, topic))
         system = float(context.estimate(context.head(voice=topics.is_voice(account, topic))))
         logged = float(int(context.topic_weight(account, topic, rules, self.llm.of(scopes.TOPIC).images)))
         scale = (topics.get(account, topic) or {}).get("scale") or self.scale

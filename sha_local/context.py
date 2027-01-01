@@ -149,11 +149,14 @@ def prefixed(message: dict, text: str) -> dict:
 # whatever was typed.
 PREFERENCES = "<preferences>\n{text}\n</preferences>"
 LABELS = {"personality": "Personality:", "style": "Writing style:"}
+VOICE_TEXTS = ("personality",)
 
 
-def preferences(texts: dict[str, str], own: str) -> str:
+def preferences(texts: dict[str, str], own: str, voice: bool = False) -> str:
     """The person's texts for one run: the run's `own` (`text` in a topic, `wakeups` in a wakeup)
-    as written, then each of `LABELS` under its label; an empty one left out, a blank line between them."""
+    as written, then each of `LABELS` under its label; an empty one left out, a blank line between them.
+    In a voice topic (`voice`), only those of `VOICE_TEXTS`."""
+    texts = {key: texts[key] for key in VOICE_TEXTS if key in texts} if voice else texts
     labelled = [f"{label}\n{texts[key]}" for key, label in LABELS.items() if texts.get(key)]
     return "\n\n".join([*([texts[own]] if texts.get(own) else []), *labelled])
 
