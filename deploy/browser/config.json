@@ -7,8 +7,6 @@
       "args": [
         "--disable-blink-features=AutomationControlled",
         "--lang=@LANGUAGE@",
-        "--enable-unsafe-swiftshader",
-        "--use-angle=swiftshader",
         "--ignore-gpu-blocklist",
         "--remote-debugging-port=0",
         "--proxy-server=http://sha-browser-proxy:3128",
@@ -18,7 +16,6 @@
       "ignoreDefaultArgs": ["--enable-automation"]
     },
     "contextOptions": {
-      "locale": "@LANGUAGE@",
       "timezoneId": "@TIMEZONE@"
     },
     "initScript": ["/etc/sha-browser/init.js"],

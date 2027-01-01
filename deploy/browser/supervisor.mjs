@@ -42,7 +42,7 @@
 //   POST /window/close {"id": ..., "target": T} → {}          closes the page T, and its context if /window made one
 //   POST /homes/close  {"id": ...}              → {}          closes every context /window made in that browser
 // Only the agent is served: a request a web page sent (it has an Origin header, or another Host) is refused.
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readdir, readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -58,16 +58,14 @@ const browsers = new Map(); // id → { port, child, ready }
 const homes = new Map(); // id → Map(target → browser context that /window made for it)
 
 const require = createRequire(import.meta.url);
-const { chromium } = require("/app/node_modules/playwright-core");
 const { jpegjs } = require("/app/node_modules/playwright-core/lib/utilsBundle");
 const CONFIG = "/tmp/sha-browser-config";
 const UI_PORT = 100; // a browser's UI inspection port: its own port + 100
 const DISPLAY = 100; // a browser's display: :100 for the first port
 const DISPLAY_SIZE = { w: 520, h: 1000 };
 const displays = new Map(); // port → its Xvfb
-const chromeMajor = execFileSync(chromium.executablePath(), ["--version"], { encoding: "utf8" }).match(/ (\d+)\./)[1];
 const config = JSON.parse(readFileSync("/etc/sha-browser/config.json", "utf8"));
-Object.assign(config.browser.contextOptions, require("/etc/sha-browser/device.cjs").phone(chromeMajor));
+config.browser.contextOptions.viewport = require("/etc/sha-browser/device.cjs").viewport;
 const configFor = (port) => {
   const own = structuredClone(config);
   own.browser.launchOptions.args.push(`--enable-ui-devtools=${port + UI_PORT}`);

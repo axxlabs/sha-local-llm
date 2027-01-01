@@ -1,6 +1,6 @@
 # One person's browser (Playwright MCP, Chromium), in a container of its own, named by the person's id. Run headed
-# in a virtual display (Xvfb, inside the container) with the household's language and timezone, as Chrome on an
-# Android phone. `sha install` writes this unit twice: as it is, for the people, and as sha-browser, the container
+# in a virtual display (Xvfb, inside the container) with the household's language and timezone, as what it is: Chromium
+# on desktop Linux. `sha install` writes this unit twice: as it is, for the people, and as sha-browser, the container
 # of no one's that the agent reads the browser's tool definitions from (named probe), which starts with sha.
 # The container holds one person's things only: their profile, in a gocryptfs folder of their own that it mounts
 # itself with a key of their own, so the decrypted files exist only in its own mount namespace; their display;
