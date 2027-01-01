@@ -50,6 +50,7 @@ from .llm import ANSWER_TOKENS, READER_SAMPLING, REPLY_TOKENS, ContextOverflow, 
 from .policy import addresses
 from .remote import WEB_EFFORT, Backends, RemoteFailed
 from .tools import background, knowledge, scopes
+from .tools import work as work_tool
 from .tools.registry import (
     EXTRACT_FORM,
     FAILED,
@@ -244,6 +245,12 @@ WORK_ANSWER = (
     "the user to select."
 )
 NO_WEB_STEPS = "the web agents of this request have no calls left"
+STOPPED_BY_ASSISTANT = "the assistant stopped it"
+RUN_ENDED = "the run of the assistant ended"
+NOT_ENDED = "Items not ended: {numbers}."
+NEW_WORK = " Call work_wait or work_stop before a new work call."
+ONLY_THESE = " work_stop takes only these numbers."
+ALL_ENDED = "Every item ended, and the results gave each report."
 NO_REPORT = "the web agent gave no report"
 LAST_STEP = (
     "[sha: this request has no steps left. Make no tool call. Answer the user with what the results give, and say "
@@ -255,6 +262,7 @@ KNOWLEDGE_STEPS = 2
 STALLS_TO_END = 2
 KNOWLEDGE_WRITES = ("knowledge_add", "knowledge_delete")
 PAGING_ARGUMENTS = {"first", "skip", "page"}
+NEXT_PART_TOOLS = {work_tool.WAIT}
 STALL_END = "answer with what the results give and say what is missing, or use a different tool.]"
 ALIKE = (
     "[sha: {n} steps in a row called {tool} with nearly the same arguments. When the results give nothing new, "
@@ -280,8 +288,19 @@ class NoGist(Exception):
     pass
 
 
+class Ended(Exception):
+    """A result ends the run of the agent that made the call (`ToolResult.ends`): its reason."""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(why)
+        self.why = why
+
+
 def why_ended(e: BaseException) -> str:
     """Why a run didn't complete, as the text it keeps and says."""
+    if isinstance(e, Ended):
+        log.info("run ended by a result")
+        return e.why
     if isinstance(e, RemoteFailed):
         log.error("run ended: %s", e.why)
         return e.why
@@ -361,7 +380,17 @@ class Stall:
 def alike(call: tuple[str, dict], old: tuple[str, dict]) -> bool:
     (name, args), (old_name, old_args) = call, old
     changed = {k for k in args.keys() | old_args.keys() if args.get(k) != old_args.get(k)}
-    return name == old_name and len(changed) <= 1 and not changed & PAGING_ARGUMENTS
+    next_part = name in NEXT_PART_TOOLS or changed & PAGING_ARGUMENTS
+    return name == old_name and len(changed) <= 1 and not next_part
+
+
+@dataclass
+class Item:
+    """An item of a work call whose report the assistant does not have: the task of its web agent, and why it was
+    stopped, set by the one place that cancels that task (`Agent._stop_items`)."""
+
+    task: asyncio.Future
+    stopped: str = ""
 
 
 @dataclass
@@ -383,6 +412,9 @@ class Run:
     stepped: set[str] = field(default_factory=set)  # the makers it has a step of in the topic's list
     bar: dict = field(default_factory=dict)  # the topic's context bar: written by `_bar` alone
     tabs: dict[int, Tab] = field(default_factory=dict)
+    items: dict[int, Item] = field(default_factory=dict)
+    item_done: bool = False  # an item of its work call ended done
+    gate: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(WEB_AGENTS))
     seat: pool.Claim = field(default_factory=pool.Claim)
     stall: Stall = field(default_factory=Stall)
     compressed: bool = False
@@ -1164,25 +1196,28 @@ class Agent:
             prompt.log.hold()
         prompt.begin(context.dated(first, at, self.config.timezone))
 
-        for _ in range(self.config.max_model_calls):
-            if not run.called:  # what the model is given, for the run's full record
-                names = [str((t.get("function") or {}).get("name", "")) for t in tools if isinstance(t, dict)]
-                await record(context.prompt_record(prompt, names))
-            reply, _ = await self._model(run)
-            if not reply.tool_calls:  # it completes; a message that came meanwhile starts its own
-                return noted(reply.content or "", reply.cut, "\n\n"), text, ""
-            # Words with a tool call are said to the person, and the work goes on: talking no longer means ending the
-            # task, so the model has no reason to stop and announce a plan. Not in a wakeup.
-            said = (reply.content or "").strip()
-            if said and not quiet:
-                await self.send(account, said)
-            await self._tools(run, reply)
-            if run.stall.ends:
-                break
-        prompt.add({"role": "user", "content": LAST_STEP})
-        reply, _ = await self._model(run, last=True)
-        answer = noted((reply.content or "").strip(), reply.cut, "\n\n")
-        return answer, text, "" if answer else messages.STALLED if run.stall.ends else messages.STEP_LIMIT
+        try:
+            for _ in range(self.config.max_model_calls):
+                if not run.called:  # what the model is given, for the run's full record
+                    names = [str((t.get("function") or {}).get("name", "")) for t in tools if isinstance(t, dict)]
+                    await record(context.prompt_record(prompt, names))
+                reply, _ = await self._model(run)
+                if not reply.tool_calls:  # it completes; a message that came meanwhile starts its own
+                    return noted(reply.content or "", reply.cut, "\n\n"), text, ""
+                # Words with a tool call are said to the person, and the work goes on: talking no longer means ending
+                # the task, so the model has no reason to stop and announce a plan. Not in a wakeup.
+                said = (reply.content or "").strip()
+                if said and not quiet:
+                    await self.send(account, said)
+                await self._tools(run, reply)
+                if run.stall.ends:
+                    break
+            prompt.add({"role": "user", "content": LAST_STEP})
+            reply, _ = await self._model(run, last=True)
+            answer = noted((reply.content or "").strip(), reply.cut, "\n\n")
+            return answer, text, "" if answer else messages.STALLED if run.stall.ends else messages.STEP_LIMIT
+        finally:
+            await self._stop_items(run, list(run.items), RUN_ENDED)
 
     def _spawn(
         self, kind: str, account: Account, prompt: context.Prompt, write: Callable[..., Awaitable[None]], **given
@@ -1220,12 +1255,15 @@ class Agent:
         async def work(do: str, items: list[str]) -> ToolResult:
             return await self._work(run, do, items)
 
+        async def reports(every: bool = False, stop: list[int] | None = None) -> ToolResult:
+            return await self._reports(run, every, stop)
+
         async def compress(gist: str) -> None:
             context.compress(prompt, gist)
             run.compressed = True
             await self.out.note(account, messages.COMPRESSED)
 
-        ctx.work, ctx.compress = work, compress
+        ctx.work, ctx.reports, ctx.compress = work, reports, compress
         return run
 
     def _browser(self, account: Account, topic: int, rank: int, seat: pool.Claim):
@@ -1242,27 +1280,58 @@ class Agent:
         return self.browser.for_account(account.id, pool.Claim(account.address, rank, topic, waits))
 
     async def _work(self, parent: Run, do: str, items: list[str]) -> ToolResult:
-        """One web agent for each item, side by side, each in a tab of its own. Their reports, in the order of the
-        items."""
-        gate = asyncio.Semaphore(WEB_AGENTS)
-        account, topic = parent.account, parent.ctx.task.topic
+        """One web agent for each item, side by side, each in a tab of its own: started here, and the first reports
+        (`_reports`). One work call at a time: its items first end."""
+        if parent.items:
+            return ToolResult(NOT_ENDED.format(numbers=numbers(parent.items)) + NEW_WORK, error=True)
+        parent.item_done = False
+        parent.items = {
+            n: Item(asyncio.ensure_future(self._web(parent, n, len(items), do, item)))
+            for n, item in enumerate(items, 1)
+        }
+        return await self._reports(parent)
 
-        async def one(n: int, item: str) -> str:
-            async with gate:
-                return await self._web(parent, n, len(items), do, item)
-
-        self._lend(parent)
-        self.run_lanes(account, topic, lanes=len(items) - 1)
-        try:
-            told = await gather_all(one(n, item) for n, item in enumerate(items, 1))
-        finally:
-            self.run_lanes(account, topic, lanes=1 - len(items))
-        failed = all(": stopped: " in t.split("\n", 1)[0] for t in told)
+    async def _reports(self, run: Run, every: bool = False, stop: list[int] | None = None) -> ToolResult:
+        """The one result of `work`, `work_wait` and `work_stop`: the reports that the assistant does not have, in
+        the order of the items, once the next item ended (`every`: once each ended), or once `stop` ended its
+        items (no number: each). Then the numbers of the items that go on or, after the last report, the rules
+        for the answer; a work call none of whose items ended done failed."""
+        account, topic = run.account, run.ctx.task.topic
+        if not run.items:
+            return ToolResult(ALL_ENDED, error=True)
+        working = [item.task for item in run.items.values() if not item.task.done()]
+        if stop is not None:
+            if set(stop) - run.items.keys():
+                return ToolResult(NOT_ENDED.format(numbers=numbers(run.items)) + ONLY_THESE, error=True)
+            await self._stop_items(run, stop or list(run.items), STOPPED_BY_ASSISTANT)
+        elif working:
+            self._lend(run)
+            self.run_lanes(account, topic, blocked=1)
+            try:
+                await asyncio.wait(working, return_when=asyncio.ALL_COMPLETED if every else asyncio.FIRST_COMPLETED)
+            finally:
+                self.run_lanes(account, topic, blocked=-1)
+        told = [run.items.pop(n).task.result() for n in sorted(run.items) if run.items[n].task.done()]
+        run.item_done = run.item_done or not all(item_stopped(t) for t in told)
+        if run.items:
+            return ToolResult("\n\n".join([*told, NOT_ENDED.format(numbers=numbers(run.items))]))
+        failed = not run.item_done and stop is None
         return ToolResult("\n\n".join(told if failed else [*told, WORK_ANSWER]), error=failed)
+
+    async def _stop_items(self, run: Run, stop: list[int], why: str) -> None:
+        """Stop web agents of a run before their end, and wait until each ended: the one place that cancels the task
+        of an item. Each ends as any item does (`_web`), with `why` as its reason."""
+        stopping = [item for n in stop if not (item := run.items[n]).task.done()]
+        for item in stopping:
+            item.stopped = why
+            item.task.cancel()
+        if stopping:
+            await asyncio.gather(*(item.task for item in stopping), return_exceptions=True)
 
     async def _web(self, parent: Run, n: int, of: int, do: str, item: str) -> str:
         """A web agent's run for one item: its own log in memory, its own tab, only the web tools. Its report with the
-        computer's lines, or why it stopped."""
+        computer's lines, or why it stopped. The one place an item ends, whatever ends it: its reply, a limit, a
+        failure, a result that ends it (`ToolResult.ends`) or `_stop_items`; its seat and its tab go back here."""
         account, topic, tree = parent.account, parent.ctx.task.topic, parent.ctx.task.tree
         tools = self.tool_list(scopes.WEB)
         llm = self.llm.of(scopes.WEB)
@@ -1270,7 +1339,7 @@ class Agent:
         prompt = context.Prompt(
             context.head(scopes.WEB),
             context.Log(),
-            await llm.context_tokens(self.config.context_tokens),
+            0,
             images=llm.images,
             tool_tokens=int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN),
             scale=self.scale,
@@ -1298,22 +1367,26 @@ class Agent:
         run = Run(account, ctx, prompt, tools, record, seat=seat, agent=scopes.WEB, sub=sub, top=parent, maker="web")
         run.tabs[1] = Tab(ctx)
         asked = scopes.brief(ITEM, do=do, item=item)
-        prompt.begin(context.dated({"role": "user", "content": asked}, time.time(), self.config.timezone))
         text, why = "", ""
+        self.run_lanes(account, topic, lanes=1)
         try:
-            for _ in range(WEB_STEPS):
-                reply, _ = await self._model(run)
-                if not reply.tool_calls:
-                    break
-                await self._tools(run, reply)
-            else:
-                prompt.add({"role": "user", "content": NO_STEPS_LEFT})
-                reply, _ = await self._model(run, last=True)
-                why = messages.STEP_LIMIT
-            text = noted((reply.content or "").strip(), reply.cut, "\n\n")
-            why = why or ("" if text else NO_REPORT)
+            async with parent.gate:
+                prompt.begin(context.dated({"role": "user", "content": asked}, time.time(), self.config.timezone))
+                for _ in range(WEB_STEPS):
+                    reply, _ = await self._model(run)
+                    if not reply.tool_calls:
+                        break
+                    await self._tools(run, reply)
+                else:
+                    prompt.add({"role": "user", "content": NO_STEPS_LEFT})
+                    reply, _ = await self._model(run, last=True)
+                    why = messages.STEP_LIMIT
+                text = noted((reply.content or "").strip(), reply.cut, "\n\n")
+                why = why or ("" if text else NO_REPORT)
         except asyncio.CancelledError:
-            raise
+            why = parent.items[n].stopped
+            if not why:
+                raise
         except OutOfCalls:
             why = NO_WEB_STEPS
         except context.TooLong as e:
@@ -1322,6 +1395,7 @@ class Agent:
         except Exception as e:
             why = why_ended(e)
         finally:
+            self.run_lanes(account, topic, lanes=-1)
             self.llm.local.seats.give(seat)
             if browser is not None:
                 browser.release()
@@ -1697,6 +1771,8 @@ class Agent:
                 await self.out.act(account, messages.skill_line(k.name))
         told = f"{FAILED}{text}" if result.error else text
         step.append({"role": "tool", "tool_call_id": call.id, "content": told + (f"\n\n{after}" if after else "")})
+        if result.ends:
+            raise Ended(result.ends)
 
     async def _fetch(self, run: Run, name: str, called: dict, turn: tuple | None = None, brief: bool = True) -> Fetched:
         """Run a fetch tool with the assistant's exact arguments, in its tab when it has one."""
@@ -1963,6 +2039,14 @@ async def gather_all(coroutines) -> list:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
+
+
+def numbers(items: dict[int, Item]) -> str:
+    return ", ".join(map(str, sorted(items)))
+
+
+def item_stopped(report: str) -> bool:
+    return report.split("\n", 1)[0].partition(". ")[2].startswith("stopped: ")
 
 
 def why_stopped(e: BaseException) -> str:

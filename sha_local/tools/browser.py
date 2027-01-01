@@ -425,7 +425,8 @@ def entered(name: str, args: dict, ctx: ToolContext) -> str:
 
 async def web_hand_to_user(args: dict, ctx: ToolContext) -> ToolResult:
     """The person operates their browser in the Browser panel, on a card: the run waits on it, so no
-    action of the model reaches the page meanwhile. The model gets only the page after."""
+    action of the model reaches the page meanwhile. The model gets only the page after. Declined, the web agent
+    ends with that as its reason: decided here alone."""
     session = ctx.browser
     if session is None:
         return ToolResult("The browser is not available at this time.", error=True)
@@ -437,7 +438,7 @@ async def web_hand_to_user(args: dict, ctx: ToolContext) -> ToolResult:
         return guard.blocked(why)
     host = host_of(url)
     if refused := await guard.hand_over(ctx, host):
-        return refused
+        return replace(refused, ends=refused.text)
     return await call_with_snapshot(session, "browser_snapshot", {}, ctx)
 
 

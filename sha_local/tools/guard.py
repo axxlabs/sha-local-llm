@@ -400,10 +400,12 @@ SEARCH_INSTEAD = "The address is not opened, because it is the results page of a
 TOO_LONG = f"The address is not opened, because it has more than {MAX_VALUE:,} characters."
 OPEN_SITE, OPEN_ADDRESS = "Open this site?", "Open this address?"
 HAND_OVER = "sha needs you in the browser"
+HAND_OVER_DECLINED = "{host} needed the user in the browser, and the user declined"
 
 
 async def hand_over(ctx: ToolContext, host: str) -> ToolResult | None:
-    _, refused = await ask(ctx, "handover", HAND_OVER, [Field("Site", host, "info")], tab=ctx.browser)
+    said = HAND_OVER_DECLINED.format(host=host)
+    _, refused = await ask(ctx, "handover", HAND_OVER, [Field("Site", host, "info")], tab=ctx.browser, declined=said)
     return refused
 
 

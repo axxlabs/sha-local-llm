@@ -80,6 +80,8 @@ class ToolResult:
     # What the tool compared when a check of its own failed, a line each: kept with the step for the person, never
     # given to a model and never logged.
     evidence: str = ""
+    # It ends the run of the agent that made the call, with this reason (a hand-over the person declined).
+    ends: str = ""
 
 
 NOT_A_PARAMETER = "{param}: this tool has no such argument."
@@ -97,6 +99,7 @@ class ToolContext:
     send: Callable[..., Awaitable[None]] | None = None  # message the person now (text, image=None), mid-task
     reading: Callable[[str], dict] = lambda name: {}
     work: Callable[[str, list[str]], Awaitable[ToolResult]] | None = None
+    reports: Callable[..., Awaitable[ToolResult]] | None = None  # of the work call's items (Agent._reports)
     compress: Callable[[str], Awaitable[None]] | None = None
 
 

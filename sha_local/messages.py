@@ -202,7 +202,13 @@ CALL_WORDS = {
     "report": lambda a: "Wrote the check's report",
     "web_hand_to_user": lambda a: "Handed you the browser",
     "work": lambda a: f"Worked on the web: {len(a.get('items') or [])} items",
+    "work_wait": lambda a: "Waited for the web agents",
+    "work_stop": lambda a: f"Stopped {_items(a.get('items'))}",
 }
+
+
+def _items(given) -> str:
+    return f"items {', '.join(map(str, given))}" if given else "the web agents"
 
 
 def checked(title: str) -> str:
