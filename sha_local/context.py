@@ -136,7 +136,8 @@ def prefixed(message: dict, text: str) -> dict:
     return {**message, "content": [{"type": "text", "text": text}, *content]}
 
 
-HEARD = "\n[sha: the user hears this answer. Plain short sentences: no Markdown, list, table, link or code.]"
+HEARD = "[sha: the user hears this answer. Plain short sentences: no Markdown, list, table, link or code.]"
+HEARD_PART = {"label": "After a spoken message", "text": HEARD}
 
 
 def suffixed(message: dict, text: str) -> dict:
@@ -412,7 +413,7 @@ class Prompt:
         the run that answers a spoken message has it."""
         log = [*map(thoughtless, self.log.messages[: self.start]), *self.log.messages[self.start :]]
         if self.heard and self.start < len(log):
-            log[self.start] = suffixed(log[self.start], HEARD)
+            log[self.start] = suffixed(log[self.start], "\n" + HEARD)
         log = with_custom(self.rules, log)
         return self.head + (log if self.images else [unseen(m) for m in log])
 

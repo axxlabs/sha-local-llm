@@ -1450,7 +1450,8 @@ class Agent:
         return scopes.brief("{report}", report=report)
 
     def preview(self, account: Account) -> list[dict]:
-        """The Prompt pane's choice: one entry for each agent, its system prompt and its first message."""
+        """The Prompt pane's choice: one entry for each agent, its system prompt and its first message; the topic
+        agent's also has what a run adds after a spoken message."""
         zone = self.config.timezone
         firsts = [
             ("A topic's first message", context.preferences(account.texts, "text"), "(the message)"),
@@ -1461,7 +1462,7 @@ class Agent:
             {
                 "id": scopes.TOPIC,
                 "name": scopes.NAMES[scopes.TOPIC],
-                "parts": context.preview(context.system_prompt(), firsts, zone),
+                "parts": [*context.preview(context.system_prompt(), firsts, zone), context.HEARD_PART],
             },
             {
                 "id": scopes.WEB,
