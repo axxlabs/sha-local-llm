@@ -2,14 +2,12 @@
 # Copyright (C) 2026 Axxlabs Limited
 """Which model sha uses: the reader's model that the release names (`READER`), with the household's requests at once.
 
-Two model servers run in router mode, each with one model loaded at a time (`--models-max 1`): sha-llm (Prism ML's
-llama.cpp) and sha-llm-upstream (upstream llama.cpp), each with its own presets of `models.ini`. A request goes to
-the server that lists its preset; before a load, the other server's model is unloaded, so the two together hold one
-model. Only the requests at once are saved, encrypted in the data folder: no saved value names a model. A model is
-ready when the model server lists it and its file is here and checked. The model list (`MODELS`) has each model's
-name, version, file, address, size, hash and what it needs of the machine: `sha models download` and the app's
-downloads (`downloads.py`) share it. After the reader's model answered, a release install deletes the model files
-that the release no longer uses (`sweep`).
+The model server, sha-llm (llama.cpp), runs in router mode with the presets of `models.ini` and one model loaded at a
+time (`--models-max 1`). Only the requests at once are saved, encrypted in the data folder: no saved value names a
+model. A model is ready when the model server lists it and its file is here and checked. The model list (`MODELS`)
+has each model's name, version, file, address, size, hash and what it needs of the machine: `sha models download`
+and the app's downloads (`downloads.py`) share it. After the reader's model answered, a release install deletes the
+model files that the release no longer uses (`sweep`).
 """
 
 from __future__ import annotations
@@ -25,7 +23,6 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import httpx
 
@@ -250,7 +247,7 @@ LISTED_FOR = 5  # seconds a /models answer is reused: progress goes out every se
 LOAD_TIMEOUT = 240  # seconds a model may take to load, by the model server's own status, before it counts as failed
 LOAD_POLL = 2
 RESTART_TIMEOUT = 60
-UNLOAD_TIMEOUT = 60  # seconds the other server may take to stop its model before a load goes on anyway
+UNLOAD_TIMEOUT = 60  # seconds the model server may take to stop a model that nothing needs
 HELD = ("loaded", "loading", "sleeping")  # states in which a preset's process holds memory
 BUSY_POLL = 5  # seconds between looks at the model's requests while a change of slots or cache waits for none
 MODEL_LOGS = Path("/model-logs")
@@ -314,13 +311,13 @@ def from_log(log: str, model: str) -> dict:
     return out
 
 
-def read_log(url: str, listed: dict) -> dict:
+def read_log(listed: dict) -> dict:
     args = listed["status"].get("args") or []
     log_file, model = _arg(args, "--log-file"), _arg(args, "--model")
     if not log_file or not model:
         return {}
     try:
-        log = (MODEL_LOGS / str(urlsplit(url).hostname) / Path(log_file).name).read_text(errors="replace")
+        log = (MODEL_LOGS / Path(log_file).name).read_text(errors="replace")
     except OSError:
         return {}
     return from_log(log, model)
@@ -394,7 +391,7 @@ class ModelChoice:
         self._caching: asyncio.Task | None = None
         self.downloads = None  # downloads.Downloads, set by the service
         self._listed: tuple[float, set[str]] = (0.0, set())
-        self.listed_by: dict[str, list[dict]] = {}  # each model server's listing (`/models`), by its address
+        self.presets: list[dict] = []  # the model server's listing (`/models`), as last read
         self.notice: dict | None = None  # the model that did not load at start: {"model"}
         # Hot-staging only: presets the model server lists that no release names (`models.local.ini`), {id: name}.
         self.local: dict[str, str] = {}
@@ -415,35 +412,25 @@ class ModelChoice:
     def current(self) -> str:
         return self.llm.model
 
-    async def _list(self, url: str) -> list[dict] | None:
-        """One model server's listing (`/models`); None when it doesn't answer."""
+    async def _list(self) -> list[dict] | None:
+        """The model server's listing (`/models`); None when it doesn't answer."""
         try:
-            r = await self.llm.client.get(f"{url}/models", timeout=10)
+            r = await self.llm.client.get(f"{self.llm.url}/models", timeout=10)
             return [m for m in r.json().get("data", []) if isinstance(m, dict) and "id" in m]
         except (httpx.HTTPError, ValueError, AttributeError):
             return None
 
     async def available(self, fresh: bool = True) -> set[str]:
-        """The models the model servers list (each lists its presets of models.ini). Each preset's server is kept
-        (`llm.where`): its requests go there. A server that doesn't answer lists nothing."""
+        """The presets the model server lists (those of models.ini). A server that doesn't answer lists nothing."""
         at, listed = self._listed
         if not fresh and time.monotonic() - at < LISTED_FOR:
             return listed
-        where: dict[str, str] = {}
-        data: list[dict] = []
-        for url in self.llm.urls:
-            got = await self._list(url) or []
-            self.listed_by[url] = got
-            for m in got:
-                if m["id"] not in where:
-                    where[m["id"]] = url
-                    data.append(m)
-        listed = set(where)
-        self.llm.where = where
-        if RELEASE_NUMBER is None and data:
+        self.presets = await self._list() or []
+        listed = {m["id"] for m in self.presets}
+        if RELEASE_NUMBER is None and listed:
             self.local = {
                 m["id"]: _model_name(m)
-                for m in data
+                for m in self.presets
                 if m["id"] not in MODELS
                 and not any(m["id"] == preset_id(k, v) != k for k in listed for v in variants())
             }
@@ -564,8 +551,7 @@ class ModelChoice:
         return cache_max(*self.machine, self.device) if self.machine else None
 
     def live_cache(self) -> int | None:
-        listed = self.listed_by.get(self.llm.where.get(self.llm.served, ""), [])
-        m = next((m for m in listed if m["id"] == self.llm.served and _state(m) in HELD), None)
+        m = next((m for m in self.presets if m["id"] == self.llm.served and _state(m) in HELD), None)
         value = _arg(m["status"].get("args") or [], "--cache-ram") if m else None
         return int(value) if value and value.isdigit() else None
 
@@ -607,25 +593,17 @@ class ModelChoice:
         deadline = time.monotonic() + RESTART_TIMEOUT
         while time.monotonic() < deadline:
             await asyncio.sleep(LOAD_POLL)
-            await self.available()
+            listed = await self.available()
             if (live := self.live_cache()) == mib:
                 return await self.load(preset) is None
-            if live is None and preset in self.llm.where and await self.load(preset) is not None:
+            if live is None and preset in listed and await self.load(preset) is not None:
                 return False
         return False
 
-    async def server(self, preset: str) -> str | None:
-        """The address of the model server that lists the preset; None when none does."""
-        if preset not in self.llm.where:
-            await self.available()
-        return self.llm.where.get(preset)
-
     async def status(self, model: str) -> dict | None:
-        """Its model server's status of one preset: `value` (loading, loaded, unloaded), `failed`, `exit_code`."""
-        url = await self.server(model)
-        if url is None:
-            return None
-        r = await self.llm.client.get(f"{url}/models", timeout=10)
+        """The model server's status of one preset: `value` (loading, loaded, unloaded), `failed`, `exit_code`; None
+        when it doesn't list the preset."""
+        r = await self.llm.client.get(f"{self.llm.url}/models", timeout=10)
         for m in r.json().get("data", []):
             if isinstance(m, dict) and m.get("id") == model:
                 st = m.get("status")
@@ -633,65 +611,50 @@ class ModelChoice:
         return None
 
     async def load_info(self) -> dict | None:
-        """The preset a model server has loaded, else the household's (`load_info`); None when none answers."""
-        found = household = None
-        alone_at = None
-        answered = False
-        for url in self.llm.urls:
-            data = await self._list(url)
-            if data is None:
-                continue
-            answered = True
-            held = [m for m in data if _state(m) in HELD]
-            if found is None and held:
-                found, alone_at = held[0], url if len(held) == 1 else None
-            household = household or next((m for m in data if m["id"] == self.llm.served), None)
-        if not answered:
+        """The preset the model server has loaded, else the household's (`load_info`); None when it doesn't answer
+        or lists neither."""
+        data = await self._list()
+        if data is None:
             return None
-        found = found or household
+        held = [m for m in data if _state(m) in HELD]
+        found = held[0] if held else next((m for m in data if m["id"] == self.llm.served), None)
         if not found:
             return None
         out = load_info(found, self.device)
         if model := model_of(out["id"]):
             out |= MODELS[model].shown
-        if alone_at and _state(found) in ("loaded", "sleeping"):
-            out |= read_log(alone_at, found)
+        if len(held) == 1 and _state(found) in ("loaded", "sleeping"):
+            out |= read_log(found)
         return out
 
-    async def _clear(self, keep: str | None) -> None:
-        """Unload the model of every model server but `keep` (an address), and wait until they stopped, at most
-        UNLOAD_TIMEOUT: the two servers together hold one model. A server that doesn't answer holds nothing."""
-        others = [url for url in self.llm.urls if url != keep]
+    async def _unload(self) -> None:
+        """Unload each model the model server holds, and wait until it stopped, at most UNLOAD_TIMEOUT. A server that
+        doesn't answer holds nothing."""
+        base = self.llm.url.removesuffix("/v1")
         deadline = time.monotonic() + UNLOAD_TIMEOUT
-        asked: set[tuple[str, str]] = set()
-        while others and time.monotonic() < deadline:
-            held = [(url, m["id"]) for url in others for m in await self._list(url) or [] if _state(m) in HELD]
+        asked: set[str] = set()
+        while time.monotonic() < deadline:
+            held = [m["id"] for m in await self._list() or [] if _state(m) in HELD]
             if not held:
                 return
-            for url, name in held:
-                if (url, name) not in asked:
-                    asked.add((url, name))
-                    log.info("unloading %s from the other model server", name)
+            for name in held:
+                if name not in asked:
+                    asked.add(name)
+                    log.info("unloading %s", name)
                     with contextlib.suppress(httpx.HTTPError):
-                        await self.llm.client.post(
-                            f"{url.removesuffix('/v1')}/models/unload", json={"model": name}, timeout=30
-                        )
+                        await self.llm.client.post(f"{base}/models/unload", json={"model": name}, timeout=30)
             await asyncio.sleep(LOAD_POLL)
-        if others:
-            log.warning("the other model server didn't unload its model in %d s", UNLOAD_TIMEOUT)
+        log.warning("the model server didn't unload its model in %d s", UNLOAD_TIMEOUT)
 
     async def load(self, model: str) -> str | None:
-        """Ask the preset's model server to load it and wait for it, by its status (not a chat request), once the
-        other server unloaded its model: None once loaded, `failed` when its process ended or no server lists it,
-        `timeout` after LOAD_TIMEOUT."""
+        """Ask the model server to load the preset and wait for it, by its status (not a chat request): None once
+        loaded, `failed` when its process ended or the server doesn't list it, `timeout` after LOAD_TIMEOUT."""
         if not self.ready(model):
             log.warning("%s isn't loaded: its model files aren't here or don't match this release", model)
             return "failed"
-        url = await self.server(model)
-        if url is None:
+        if model not in await self.available():
             return "failed"
-        await self._clear(url)
-        base = url.removesuffix("/v1")
+        base = self.llm.url.removesuffix("/v1")
         deadline = time.monotonic() + LOAD_TIMEOUT
         asked = False
         while time.monotonic() < deadline:
@@ -715,43 +678,35 @@ class ModelChoice:
         return "timeout"
 
     async def _back(self, model: str, previous: str) -> None:
-        """Stop the model tried (a load still going is killed) and load the one before again, on its own server
-        once the other one stopped."""
-        tried, before = await self.server(model), await self.server(previous)
-        if tried is not None:
-            with contextlib.suppress(httpx.HTTPError):
-                await self.llm.client.post(
-                    f"{tried.removesuffix('/v1')}/models/unload", json={"model": model}, timeout=30
-                )
-        if before is None or not self.ready(previous):
-            return
-        await self._clear(before)
+        """Stop the model tried (a load still going is killed) and load the one before again."""
+        base = self.llm.url.removesuffix("/v1")
         with contextlib.suppress(httpx.HTTPError):
-            await self.llm.client.post(
-                f"{before.removesuffix('/v1')}/models/load", json={"model": previous}, timeout=30
-            )
+            await self.llm.client.post(f"{base}/models/unload", json={"model": model}, timeout=30)
+        if previous not in await self.available() or not self.ready(previous):
+            return
+        with contextlib.suppress(httpx.HTTPError):
+            await self.llm.client.post(f"{base}/models/load", json={"model": previous}, timeout=30)
 
     async def follow(self) -> None:
         if self.needed():
             await self.start()
             return
         async with self.llm.seats.exclusive():
-            await self._clear(None)
+            await self._unload()
 
-    async def _servers_up(self) -> None:
+    async def _server_up(self) -> None:
         deadline = time.monotonic() + RESTART_TIMEOUT
         while time.monotonic() < deadline:
-            listed = await self.available()
-            if self.llm.preset in listed or all(self.listed_by.get(url) for url in self.llm.urls):
+            if await self.available():
                 return
             await asyncio.sleep(LOAD_POLL)
-        log.warning("the model servers listed nothing in %d s", RESTART_TIMEOUT)
+        log.warning("the model server listed nothing in %d s", RESTART_TIMEOUT)
 
     async def start(self) -> None:
-        """At start, the release's reader model is loaded with the household's slots once the model servers list
-        their presets: a model server loads nothing on its own. On a hot-staging computer the local preset that
+        """At start, the release's reader model is loaded with the household's slots once the model server lists
+        its presets: it loads nothing on its own. On a hot-staging computer the local preset that
         `[models] reader` names is loaded in its place. A model that doesn't load is told, and no other is loaded."""
-        await self._servers_up()
+        await self._server_up()
         if self.reader in self.local:
             self.llm.model = self.reader
         chosen = self.llm.model

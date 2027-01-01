@@ -1,8 +1,8 @@
 # The agent: the only container on every network. Holds the data volume, and the models folder to download into.
 [Unit]
 Description=sha agent
-Wants=sha-llm.service sha-llm-upstream.service sha-browser.service
-After=sha-llm.service sha-llm-upstream.service sha-browser.service
+Wants=sha-llm.service sha-browser.service
+After=sha-llm.service sha-browser.service
 
 [Container]
 ContainerName=sha-agent
@@ -13,7 +13,7 @@ Network=sha-browsing.network
 Network=sha-remote.network
 SecurityLabelDisable=true
 # The GPU, only to read its load and temperature for the app's header; the model
-# runs in sha-llm or sha-llm-upstream. Left out with [models] device = "cpu": the card is another install's then.
+# runs in sha-llm. Left out with [models] device = "cpu": the card is another install's then.
 @GPU@
 DropCapability=ALL
 NoNewPrivileges=true
@@ -23,8 +23,7 @@ Volume=@DATA@:/data
 # Read-write: Settings → Model downloads a model here. The model server mounts it read-only.
 Volume=@MODELS@:/models
 Volume=@CONFIG@:/config/config.toml:ro
-Volume=sha-llm-log.volume:/model-logs/sha-llm:ro
-Volume=sha-llm-upstream-log.volume:/model-logs/sha-llm-upstream:ro
+Volume=sha-llm-log.volume:/model-logs:ro
 # Which home-network host each home port of the browser proxy opens, written here for the proxy, which mounts it
 # read-only. In memory.
 Volume=sha-browser-lan.volume:/lan

@@ -89,7 +89,7 @@ function display(port) {
 // The browser never opens sha's own services: the search, the model, its own Playwright MCP.
 const PROXY = new URL(config.browser.launchOptions.args.find((a) => a.startsWith("--proxy-server=")).split("=")[1]);
 const HOME_PORTS = [3200, 3231];
-const BLOCKED = ["http://sha-llm:8081", "http://sha-llm-upstream:8081", "http://sha-privatemode:8080", `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].join(";");
+const BLOCKED = ["http://sha-llm:8081", "http://sha-privatemode:8080", `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].join(";");
 
 function args(port) {
   return [

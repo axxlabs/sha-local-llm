@@ -39,9 +39,7 @@ UNITS = [
     "sha-browsing.network",
     "sha-remote.network",
     "sha-llm.container",
-    "sha-llm-upstream.container",  # from sha-llm.container (`render_units`)
     "sha-llm-log.volume",
-    "sha-llm-upstream-log.volume",
     "sha-browser-lan.volume",
     "sha-browser.container",  # from sha-browser@.container (`render_units`)
     "sha-browser@.container",
@@ -49,12 +47,11 @@ UNITS = [
     "sha-agent.container",
     "sha-privatemode.container",
 ]
-SERVICES = ["sha-agent", "sha-browser", "sha-browser-proxy", "sha-llm", "sha-llm-upstream"]
+SERVICES = ["sha-agent", "sha-browser", "sha-browser-proxy", "sha-llm"]
 BROWSERS = "sha-browser@*.service"  # each person's browser, started by its socket at the agent's first connection
 PROBE = "probe"  # sha-browser: the browser container of no one's
 BROWSER_IMAGE = "localhost/sha-browser:latest"
 LLM_IMAGE = "localhost/sha-llm:latest"  # the model server, from deploy/llm/Containerfile
-LLM_UPSTREAM_IMAGE = "localhost/sha-llm-upstream:latest"  # the second one, from deploy/llm-upstream/Containerfile
 # The keys: sealed by root in KEY_DIR, published unsealed for this account in KEY_RUN (memory).
 ACCOUNT = getpass.getuser()  # a release install's `sha`, or the developer's own login: both can share a computer
 KEY_DIR = Path(os.environ.get("SHA_KEY_DIR", "/etc/sha")) / ACCOUNT
@@ -66,8 +63,7 @@ SHARED_PROFILES = HOME_DATA / "browser-profiles.enc"  # earlier releases: every 
 AGENT_IMAGE = "localhost/sha-agent:latest"
 DATA_KEY_CRED = KEY_DIR / "data-key.cred"
 USER_CREDS = HOME_CONFIG.parent  # where installs before release 4 sealed them, with `systemd-creds --user`
-MODELS_INI = HOME_CONFIG.parent / "models.ini"  # deploy/models.ini's presets for sha-llm
-MODELS_UPSTREAM_INI = HOME_CONFIG.parent / "models-upstream.ini"  # and those for sha-llm-upstream
+MODELS_INI = HOME_CONFIG.parent / "models.ini"  # the model server's presets (`render_models_ini`)
 LOCAL_PRESETS = HOME_CONFIG.parent / "models.local.ini"  # hot-staging only: presets added to models.ini
 BROWSER_CONFIG = HOME_CONFIG.parent / "browser.json"  # the browser's Playwright MCP configuration
 RUN = Path(f"/run/user/{os.getuid()}")
@@ -486,15 +482,6 @@ def cmd_init(a) -> None:
     print("Next: `sha install`.")
 
 
-# The model servers, one unit each from deploy/quadlet/sha-llm.container: its image, the folder of its
-# Containerfile, its presets file, and the `server =` its presets name in models.ini ("": none).
-def llm_servers() -> dict[str, tuple[str, str, Path, str]]:
-    return {
-        "sha-llm": (LLM_IMAGE, "llm", MODELS_INI, ""),
-        "sha-llm-upstream": (LLM_UPSTREAM_IMAGE, "llm-upstream", MODELS_UPSTREAM_INI, "upstream"),
-    }
-
-
 def render_units(config: Config) -> dict[str, str]:
     from . import BUILD, RELEASE_NUMBER
 
@@ -514,6 +501,8 @@ def render_units(config: Config) -> dict[str, str]:
         "@KEY_RUN@": str(KEY_RUN),
         "@BROWSER_CONFIG@": str(BROWSER_CONFIG),
         "@BROWSER_IMAGE@": BROWSER_IMAGE,
+        "@LLM_IMAGE@": LLM_IMAGE,
+        "@MODELS_INI@": str(MODELS_INI),
         "@PROFILES@": str(PROFILES),
         "@BROWSER_KEYS@": str(BROWSER_KEYS),
         "@BROWSER_SOCKETS@": str(BROWSER_SOCKETS),
@@ -532,17 +521,10 @@ def render_units(config: Config) -> dict[str, str]:
     }
     out = {}
     for unit in UNITS:
-        name = unit.removesuffix(".container")
-        own = values
-        if name in llm_servers():  # the model servers differ in their name, image and presets only
-            image, _, ini, _ = llm_servers()[name]
-            unit_values = {"@LLM_NAME@": name, "@LLM_IMAGE@": image, "@MODELS_INI@": str(ini)}
-            own = {**values, **unit_values}
-        source = unit.replace("-upstream", "").replace("sha-browser.", "sha-browser@.")
-        text = (DEPLOY / "quadlet" / source).read_text()
+        text = (DEPLOY / "quadlet" / unit.replace("sha-browser.", "sha-browser@.")).read_text()
         if unit == "sha-browser.container":
             text = text.replace("%i", PROBE)
-        for k, v in own.items():
+        for k, v in values.items():
             text = text.replace(k, v)
         out[unit] = text
     return out
@@ -572,12 +554,14 @@ def memory_limits(ram: int) -> dict[str, str]:
 def render_models_ini(config: Config) -> str:
     """deploy/models.ini with the preset of the release's reader model only (`reader_preset`), and on a hot-staging
     computer the local presets. Each preset is there with each option (`option_presets`), with its
-    prompt cache's size for this machine (`cache_ram`). `models_inis` splits it between the model servers."""
+    prompt cache's size for this machine (`cache_ram`). No `load-on-startup`: the model server loads nothing at
+    start, and the agent loads the household's preset."""
     lines = reader_preset((DEPLOY / "models.ini").read_text())
     from . import RELEASE_NUMBER
 
     if RELEASE_NUMBER is None and LOCAL_PRESETS.exists():
         lines += ["", *local_presets(LOCAL_PRESETS.read_text())]
+    lines = [x for x in lines if not NO_START.match(x.strip())]
     return cache_ram(option_presets("\n".join(lines).rstrip("\n") + "\n"), config)
 
 
@@ -607,40 +591,11 @@ def reader_preset(text: str) -> list[str]:
     return out
 
 
-SERVER_SETTING = re.compile(r"^server\s*=\s*(\S*)$")
 NO_START = re.compile(r"^load-on-startup\s*=")
 
 
-def split_models_ini(text: str) -> dict[str, str]:
-    """Each model server's presets file (by its `server =` in `llm_servers`) from one rendered models.ini: what's
-    above the presets and `[*]` in each, each preset (its option copies too) in its server's only, without its
-    `server =` line. A preset without one is the first server's. No `load-on-startup`: a model server loads nothing
-    at start, and the agent loads the household's preset. A preset's notes, above it, go with it."""
-    parts = noted(sections(text))
-    out: dict[str, list[str]] = {server: [] for _, _, _, server in llm_servers().values()}
-    for section in parts:
-        head = next((x for x in section if x.strip().startswith("[")), "")
-        name = PRESET.match(head.strip())
-        lines = [x for x in section if not SERVER_SETTING.match(x.strip()) and not NO_START.match(x.strip())]
-        if not name:
-            for server in out:
-                out[server] += lines
-            continue
-        server = next((m.group(1) for x in section if (m := SERVER_SETTING.match(x.strip()))), "")
-        if server not in out:
-            die(f"models.ini: preset [{name.group(1)}] names server {server!r}; the servers: upstream, or none")
-        out[server] += lines
-    return {server: "\n".join(lines).rstrip("\n") + "\n" for server, lines in out.items()}
-
-
-def models_inis(config: Config) -> dict[Path, str]:
-    """Each model server's presets file → its text."""
-    split = split_models_ini(render_models_ini(config))
-    return {ini: split[server] for _, _, ini, server in llm_servers().values()}
-
-
-def models_inis_current(config: Config) -> bool:
-    return all(path.exists() and path.read_text() == text for path, text in models_inis(config).items())
+def models_ini_current(config: Config) -> bool:
+    return MODELS_INI.exists() and MODELS_INI.read_text() == render_models_ini(config)
 
 
 def local_presets(text: str) -> list[str]:
@@ -798,11 +753,10 @@ def cmd_install(a) -> None:
 
 def cmd_presets(a) -> None:
     config = Config.load(HOME_CONFIG)
-    for path, text in models_inis(config).items():
-        write_changed(path, text)
-    if servers := [s for s in stale_services() if s in llm_servers()]:
-        subprocess.run(["systemctl", "--user", "restart", *[f"{s}.service" for s in servers]], check=True)
-        print(f"Restarted {', '.join(servers)}.")
+    write_changed(MODELS_INI, render_models_ini(config))
+    if "sha-llm" in stale_services():
+        subprocess.run(["systemctl", "--user", "restart", "sha-llm.service"], check=True)
+        print("Restarted sha-llm.")
 
 
 def write_changed(path: Path, text: str) -> None:
@@ -821,10 +775,10 @@ def running_browsers() -> list[str]:
 
 
 def stale_services() -> list[str]:
-    """The model servers, the browsers and the two proxies running since before their image, their unit or a file
+    """The model server, the browsers and the two proxies running since before their image, their unit or a file
     mounted into them last changed: each reads them only when it starts."""
     out = []
-    for name in [*llm_servers(), *running_browsers(), "sha-browser-proxy", "sha-privatemode"]:
+    for name in ["sha-llm", *running_browsers(), "sha-browser-proxy", "sha-privatemode"]:
         unit = QUADLET_DIR / (re.sub("@.*", "@", name) + ".container")
         shown = subprocess.run(
             ["systemctl", "--user", "show", f"{name}.service", "-p", "ActiveEnterTimestamp", "--timestamp=unix"],
@@ -866,24 +820,24 @@ def install() -> None:
         ["podman", "build", "-q", "-t", BROWSER_IMAGE, "-f", str(DEPLOY / "browser" / "Containerfile"), str(DEPLOY)],
         check=True,
     )
-    for name, (image, folder, _, _) in llm_servers().items():
-        print(f"Building the model server image ({name})…")
-        subprocess.run(
-            ["podman", "build", "-q", "-t", image, "-f", str(DEPLOY / folder / "Containerfile"), str(DEPLOY / folder)],
-            check=True,
-        )
+    print("Building the model server image…")
+    subprocess.run(
+        ["podman", "build", "-q", "-t", LLM_IMAGE, "-f", str(DEPLOY / "llm" / "Containerfile"), str(DEPLOY / "llm")],
+        check=True,
+    )
     move_user_creds()
     ensure_profiles()  # each person's browser profile, encrypted
     split_profiles()
-    for name, text in render_units(config).items():
+    units = render_units(config)
+    for name, text in units.items():
         write_changed(QUADLET_DIR / name, text)
+    remove_left_units(units)
     USER_UNITS.mkdir(parents=True, exist_ok=True)
     socket_unit = BROWSER_SOCKET.replace("@BROWSER_SOCKETS@", str(BROWSER_SOCKETS))
     write_changed(USER_UNITS / "sha-browser@.socket", socket_unit)
     write_changed(USER_UNITS / "sha-browser.socket", socket_unit.replace("%i", PROBE))
     write_changed(BROWSER_CONFIG, render_browser_config(config))
-    for path, text in models_inis(config).items():
-        write_changed(path, text)
+    write_changed(MODELS_INI, render_models_ini(config))
     remove_update_timer()
     install_update_units()
     install_watch_units()
@@ -894,6 +848,57 @@ def install() -> None:
     if UPDATE_PATH.exists():
         subprocess.run(["systemctl", "--user", "enable", "--now", "sha-update.path"], check=False)
     subprocess.run(["systemctl", "--user", "enable", "--now", "sha-presets.path", "sha-privatemode.path"], check=False)
+
+
+MADE = {".volume": "volume", ".network": "network"}  # what podman keeps for a unit of this kind, as systemd-<unit>
+IMAGE = re.compile(r"^Image=(localhost/\S+)$", re.M)
+MOUNT = re.compile(r"^Volume=(/[^:\n]+):", re.M)
+AFTER_UPDATE = "sha-install-after-update"
+
+
+def podman_gone(kind: str, name: str) -> bool:
+    subprocess.run(["podman", kind, "rm", name], capture_output=True)
+    return subprocess.run(["podman", kind, "exists", name]).returncode != 0
+
+
+def remove_left_units(units: dict[str, str]) -> None:
+    """Each unit of sha in the quadlet folder that this release no longer names (`units`: those it does) goes, with
+    what it made: its service is stopped, and its volume or network, its image and each file of sha's config folder
+    that it mounted are removed, unless a unit of the release uses them. Its file goes last, so what can't go yet
+    (a volume that a running container still mounts) is tried again at the next install. While a `sha update` runs
+    nothing is removed: the release that updates restarts and checks the services that it knows, so the current
+    release's `sha install` runs once more when the update has ended."""
+    from . import RELEASE_NUMBER, update
+
+    left = [f for f in QUADLET_DIR.glob("sha-*") if f.is_file() and f.name not in units]
+    left.sort(key=lambda f: (f.suffix != ".container", f.name))  # a container first: it holds its volume
+    if not left:
+        return
+    if RELEASE_NUMBER is not None:
+        if (held := update.lock()) is None:
+            again = ["sh", "-c", 'flock "$0" true && exec "$1" install']
+            again += [str(update.releases_dir() / update.LOCK_FILE), str(update.current() / ".venv" / "bin" / "sha")]
+            subprocess.run(["systemd-run", "--user", "--collect", "-q", f"--unit={AFTER_UPDATE}", *again], check=False)
+            print(f"{', '.join(f.name for f in left)}: no longer used; removed when the update has ended.")
+            return
+        held.close()
+    kept = "\n".join(units.values())
+    for unit in left:
+        text = unit.read_text()
+        kind = MADE.get(unit.suffix)
+        service = unit.stem.replace("@", "@*") + (f"-{kind}" if kind else "") + ".service"
+        subprocess.run(["systemctl", "--user", "stop", service], check=False)
+        made = [(kind, f"systemd-{unit.stem}")] if kind else []
+        made += [("image", image) for image in set(IMAGE.findall(text)) - set(IMAGE.findall(kept))]
+        if not all([podman_gone(*one) for one in made]):
+            print(f"{unit.name}: no longer used; what it made is still in use, so the next `sha install` removes it.")
+            continue
+        for file in map(Path, set(MOUNT.findall(text)) - set(MOUNT.findall(kept))):
+            if file.parent == HOME_CONFIG.parent and file.is_file() and not file.is_symlink():
+                file.unlink()
+        unit.unlink()
+        shutil.rmtree(unit.with_name(f"{unit.name}.d"), ignore_errors=True)
+        print(f"{unit.name}: no longer used; removed.")
 
 
 USER_UNITS = Path.home() / ".config" / "systemd" / "user"
@@ -939,7 +944,7 @@ WantedBy=default.target
 PRESETS_UNITS = {
     "sha-presets.service": """\
 [Unit]
-Description=sha: write the model servers' presets with the prompt cache size from Settings
+Description=sha: write the model server's presets with the prompt cache size from Settings
 
 [Service]
 Type=oneshot
@@ -1588,7 +1593,7 @@ def cmd_doctor(a) -> None:
     )
     check(
         "model presets up to date",
-        models_inis_current(config),
+        models_ini_current(config),
         "sha install, then sha restart (the model server offers the presets this machine runs)",
     )
     check(
@@ -1671,7 +1676,7 @@ def cmd_models(a) -> None:
             }.get(e.code, "The download failed; run this again to resume it."),
             MODELS_EXIT.get(e.code, 1),
         )
-    if not models_inis_current(config):
+    if not models_ini_current(config):
         print("Then `sha install` and `sha restart`: the model server offers it after that.")
 
 
@@ -1716,7 +1721,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     inst.set_defaults(fn=cmd_install)
     sub.add_parser("uninstall", help="remove the systemd units (keeps your data)").set_defaults(fn=cmd_uninstall)
-    sub.add_parser("presets", help="write the model servers' presets again; restart those that changed").set_defaults(
+    sub.add_parser("presets", help="write the model server's presets again; restart it when they changed").set_defaults(
         fn=cmd_presets
     )
     sub.add_parser(
@@ -1729,9 +1734,7 @@ def main(argv: list[str] | None = None) -> None:
         sub.add_parser(action, help=f"{action} sha").set_defaults(fn=lambda a, x=action: systemctl(x))
     sub.add_parser("status", help="what's running").set_defaults(fn=cmd_status)
     s = sub.add_parser("logs", help="follow a service's log")
-    s.add_argument(
-        "service", nargs="?", default="agent", choices=["agent", "llm", "llm-upstream", "browser", "privatemode"]
-    )
+    s.add_argument("service", nargs="?", default="agent", choices=["agent", "llm", "browser", "privatemode"])
     s.set_defaults(fn=cmd_logs)
     s = sub.add_parser("pair", help="pair a person's device: shows a QR code to scan")
     s.add_argument("name", help="the person, e.g. Ana (a new name creates their account)")

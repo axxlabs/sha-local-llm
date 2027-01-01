@@ -1,11 +1,10 @@
-# sha-llm: the model server that runs the reader's model. Prism ML's llama.cpp (github.com/PrismML-Eng/llama.cpp,
-# MIT). Pinned: NVIDIA's CUDA 12.8.1 runtime by multi-arch digest, and Prism ML's own release build
-# prism-b12303-ba8becb (commit ba8becbe83fc7026ead9775f9f9696b576f64417, CUDA 12.8, x86-64) by its SHA-256: a build
-# with another hash fails. Its CUDA architectures, read from the build itself: PTX for 50, 61, 70, 80 and 90, device
-# code for 75 (RTX 20), 86 (RTX 30), 89 (RTX 40) and 120 (RTX 50); the CPU variants are in it too. Update deliberately.
+# sha-llm: the model server that runs the reader's model. llama.cpp (github.com/ggml-org/llama.cpp, MIT).
+# Pinned: NVIDIA's CUDA 12.8.1 runtime by multi-arch digest, and llama.cpp's own release build b13024 (commit
+# 2ed8d0971bdc7b488dd58d21fd6ce1a0dc2b5737, CUDA 12.8, x86-64) by its SHA-256: a build with another hash fails.
+# Update deliberately.
 FROM docker.io/nvidia/cuda@sha256:ebef3c171eeef0298e4eb2e4be843105edf3b8b0ac45e0b43acee358e8046867
-ADD --checksum=sha256:e370475b3d017e529582770bb544831b967a3e3298816835cea847e2f2a48e67 \
-    https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12303-ba8becb/llama-prism-b12303-ba8becb-bin-linux-cuda-12.8-x64.tar.gz \
+ADD --checksum=sha256:f8af3ef71741a4f5c74abcc53753a9ff5e83ed108f8a0e170bbee3a729e7d236 \
+    https://github.com/ggml-org/llama.cpp/releases/download/b13024/llama-b13024-bin-ubuntu-cuda-12.8-x64.tar.gz \
     /tmp/llama.tar.gz
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/* \
     && mkdir /app && tar -xzf /tmp/llama.tar.gz -C /app --strip-components=1 && rm /tmp/llama.tar.gz

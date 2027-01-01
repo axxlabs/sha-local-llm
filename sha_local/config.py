@@ -139,9 +139,6 @@ class Config:
     # Service addresses (inside the containers' networks; overridable for development and tests).
     data_dir: Path = field(default_factory=lambda: Path(os.environ.get("SHA_DATA_DIR", "/data")))
     llm_url: str = field(default_factory=lambda: os.environ.get("SHA_LLM_URL", "http://sha-llm:8081/v1"))
-    llm_upstream_url: str = field(  # the second model server, upstream llama.cpp
-        default_factory=lambda: os.environ.get("SHA_LLM_UPSTREAM_URL", "http://sha-llm-upstream:8081/v1")
-    )
     llm_model: str = READER
     browser_sockets: Path = field(default_factory=lambda: Path(os.environ.get("SHA_BROWSER_SOCKETS", "/browsers")))
     data_key_file: Path = field(default_factory=lambda: Path(os.environ.get("SHA_DATA_KEY_FILE", "/run/sha/data-key")))

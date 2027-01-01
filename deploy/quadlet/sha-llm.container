@@ -1,13 +1,11 @@
-# A model server: on the internal network only, so it can't reach the internet or the LAN. `sha install`
-# writes this unit twice: sha-llm, Prism ML's llama.cpp, and sha-llm-upstream, upstream llama.cpp. The two
-# differ in their name, image and presets only.
+# The model server (llama.cpp): on the internal network only, so it can't reach the internet or the LAN.
 # The graphics card goes to it unless [models] device = "cpu": then every layer stays in RAM.
 [Unit]
-Description=sha model server @LLM_NAME@
+Description=sha model server
 
 [Container]
-ContainerName=@LLM_NAME@
-# Built by `sha install` from deploy/llm/Containerfile or deploy/llm-upstream/Containerfile, at a pinned release.
+ContainerName=sha-llm
+# Built by `sha install` from deploy/llm/Containerfile, at a pinned release.
 Image=@LLM_IMAGE@
 Network=sha-internal.network
 @GPU@
@@ -18,7 +16,7 @@ ReadOnly=true
 Tmpfs=/tmp
 Volume=@MODELS@:/models:ro
 Volume=@MODELS_INI@:/config/models.ini:ro
-Volume=@LLM_NAME@-log.volume:/logs
+Volume=sha-llm-log.volume:/logs
 Exec=--host 0.0.0.0 --port 8081 --models-preset /config/models.ini --models-max 1@CPU_ARGS@
 # Under memory pressure the model is what goes, not the desktop, the browser or the agent.
 PodmanArgs=--oom-score-adj=900 --pids-limit=1024

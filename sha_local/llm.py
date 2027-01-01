@@ -164,7 +164,7 @@ def reported_usage(usage: dict, cached: int | float | None, timings: dict) -> di
 
 
 class Model(Protocol):
-    """What the agent needs from a model backend: the local model servers (`LLM`) or a remote provider
+    """What the agent needs from a model backend: the local model server (`LLM`) or a remote provider
     (`remote.Remote`)."""
 
     model: str
@@ -185,14 +185,12 @@ class Model(Protocol):
 
 
 class LLM:
-    """The local model servers: one call for each seat at a time."""
+    """The local model server: one call for each seat at a time."""
 
     images = False
 
-    def __init__(self, url: str, model: str, timeout: float = 600, upstream: str = "") -> None:
-        # The model servers: Prism ML's llama.cpp, then upstream llama.cpp's, if any.
-        self.urls = [url.rstrip("/"), *([upstream.rstrip("/")] if upstream else [])]
-        self.where: dict[str, str] = {}  # preset → the server that lists it (`ModelChoice.available`)
+    def __init__(self, url: str, model: str, timeout: float = 600) -> None:
+        self.url = url.rstrip("/")
         self.model = model  # the household's model (its prompt file, its records)
         self.preset: str | None = None
         self.client = httpx.AsyncClient(timeout=timeout)
@@ -214,11 +212,6 @@ class LLM:
     @property
     def served(self) -> str:
         return self.preset or self.model
-
-    @property
-    def url(self) -> str:
-        """The model server of the preset every request names: the one that lists it, else the first."""
-        return self.where.get(self.served, self.urls[0])
 
     async def _window(self) -> None:
         """The window of the loaded model's slot (`/props`), asked until the server answers: what one request may
