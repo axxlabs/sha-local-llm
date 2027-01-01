@@ -36,6 +36,7 @@ def reader_facts(text: str) -> str:
     """The text with the name and the needs of the release's reader model, from the model list."""
     reader = MODELS[READER]
     facts = {"": reader.label, "_VRAM": reader.vram, "_RAM": reader.ram, "_DISK": reader.disk}
+    facts["_SLOT"] = f"{reader.card_slot / 1024:.2f}"
     for key, value in facts.items():
         text = text.replace(f"@READER{key}@", str(value))
     return text

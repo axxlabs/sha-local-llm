@@ -31,7 +31,7 @@ Ask the user, don't guess:
 Steps:
 1. **Check the machine.** `uv run sha preflight` from the release folder. Its `model` line names the local model
    (an 8 GB card and 16 GB RAM). No line may be `FAIL`; each says what to install. A `warn` about the
-   card or the RAM means the model may be slow: Requests at once in the app's Settings can go lower. Installing packages or generating the GPU's CDI spec needs `sudo`: show the person the
+   card or the RAM means the model may be slow: a smaller card gets fewer Requests at once. Installing packages or generating the GPU's CDI spec needs `sudo`: show the person the
    command and let them run it.
 2. **Make the `sha` user.** Show the person this command, from the release folder:
    `sudo deploy/setup-sha-user.sh`, with `--share <folder>` if the models are kept in a folder of theirs (sha

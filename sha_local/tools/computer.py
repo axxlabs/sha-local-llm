@@ -50,7 +50,7 @@ def _settings(listing: dict) -> list[str]:
     names = {c["id"]: c["name"] for c in listing["choices"]}
     out = [f"Model setting: {names.get(listing['current'], listing['current'])}"]
     if "slots" in listing:
-        out.append(_setting("Requests at once", listing["slots"]))
+        out.append(_setting("Requests at once", listing["slots"]) + f", most {listing['slots']['max']}")
     if "cache" in listing:
         out.append(_setting("Prompt cache", listing["cache"], lambda v: f"{_gb(v)} RAM"))
         out[-1] += f", most {_gb(listing['cache']['max'])} RAM"

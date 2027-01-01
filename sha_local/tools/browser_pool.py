@@ -27,7 +27,6 @@ from mcp.client.streamable_http import streamablehttp_client
 from mcp.shared.exceptions import McpError
 
 from .. import lan
-from ..models import MAX_SLOTS
 from ..policy.urls import Lan
 from ..pool import EXTRA, Claim, Pool
 from .browser_page import code_result
@@ -93,7 +92,6 @@ MARK = "about:blank#sha-"
 SWITCH_STEP = 30
 SWITCH_TIMEOUT = 150
 LISTED = re.compile(r"^- (\d+): .*\((about:blank#sha-[0-9a-f]+)\)$", re.M)
-WHATSAPP_TAB = MAX_SLOTS
 LIST_TRIES = 15
 UNKNOWN = -1
 
@@ -459,6 +457,7 @@ class BrowserPool:
         self._supervise = supervise or self._post
         self.account_of: Callable[[str], Account | None] = lambda _: None
         self.tabs: Callable[[], int] = lambda: 1
+        self.whatsapp_tab = 1  # the number after the last browsing tab that this computer can have
         self._sessions: dict[str, dict[int, BrowserSession]] = {}
         self._pages: dict[str, dict[int, Page]] = {}
         self._kept: dict[str, dict[int, tuple[int, Page]]] = {}
@@ -709,7 +708,7 @@ class BrowserPool:
 
     def _trim(self, account_id: str) -> None:
         lease, sessions = self.lease(account_id), self._sessions.get(account_id, {})
-        for n in [n for n in sessions if self.tabs() <= n < WHATSAPP_TAB and lease.holder(n) is None]:
+        for n in [n for n in sessions if self.tabs() <= n != self.whatsapp_tab and lease.holder(n) is None]:
             s = sessions.pop(n)
             self._kept.get(account_id, {}).pop(n, None)
             self._pages.get(account_id, {}).pop(n, None)
@@ -720,7 +719,7 @@ class BrowserPool:
         return self._topic_tabs.get(account_id, {}).get(topic)
 
     def whatsapp_page(self, account_id: str) -> Page:
-        return self._pages.setdefault(account_id, {}).setdefault(WHATSAPP_TAB, Page())
+        return self._pages.setdefault(account_id, {}).setdefault(self.whatsapp_tab, Page())
 
     def page(self, account_id: str, n: int) -> Page | None:
         return self._pages.get(account_id, {}).get(n)
@@ -841,17 +840,16 @@ class AccountBrowser:
 
 
 class WhatsAppTab:
-    unit = WHATSAPP_TAB
-
     def __init__(self, pool: BrowserPool, account_id: str, claim: Claim | None) -> None:
         self._pool = pool
         self._account_id = account_id
         self.claim = claim
+        self.unit = pool.whatsapp_tab
         self.page = pool.whatsapp_page(account_id)
 
     async def call(self, name: str, args: dict, timeout: float = 90) -> mt.CallToolResult:
-        session = await self._pool.tab(self._account_id, WHATSAPP_TAB)
+        session = await self._pool.tab(self._account_id, self.unit)
         return await self._pool.unattended(self._account_id, session, session.call(name, args, timeout), [])
 
     def is_open(self) -> bool:
-        return self._pool.is_open(self._account_id, WHATSAPP_TAB)
+        return self._pool.is_open(self._account_id, self.unit)

@@ -477,7 +477,7 @@ def cmd_init(a) -> None:
     HOME_DATA.chmod(0o700)
     print(f"Wrote {HOME_CONFIG} (model {model}).")
     if (label := fit(model, *machine(), a.device)) != "fits":
-        print(f"warn {model}: {FIT_WORDS[label]}; with a smaller card, lower Requests at once in the app's Settings")
+        print(f"warn {model}: {FIT_WORDS[label]}; a smaller card gets fewer Requests at once")
     ensure_data_key()
     print("Next: `sha install`.")
 
@@ -553,16 +553,18 @@ def memory_limits(ram: int) -> dict[str, str]:
 
 def render_models_ini(config: Config) -> str:
     """deploy/models.ini with the preset of the release's reader model only (`reader_preset`), and on a hot-staging
-    computer the local presets. Each preset is there with each option (`option_presets`), with its
-    prompt cache's size for this machine (`cache_ram`). No `load-on-startup`: the model server loads nothing at
+    computer the local presets. Each preset is there one time for each number of requests at once that this
+    machine's card holds (`option_presets`, `models.max_slots`), with its prompt cache's size for this machine
+    (`cache_ram`). No `load-on-startup`: the model server loads nothing at
     start, and the agent loads the household's preset."""
     lines = reader_preset((DEPLOY / "models.ini").read_text())
-    from . import RELEASE_NUMBER
+    from . import RELEASE_NUMBER, models
 
     if RELEASE_NUMBER is None and LOCAL_PRESETS.exists():
         lines += ["", *local_presets(LOCAL_PRESETS.read_text())]
     lines = [x for x in lines if not NO_START.match(x.strip())]
-    return cache_ram(option_presets("\n".join(lines).rstrip("\n") + "\n"), config)
+    most = models.max_slots(machine()[0], config.models_device)
+    return cache_ram(option_presets("\n".join(lines).rstrip("\n") + "\n", most), config)
 
 
 def noted(parts: list[list[str]]) -> list[list[str]]:
@@ -635,13 +637,15 @@ COPY_TITLE = "; {} with {} (Settings → Model)."
 COPY_NOTE = re.compile(r"^; \S+ (?:at \d+k|with .+) \(Settings → Model(?: → Context)?\)\.$")
 
 
-def option_presets(text: str) -> str:
+def option_presets(text: str, most: int) -> str:
+    """Each preset of the text with `c` and `parallel` for one request at once, and a copy of it for each number
+    from 2 to `most`. A copy that the text already has is written again, not kept."""
     from . import models
 
     out: list[str] = []
     parts = sections(text)
     names = {m.group(1) for part in parts if part and (m := PRESET.match(part[0].strip()))}
-    copies = {models.preset_id(n, v) for n in names for v in models.variants()[1:]}
+    copies = {n for n in names if models.SLOT_COPY.sub("", n) in names - {n}}
     for section in parts:
         name = PRESET.match(section[0].strip()) if section else None
         if not name:
@@ -656,15 +660,11 @@ def option_presets(text: str) -> str:
         if name.group(1) in copies:
             out += after
             continue
-        for chosen in models.variants():
-            preset = models.preset_id(name.group(1), chosen)
-            settings = models.preset_settings(name.group(1), chosen)
-            if preset == name.group(1):
-                out += [f"[{preset}]", *settings, *own]
-            else:
-                copy = [x for x in own if x.strip() and not x.lstrip().startswith((";", "#", "load-on-startup"))]
-                values = ", ".join(f"{k} {v}" for k, v in chosen.items() if v != models.DEFAULTS[k])
-                out += ["", COPY_TITLE.format(name.group(1), values), f"[{preset}]", *settings, *copy]
+        out += [f"[{name.group(1)}]", *models.preset_settings(1), *own]
+        copy = [x for x in own if x.strip() and not x.lstrip().startswith((";", "#", "load-on-startup"))]
+        for slots in range(2, most + 1):
+            title = COPY_TITLE.format(name.group(1), f"slots {slots}")
+            out += ["", title, f"[{models.preset_id(name.group(1), slots)}]", *models.preset_settings(slots), *copy]
         out += after
     return "\n".join(out).rstrip("\n") + "\n"
 
@@ -684,8 +684,7 @@ def cache_ram(text: str, config: Config) -> str:
         settings = [i for i, x in enumerate(section) if "=" in x and not x.lstrip().startswith((";", "#"))]
         if not name or not settings or any(section[i].strip().startswith("cache-ram") for i in settings):
             continue
-        at = {models.preset_id(m, v): m for m in MODELS for v in models.variants()}
-        if shipped := at.get(name.group(1)):
+        if shipped := models.model_of(name.group(1)):
             size = models.model_size(shipped)
         else:
             files = [config.models_dir / Path(m[1]).name for x in section if (m := PRESET_FILE.match(x.strip()))]

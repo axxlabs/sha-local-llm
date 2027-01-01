@@ -101,6 +101,7 @@ class Service:
         self.models.backends = self.backends
         self.models.short_days = self.channel.ram_pressure.short_days
         self.browser.tabs = lambda: int(self.models.options["slots"])
+        self.browser.whatsapp_tab = self.models.max_slots
         self.models.needed = lambda: self.backends.uses_local
         self.models.downloads = Downloads(self.vault, data, config.models_dir, self.channel.download_progress)
         self.follower = update.Follower(data, config.update_auto)  # matches the gateway's release

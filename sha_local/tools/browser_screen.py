@@ -21,7 +21,7 @@ import httpx
 from .. import lan, logs
 from ..accounts import Account, Device
 from ..policy.urls import Lan, check_url, parse_web_address, resolves_privately
-from .browser_pool import WHATSAPP_TAB, BrowserPool
+from .browser_pool import BrowserPool
 
 log = logging.getLogger("sha.screen")
 
@@ -399,10 +399,11 @@ class Screens:
             state["tab"], state["list"] = stream.tab, []
             for n, target in targets.items():
                 entry = {"tab": n, "site": self._site(stream, str(urls.get(target) or ""))}
-                lease = self.pool.whatsapp(aid) if n == WHATSAPP_TAB else self.pool.lease(aid)
-                if (holder := lease.holder(0 if n == WHATSAPP_TAB else n)) is not None:
+                whatsapp = n == self.pool.whatsapp_tab
+                lease = self.pool.whatsapp(aid) if whatsapp else self.pool.lease(aid)
+                if (holder := lease.holder(0 if whatsapp else n)) is not None:
                     entry["topic"] = holder.topic
-                if n == WHATSAPP_TAB:
+                if whatsapp:
                     entry["whatsapp"] = True
                 state["list"].append(entry)
         if stream.status == "live" and stream.page.get("box"):

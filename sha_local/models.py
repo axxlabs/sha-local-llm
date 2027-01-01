@@ -5,7 +5,8 @@
 The model server, sha-llm (llama.cpp), runs in router mode with the presets of `models.ini` and one model loaded at a
 time (`--models-max 1`). Only the requests at once are saved, encrypted in the data folder: no saved value names a
 model. A model is ready when the model server lists it and its file is here and checked. The model list (`MODELS`)
-has each model's name, version, file, address, size, hash and what it needs of the machine: `sha models download`
+has each model's name, version, file, address, size, hash, what it needs of the machine and what it holds of the
+card, from which the most requests at once come (`max_slots`): `sha models download`
 and the app's downloads (`downloads.py`) share it. After the reader's model answered, a release install deletes the
 model files that the release no longer uses (`sweep`).
 """
@@ -44,8 +45,10 @@ class Model:
     url: str
     size: int  # bytes
     sha256: str
-    vram: int  # GB of graphics memory, with the default requests at once
+    vram: int  # GB of the card of the supported computer
     ram: int  # GB of RAM
+    card: int  # MiB of the card that it holds besides its slots, measured
+    card_slot: int  # MiB of the card that each slot holds, measured
 
     @property
     def label(self) -> str:
@@ -67,11 +70,11 @@ class Model:
 QUANTISATION = "Q4_K_M"
 
 
-def fine_tuned(base: str, version: int, size: int, sha256: str, vram: int, ram: int) -> tuple[str, Model]:
+def fine_tuned(base: str, version: int, size: int, sha256: str, *needs: int) -> tuple[str, Model]:
     """A reader model of ours, by the size of its base model (`2B`) and the version of its fine-tuning: its preset,
     its name, its file and its address all come from the two."""
     file = f"sha-reader-{base}-v{version}-{QUANTISATION}.gguf"
-    model = Model(f"sha reader {base}", version, file, f"{APP_FILES}/{file}", size, sha256, vram, ram)
+    model = Model(f"sha reader {base}", version, file, f"{APP_FILES}/{file}", size, sha256, *needs)
     return f"sha-reader-{base.lower()}", model
 
 
@@ -79,7 +82,9 @@ def fine_tuned(base: str, version: int, size: int, sha256: str, vram: int, ram: 
 # checked against its hash after download. The release that names them is signed, so the files are as good as signed.
 MODELS: dict[str, Model] = dict(
     [
-        fine_tuned("2B", 2, 1_312_164_928, "ecbda7c5ba1afdcaf08d8806c2a217a3e89c8a598a69f0d8f0fb8b03f344a6b2", 8, 16),
+        fine_tuned(
+            "2B", 2, 1_312_164_928, "ecbda7c5ba1afdcaf08d8806c2a217a3e89c8a598a69f0d8f0fb8b03f344a6b2", 8, 16, 1600, 556
+        ),
     ]
 )
 # The reader's model of this release: the one line that a release changes to change the model.
@@ -156,23 +161,35 @@ def household_cache(data_dir: Path, most: int | None) -> int | None:
 
 
 SLOT_TOKENS = 65536
-MAX_SLOTS = 10
-SLOTS = tuple(str(n) for n in range(1, MAX_SLOTS + 1))
-OPTIONS = {"slots": {s: "" if s == "1" else f"-{s}-slots" for s in SLOTS}}
-DEFAULTS = {"slots": "8"}
+DEFAULT_SLOTS = 8
+CARD_SPARE = 1024  # MiB of the card left to the desktop and to other programs
+SLOT_COPY = re.compile(r"-[1-9][0-9]*-slots$")
 
 
-def preset_settings(model: str, chosen: dict[str, str]) -> list[str]:
-    slots = int(chosen["slots"])
+def max_slots(vram: int, device: str) -> int:
+    """The most requests at once on this machine: the slots of the reader's model that the whole card holds
+    (`card` and `card_slot` of the model list) with CARD_SPARE left, at least 1. The card's size, not what is free
+    of it now: the number then stays the same from day to day, and the model server's own share is not counted
+    against it; when other programs hold the card, `fit` moves layers to RAM. Without a card the model is in RAM,
+    where nothing was measured: DEFAULT_SLOTS. `vram` in MiB."""
+    if device == "cpu" or vram <= 0:
+        return DEFAULT_SLOTS
+    reader = MODELS[READER]
+    return max((vram - CARD_SPARE - reader.card) // reader.card_slot, 1)
+
+
+def saved_slots(saved: object, most: int) -> int:
+    """The slots that run for the saved number: the number itself up to `most`; DEFAULT_SLOTS for no number."""
+    text = str(saved)
+    return min(int(text) if re.fullmatch(r"[1-9][0-9]{0,7}", text) else DEFAULT_SLOTS, most)
+
+
+def preset_settings(slots: int) -> list[str]:
     return [f"c = {SLOT_TOKENS * slots}", f"parallel = {slots}"]
 
 
-def variants() -> list[dict[str, str]]:
-    return [dict(zip(OPTIONS, values, strict=True)) for values in itertools.product(*OPTIONS.values())]
-
-
-def preset_id(model: str, chosen: dict[str, str]) -> str:
-    return model + "".join(OPTIONS[key][chosen.get(key, DEFAULTS[key])] for key in OPTIONS)
+def preset_id(model: str, slots: int) -> str:
+    return model if slots == 1 else f"{model}-{slots}-slots"
 
 
 STAMPS = "model-stamps.json"
@@ -240,7 +257,8 @@ def files_ready(models_dir: Path, model: str, data_dir: Path) -> bool:
 
 def model_of(preset: str) -> str | None:
     """The model of the list (MODELS) that a preset runs; None for a preset no release names."""
-    return next((m for m in MODELS for v in variants() if preset_id(m, v) == preset), None)
+    model = SLOT_COPY.sub("", preset)
+    return model if model in MODELS else None
 
 
 LISTED_FOR = 5  # seconds a /models answer is reused: progress goes out every second, the listing with it
@@ -395,18 +413,18 @@ class ModelChoice:
         self.notice: dict | None = None  # the model that did not load at start: {"model"}
         # Hot-staging only: presets the model server lists that no release names (`models.local.ini`), {id: name}.
         self.local: dict[str, str] = {}
-        saved = saved_choice(vault, data_dir)
+        self.max_slots = max_slots(machine[0] if machine else 0, device)
         self.llm.model = default
-        self.options = {
-            key: str(saved.get(key)) if str(saved.get(key)) in values else DEFAULTS[key]
-            for key, values in OPTIONS.items()
-        }
-        self.llm.preset = preset_id(self.llm.model, self.options)
+        self.options = {"slots": str(saved_slots(saved_choice(vault, data_dir).get("slots"), self.max_slots))}
+        self.llm.preset = self.preset(self.options)
         self.llm.seats.size = self.slots
         self.llm.ready = self.ready
 
+    def preset(self, options: dict[str, str]) -> str:
+        return preset_id(self.llm.model, int(options["slots"]))
+
     def slots(self) -> int:
-        return int(self.options["slots"]) if self.llm.preset == preset_id(self.llm.model, self.options) else 1
+        return int(self.options["slots"]) if self.llm.preset == self.preset(self.options) else 1
 
     @property
     def current(self) -> str:
@@ -431,8 +449,7 @@ class ModelChoice:
             self.local = {
                 m["id"]: _model_name(m)
                 for m in self.presets
-                if m["id"] not in MODELS
-                and not any(m["id"] == preset_id(k, v) != k for k in listed for v in variants())
+                if m["id"] not in MODELS and SLOT_COPY.sub("", m["id"]) not in listed - {m["id"]}
             }
         self._listed = (time.monotonic(), listed)
         return listed
@@ -477,14 +494,10 @@ class ModelChoice:
             for k, (shown, note, size) in named.items()
         ]
         out = {"t": "model", "current": self.current, "choices": choices}
-        for key, values in OPTIONS.items():
-            if preset_id(self.current, {key: list(values)[1]}) not in listed:
-                continue
-            out[key] = {"value": self.options[key]}
-            if key in self.want:
-                out[key]["want"] = self.want[key]
-        if "slots" in out:
-            out["slots"]["max"] = MAX_SLOTS
+        if preset_id(self.current, 2) in listed:
+            out["slots"] = {"value": self.options["slots"], "max": self.max_slots}
+            if "slots" in self.want:
+                out["slots"]["want"] = self.want["slots"]
         if (live := self.live_cache()) is not None and (most := self.cache_max()) is not None:
             out["cache"] = {"value": live, "max": most}
             if self.cache_want is not None:
@@ -511,7 +524,7 @@ class ModelChoice:
         self.vault.write_json(self.path, self.options)
 
     def choose(self, key: str, value: str) -> bool:
-        if value not in OPTIONS.get(key, {}):
+        if key != "slots" or not re.fullmatch(r"[1-9][0-9]*", value) or int(value) > self.max_slots:
             return False
         self.want.pop(key, None)
         if value != self.options[key]:
@@ -532,7 +545,7 @@ class ModelChoice:
                     if self.busy():
                         continue
                     want, before = {**self.options, **self.want}, self.llm.served
-                    preset = preset_id(self.llm.model, want)
+                    preset = self.preset(want)
                     failed = "failed" if preset not in await self.available() else await self.load(preset)
                     if failed:
                         await self._back(preset, before)
@@ -710,7 +723,7 @@ class ModelChoice:
         if self.reader in self.local:
             self.llm.model = self.reader
         chosen = self.llm.model
-        self.llm.preset = preset = preset_id(chosen, self.options)
+        self.llm.preset = preset = self.preset(self.options)
         async with self.llm.seats.exclusive():
             failed = await self.load(preset)
         if failed:
