@@ -702,6 +702,23 @@ class Channel:
             await r.reply({"t": "error", "code": "audio_off"})
         return ready
 
+    async def _voice_ready(self) -> dict:
+        ready = self.speech is not None and self.models is not None and await self.models.extra_ready("audio")
+        return {"t": "voice", "ready": ready}
+
+    async def voice_changed(self) -> None:
+        """The Audio Model became ready, or stopped being: each device shows or hides the way into the voice page."""
+        await self.to_household(await self._voice_ready())
+
+    async def _voice(self, r: Request) -> None:
+        """The voice page opened: whether sha can hear and speak, the person's voice topic, and their topics."""
+        listed = [
+            {"topic": e["n"], "title": e.get("title", ""), "last": e.get("last", 0)}
+            for e in topics.all_topics(r.account)
+        ]
+        voice = topics.voice(r.account)
+        await r.reply({**await self._voice_ready(), "topic": voice, "topics": listed if listed else []})
+
     async def _listen(self, r: Request) -> None:
         """The person tapped to talk: what they say comes in `audio` messages, and each new text goes back."""
         given = clean_text(r.msg.get("id"), 64)
@@ -735,7 +752,7 @@ class Channel:
         if not text:
             await r.reply({"t": "heard", "id": said.id, "text": "", "final": True, "why": "empty"})
             return
-        topic = topics.route(r.account, said.topic, first=r.account.seq + 1)
+        topic = said.topic if topics.get(r.account, said.topic) is not None else topics.voice(r.account)
         echo = await self.publish(
             r.account, {"t": "msg", "role": "me", "text": text, "cid": said.id, "topic": topic, "voice": True}
         )
@@ -897,6 +914,8 @@ class Channel:
             await self._catch_up(r, window, reply, page)
         for alert in list(r.device.alerts):  # again on every connect until closed
             await r.reply({"t": "alert", **alert})
+        if before is None:
+            await r.reply(await self._voice_ready())
 
     async def _catch_up(self, r: Request, window: list[int], reply: dict, page: dict) -> None:
         self.catching_up.add(r.device.dev)
@@ -983,6 +1002,7 @@ class Channel:
         changed = await self.models.change_extras()
         for key, on in changed:
             account.audit({"model_extra": key, "on": on, "via": "settings"})
+        await self.voice_changed()
         if changed:
             self._spawn(self.settle())
         await self.to_household(await self.models.listing())
@@ -1497,6 +1517,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "hello": Channel._hello,
     "say": Channel._say,
     "approval_reply": Channel._approval_reply,
+    "voice_request": Channel._voice,
     "listen": Channel._listen,
     "audio": Channel._audio,
     "listen_end": Channel._listen_end,

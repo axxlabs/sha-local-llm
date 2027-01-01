@@ -191,6 +191,10 @@ class Service:
         if await self.agent.warm():
             await self._sweep_models()
 
+    async def _warm_extras(self) -> None:
+        await self.models.warm_extras()
+        await self.channel.voice_changed()
+
     async def _sweep_models(self) -> None:
         """Not while an update is in progress (the release before may come back and load its own file), and not
         during a download."""
@@ -216,7 +220,7 @@ class Service:
         self.background.start()
         pruning = asyncio.create_task(self._prune_history())
         warming = asyncio.create_task(self._warm())
-        speaking = asyncio.create_task(self.models.warm_extras())
+        speaking = asyncio.create_task(self._warm_extras())
         live = asyncio.create_task(self.channel.diagnostics())  # the app's header
         log.info("sha %s: %d tools, the browser's when it answers", __version__, len(self.registry.names()))
         sock = self.config.data_dir / "agent.sock"

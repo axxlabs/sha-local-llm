@@ -1047,32 +1047,40 @@ class Agent:
         topics.keep_steps(account, topic, spent=self._checkpoint(account, topic))
         grants.save(account, topic, run.ctx.task.grants)
 
-    async def compress(self, account: Account, topic: int, instruction: str) -> str:
-        """The person's compress request on a full topic: started as the topic's run, or why it isn't."""
+    async def compress(
+        self, account: Account, topic: int, instruction: str, ended: Callable[[bool], None] | None = None
+    ) -> str:
+        """A compress request, started as the topic's run, or why it isn't: the person's, on a full topic, or the
+        computer's own on the voice topic (`ended`: told whether it compressed), which needs no full topic, puts
+        nothing in a message box and says nothing when it fails."""
         if self.runs_in(account, topic):
             return messages.TOPIC_BUSY
         window = await self.llm.of(scopes.TOPIC).context_tokens(self.config.context_tokens)
         stored = (topics.get(account, topic) or {}).get("prompt") or {}
-        if not (stored.get("full") or self._topic_bar(account, topic, window).get("full")):
+        if ended is None and not (stored.get("full") or self._topic_bar(account, topic, window).get("full")):
             return messages.NOT_FULL
-        self._input()
-        task = asyncio.create_task(self._compress(account, topic, instruction, window))
+        if ended is None:
+            self._input()
+        task = asyncio.create_task(self._compress(account, topic, instruction, window, ended))
         self.session(account).runs[topic] = Running(task)
         task.add_done_callback(lambda done: self._ended(account, topic, done))
         return ""
 
-    async def _compress(self, account: Account, topic: int, instruction: str, window: int) -> None:
+    async def _compress(
+        self, account: Account, topic: int, instruction: str, window: int, ended: Callable[[bool], None] | None
+    ) -> None:
         """One call of the assistant's model on the topic's whole prompt, whatever its size, then the question for
         the gist: what the model server read before, it reuses. The gist is kept as `topic_compress` keeps it. If
         anything fails, the topic stays as it was and the person's text goes back to their message box."""
         topic_set, task_set = topics.TOPIC.set(topic), TASK.set(secrets.token_hex(6))
-        line, ended = f"compress-{secrets.token_hex(6)}", messages.call_line("topic_compress", {})
+        line, done = f"compress-{secrets.token_hex(6)}", messages.call_line("topic_compress", {})
         run: Run | None = None
 
         async def record(entry: dict) -> None:
             account.transcript(entry)
 
-        self.run_mark(account, topic, {"task": TASK.get() or "", "by": "user", "since": int(time.time()), "waits": ""})
+        by, compressed = "user" if ended is None else "schedule", False
+        self.run_mark(account, topic, {"task": TASK.get() or "", "by": by, "since": int(time.time()), "waits": ""})
         try:
             await self._load_spent(account, {topic})
             await record({"kind": "compress", "text": instruction})
@@ -1091,21 +1099,27 @@ class Agent:
             if reply.cut or not str(gist or "").strip():
                 raise NoGist
             await run.ctx.compress(str(gist).strip())
-            await self.out.act_state(account, line, ended)
+            compressed = True
+            await self.out.act_state(account, line, done)
         except BaseException as e:
             self.run_mark(account, topic, None)
             with contextlib.suppress(Exception):
-                await self.out.act_state(account, line, ended, failed=True, why=messages.cut_short(e))
+                await self.out.act_state(account, line, done, failed=True, why=messages.cut_short(e))
             with contextlib.suppress(Exception):
-                await self.out.uncompressed(account, topic, instruction)
+                if ended is None:
+                    await self.out.uncompressed(account, topic, instruction)
             with contextlib.suppress(Exception):
                 if isinstance(e, asyncio.CancelledError):
                     await self._say_stopped(account, topic, run)
-                else:
+                elif ended is None:
                     await self.send(account, messages.not_done(why_ended(e)))
+                else:
+                    log.info("the voice topic wasn't compressed (%s)", type(e).__name__)
             if not isinstance(e, Exception):
                 raise
         finally:
+            if ended is not None:
+                ended(compressed)
             self.run_mark(account, topic, None)
             if run:
                 with contextlib.suppress(Exception):

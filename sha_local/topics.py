@@ -144,6 +144,20 @@ def route(account, wanted: object, first: int = 0) -> int:
     return new(account, first)
 
 
+VOICE_TITLE = "Voice"
+
+
+def voice(account) -> int:
+    """The person's one voice topic, where what they say goes when the voice page names no topic: made the first
+    time, and again after they deleted it. Its title is its own: the model doesn't rename it."""
+    for entry in all_topics(account):
+        if entry.get("voice"):
+            return entry["n"]
+    n = new(account, first=account.seq + 1, title=VOICE_TITLE)
+    update(account, n, lambda e: {**e, "voice": True, "named": True}, quiet=True)
+    return n
+
+
 def see(account, n: int, seq: int) -> int | None:
     """The person saw topic n up to item `seq` on one of their devices: it only moves on. The new
     mark, or None if there's no such topic."""
@@ -297,6 +311,8 @@ def for_app(account, entry: dict) -> dict:
     }
     if entry.get("marked"):
         out["marked"] = True
+    if entry.get("voice"):
+        out["voice"] = True
     if isinstance(entry.get("run"), dict):  # what runs in it now
         out["run"] = entry["run"]
     if isinstance(entry.get("prompt"), dict):

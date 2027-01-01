@@ -756,6 +756,24 @@ def checked_prompt(n: int, read: str) -> str:
 # ---- the runner
 
 
+VOICE_HOUR = 4  # the hour, in the household's time, from which a day's voice topic is compressed
+VOICE_IDLE = 1800  # seconds with nothing in or out of the topic, and no run, before it is
+
+
+def voice_due(account, entry: dict, now: float, tz) -> bool:
+    """Whether the voice topic is compressed now: the person said something in it since it was last compressed,
+    the first VOICE_HOUR after that has passed (after a compression that failed: the next one), and nothing came in
+    or went out of the topic for VOICE_IDLE. All from times kept, so a computer that was off at that hour does it
+    when it is back."""
+    since = int(entry.get("voice_compressed", 0))
+    said = [e.ts for e in account.item_index() if e.topic == entry["n"] and e.kind == "msg" and e.cid and e.ts > since]
+    if not said or now - int(entry.get("last", 0)) < VOICE_IDLE:
+        return False
+    start = dt.datetime.fromtimestamp(max(min(said), int(entry.get("voice_tried", 0))), tz)
+    hour = start.replace(hour=VOICE_HOUR, minute=0, second=0, microsecond=0)
+    return now >= (hour if hour > start else hour + dt.timedelta(days=1)).timestamp()
+
+
 class Runner:
     """Every CHECK_EVERY seconds: wake the most overdue topic that has no run."""
 
@@ -792,6 +810,7 @@ class Runner:
         if self.paused():
             return
         now = time.time() if now is None else now
+        await self._compress_voice(now)
         due: list[tuple[float, Account, int, dict]] = []
         for account in self.accounts.all():
             for entry in topics.all_topics(account):
@@ -810,6 +829,24 @@ class Runner:
         if s.get("now"):  # started: no longer waiting (its planned next keeps its time: `finish` keeps one ahead)
             change(account, n, lambda s: {k: v for k, v in s.items() if k != "now"})
         await self.agent.start_wake(account, n, wake_prompt(s, now))
+
+    async def _compress_voice(self, now: float) -> None:
+        """Each person's voice topic is compressed once a day, by the computer: see `voice_due`."""
+        for account in self.accounts.all():
+            for entry in topics.all_topics(account):
+                n = entry["n"]
+                if (
+                    entry.get("voice")
+                    and voice_due(account, entry, now, self.tz)
+                    and not self.agent.runs_in(account, n)
+                ):
+
+                    def ended(ok: bool, account=account, n=n) -> None:
+                        key = "voice_compressed" if ok else "voice_tried"
+                        topics.update(account, n, lambda e: {**e, key: int(now)}, quiet=True)
+
+                    if why := await self.agent.compress(account, n, "", ended):
+                        log.info("the voice topic wasn't compressed (%s)", why)
 
     async def _hold(self, due: list[tuple[float, Account, int, dict]], why: str) -> None:
         """Due topics that a spending cap keeps waiting: each says why once."""
