@@ -1,0 +1,30 @@
+# The speech-to-text server of the Audio Model (whisper.cpp): on the internal network only, so what it hears can't
+# leave this computer. It runs only while the Audio Model is on (Settings → Extra Models).
+[Unit]
+Description=sha speech-to-text server
+
+[Container]
+ContainerName=sha-stt
+# whisper.cpp (github.com/ggml-org/whisper.cpp, MIT) 1.9.6, its own CUDA image, pinned by digest. Update deliberately.
+Image=@STT_IMAGE@
+Network=sha-internal.network
+@GPU@
+SecurityLabelDisable=true
+DropCapability=ALL
+NoNewPrivileges=true
+ReadOnly=true
+Tmpfs=/tmp
+Volume=@MODELS@:/models:ro
+Entrypoint=/app/build/bin/whisper-server
+Exec=--host 0.0.0.0 --port 8082 -m /models/@STT_MODEL@
+PodmanArgs=--oom-score-adj=900 --pids-limit=256
+
+[Service]
+ExecCondition=@SHA@ extra-on audio
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=1800
+OOMScoreAdjust=900
+
+[Install]
+WantedBy=default.target

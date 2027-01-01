@@ -49,6 +49,7 @@ from ..accounts import TASK, TEXTS, Account, Accounts, Device, clean_rules
 from ..approvals import ALWAYS, APPROVE, DECLINE
 from ..certs import needs_renewal
 from ..items import Image
+from ..models import READER
 from ..protocol import (
     E2E,
     REPORTS_ON,
@@ -850,6 +851,26 @@ class Channel:
             await asyncio.sleep(0)
         await self.to_household(await self.models.listing())
 
+    async def _model_extra(self, r: Request) -> None:
+        if self.models is None:
+            await r.reply({"t": "error", "code": "unknown_type"})
+            return
+        if not self.models.choose_extra(r.msg.get("id"), r.msg.get("on")):
+            await r.reply({"t": "error", "code": "bad_extra"})
+            return
+        if self.models.extra_want:
+            self._spawn(self.change_extras(r.account))
+            await asyncio.sleep(0)
+        await self.to_household(await self.models.listing())
+
+    async def change_extras(self, account) -> None:
+        changed = await self.models.change_extras()
+        for key, on in changed:
+            account.audit({"model_extra": key, "on": on, "via": "settings"})
+        if changed:
+            self._spawn(self.settle())
+        await self.to_household(await self.models.listing())
+
     async def change_options(self, account) -> None:
         if changed := await self.models.change_options():
             if account is not None:
@@ -917,7 +938,7 @@ class Channel:
             return
         if r.msg.get("t") == "model_download":
             model = clean_text(r.msg.get("model"), 64) or ""
-            if code := await downloads.start(model):
+            if code := "bad_model" if model != READER else await downloads.start(model):
                 await r.reply({"t": "error", "code": code})
                 return
             r.account.audit({"model_download": model, "via": "settings"})
@@ -1369,6 +1390,7 @@ HANDLERS: dict[str, Callable[[Channel, Request], Awaitable[None]]] = {
     "model_request": Channel._model,
     "model_slots": Channel._model_option,
     "model_cache": Channel._model_cache,
+    "model_extra": Channel._model_extra,
     "model_download": Channel._model_download,
     "model_key": Channel._model_remote,
     "model_spend_cap": Channel._model_spend_cap,

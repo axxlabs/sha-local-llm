@@ -1,0 +1,27 @@
+# The server that speaks the answers of the Audio Model (Piper): on the internal network only, no graphics card.
+# It runs only while the Audio Model is on (Settings → Extra Models).
+[Unit]
+Description=sha text-to-speech server
+
+[Container]
+ContainerName=sha-tts
+# Built from deploy/tts/Containerfile, at a pinned release, when the Audio Model is switched on.
+Image=@TTS_IMAGE@
+Network=sha-internal.network
+SecurityLabelDisable=true
+DropCapability=ALL
+NoNewPrivileges=true
+ReadOnly=true
+Tmpfs=/tmp
+Volume=@MODELS@:/models:ro
+Exec=--host 0.0.0.0 --port 8083 -m /models/@TTS_VOICE@.onnx --data-dir /models
+PodmanArgs=--memory=2g --pids-limit=256
+
+[Service]
+ExecCondition=@SHA@ extra-on audio
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=600
+
+[Install]
+WantedBy=default.target

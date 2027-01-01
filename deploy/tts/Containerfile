@@ -1,0 +1,7 @@
+# sha-tts: the server that speaks the answers. Piper (github.com/OHF-Voice/piper1-gpl, GPL-3.0-or-later), a program
+# of its own that sha only calls. Pinned: python:3.13-slim by multi-arch digest, and piper-tts 1.9.3 with each
+# package of requirements.txt by its SHA-256. Update deliberately.
+FROM docker.io/library/python@sha256:493c6c74ffc9a9c235ac232846b1fef2820e08dcdf3ac3218b31a9ca074ff66d
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt && rm /tmp/requirements.txt
+ENTRYPOINT ["python3", "-m", "piper.http_server"]

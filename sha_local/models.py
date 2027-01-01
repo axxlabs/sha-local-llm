@@ -21,7 +21,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -90,9 +90,111 @@ MODELS: dict[str, Model] = dict(
 # The reader's model of this release: the one line that a release changes to change the model.
 READER = "sha-reader-2b"
 
-FILE_SHA256 = {m.file: m.sha256 for m in MODELS.values()}
-FILE_SIZE = {m.file: m.size for m in MODELS.values()}
-MODEL_FILES = {preset: {m.file: m.url} for preset, m in MODELS.items()}
+
+@dataclass(frozen=True)
+class File:
+    name: str
+    url: str
+    size: int  # bytes
+    sha256: str
+    licence: str
+
+
+@dataclass(frozen=True)
+class Extra:
+    """A model beside the reader's, which the household switches on: its files, what it holds of the card, and the
+    health address of each server that runs it, by its unit."""
+
+    name: str
+    files: tuple[File, ...]
+    card: int  # MiB of the card that it holds, measured
+    servers: tuple[tuple[str, str], ...]
+
+    @property
+    def size(self) -> int:
+        return sum(f.size for f in self.files)
+
+
+WHISPER_FILES = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1"
+PIPER_VOICES = "https://huggingface.co/rhasspy/piper-voices/resolve/8d2c956a41f53fda9e69322732b123196795ab29"
+SPEECH_TO_TEXT = "ggml-large-v3-turbo-q8_0.bin"
+VOICES = {"en": "en_GB-alba-medium", "pt": "pt_BR-faber-medium"}
+
+EXTRAS: dict[str, Extra] = {
+    "audio": Extra(
+        "Audio Model",
+        (
+            File(
+                SPEECH_TO_TEXT,
+                f"{WHISPER_FILES}/{SPEECH_TO_TEXT}",
+                874_188_075,
+                "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1",
+                "MIT",
+            ),
+            File(
+                "en_GB-alba-medium.onnx",
+                f"{PIPER_VOICES}/en/en_GB/alba/medium/en_GB-alba-medium.onnx",
+                63_221_984,
+                "1f9da809b6da1ef4190bb5dd6cce4f4af803274539e9cf9e0693085150bac3d7",
+                "CC-BY-4.0",
+            ),
+            File(
+                "en_GB-alba-medium.onnx.json",
+                f"{PIPER_VOICES}/en/en_GB/alba/medium/en_GB-alba-medium.onnx.json",
+                6_295,
+                "ed4b1f015a8aae5eb26d4bdeed7b712c660f5698a0dd954aa6df9c8be60b900b",
+                "CC-BY-4.0",
+            ),
+            File(
+                "pt_BR-faber-medium.onnx",
+                f"{PIPER_VOICES}/pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx",
+                63_221_984,
+                "75e913eb463db0b6ac7ddf68d3e4c9ac19ace36dc3b710a81039b448352b8ffc",
+                "CC0-1.0",
+            ),
+            File(
+                "pt_BR-faber-medium.onnx.json",
+                f"{PIPER_VOICES}/pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx.json",
+                6_257,
+                "6b6801319e5a70aa4d75c63343515f55d1cd671ecd1ac511586bc16216812261",
+                "CC0-1.0",
+            ),
+        ),
+        1450,
+        (("sha-stt", "http://sha-stt:8082/health"), ("sha-tts", "http://sha-tts:8083/health")),
+    ),
+}
+FILES = [
+    *(File(m.file, m.url, m.size, m.sha256, "") for m in MODELS.values()),
+    *(f for e in EXTRAS.values() for f in e.files),
+]
+FILE_SHA256 = {f.name: f.sha256 for f in FILES}
+FILE_SIZE = {f.name: f.size for f in FILES}
+MODEL_FILES = {preset: {m.file: m.url} for preset, m in MODELS.items()} | {
+    key: {f.name: f.url for f in extra.files} for key, extra in EXTRAS.items()
+}
+EXTRAS_FILE = "extra-models"
+
+
+def extras_on(data_dir: Path) -> set[str]:
+    """The extra models that the household switched on: the lines of EXTRAS_FILE, a plain file, because the units
+    of their servers read it on the host."""
+    try:
+        lines = (data_dir / EXTRAS_FILE).read_text().split()
+    except OSError:
+        return set()
+    return {line for line in lines if line in EXTRAS}
+
+
+def write_extras(data_dir: Path, on: set[str]) -> None:
+    tmp = data_dir / (EXTRAS_FILE + ".tmp")
+    tmp.write_text("".join(f"{key}\n" for key in sorted(on)))
+    tmp.replace(data_dir / EXTRAS_FILE)
+
+
+def used_files(data_dir: Path) -> set[str]:
+    """The files that this computer uses: the reader's, and those of each extra model that is on."""
+    return {MODELS[READER].file, *(f.name for key in extras_on(data_dir) for f in EXTRAS[key].files)}
 
 
 def fits(model: str, vram: int, ram: int) -> tuple[bool, bool]:
@@ -166,16 +268,17 @@ CARD_SPARE = 1024  # MiB of the card left to the desktop and to other programs
 SLOT_COPY = re.compile(r"-[1-9][0-9]*-slots$")
 
 
-def max_slots(vram: int, device: str) -> int:
+def max_slots(vram: int, device: str, extras: Iterable[str] = ()) -> int:
     """The most requests at once on this machine: the slots of the reader's model that the whole card holds
-    (`card` and `card_slot` of the model list) with CARD_SPARE left, at least 1. The card's size, not what is free
-    of it now: the number then stays the same from day to day, and the model server's own share is not counted
-    against it; when other programs hold the card, `fit` moves layers to RAM. Without a card the model is in RAM,
-    where nothing was measured: DEFAULT_SLOTS. `vram` in MiB."""
+    (`card` and `card_slot` of the model list) with CARD_SPARE and the share of each of `extras` left, at least 1.
+    The card's size, not what is free of it now: the number then stays the same from day to day, and the model
+    server's own share is not counted against it; when other programs hold the card, `fit` moves layers to RAM.
+    Without a card the model is in RAM, where nothing was measured: DEFAULT_SLOTS. `vram` in MiB."""
     if device == "cpu" or vram <= 0:
         return DEFAULT_SLOTS
     reader = MODELS[READER]
-    return max((vram - CARD_SPARE - reader.card) // reader.card_slot, 1)
+    held = sum(EXTRAS[key].card for key in extras)
+    return max((vram - CARD_SPARE - reader.card - held) // reader.card_slot, 1)
 
 
 def saved_slots(saved: object, most: int) -> int:
@@ -268,6 +371,9 @@ RESTART_TIMEOUT = 60
 UNLOAD_TIMEOUT = 60  # seconds the model server may take to stop a model that nothing needs
 HELD = ("loaded", "loading", "sleeping")  # states in which a preset's process holds memory
 BUSY_POLL = 5  # seconds between looks at the model's requests while a change of slots or cache waits for none
+EXTRA_START = 1800  # seconds the servers of an extra model may take to answer: the first start fetches their images
+EXTRA_STOP = 60
+EXTRA_POLL = 2
 MODEL_LOGS = Path("/model-logs")
 OFFLOADED = re.compile(r"offloaded (\d+)/(\d+) layers to GPU")
 FIT_LINE = re.compile(r"common_params_fit_impl: +- (\S+) \(.*?\): +(\d+) layers(?: \((\d+) overflowing\))?")
@@ -414,17 +520,30 @@ class ModelChoice:
         # Hot-staging only: presets the model server lists that no release names (`models.local.ini`), {id: name}.
         self.local: dict[str, str] = {}
         self.max_slots = max_slots(machine[0] if machine else 0, device)
+        self.extras = extras_on(data_dir)
+        self.held = set(self.extras)  # the extra models whose share of the card is taken
+        self.extra_want: dict[str, bool] = {}
+        self.extra_failed: dict[str, str] = {}
+        self._extras: asyncio.Task | None = None
         self.llm.model = default
         self.options = {"slots": str(saved_slots(saved_choice(vault, data_dir).get("slots"), self.max_slots))}
         self.llm.preset = self.preset(self.options)
         self.llm.seats.size = self.slots
         self.llm.ready = self.ready
 
+    @property
+    def most(self) -> int:
+        """The most requests at once now: what the card holds beside the extra models that are on."""
+        return max_slots(self.machine[0] if self.machine else 0, self.device, self.held)
+
+    def running(self, options: dict[str, str]) -> int:
+        return min(int(options["slots"]), self.most)
+
     def preset(self, options: dict[str, str]) -> str:
-        return preset_id(self.llm.model, int(options["slots"]))
+        return preset_id(self.llm.model, self.running(options))
 
     def slots(self) -> int:
-        return int(self.options["slots"]) if self.llm.preset == self.preset(self.options) else 1
+        return self.running(self.options) if self.llm.preset == self.preset(self.options) else 1
 
     @property
     def current(self) -> str:
@@ -459,7 +578,8 @@ class ModelChoice:
         hot-staging computer deletes nothing: its models folder is the developer's."""
         if RELEASE_NUMBER is None or self.models_dir is None or self.notice or self.llm.model != READER:
             return 0
-        return sweep(self.models_dir, {MODELS[READER].file}, self.data_dir)
+        wanted = {f.name for key, on in self.extra_want.items() if on for f in EXTRAS[key].files}
+        return sweep(self.models_dir, used_files(self.data_dir) | wanted, self.data_dir)
 
     def fit(self, model: str) -> str:
         if self.machine is None or model in self.local:
@@ -495,9 +615,11 @@ class ModelChoice:
         ]
         out = {"t": "model", "current": self.current, "choices": choices}
         if preset_id(self.current, 2) in listed:
-            out["slots"] = {"value": self.options["slots"], "max": self.max_slots}
+            out["slots"] = {"value": str(self.running(self.options)), "max": self.most}
             if "slots" in self.want:
                 out["slots"]["want"] = self.want["slots"]
+        if self.extras_possible():
+            out["extra"] = [await self.extra_listing(key) for key in EXTRAS]
         if (live := self.live_cache()) is not None and (most := self.cache_max()) is not None:
             out["cache"] = {"value": live, "max": most}
             if self.cache_want is not None:
@@ -513,7 +635,7 @@ class ModelChoice:
         return out
 
     def changing(self) -> bool:
-        return any(task is not None for task in (self._changing, self._caching))
+        return any(task is not None for task in (self._changing, self._caching, self._extras))
 
     def _use(self, model: str, preset: str) -> None:
         self.llm.model, self.llm.preset = model, preset
@@ -524,10 +646,10 @@ class ModelChoice:
         self.vault.write_json(self.path, self.options)
 
     def choose(self, key: str, value: str) -> bool:
-        if key != "slots" or not re.fullmatch(r"[1-9][0-9]*", value) or int(value) > self.max_slots:
+        if key != "slots" or not re.fullmatch(r"[1-9][0-9]*", value) or int(value) > self.most:
             return False
         self.want.pop(key, None)
-        if value != self.options[key]:
+        if int(value) != self.running(self.options):
             self.want[key] = value
         return True
 
@@ -559,6 +681,151 @@ class ModelChoice:
             return changed
         finally:
             self._changing = None
+
+    def extras_possible(self) -> bool:
+        return self.device != "cpu" and bool(self.machine and self.machine[0] > 0) and self.models_dir is not None
+
+    async def _answers(self, key: str) -> list[bool]:
+        async def one(url: str) -> bool:
+            try:
+                return (await self.llm.client.get(url, timeout=EXTRA_POLL)).status_code == 200
+            except (httpx.HTTPError, AttributeError):
+                return False
+
+        return list(await asyncio.gather(*(one(url) for _, url in EXTRAS[key].servers)))
+
+    async def _servers(self, key: str, up: bool, seconds: int) -> bool:
+        """Wait until each server of the extra model answers (`up`), or until none does."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            answers = await self._answers(key)
+            if all(answers) if up else not any(answers):
+                return True
+            if self.extra_want.get(key, up) != up:
+                return False
+            await asyncio.sleep(EXTRA_POLL)
+        return False
+
+    async def extra_ready(self, key: str) -> bool:
+        return key in self.extras and key not in self.extra_want and all(await self._answers(key))
+
+    async def extra_listing(self, key: str) -> dict:
+        extra, want = EXTRAS[key], self.extra_want.get(key)
+        fetching = self.downloads is not None and self.downloads.running() and self.downloads.state["model"] == key
+        if want is True:
+            state = "downloading" if fetching else "starting"
+        elif want is False:
+            state = "stopping"
+        elif key in self.extra_failed:
+            state = "failed"
+        elif key in self.extras:
+            state = "ready" if all(await self._answers(key)) else "starting"
+        else:
+            state = "off"
+        out = {"id": key, "name": extra.name, "on": key in self.extras, "state": state, "size": extra.size}
+        out["card"] = extra.card
+        out["slots"] = max_slots(self.machine[0] if self.machine else 0, self.device, self.held | {key})
+        if want is not None:
+            out["want"] = want
+        if state == "downloading":
+            out |= {k: self.downloads.state[k] for k in ("done", "total") if k in self.downloads.state}
+        if state == "failed":
+            out["why"] = self.extra_failed[key]
+        return out
+
+    def choose_extra(self, key: object, on: object) -> bool:
+        if key not in EXTRAS or not isinstance(on, bool) or not self.extras_possible():
+            return False
+        self.extra_failed.pop(key, None)
+        self.extra_want.pop(key, None)
+        if on != (key in self.extras):
+            self.extra_want[key] = on
+        return True
+
+    async def _fetch(self, key: str) -> str | None:
+        """The files of the extra model, downloaded when they are not here: why not, or None."""
+        if files_ready(self.models_dir, key, self.data_dir):
+            return None
+        if self.downloads is None:
+            return "download_failed"
+        if code := await self.downloads.start(key):
+            return code
+        while self.downloads.running():
+            if self.extra_want.get(key) is not True:
+                await self.downloads.cancel()
+                return None
+            await asyncio.sleep(1)
+        state = self.downloads.state or {}
+        return state.get("code", "download_failed") if state.get("model") == key else None
+
+    async def _fit_reader(self) -> bool:
+        """The reader's preset for the requests at once that the card holds now; the one before when it fails."""
+        preset, before = self.preset(self.options), self.llm.served
+        if preset == before or not self.needed():
+            self.llm.preset = preset
+            return True
+        failed = "failed" if preset not in await self.available() else await self.load(preset)
+        if failed:
+            await self._back(preset, before)
+            log.warning("%s didn't load (%s); back on %s", preset, failed, before)
+            return False
+        self._use(self.llm.model, preset)
+        return True
+
+    async def _extra_on(self, key: str) -> str | None:
+        self.held.add(key)
+        if not await self._fit_reader():
+            self.held.discard(key)
+            return "reader"
+        self.extras.add(key)
+        write_extras(self.data_dir, self.extras)
+        if await self._servers(key, True, EXTRA_START):
+            return None
+        stopped = self.extra_want.get(key) is not True
+        await self._extra_off(key)
+        return None if stopped else "start"
+
+    async def _extra_off(self, key: str) -> str | None:
+        self.extras.discard(key)
+        write_extras(self.data_dir, self.extras)
+        if not await self._servers(key, False, EXTRA_STOP):
+            log.warning("the servers of %s still answer; its share of the card stays taken", key)
+            return "stop"
+        self.held.discard(key)
+        await self._fit_reader()
+        return None
+
+    async def change_extras(self) -> list[tuple[str, bool]]:
+        """Each switch of an extra model that waits, done when no task runs: its files first, then the reader on the
+        requests at once that fit beside it, then the switch, which starts or stops its servers. What changed."""
+        if self._extras is not None:
+            return []
+        self._extras = asyncio.current_task()
+        changed: list[tuple[str, bool]] = []
+        try:
+            while self.extra_want:
+                key, on = next(iter(self.extra_want.items()))
+                failed = await self._fetch(key) if on else None
+                if not failed and self.extra_want.get(key) != on:
+                    continue
+                if not failed and self.busy():
+                    await asyncio.sleep(BUSY_POLL)
+                    continue
+                if not failed:
+                    async with self.llm.seats.exclusive():
+                        if self.busy():
+                            continue
+                        failed = await (self._extra_on(key) if on else self._extra_off(key))
+                if self.extra_want.get(key) == on:
+                    del self.extra_want[key]
+                    if failed:
+                        self.extra_failed[key] = failed
+                        log.warning("extra model %s didn't switch %s (%s)", key, "on" if on else "off", failed)
+                    else:
+                        changed.append((key, on))
+            return changed
+        finally:
+            self._extras = None
 
     def cache_max(self) -> int | None:
         return cache_max(*self.machine, self.device) if self.machine else None

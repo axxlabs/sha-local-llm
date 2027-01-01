@@ -26,6 +26,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import models
 from .config import DEFAULT_TOML, HOME_CONFIG, HOME_DATA, Config, host_language, language_tag, settings_toml
 from .models import DOWNLOAD_SPARE, MODELS, READER, file_ok, fit, fits
 from .update import ROOT_HELPER
@@ -46,12 +47,19 @@ UNITS = [
     "sha-browser-proxy.container",
     "sha-agent.container",
     "sha-privatemode.container",
+    "sha-stt.container",
+    "sha-tts.container",
 ]
 SERVICES = ["sha-agent", "sha-browser", "sha-browser-proxy", "sha-llm"]
 BROWSERS = "sha-browser@*.service"  # each person's browser, started by its socket at the agent's first connection
 PROBE = "probe"  # sha-browser: the browser container of no one's
 BROWSER_IMAGE = "localhost/sha-browser:latest"
 LLM_IMAGE = "localhost/sha-llm:latest"  # the model server, from deploy/llm/Containerfile
+STT_IMAGE = (
+    "ghcr.io/ggml-org/whisper.cpp@sha256:c354aa932cdf028e5c4e31f581061b237f5fbe0c1abe09d2f82f0fb8a28e46ce"  # main-cuda
+)
+TTS_IMAGE = "localhost/sha-tts:latest"  # from deploy/tts/Containerfile
+EXTRA_SERVICES = [unit for extra in models.EXTRAS.values() for unit, _ in extra.servers]
 # The keys: sealed by root in KEY_DIR, published unsealed for this account in KEY_RUN (memory).
 ACCOUNT = getpass.getuser()  # a release install's `sha`, or the developer's own login: both can share a computer
 KEY_DIR = Path(os.environ.get("SHA_KEY_DIR", "/etc/sha")) / ACCOUNT
@@ -502,6 +510,10 @@ def render_units(config: Config) -> dict[str, str]:
         "@BROWSER_CONFIG@": str(BROWSER_CONFIG),
         "@BROWSER_IMAGE@": BROWSER_IMAGE,
         "@LLM_IMAGE@": LLM_IMAGE,
+        "@STT_IMAGE@": STT_IMAGE,
+        "@TTS_IMAGE@": TTS_IMAGE,
+        "@STT_MODEL@": models.SPEECH_TO_TEXT,
+        "@TTS_VOICE@": next(iter(models.VOICES.values())),
         "@MODELS_INI@": str(MODELS_INI),
         "@PROFILES@": str(PROFILES),
         "@BROWSER_KEYS@": str(BROWSER_KEYS),
@@ -758,6 +770,32 @@ def cmd_presets(a) -> None:
         print("Restarted sha-llm.")
 
 
+def extra_images() -> None:
+    """The images of the servers of the extra models, fetched and built only when one is on."""
+    if subprocess.run(["podman", "image", "exists", STT_IMAGE]).returncode:
+        print("Fetching the speech-to-text image…", flush=True)
+        subprocess.run(["podman", "pull", "-q", STT_IMAGE], check=True)
+    print("Building the text-to-speech image…", flush=True)
+    tts = DEPLOY / "tts"
+    subprocess.run(["podman", "build", "-q", "-t", TTS_IMAGE, "-f", str(tts / "Containerfile"), str(tts)], check=True)
+
+
+def cmd_extras(a) -> None:
+    """The servers of each extra model run while its switch is on (`models.EXTRAS_FILE`), and stop when it goes off."""
+    on = models.extras_on(HOME_DATA)
+    if on:
+        extra_images()
+    for key, extra in models.EXTRAS.items():
+        units = [f"{unit}.service" for unit, _ in extra.servers]
+        subprocess.run(["systemctl", "--user", "start" if key in on else "stop", *units], check=False)
+
+
+def cmd_extra_on(a) -> None:
+    config = Config.load(HOME_CONFIG)
+    on = a.extra in models.extras_on(HOME_DATA) and models.files_ready(config.models_dir, a.extra, HOME_DATA)
+    raise SystemExit(0 if on else 1)
+
+
 def write_changed(path: Path, text: str) -> None:
     """Written only when it differs, so its time says when it last changed (`stale_services`)."""
     if not (path.exists() and path.read_text() == text):
@@ -777,7 +815,7 @@ def stale_services() -> list[str]:
     """The model server, the browsers and the two proxies running since before their image, their unit or a file
     mounted into them last changed: each reads them only when it starts."""
     out = []
-    for name in ["sha-llm", *running_browsers(), "sha-browser-proxy", "sha-privatemode"]:
+    for name in ["sha-llm", *running_browsers(), "sha-browser-proxy", "sha-privatemode", *EXTRA_SERVICES]:
         unit = QUADLET_DIR / (re.sub("@.*", "@", name) + ".container")
         shown = subprocess.run(
             ["systemctl", "--user", "show", f"{name}.service", "-p", "ActiveEnterTimestamp", "--timestamp=unix"],
@@ -824,6 +862,8 @@ def install() -> None:
         ["podman", "build", "-q", "-t", LLM_IMAGE, "-f", str(DEPLOY / "llm" / "Containerfile"), str(DEPLOY / "llm")],
         check=True,
     )
+    if models.extras_on(HOME_DATA):
+        extra_images()
     move_user_creds()
     ensure_profiles()  # each person's browser profile, encrypted
     split_profiles()
@@ -846,7 +886,8 @@ def install() -> None:
     print("To keep sha running when you're logged out: loginctl enable-linger $USER")
     if UPDATE_PATH.exists():
         subprocess.run(["systemctl", "--user", "enable", "--now", "sha-update.path"], check=False)
-    subprocess.run(["systemctl", "--user", "enable", "--now", "sha-presets.path", "sha-privatemode.path"], check=False)
+    watched = ["sha-presets.path", "sha-privatemode.path", "sha-extras.path"]
+    subprocess.run(["systemctl", "--user", "enable", "--now", *watched], check=False)
 
 
 MADE = {".volume": "volume", ".network": "network"}  # what podman keeps for a unit of this kind, as systemd-<unit>
@@ -963,6 +1004,30 @@ WantedBy=default.target
 }
 
 
+EXTRAS_UNITS = {
+    "sha-extras.service": """\
+[Unit]
+Description=sha: start or stop the servers of the extra models
+
+[Service]
+Type=oneshot
+TimeoutStartSec=1800
+ExecStart=@SHA@ extras
+""",
+    "sha-extras.path": """\
+[Unit]
+Description=sha: an extra model was switched in Settings
+
+[Path]
+PathChanged=@DATA@/@EXTRAS@
+Unit=sha-extras.service
+
+[Install]
+WantedBy=default.target
+""",
+}
+
+
 PRIVATEMODE_UNITS = {
     "sha-privatemode-key.service": """\
 [Unit]
@@ -996,8 +1061,9 @@ def install_watch_units() -> None:
         "@DATA@": str(HOME_DATA),
         "@FILE@": CACHE_FILE,
         "@KEYS@": str(KEYS_FILE),
+        "@EXTRAS@": models.EXTRAS_FILE,
     }
-    for name, text in {**PRESETS_UNITS, **PRIVATEMODE_UNITS}.items():
+    for name, text in {**PRESETS_UNITS, **PRIVATEMODE_UNITS, **EXTRAS_UNITS}.items():
         for k, v in values.items():
             text = text.replace(k, v)
         (USER_UNITS / name).write_text(text)
@@ -1027,9 +1093,10 @@ def install_update_units() -> None:
 
 
 def cmd_uninstall(a) -> None:
-    stopped = [*SERVICES, "sha-privatemode"]
+    stopped = [*SERVICES, "sha-privatemode", *EXTRA_SERVICES]
     subprocess.run(["systemctl", "--user", "stop", BROWSERS, *[f"{s}.service" for s in stopped]], check=False)
-    update_units = ["sha-update.timer", "sha-update.path", "sha-update.service", *PRESETS_UNITS, *PRIVATEMODE_UNITS]
+    watch_units = [*PRESETS_UNITS, *PRIVATEMODE_UNITS, *EXTRAS_UNITS]
+    update_units = ["sha-update.timer", "sha-update.path", "sha-update.service", *watch_units]
     sockets = [link.name for link in (USER_UNITS / "sockets.target.wants").glob("sha-browser@*.socket")]
     subprocess.run(["systemctl", "--user", "disable", "--now", *update_units, *sockets], check=False)
     for unit in UNITS:
@@ -1046,6 +1113,8 @@ def systemctl(action: str) -> None:
     use."""
     browsers = [] if action == "start" else [BROWSERS]
     subprocess.run(["systemctl", "--user", action, *[f"{s}.service" for s in SERVICES], *browsers], check=True)
+    if action != "restart":
+        subprocess.run(["systemctl", "--user", action, *[f"{s}.service" for s in EXTRA_SERVICES]], check=False)
 
 
 def cmd_status(a) -> None:
@@ -1627,8 +1696,10 @@ def cmd_doctor(a) -> None:
 
 
 def model_files(config: Config) -> dict[Path, str]:
-    """Where the file of the release's reader model is kept on this computer → its address."""
-    return {config.models_dir / MODELS[READER].file: MODELS[READER].url}
+    """Where each file that this computer uses is kept → its address: the file of the release's reader model, and
+    the files of each extra model that is on."""
+    used = [READER, *sorted(models.extras_on(HOME_DATA))]
+    return {config.models_dir / name: url for key in used for name, url in models.MODEL_FILES[key].items()}
 
 
 MODELS_EXIT = {"download_busy": 3, "no_space": 4, "bad_file": 5}  # `sha models download`'s exit, read by an update
@@ -1661,7 +1732,9 @@ def cmd_models(a) -> None:
     try:
         held = downloads.lock(config.models_dir)
         try:
-            downloads.check_space(config.models_dir, downloads.remaining(config.models_dir, READER, HOME_DATA))
+            used = [READER, *sorted(models.extras_on(HOME_DATA))]
+            left = sum(downloads.remaining(config.models_dir, key, HOME_DATA) for key in used)
+            downloads.check_space(config.models_dir, left)
             asyncio.run(get())
         finally:
             held.close()
@@ -1723,6 +1796,12 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("presets", help="write the model server's presets again; restart it when they changed").set_defaults(
         fn=cmd_presets
     )
+    sub.add_parser("extras", help="start or stop the servers of the extra models, by their switches").set_defaults(
+        fn=cmd_extras
+    )
+    s = sub.add_parser("extra-on", help="succeeds while an extra model is on and its files are here")
+    s.add_argument("extra", choices=sorted(models.EXTRAS))
+    s.set_defaults(fn=cmd_extra_on)
     sub.add_parser(
         "privatemode-key", help="write the Privatemode key for its proxy; fails while no key is set"
     ).set_defaults(fn=cmd_privatemode_key)
@@ -1733,7 +1812,9 @@ def main(argv: list[str] | None = None) -> None:
         sub.add_parser(action, help=f"{action} sha").set_defaults(fn=lambda a, x=action: systemctl(x))
     sub.add_parser("status", help="what's running").set_defaults(fn=cmd_status)
     s = sub.add_parser("logs", help="follow a service's log")
-    s.add_argument("service", nargs="?", default="agent", choices=["agent", "llm", "browser", "privatemode"])
+    s.add_argument(
+        "service", nargs="?", default="agent", choices=["agent", "llm", "browser", "privatemode", "stt", "tts"]
+    )
     s.set_defaults(fn=cmd_logs)
     s = sub.add_parser("pair", help="pair a person's device: shows a QR code to scan")
     s.add_argument("name", help="the person, e.g. Ana (a new name creates their account)")

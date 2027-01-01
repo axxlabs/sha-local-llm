@@ -51,7 +51,7 @@ Steps:
    this computer already uses the GPU (one model fills the card), add `--device cpu`: slower replies, and it
    can change later (`[models] device` in the config, then `sha install` and `sha restart`).
 4. **Model.** `sha models download` (~1.3 GB; tell the user it takes a while). The user also needs a Privatemode
-   API key (https://www.privatemode.ai): they add it in the app, Settings → Model, after pairing. Without it sha
+   API key (https://www.privatemode.ai): they add it in the app, Settings → Main Models, after pairing. Without it sha
    doesn't answer.
 5. **Install and start.** `sha install`, then `sha start`. `sha doctor` must show every line `ok`;
    `sha status` must show the services `active` and the tunnel `connected`.
