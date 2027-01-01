@@ -21,7 +21,7 @@ import mistune
 from py3langid.langid import MODEL_FILE, LanguageIdentifier
 
 from .markers import SCREEN
-from .models import SPEECH_TO_TEXT_URL, TEXT_TO_SPEECH_URL, VOICES
+from .models import HEARD_LANGUAGES, SPEECH_TO_TEXT_URL, TEXT_TO_SPEECH_URL, VOICES
 
 log = logging.getLogger("sha.speech")
 
@@ -164,8 +164,8 @@ def words_of(text: str) -> int:
 
 
 def locked_language(value: object) -> str | None:
-    """The language that a page locked: one that has a voice, else none."""
-    return value if isinstance(value, str) and value in VOICES else None
+    """The language that a page locked: one of `HEARD_LANGUAGES`, else none."""
+    return value if isinstance(value, str) and value in HEARD_LANGUAGES else None
 
 
 @functools.cache
@@ -175,16 +175,17 @@ def _detector() -> LanguageIdentifier:
 
 def language_of(text: str, locked: str | None = None) -> str | None:
     """The language of an answer as it is said, as two letters. Fewer than `FEWEST_WORDS` words: the locked one,
-    None with no lock. A detected language that has a voice is taken. One that has none is believed only with no
-    lock and a probability of `SURE` or more; else it is the likeliest language that has a voice."""
+    None with no lock. With a lock: the likeliest of the locked language and the languages that have a voice. With
+    none: the detected language when it has a voice or a probability of `SURE` or more, else the likeliest language
+    that has a voice."""
     said = " ".join(sentences(text))
     if words_of(said) < FEWEST_WORDS:
         return locked
     ranked = _detector().rank(said)
     likeliest, probability = ranked[0]
-    if likeliest in VOICES or (locked is None and probability >= SURE):
+    if locked is None and probability >= SURE:
         return likeliest
-    return next(language for language, _ in ranked if language in VOICES)
+    return next(language for language, _ in ranked if language in VOICES or language == locked)
 
 
 @dataclass

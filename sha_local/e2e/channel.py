@@ -53,7 +53,7 @@ from ..approvals import ALWAYS, APPROVE, DECLINE
 from ..certs import needs_renewal
 from ..items import Image
 from ..markers import neutralise
-from ..models import READER, VOICES
+from ..models import HEARD_LANGUAGES, READER, VOICES
 from ..protocol import (
     E2E,
     REPORTS_ON,
@@ -712,7 +712,7 @@ class Channel:
 
     async def _voice_ready(self) -> dict:
         ready = self.speech is not None and self.models is not None and await self.models.extra_ready("audio")
-        return {"t": "voice", "ready": ready, "languages": list(VOICES)}
+        return {"t": "voice", "ready": ready, "languages": list(VOICES), "hears": list(HEARD_LANGUAGES)}
 
     async def voice_changed(self) -> None:
         """The Audio Model became ready, or stopped being: each device shows or hides the way into the voice page."""

@@ -124,6 +124,7 @@ SPEECH_DETECTION = "ggml-silero-v6.2.0.bin"
 SPEECH_TO_TEXT_URL = os.environ.get("SHA_STT_URL", "http://sha-stt:8082")
 TEXT_TO_SPEECH_URL = os.environ.get("SHA_TTS_URL", "http://sha-tts:8083")
 VOICES = {"en": "en_GB-alba-medium", "pt": "pt_BR-faber-medium"}
+HEARD_LANGUAGES = ("en", "zh", "es", "fr", "ar", "pt", "ru", "id", "de", "ja")
 
 EXTRAS: dict[str, Extra] = {
     "audio": Extra(
