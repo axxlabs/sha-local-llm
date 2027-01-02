@@ -74,20 +74,20 @@ class TooLong(Exception):
 
 
 @cache
-def system_prompt(side: str = "topic", voice: bool = False) -> str:
-    """The agent's prompt as written, with its skills and its modality section where it puts them (`voice`: the
-    section of a voice topic, else the chat's). Nothing in it from the time or the person, so it's the same for every
-    run of one kind in one kind of topic, and every account. The tools are in the request's definitions only."""
+def system_prompt(side: str = "topic") -> str:
+    """The agent's prompt as written, with its skills where it puts them. Nothing in it from the time, the person or
+    the topic, so it's the same for every run of one kind and every account. The tools are in the request's
+    definitions only."""
     from . import skills
 
     text = (PROMPTS / PROMPT_FILES[side]).read_text().strip()
-    text = _listed(text, "skills", skills.listing(side).splitlines())
-    return _listed(text, "modality", modality(voice).splitlines())
+    return _listed(text, "skills", skills.listing(side).splitlines())
 
 
 @cache
 def modality(voice: bool) -> str:
-    """How the person gets an answer and gives a message, as the assistant is told: in a voice topic, or in the chat."""
+    """How the person gets an answer and gives a message, as the assistant is told: in a voice topic, or in the chat.
+    It goes with the first message of a topic (`with_custom`)."""
     return (PROMPTS / MODALITY_FILES[voice]).read_text().strip()
 
 
@@ -161,15 +161,15 @@ def preferences(texts: dict[str, str], own: str, voice: bool = False) -> str:
     return "\n\n".join([*([texts[own]] if texts.get(own) else []), *labelled])
 
 
-def with_custom(text: str, msgs: list[dict]) -> list[dict]:
-    """The person's texts for the run (`preferences`) once, at the start of the first user message: in
-    `<preferences>` tags (`PREFERENCES`), a blank line, then the message, its date line first. Only in what the model
-    is sent, never in the log, so the log holds each message as written. Safety is code (the gate, the cards):
-    neither can turn that off."""
+def with_custom(text: str, msgs: list[dict], section: str = "") -> list[dict]:
+    """The topic's modality `section` and the person's texts for the run (`preferences`) once, at the start of the
+    first user message: the section, a blank line, the texts in `<preferences>` tags (`PREFERENCES`), a blank line,
+    then the message, its date line first. Only in what the model is sent, never in the log, so the log holds each
+    message as written. Safety is code (the gate, the cards): neither can turn that off."""
     at = next((i for i, m in enumerate(msgs) if m.get("role") == "user"), None)
-    if not text or at is None:
+    block = "\n\n".join(filter(None, [section, PREFERENCES.format(text=text) if text else ""]))
+    if not block or at is None:
         return msgs
-    block = PREFERENCES.format(text=text)
     content = msgs[at].get("content")
     blank = not content or (isinstance(content, str) and not content.strip())
     said = {**msgs[at], "content": block} if blank else prefixed(msgs[at], block + "\n\n")
@@ -181,30 +181,28 @@ def dated(message: dict, at: float, timezone: str) -> dict:
     return prefixed(message, date_line(at, timezone))
 
 
-def head(side: str = "topic", voice: bool = False) -> list[dict]:
+def head(side: str = "topic") -> list[dict]:
     """What every prompt of an agent starts with: its system prompt."""
-    return [{"role": "system", "content": system_prompt(side, voice)}]
+    return [{"role": "system", "content": system_prompt(side)}]
 
 
-def preview(head_text: str, firsts: list[tuple[str, str, str]], timezone: str) -> list[dict]:
+def preview(head_text: str, firsts: list[tuple[str, str, str, str]], timezone: str) -> list[dict]:
     """What a model receives, for one agent of the Prompt pane: its system prompt, then each
-    `(label, own text, words)` of `firsts` as a first message, the run's own words as placeholders. Nothing here
-    calls the model."""
+    `(label, own text, modality section, words)` of `firsts` as a first message, the run's own words as
+    placeholders. Nothing here calls the model."""
     now = time.time()
     return [
         {"label": "System prompt", "text": head_text},
         *(
             {
                 "label": label,
-                "text": with_custom(own, [dated({"role": "user", "content": words}, now, timezone)])[0]["content"],
+                "text": with_custom(own, [dated({"role": "user", "content": words}, now, timezone)], section)[0][
+                    "content"
+                ],
             }
-            for label, own, words in firsts
+            for label, own, section, words in firsts
         ),
     ]
-
-
-def voice_part() -> dict:
-    return {"label": "In a voice topic, the modality section is", "text": modality(True)}
 
 
 def thoughtless(message: dict) -> dict:
@@ -307,18 +305,18 @@ def _measured(log: Log) -> Measure:
     return Measure(place, weight(sent), weight([unseen(m) for m in sent]), first)
 
 
-def topic_weight(account: Account, topic: int, rules: str, images: bool) -> float:
-    """The estimate of a topic's log as a prompt sends it, with the person's texts: from its measure, when its log
-    hasn't changed on disk since, else read again."""
+def topic_weight(account: Account, topic: int, rules: str, images: bool, section: str = "") -> float:
+    """The estimate of a topic's log as a prompt sends it, with the person's texts and the modality section: from its
+    measure, when its log hasn't changed on disk since, else read again."""
     path = account.log_file(topic)
     kept = MEASURED.get(path)
     if kept is None or kept.place is None or kept.place != account.vault.end(path):
         log_of(account, topic)
         kept = MEASURED.get(path) or Measure(None, 0.0, 0.0, None)
     total = kept.seen if images else kept.unseen
-    if rules and kept.first:
+    if (rules or section) and kept.first:
         first = kept.first if images else unseen(kept.first)
-        total += weight(with_custom(rules, [first])) - weight([first])
+        total += weight(with_custom(rules, [first], section)) - weight([first])
     return total
 
 
@@ -404,6 +402,7 @@ class Prompt:
     log: Log
     window: int
     rules: str = ""
+    section: str = ""
     images: bool = True
     tool_tokens: int = 0
     scale: float = 1.0
@@ -412,10 +411,12 @@ class Prompt:
     sent_tokens: int = 0
 
     def messages(self) -> list[dict]:
-        """What the model is sent: the head, then the log with the person's texts and the thinking only of this run's
-        replies."""
+        """What the model is sent: the head, then the log with the person's texts, the modality section and the
+        thinking only of this run's replies."""
         log = with_custom(
-            self.rules, [*map(thoughtless, self.log.messages[: self.start]), *self.log.messages[self.start :]]
+            self.rules,
+            [*map(thoughtless, self.log.messages[: self.start]), *self.log.messages[self.start :]],
+            self.section,
         )
         return self.head + (log if self.images else [unseen(m) for m in log])
 

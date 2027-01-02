@@ -1441,27 +1441,45 @@ class Agent:
         return scopes.brief("{report}", report=report)
 
     def preview(self, account: Account) -> list[dict]:
-        """The Prompt pane's choice: one entry for each agent, its system prompt and its first message; the topic
-        agent's also has the modality section that its system prompt has in a voice topic."""
+        """The Prompt pane's choice: one entry for each agent, its system prompt and its first message, which for
+        the topic agent has the modality section of the chat or of a voice topic."""
         zone = self.config.timezone
+        chat, voice = context.modality(False), context.modality(True)
         firsts = [
-            ("A topic's first message", context.preferences(account.texts, "text"), "(the message)"),
-            ("Or a timed wakeup's first message", context.preferences(account.texts, "wakeups"), "(the schedule)"),
-            ("Or a voice topic's first message", context.preferences(account.texts, "text", True), "(the message)"),
+            ("A topic's first message", context.preferences(account.texts, "text"), chat, "(the message)"),
+            (
+                "Or a timed wakeup's first message",
+                context.preferences(account.texts, "wakeups"),
+                chat,
+                "(the schedule)",
+            ),
+            (
+                "Or a voice topic's first message",
+                context.preferences(account.texts, "text", True),
+                voice,
+                "(the message)",
+            ),
         ]
         said = reading.message("(the result)", 1, 1, "(the brief)", "", "")[1]["content"]
         return [
             {
                 "id": scopes.TOPIC,
                 "name": scopes.NAMES[scopes.TOPIC],
-                "parts": [*context.preview(context.system_prompt(), firsts, zone), context.voice_part()],
+                "parts": context.preview(context.system_prompt(), firsts, zone),
             },
             {
                 "id": scopes.WEB,
                 "name": scopes.NAMES[scopes.WEB],
                 "parts": context.preview(
                     context.system_prompt(scopes.WEB),
-                    [("An item's first message", "", scopes.brief(ITEM, do="(the instruction)", item="(the item)"))],
+                    [
+                        (
+                            "An item's first message",
+                            "",
+                            "",
+                            scopes.brief(ITEM, do="(the instruction)", item="(the item)"),
+                        )
+                    ],
                     zone,
                 ),
             },
@@ -1601,13 +1619,14 @@ class Agent:
 
     def _topic_prompt(self, account: Account, topic: int, window: int, own_log: bool = False) -> context.Prompt:
         """The assistant's prompt on a topic's log, or on a log of its own, kept in memory only (`own_log`: a timed
-        scheduled run's). A voice topic's has the modality section of a voice topic, in every run of it."""
+        scheduled run's). Its first message has the modality section of its kind of topic, in every run of it."""
         tools = self.tool_list()
         return context.Prompt(
-            context.head(voice=topics.is_voice(account, topic)),
+            context.head(),
             context.Log() if own_log else context.log_of(account, topic),
             window,
             rules=context.preferences(account.texts, "wakeups" if own_log else "text", topics.is_voice(account, topic)),
+            section=context.modality(topics.is_voice(account, topic)),
             images=self.llm.of(scopes.TOPIC).images,
             tool_tokens=int(len(json.dumps(tools, ensure_ascii=False)) / context.CHARS_PER_TOKEN),
             scale=(topics.get(account, topic) or {}).get("scale") or self.scale,
@@ -1617,8 +1636,9 @@ class Agent:
         """What a request on the topic's log would hold now, estimated with the topic's ratio: the bar when no call
         of the assistant on that log says it."""
         tools, rules = self.tool_list(), context.preferences(account.texts, "text", topics.is_voice(account, topic))
-        system = float(context.estimate(context.head(voice=topics.is_voice(account, topic))))
-        logged = float(int(context.topic_weight(account, topic, rules, self.llm.of(scopes.TOPIC).images)))
+        system = float(context.estimate(context.head()))
+        section = context.modality(topics.is_voice(account, topic))
+        logged = float(int(context.topic_weight(account, topic, rules, self.llm.of(scopes.TOPIC).images, section)))
         scale = (topics.get(account, topic) or {}).get("scale") or self.scale
         tool_tokens = int(context.tool_weight(tools))
         tokens = math.ceil((int(system + logged) + tool_tokens) * scale)
