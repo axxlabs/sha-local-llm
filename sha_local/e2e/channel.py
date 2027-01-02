@@ -23,6 +23,7 @@ import re
 import secrets
 import time
 import unicodedata
+import wave
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -816,7 +817,7 @@ class Channel:
                     first = first or time.monotonic() - began
                     await r.reply({"t": "speech", "seq": seq, "n": n, "rate": rate, "pcm": b64(pcm)})
                     n += 1
-        except (httpx.HTTPError, ValueError, EOFError):
+        except (httpx.HTTPError, ValueError, EOFError, wave.Error):
             end = {"why": "failed"}
         log.info(
             "read an answer in %s with %s: %d pieces, the first after %.2f s, all after %.2f s",
