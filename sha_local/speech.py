@@ -30,7 +30,7 @@ CHUNK = RATE  # bytes of one `audio` message: half a second
 MOST = 60  # chunks of one utterance: 30 seconds, one window of the model
 PASS_EVERY = 1.0  # seconds of new sound before the utterance is transcribed again
 UNHEARD = 8.0  # seconds with no word at all before the utterance ends with nothing
-STALLED = 3.0  # seconds with no sound from the device before the utterance is dropped: its page is gone
+STALLED = 3.0  # seconds with no sound from the device before the utterance is dropped: its page is gone, or its microphone gives nothing
 SILENCE = (1.0, 5.0, 2.0)  # seconds with no new word that end an utterance: least, most, and when none is given
 FEWEST_WORDS = 4  # words below which the language of a text is not detected
 SURE = 0.7  # the least probability at which a detected language that has no voice is believed
@@ -257,6 +257,7 @@ class Utterance:
     chunks: int = 0
     ended: bool = False
     dropped: bool = False
+    stalled: bool = False
     more: asyncio.Event = field(default_factory=asyncio.Event)
 
     def add(self, n: object, pcm: bytes) -> bool:
@@ -281,6 +282,7 @@ class Utterance:
                 try:
                     await asyncio.wait_for(self.more.wait(), STALLED)
                 except TimeoutError:
+                    self.stalled = True
                     self.end(dropped=True)
             if self.dropped:
                 return Heard()

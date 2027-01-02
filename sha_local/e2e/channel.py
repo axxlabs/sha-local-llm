@@ -751,11 +751,12 @@ class Channel:
         finally:
             if self.hearing.get(r.account.id) is said:
                 del self.hearing[r.account.id]
-        if said.dropped:
+        if said.dropped and not said.stalled:
             return
         text = neutralise(heard.text)[:MAX_TEXT]
         if not text:
-            await r.reply({"t": "heard", "id": said.id, "text": "", "final": True, "why": "empty"})
+            why = "failed" if said.stalled else "empty"
+            await r.reply({"t": "heard", "id": said.id, "text": "", "final": True, "why": why})
             return
         topic = topics.voice(r.account)
         echo = await self.publish(
