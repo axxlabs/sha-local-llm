@@ -147,6 +147,7 @@ class Waiting:
     image: Image | None = None
     seq: int = 0
     reply: bool = False
+    device: str = ""  # the device whose voice page made it (said, or touched): that page reads the answer aloud
     at: float = field(default_factory=time.time)
 
 
@@ -155,6 +156,7 @@ class Running:
     task: asyncio.Future
     wake: bool = False
     reads: list[int] = field(default_factory=list)
+    device: str = ""  # of its first message (`Waiting.device`)
     stop_says: str | None = None
     sent: int = 0
     waits: str = ""
@@ -591,6 +593,11 @@ class Agent:
         if run := self.session(account).runs.get(topics.TOPIC.get() or 0):
             run.sent += 1
 
+    def asker(self, account: Account) -> str:
+        """The device that the run of the present topic answers, "" for a run that answers no one device."""
+        run = self.session(account).runs.get(topics.TOPIC.get() or 0)
+        return run.device if run else ""
+
     def _input(self) -> None:
         self.last_activity = time.monotonic()
 
@@ -617,18 +624,20 @@ class Agent:
         topic: int = 0,
         seq: int = 0,
         reply: bool = False,
+        device: str = "",
     ) -> None:
         """A message the person typed in `topic`, maybe with a photo (already shown on their devices by the
-        channel, which chose the topic: the one open in their app, or a new one)."""
+        channel, which chose the topic: the one open in their app, or a new one). `device`: the device whose voice
+        page made it."""
         topic = topic or topics.new(account, first=account.seq)  # every message belongs to a topic
         token = topics.TOPIC.set(topic)  # what's said straight back (help, stopped) goes in that topic
         try:
-            await self._inbound(account, text, image, topic, seq, reply)
+            await self._inbound(account, text, image, topic, seq, reply, device)
         finally:
             topics.TOPIC.reset(token)
 
     async def _inbound(
-        self, account: Account, text: str, image: Image | None, topic: int, seq: int, reply: bool
+        self, account: Account, text: str, image: Image | None, topic: int, seq: int, reply: bool, device: str
     ) -> None:
         text = text.strip()
         self._input()
@@ -638,7 +647,7 @@ class Agent:
         account.transcript({"kind": "user", "text": text, "image": bool(image)})
         if image is not None or reply:
             # A photo or a tapped reply is never a command: it goes to the running task, or starts one.
-            await self._start(account, Waiting(topic, text or PHOTO_ONLY, image, seq, reply))
+            await self._start(account, Waiting(topic, text or PHOTO_ONLY, image, seq, reply, device))
             return
         command = text.lower().rstrip(".!")
 
@@ -651,7 +660,7 @@ class Agent:
             return
         if not text:
             return
-        await self._start(account, Waiting(topic, text, None, seq))
+        await self._start(account, Waiting(topic, text, None, seq, device=device))
 
     async def _start(self, account: Account, message: Waiting) -> None:
         topic = message.topic
@@ -680,7 +689,8 @@ class Agent:
         photos = [m.image for m in messages_of_topic if m.image is not None]
         task = asyncio.create_task(self.run(account, text, topic, job, photos, typed, messages_of_topic[0].at))
         reads = [m.seq for m in messages_of_topic if m.seq]
-        self.session(account).runs[topic] = Running(task, wake=job is not None, reads=reads)
+        device = messages_of_topic[0].device
+        self.session(account).runs[topic] = Running(task, wake=job is not None, reads=reads, device=device)
         task.add_done_callback(lambda done: self._ended(account, topic, done))
 
     def _ended(self, account: Account, topic: int, task: asyncio.Future) -> None:

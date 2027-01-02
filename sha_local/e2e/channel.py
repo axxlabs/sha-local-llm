@@ -350,6 +350,8 @@ class Channel:
         item: dict = {"t": "msg", "role": "sha", "text": text}
         if topics.is_voice(account, topics.TOPIC.get()):
             item.update(speech.stored(text))
+            if self.agent is not None and (asker := self.agent.asker(account)):
+                item["for"] = asker
         if image is not None:
             item["image"] = image.to_dict()
         return (await self.publish(account, item, notify=True))["seq"]
@@ -703,7 +705,7 @@ class Channel:
             echo["image"] = image.to_dict()
         echo = await self.publish(r.account, echo)
         if self.agent is not None:
-            await self.agent.inbound(r.account, text, image, topic, echo["seq"], reply)
+            await self.agent.inbound(r.account, text, image, topic, echo["seq"], reply, r.device.dev if reply else "")
 
     async def _audio_ready(self, r: Request) -> bool:
         ready = self.speech is not None and self.models is not None and await self.models.extra_ready("audio")
@@ -765,7 +767,7 @@ class Channel:
         )
         await r.reply({"t": "heard", "id": said.id, "text": text, "final": True, "seq": echo["seq"], "topic": topic})
         if self.agent is not None:
-            await self.agent.inbound(r.account, text, None, topic, echo["seq"])
+            await self.agent.inbound(r.account, text, None, topic, echo["seq"], device=r.device.dev)
 
     async def _audio(self, r: Request) -> None:
         said = self.hearing.get(r.account.id)
