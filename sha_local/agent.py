@@ -1485,7 +1485,7 @@ class Agent:
             {
                 "id": scopes.READER,
                 "name": scopes.NAMES[scopes.READER],
-                "parts": context.preview(context.reader_prompt(), [("A reader call's message", "", said)], zone),
+                "parts": context.preview(context.reader_prompt(), [("A reader call's message", "", "", said)], zone),
             },
         ]
 
