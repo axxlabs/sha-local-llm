@@ -988,7 +988,8 @@ class Agent:
                     context.settle(runs[0].prompt.log, messages.STOPPED)
                 raise
             except Exception as e:
-                why = why_ended(e)
+                full = isinstance(e, context.TooLong) and not wake and topics.is_voice(account, topic)
+                why = messages.VOICE_FULL if full else why_ended(e)
             # It didn't complete (Stop raises CancelledError above): its reason is its answer, kept and said
             if why:
                 answer = messages.not_done(why)
@@ -1050,9 +1051,9 @@ class Agent:
         """A compress request, started as the topic's run, or why it isn't: the person's, on a full topic, or the
         computer's own on the voice topic (`ended`: told whether it compressed), which needs no full topic, puts
         nothing in a message box and says nothing when it fails."""
+        window = await self.llm.of(scopes.TOPIC).context_tokens(self.config.context_tokens)
         if self.runs_in(account, topic):
             return messages.TOPIC_BUSY
-        window = await self.llm.of(scopes.TOPIC).context_tokens(self.config.context_tokens)
         stored = (topics.get(account, topic) or {}).get("prompt") or {}
         if ended is None and not (stored.get("full") or self._topic_bar(account, topic, window).get("full")):
             return messages.NOT_FULL
@@ -1068,7 +1069,8 @@ class Agent:
     ) -> None:
         """One call of the assistant's model on the topic's whole prompt, whatever its size, then the question for
         the gist: what the model server read before, it reuses. The gist is kept as `topic_compress` keeps it. If
-        anything fails, the topic stays as it was and the person's text goes back to their message box."""
+        anything fails, the topic stays as it was and the person's text goes back to their message box. `ended` is
+        not told of one that was stopped: it is neither done nor failed."""
         topic_set, task_set = topics.TOPIC.set(topic), TASK.set(secrets.token_hex(6))
         line, done = f"compress-{secrets.token_hex(6)}", messages.call_line("topic_compress", {})
         run: Run | None = None
@@ -1076,7 +1078,7 @@ class Agent:
         async def record(entry: dict) -> None:
             account.transcript(entry)
 
-        by, compressed = "user" if ended is None else "schedule", False
+        by, compressed, cut = "user" if ended is None else "schedule", False, False
         self.run_mark(account, topic, {"task": TASK.get() or "", "by": by, "since": int(time.time()), "waits": ""})
         try:
             await self._load_spent(account, {topic})
@@ -1099,6 +1101,7 @@ class Agent:
             compressed = True
             await self.out.act_state(account, line, done)
         except BaseException as e:
+            cut = isinstance(e, asyncio.CancelledError)
             self.run_mark(account, topic, None)
             with contextlib.suppress(Exception):
                 await self.out.act_state(account, line, done, failed=True, why=messages.cut_short(e))
@@ -1115,7 +1118,7 @@ class Agent:
             if not isinstance(e, Exception):
                 raise
         finally:
-            if ended is not None:
+            if ended is not None and (compressed or not cut):
                 ended(compressed)
             self.run_mark(account, topic, None)
             if run:
