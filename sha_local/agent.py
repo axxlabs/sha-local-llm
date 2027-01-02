@@ -988,8 +988,7 @@ class Agent:
                     context.settle(runs[0].prompt.log, messages.STOPPED)
                 raise
             except Exception as e:
-                full = isinstance(e, context.TooLong) and not wake and topics.is_voice(account, topic)
-                why = messages.VOICE_FULL if full else why_ended(e)
+                why = why_ended(e)
             # It didn't complete (Stop raises CancelledError above): its reason is its answer, kept and said
             if why:
                 answer = messages.not_done(why)

@@ -760,24 +760,13 @@ VOICE_HOUR = 4  # the hour, in the household's time, from which a day's voice to
 VOICE_IDLE = 1800  # seconds with nothing in or out of the topic, and no run, before it is
 
 
-def _said_since(account, n: int, since: int) -> list[float]:
-    return [e.ts for e in account.item_index() if e.topic == n and e.kind == "msg" and e.cid and e.ts > since]
-
-
-def voice_full(account, entry: dict) -> bool:
-    """Whether the voice topic is compressed now because it is full: its last prompt did not fit, and the person
-    said something in it since the computer last compressed it or tried. The topic has no other way to be
-    compressed: its page and its view in the chat have no message box."""
-    since = max(int(entry.get("voice_compressed", 0)), int(entry.get("voice_tried", 0)))
-    return bool((entry.get("prompt") or {}).get("full")) and bool(_said_since(account, entry["n"], since))
-
-
 def voice_due(account, entry: dict, now: float, tz) -> bool:
     """Whether the voice topic is compressed now: the person said something in it since it was last compressed,
     the first VOICE_HOUR after that has passed (after a compression that failed: the next one), and nothing came in
     or went out of the topic for VOICE_IDLE. All from times kept, so a computer that was off at that hour does it
     when it is back."""
-    said = _said_since(account, entry["n"], int(entry.get("voice_compressed", 0)))
+    since = int(entry.get("voice_compressed", 0))
+    said = [e.ts for e in account.item_index() if e.topic == entry["n"] and e.kind == "msg" and e.cid and e.ts > since]
     if not said or now - int(entry.get("last", 0)) < VOICE_IDLE:
         return False
     start = dt.datetime.fromtimestamp(max(min(said), int(entry.get("voice_tried", 0))), tz)
@@ -842,14 +831,13 @@ class Runner:
         await self.agent.start_wake(account, n, wake_prompt(s, now))
 
     async def _compress_voice(self, now: float) -> None:
-        """Each person's voice topic is compressed by the computer, once a day (`voice_due`) and when it is full
-        (`voice_full`)."""
+        """Each person's voice topic is compressed once a day, by the computer: see `voice_due`."""
         for account in self.accounts.all():
             for entry in topics.all_topics(account):
                 n = entry["n"]
                 if (
                     entry.get("voice")
-                    and (voice_due(account, entry, now, self.tz) or voice_full(account, entry))
+                    and voice_due(account, entry, now, self.tz)
                     and not self.agent.runs_in(account, n)
                 ):
 
