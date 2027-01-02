@@ -578,8 +578,6 @@ async def calendar_delete(args: dict, ctx: ToolContext) -> ToolResult:
         fields,
         build=lambda values: told,
         card=cal.of_others,
-        on=f"{cal.key}:{event['id']}",
-        covers=f"“{event.get('summary', 'this event')}”",
     )
     if refused:
         return refused

@@ -58,6 +58,7 @@ class Decision:
 APPROVE, ALWAYS, DECLINE = "approve", "always", "decline"
 STATES = {APPROVE: "approved", ALWAYS: "approved_always", DECLINE: "declined"}
 COVERED = "covered"
+ALWAYS_ALLOW = "Always allow"
 IN_TOPIC = "Always: in this topic"
 
 
@@ -87,7 +88,7 @@ class Pending:
         if self.grant is None:
             return answers
         (_, yes), *rest = answers
-        return ((APPROVE, f"{yes} once"), (ALWAYS, f"{yes} always"), *rest)
+        return ((APPROVE, f"{yes} once"), (ALWAYS, ALWAYS_ALLOW), *rest)
 
 
 class Out(Protocol):

@@ -337,8 +337,10 @@ async def send(
     `build` makes the one value from the card's values: the gate reads it, the card shows it, the
     action uses it (`decision.built`); text it could not read is marked on the card, which then always shows.
     A builder that gives a string: nothing runs, and that is the result. `card`: the card shows every time (a
-    file put where others see it). `on`: the one thing a send to no one changes, by id, which its "always" is
-    for; `covers`: that thing as the card names it. `decision.asked` is False when it ran with no card."""
+    file put where others see it). `on`: the one thing a send to no one changes and leaves for a later call, by
+    id, which its "always" is for; an action that takes its thing away (a deletion, a move to the trash) has none,
+    so no key and no "always". `covers`: that thing as the card names it. `decision.asked` is False when it ran
+    with no card."""
     out = build([f.value for f in fields]) if build else Outgoing()
     if isinstance(out, str):
         return Decision(False, reason="invalid"), ToolResult(out, error=True)

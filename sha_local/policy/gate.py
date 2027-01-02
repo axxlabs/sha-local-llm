@@ -36,7 +36,8 @@ class Action:
     host: str = ""
     named: tuple[str, ...] = ()
     blind_copies: tuple[str, ...] = ()
-    # A send to no one: the one thing it changes (a file, a folder, an event, a calendar, a label, a mailbox), by id
+    # A send to no one: the one thing it changes and leaves (a file, a folder, an event, a calendar, a label, a
+    # mailbox), by id; none when the action takes the thing away
     on: str = ""
 
 
