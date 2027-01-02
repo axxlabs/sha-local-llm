@@ -30,7 +30,7 @@ CHUNK = RATE  # bytes of one `audio` message: half a second
 MOST = 60  # chunks of one utterance: 30 seconds, one window of the model
 PASS_EVERY = 1.0  # seconds of new sound before the utterance is transcribed again
 UNHEARD = 8.0  # seconds with no word at all before the utterance ends with nothing
-STALLED = 3.0  # seconds with no sound from the device before the utterance is dropped: its page is gone, or its microphone gives nothing
+STALLED = 3.0  # seconds with no sound from the device before the utterance is dropped: no sound comes
 SILENCE = (1.0, 5.0, 2.0)  # seconds with no new word that end an utterance: least, most, and when none is given
 FEWEST_WORDS = 4  # words below which the language of a text is not detected
 SURE = 0.7  # the least probability at which a detected language that has no voice is believed
@@ -120,6 +120,10 @@ _plain.renderer.register("table", lambda renderer, text: "")
 _SCREEN = re.compile(rf"[ \t]*<\s*{SCREEN}\s*>(.*?)(?:<\s*/\s*{SCREEN}\s*>[ \t]*|\Z)", re.S | re.I)
 _SCREEN_END = re.compile(rf"<\s*/\s*{SCREEN}\s*>", re.I)
 _URL = re.compile(r"https?://\S+")
+_PICTURE = re.compile(
+    "\\s*[\u200d\u20e3\u2190-\u21ff\u2300-\u23ff\u25a0-\u27bf\u2b00-\u2bff\ufe00-\ufe0f\U0001f000-\U0001faff\U000e0020-\U000e007f]+"
+)
+_DOT = re.compile(r"\s+[·•]\s+")
 _END = re.compile(r"(?<=[.!?…:;])\s+")
 _PAUSE = re.compile(r"(?<=,)\s+")
 
@@ -141,10 +145,11 @@ def stored(answer: str) -> dict:
 
 
 def sentences(text: str) -> list[str]:
-    """The pieces of an answer to say, in order: its sentences without Markdown and addresses, a long one cut at a
-    comma, then at a space."""
+    """The pieces of an answer to say, in order: its sentences without Markdown, addresses and pictures (an emoji,
+    an arrow, a shape: the voices say their names), a dot between two parts as a comma, a long one cut at a comma,
+    then at a space."""
     out: list[str] = []
-    for line in _URL.sub("", str(_plain(text))).splitlines():
+    for line in _DOT.sub(", ", _PICTURE.sub("", _URL.sub("", str(_plain(text))))).splitlines():
         for sentence in _END.split(" ".join(line.split())):
             piece = ""
             for part in _PAUSE.split(sentence) if len(sentence) > SENTENCE else [sentence]:
