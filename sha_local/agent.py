@@ -661,13 +661,14 @@ class Agent:
             if not (topic in live.runs and live.runs[topic].wake):
                 topics.answered(account, topic)
                 background.resume(account, topic)
-        if topic in live.runs:  # the run never reads it: it runs after it, in the order sent; in a voice topic the
-            # run ends now, with no closing line, so the message is what sha works on next
-            if live.runs[topic].titling:
-                live.runs[topic].task.cancel()
+        if running := live.runs.get(topic):  # the run never reads it: it runs after it, in the order sent; in a
+            # voice topic the run ends now, with no closing line, so the message is what sha works on next; a wakeup
+            # goes on there too, so what it was to say is said
+            if running.titling:
+                running.task.cancel()
             live.queue.append(message)
             await self._waiting_frame(account)
-            if topics.is_voice(account, topic):
+            if topics.is_voice(account, topic) and not running.wake:
                 await self.stop(account, topic, quiet=True)
             return
         self._begin(account, [message])
