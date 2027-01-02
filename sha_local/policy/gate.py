@@ -127,7 +127,7 @@ def opening(a: Action, f: Facts) -> Verdict:
 WHY = {
     "send": "This sends text to the internet. Check the recipients and the text: nothing private goes out.",
     "message": "This sends a message. Check the chat and the text: nothing private goes out. "
-    '"Always allow" covers only this chat.',
+    '"Always approve" covers only this chat.',
     "chat": "Text typed on {site} goes to other people, so it asks every time. Check the text: nothing private "
     "goes out.",
     "type": "Text typed into {site} goes to that site. Check the text and the field: nothing private goes out.",

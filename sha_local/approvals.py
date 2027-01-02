@@ -58,7 +58,6 @@ class Decision:
 APPROVE, ALWAYS, DECLINE = "approve", "always", "decline"
 STATES = {APPROVE: "approved", ALWAYS: "approved_always", DECLINE: "declined"}
 COVERED = "covered"
-ALWAYS_ALLOW = "Always allow"
 IN_TOPIC = "Always: in this topic"
 
 
@@ -88,7 +87,7 @@ class Pending:
         if self.grant is None:
             return answers
         (_, yes), *rest = answers
-        return ((APPROVE, f"{yes} once"), (ALWAYS, ALWAYS_ALLOW), *rest)
+        return ((APPROVE, f"{yes} once"), (ALWAYS, f"Always {yes[0].lower()}{yes[1:]}"), *rest)
 
 
 class Out(Protocol):
@@ -101,7 +100,8 @@ class Out(Protocol):
 @dataclass(frozen=True)
 class Kind:
     """One kind of card, all it needs in one place: its icon, its answers (the decision and its button, the yes
-    first), and why it's shown (the (i) on the card). Cards of the browser and of opening addresses take their
+    first: what it does, in words that read well as "<yes> once" and "Always <yes>", and a no that says what is
+    not done), and why it's shown (the (i) on the card). Cards of the browser and of opening addresses take their
     reason from the gate's rule instead (policy.gate.WHY). What covers a card, its "always" answer and its Security
     items come from the action, not the kind (tools.guard.Cover)."""
 
@@ -129,23 +129,23 @@ KINDS = {
     ),
     "calendar": Kind(
         "📅",
-        yes_no("Save", "Don't"),
+        yes_no("Save", "Don't save"),
         "Saving an event can send invitations to its guests. Check the guests and the details: nothing private "
         "goes out.",
     ),
     "calendar_delete": Kind(
         "📅",
-        yes_no("Delete it", "Keep it"),
+        yes_no("Delete", "Keep it"),
         "Deleting an event cannot be undone, and its guests may get a message. Check that it is the right event.",
     ),
     "email_change": Kind(
         "✉️",
-        yes_no("Do it", "Don't"),
+        yes_no("Do it", "Don't do it"),
         "This changes the mailbox: the listed emails, a label or a draft. Check what it names.",
     ),
     "drive": Kind(
         "📄",
-        yes_no("Save", "Don't"),
+        yes_no("Save", "Don't save"),
         "This writes a file to Drive. Check the text, the folder and who can see the file.",
     ),
     "drive_trash": Kind(
@@ -155,7 +155,7 @@ KINDS = {
     ),
     "drive_share": Kind(
         "📄",
-        yes_no("Give access", "Don't"),
+        yes_no("Give access", "Don't give access"),
         "This gives a person access to what the card names, and to all that a folder or a shared drive holds. "
         "Check the address and the access: nothing private goes out.",
     ),
@@ -166,22 +166,22 @@ KINDS = {
     ),
     "knowledge_delete": Kind(
         "🧠",
-        yes_no("Delete", "Keep"),
+        yes_no("Delete", "Keep it"),
         "This deletes entries from Memory for good. Check the list.",
     ),
     "knowledge_replace": Kind(
         "🧠",
-        yes_no("Replace", "Keep"),
+        yes_no("Replace", "Keep it"),
         "The new text takes the place of the entry for good. Check both.",
     ),
     "task": Kind(
         "⏳",
-        yes_no("Start", "Don't"),
+        yes_no("Start", "Don't start"),
         "This runs later, with nobody watching. Check what it does and when.",
     ),
     "handover": Kind(
         "🖥",
-        yes_no("Open browser", "No"),
+        yes_no("Open browser", "Don't open"),
         "What you type goes to the site only; sha never sees it. Check the site's name.",
     ),
     "injection": Kind(

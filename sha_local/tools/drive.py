@@ -752,6 +752,8 @@ async def drive_change(args: dict, ctx: ToolContext) -> ToolResult:
             fields,
             what="drive_trash",
             card=visible_to_others(file),
+            on=file["id"],
+            covers=what,
         )
         if refused:
             return refused
