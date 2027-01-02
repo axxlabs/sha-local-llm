@@ -1081,7 +1081,6 @@ class Agent:
         anything fails, the topic stays as it was and the person's text goes back to their message box. `ended` is
         not told of one that was stopped: it is neither done nor failed."""
         topic_set, task_set = topics.TOPIC.set(topic), TASK.set(secrets.token_hex(6))
-        line, done = f"compress-{secrets.token_hex(6)}", messages.call_line("topic_compress", {})
         run: Run | None = None
 
         async def record(entry: dict) -> None:
@@ -1092,28 +1091,15 @@ class Agent:
         try:
             await self._load_spent(account, {topic})
             await record({"kind": "compress", "text": instruction})
-            await self.out.act(account, messages.call_start("topic_compress", {}), line=line, running=True)
             given: dict = {"root": "request", "topic": topic, "record": [], "photos": []}
             given.update(budget=scopes.Budget(READER_CALLS), steps=scopes.Budget(WEB_STEP_BUDGET))
             run = self._spawn("request", account, self._topic_prompt(account, topic, window), record, **given)
             run.maker, run.prompt.start = COMPRESSION, len(run.prompt.log.messages)
-            llm = self.llm.of(scopes.TOPIC)
-            msgs = [*run.prompt.messages(), context.gist_ask(instruction)]
-            reply = await llm.chat(msgs, run.tools, seat=run.seat)
-            run.calls += 1
-            await self._called(run, COMPRESSION, llm.model, reply, msgs)
-            call = next((c for c in reply.tool_calls if c.name == "topic_compress"), None)
-            gist = _args(call.arguments).get("gist") if call else "" if reply.calls else reply.content
-            if reply.cut or not str(gist or "").strip():
-                raise NoGist
-            await run.ctx.compress(str(gist).strip())
+            await self._shorten(run, instruction)
             compressed = True
-            await self.out.act_state(account, line, done)
         except BaseException as e:
             cut = isinstance(e, asyncio.CancelledError)
             self.run_mark(account, topic, None)
-            with contextlib.suppress(Exception):
-                await self.out.act_state(account, line, done, failed=True, why=messages.cut_short(e))
             with contextlib.suppress(Exception):
                 if ended is None:
                     await self.out.uncompressed(account, topic, instruction)
@@ -1136,6 +1122,31 @@ class Agent:
                 self._put_away(run)
             TASK.reset(task_set)
             topics.TOPIC.reset(topic_set)
+
+    async def _shorten(self, run: Run, instruction: str) -> None:
+        """The gist of the run's topic, asked of the assistant's model on the run's whole prompt and kept as
+        `topic_compress` keeps it, with its action line. The one way a topic is compressed without a call of the
+        assistant: a compress request, the computer's daily one of the voice topic, and a message that meets a full
+        voice topic (`solve`). What ends it is raised."""
+        account = run.account
+        line, done = f"compress-{secrets.token_hex(6)}", messages.call_line("topic_compress", {})
+        await self.out.act(account, messages.call_start("topic_compress", {}), line=line, running=True)
+        try:
+            llm = self.llm.of(scopes.TOPIC)
+            msgs = [*run.prompt.messages(), context.gist_ask(instruction)]
+            reply = await llm.chat(msgs, run.tools, seat=run.seat)
+            run.calls += 1
+            await self._called(run, COMPRESSION, llm.model, reply, msgs)
+            call = next((c for c in reply.tool_calls if c.name == "topic_compress"), None)
+            gist = _args(call.arguments).get("gist") if call else "" if reply.calls else reply.content
+            if reply.cut or not str(gist or "").strip():
+                raise NoGist
+            await run.ctx.compress(str(gist).strip())
+        except BaseException as e:
+            with contextlib.suppress(Exception):
+                await self.out.act_state(account, line, done, failed=True, why=messages.cut_short(e))
+            raise
+        await self.out.act_state(account, line, done)
 
     async def _title(self, account: Account, topic: int, run: Run, woke: bool = False) -> None:
         entry = topics.get(account, topic) or {}
@@ -1253,7 +1264,16 @@ class Agent:
                 if not run.called:  # what the model is given, for the run's full record
                     names = [str((t.get("function") or {}).get("name", "")) for t in run.tools if isinstance(t, dict)]
                     await record(context.prompt_record(prompt, names))
-                reply, _ = await self._model(run)
+                try:
+                    reply, _ = await self._model(run)
+                except context.TooLong:
+                    # A message of the person that meets a full voice topic: the topic is compressed, then answered
+                    if run.called or run.compressed or quiet or not topics.is_voice(account, topic):
+                        raise
+                    await self._shorten(run, "")
+                    prompt.log = context.log_of(account, topic)
+                    prompt.start = len(prompt.log.messages) - 1
+                    continue
                 if not reply.tool_calls:  # it completes; a message that came meanwhile starts its own
                     return noted(reply.content or "", reply.cut, "\n\n"), text, ""
                 # Words with a tool call are said to the person, and the work goes on: talking no longer means ending
