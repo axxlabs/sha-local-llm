@@ -10,7 +10,7 @@ import bisect
 import datetime as dt
 
 from .. import accounts, context, dates, markers, search, topics
-from .registry import TOPIC, Registry, Tool, ToolContext, ToolResult, bounded, integer, params, string
+from .registry import CHAT_TOPIC, TOPIC, Registry, Tool, ToolContext, ToolResult, bounded, integer, params, string
 
 MAX_FOUND = 100
 ENTRY_CHARS = 2_000  # of one entry's lines, so one long page doesn't fill it all
@@ -330,7 +330,7 @@ def register(reg: Registry) -> None:
             params(["text"], text=string("The message, 1 or 2 sentences")),
             message_user,
         ),
-        TOPIC,
+        CHAT_TOPIC,
     )
     reg.add(
         Tool(

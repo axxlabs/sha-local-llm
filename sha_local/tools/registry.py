@@ -22,7 +22,7 @@ from ..config import Config
 from ..llm import ModelUnavailable
 from ..markers import neutralise
 from ..policy import addresses
-from .scopes import FETCH, INNER, PRIVATE_READ, TOOL_KINDS, TOOLS_OF, TOPIC, WEB, TaskState
+from .scopes import CHAT_TOPIC, FETCH, INNER, PRIVATE_READ, TOOL_KINDS, TOOLS_OF, TOPIC, WEB, TaskState
 
 __all__ = [
     "INNER",
@@ -267,8 +267,9 @@ class Registry:
     async def inner(self, name: str, args: dict, ctx: ToolContext) -> ToolResult:
         return await self._tools[name].handler(args, ctx)
 
-    def specs(self, agent: str) -> list[dict]:
-        return [self.spec(n) for n in sorted(self._tools) if self._kinds[n] in TOOLS_OF[agent]]
+    def specs(self, agent: str, voice: bool = False) -> list[dict]:
+        kinds = set(TOOLS_OF[agent]) - ({CHAT_TOPIC} if voice else set())
+        return [self.spec(n) for n in sorted(self._tools) if self._kinds[n] in kinds]
 
     def names(self) -> list[str]:
         return sorted(self._tools)
