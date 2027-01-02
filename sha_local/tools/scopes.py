@@ -126,13 +126,13 @@ class Own:
 
 SCOPES: dict[str, type] = {"page": Page, "grants": Grants, "tree": Tree, "own": Own}
 SHARED, FRESH = "shared", "fresh"
-TOPIC, WEB, PRIVATE_READ, INNER, CHAT_TOPIC = "topic", "web", "private_read", "inner", "chat_topic"
-TOOL_KINDS = (TOPIC, WEB, PRIVATE_READ, INNER, CHAT_TOPIC)
+TOPIC, WEB, PRIVATE_READ, INNER = "topic", "web", "private_read", "inner"
+TOOL_KINDS = (TOPIC, WEB, PRIVATE_READ, INNER)
 FETCH = (WEB, PRIVATE_READ)
 READER = "reader"
 AGENTS = (TOPIC, WEB, READER)
 NAMES = {TOPIC: "Assistant", WEB: "Web agent", READER: "Reader"}
-TOOLS_OF = {TOPIC: (TOPIC, PRIVATE_READ, CHAT_TOPIC), WEB: (WEB,)}
+TOOLS_OF = {TOPIC: (TOPIC, PRIVATE_READ), WEB: (WEB,)}
 KINDS = ("request", "scheduled")
 
 TABLE: dict[str, str] = {

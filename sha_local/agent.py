@@ -1178,6 +1178,7 @@ class Agent:
         it works in. `steps`: filled with the kind of each of its records. `out`: given the run once it started.
         `at`: when its first message came (its date line)."""
         quiet = kind == "scheduled"
+        says_while_working = not quiet and not topics.is_voice(account, topic)
         at = at or time.time()
 
         photos_sent = list(photos or [])  # the task's photos, in order: a tool can save one (drive_create)
@@ -1240,9 +1241,10 @@ class Agent:
                 if not reply.tool_calls:  # it completes; a message that came meanwhile starts its own
                     return noted(reply.content or "", reply.cut, "\n\n"), text, ""
                 # Words with a tool call are said to the person, and the work goes on: talking no longer means ending
-                # the task, so the model has no reason to stop and announce a plan. Not in a wakeup.
+                # the task, so the model has no reason to stop and announce a plan. Not in a wakeup, and not in a voice
+                # topic: there only the answer that ends the run is sent and read aloud.
                 said = (reply.content or "").strip()
-                if said and not quiet:
+                if said and says_while_working:
                     await self.send(account, said)
                 await self._tools(run, reply)
                 if run.stall.ends:
@@ -1284,7 +1286,7 @@ class Agent:
         state.skills = skills.in_log(prompt.log.messages)
         state.reading = asyncio.Semaphore(max(seats.size(), 1))
         ctx = ToolContext(account, approvals, self.config, state, browser, send, self.registry.read_call)
-        run = Run(account, ctx, prompt, self.topic_tools(account, topic), write, seat=seat)
+        run = Run(account, ctx, prompt, self.tool_list(), write, seat=seat)
         run.tabs[1] = Tab(ctx)
 
         async def work(do: str, items: list[str]) -> ToolResult:
@@ -1489,12 +1491,8 @@ class Agent:
             },
         ]
 
-    def tool_list(self, agent: str = scopes.TOPIC, voice: bool = False) -> list[dict]:
-        return self.registry.specs(agent, voice)
-
-    def topic_tools(self, account: Account, topic: int) -> list[dict]:
-        """The assistant's tools in a topic, by its kind: the same list in every run of it."""
-        return self.tool_list(voice=topics.is_voice(account, topic))
+    def tool_list(self, agent: str = scopes.TOPIC) -> list[dict]:
+        return self.registry.specs(agent)
 
     # ---- the steps every run shares
 
@@ -1623,7 +1621,7 @@ class Agent:
     def _topic_prompt(self, account: Account, topic: int, window: int, own_log: bool = False) -> context.Prompt:
         """The assistant's prompt on a topic's log, or on a log of its own, kept in memory only (`own_log`: a timed
         scheduled run's). Its first message has the modality section of its kind of topic, in every run of it."""
-        tools = self.topic_tools(account, topic)
+        tools = self.tool_list()
         return context.Prompt(
             context.head(),
             context.Log() if own_log else context.log_of(account, topic),
@@ -1638,10 +1636,7 @@ class Agent:
     def _topic_bar(self, account: Account, topic: int, window: int) -> dict:
         """What a request on the topic's log would hold now, estimated with the topic's ratio: the bar when no call
         of the assistant on that log says it."""
-        tools, rules = (
-            self.topic_tools(account, topic),
-            context.preferences(account.texts, "text", topics.is_voice(account, topic)),
-        )
+        tools, rules = self.tool_list(), context.preferences(account.texts, "text", topics.is_voice(account, topic))
         system = float(context.estimate(context.head()))
         section = context.modality(topics.is_voice(account, topic))
         logged = float(int(context.topic_weight(account, topic, rules, self.llm.of(scopes.TOPIC).images, section)))
